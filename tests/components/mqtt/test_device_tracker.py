@@ -17,7 +17,7 @@ from pytest_homeassistant.typing import (
     WebSocketGenerator,
 )
 
-from homeassistant.components import device_tracker, zone
+from homeassistant.components import device_tracker
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -547,7 +547,6 @@ async def test_setting_device_tracker_location_via_in_zones_message(
     hass.config.latitude = 32.87336
     hass.config.longitude = -117.22743
 
-    assert async_setup_component(hass, zone.DOMAIN, {})
     await mqtt_mock_entry()
     async_fire_mqtt_message(
         hass,
