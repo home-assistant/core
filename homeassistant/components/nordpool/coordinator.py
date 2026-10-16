@@ -126,6 +126,45 @@ class NordPoolDataUpdateCoordinator(DataUpdateCoordinator[DeliveryPeriodsData]):
         await self.update_listeners(get_nordpool_current_time())
         await super()._async_setup()
 
+    async def _async_fetch_today_data(self) -> DeliveryPeriodData | None:
+        """Fetch today's data from Nord Pool."""
+        try:
+            today_data = await self._api_call(0)
+        except (
+            NordPoolError,
+            TimeoutError,
+            aiohttp.ClientError,
+        ) as error:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="connection_error",
+            ) from error
+
+        if today_data and not today_data.entries:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="no_day_data",
+            )
+
+        return today_data
+
+    async def _async_fetch_tomorrow_data(self) -> DeliveryPeriodData | None:
+        """Fetch tomorrow's data from Nord Pool."""
+        tomorrow_data = None
+
+        try:
+            tomorrow_data = await self._api_call(1)
+        except NordPoolEmptyResponseError:
+            pass
+        except (
+            NordPoolError,
+            TimeoutError,
+            aiohttp.ClientError,
+        ) as error:
+            LOGGER.debug("Error getting prices for tomorrow: %s", error)
+
+        return tomorrow_data
+
     @override
     async def _async_update_data(self) -> DeliveryPeriodsData:
         """Fetch the latest data from Nord Pool."""
@@ -139,35 +178,10 @@ class NordPoolDataUpdateCoordinator(DataUpdateCoordinator[DeliveryPeriodsData]):
             return self.data
 
         if not today_data:
-            try:
-                today_data = await self._api_call(0)
-            except (
-                NordPoolError,
-                TimeoutError,
-                aiohttp.ClientError,
-            ) as error:
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="connection_error",
-                ) from error
-
-            if today_data and not today_data.entries:
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="no_day_data",
-                )
+            today_data = await self._async_fetch_today_data()
 
         if not tomorrow_data:
-            try:
-                tomorrow_data = await self._api_call(1)
-            except NordPoolEmptyResponseError:
-                pass
-            except (
-                NordPoolError,
-                TimeoutError,
-                aiohttp.ClientError,
-            ) as error:
-                LOGGER.debug("Error getting prices for tomorrow: %s", error)
+            tomorrow_data = await self._async_fetch_tomorrow_data()
 
         if tomorrow_data and not tomorrow_data.entries:
             tomorrow_data = None
