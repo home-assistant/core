@@ -1,5 +1,6 @@
 """The test for the Nord Pool coordinator."""
 
+from collections.abc import Callable
 from datetime import timedelta
 from http import HTTPStatus
 from typing import Any
@@ -7,7 +8,6 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pynordpool import (
-    API,
     NordPoolAuthenticationError,
     NordPoolClient,
     NordPoolConnectionError,
@@ -25,7 +25,7 @@ from homeassistant.core import HomeAssistant
 from . import ENTRY_CONFIG
 
 from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.test_util.aiohttp import AiohttpClientMocker
+from tests.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
 
 
 @pytest.mark.freeze_time("2025-10-01T10:00:00+02:00")
@@ -100,6 +100,7 @@ async def test_coordinator_setup_errors_today(
     aioclient_mock: AiohttpClientMocker,
     load_json: list[dict[str, Any]],
     exc: Exception,
+    mock_day_ahead_request: Callable[..., AiohttpClientMockResponse],
 ) -> None:
     """Test the Nord Pool coordinator setup with errors.
 
@@ -108,39 +109,21 @@ async def test_coordinator_setup_errors_today(
 
     responses = list(load_json)
     aioclient_mock.clear_requests()
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-09-30",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[1],
+
+    mock_day_ahead_request(
+        "2025-09-30",
+        json_data=responses[1],
     )
-    request = aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-01",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[0],
+
+    request = mock_day_ahead_request(
+        "2025-10-01",
+        json_data=responses[0],
         exc=exc,
     )
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-02",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[2],
+
+    mock_day_ahead_request(
+        "2025-10-02",
+        json_data=responses[2],
     )
 
     config_entry = MockConfigEntry(
@@ -184,46 +167,28 @@ async def test_coordinator_setup_errors_tomorrow(
     aioclient_mock: AiohttpClientMocker,
     load_json: list[dict[str, Any]],
     exc: Exception,
+    mock_day_ahead_request: Callable[..., AiohttpClientMockResponse],
 ) -> None:
     """Test the Nord Pool coordinator setup.
 
     Can not fetch tomorrow's data, continues.
     """
-
     responses = list(load_json)
     aioclient_mock.clear_requests()
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-09-30",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[1],
+
+    mock_day_ahead_request(
+        "2025-09-30",
+        json_data=responses[1],
     )
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-01",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[0],
+
+    mock_day_ahead_request(
+        "2025-10-01",
+        json_data=responses[0],
     )
-    request = aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-02",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[2],
+
+    request = mock_day_ahead_request(
+        "2025-10-02",
+        json_data=responses[2],
         exc=exc,
     )
 
@@ -264,53 +229,30 @@ async def test_coordinator_update_data(
     caplog: pytest.LogCaptureFixture,
     aioclient_mock: AiohttpClientMocker,
     load_json: list[dict[str, Any]],
+    mock_day_ahead_request: Callable[..., AiohttpClientMockResponse],
 ) -> None:
     """Test the Nord Pool coordinator with errors."""
     responses = list(load_json)
     aioclient_mock.clear_requests()
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-09-30",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[1],
+
+    mock_day_ahead_request(
+        "2025-09-30",
+        json_data=responses[1],
     )
-    request_today = aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-01",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[0],
+
+    request_today = mock_day_ahead_request(
+        "2025-10-01",
+        json_data=responses[0],
     )
-    request_tomorrow = aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-02",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
+
+    request_tomorrow = mock_day_ahead_request(
+        "2025-10-02",
+        json_data=responses[2],
         status=HTTPStatus.NO_CONTENT,
-        json=responses[2],
     )
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-03",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
+
+    mock_day_ahead_request(
+        "2025-10-03",
         status=HTTPStatus.NO_CONTENT,
     )
 

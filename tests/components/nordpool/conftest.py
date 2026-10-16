@@ -1,6 +1,6 @@
 """Fixtures for the Nord Pool integration."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from http import HTTPStatus
 import json
 from typing import Any
@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from . import ENTRY_CONFIG
 
 from tests.common import MockConfigEntry, load_fixture, patch
-from tests.test_util.aiohttp import AiohttpClientMocker
+from tests.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
 
 
 @pytest.fixture(name="mock_asyncio_sleep", autouse=True)
@@ -32,6 +32,36 @@ async def mock_asyncio_sleep() -> AsyncGenerator[None]:
 async def patch_platform_constant() -> list[Platform]:
     """Return list of platforms to load."""
     return PLATFORMS
+
+
+@pytest.fixture(name="mock_day_ahead_request")
+def mock_day_ahead_request_fixture(
+    aioclient_mock: AiohttpClientMocker,
+) -> Callable[..., AiohttpClientMockResponse]:
+    """Register a Nord Pool DayAheadPrices mock request."""
+
+    def mock_day_ahead_request(
+        date: str,
+        *,
+        json_data: dict[str, Any] | None = None,
+        status: HTTPStatus = HTTPStatus.OK,
+        exc: Exception | None = None,
+    ) -> AiohttpClientMockResponse:
+        return aioclient_mock.request(
+            "GET",
+            url=API + "/DayAheadPrices",
+            params={
+                "date": date,
+                "market": "DayAhead",
+                "deliveryArea": "SE3,SE4",
+                "currency": "SEK",
+            },
+            json=json_data,
+            status=status,
+            exc=exc,
+        )
+
+    return mock_day_ahead_request
 
 
 @pytest.fixture

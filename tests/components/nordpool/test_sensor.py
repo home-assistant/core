@@ -1,11 +1,11 @@
 """The test for the Nord Pool sensor platform."""
 
+from collections.abc import Callable
 from datetime import timedelta
 from http import HTTPStatus
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
-from pynordpool import API
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from tests.common import async_fire_time_changed, snapshot_platform
-from tests.test_util.aiohttp import AiohttpClientMocker
+from tests.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
 
 
 @pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
@@ -92,6 +92,7 @@ async def test_sensor_empty_response(
     load_json: list[dict[str, Any]],
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
+    mock_day_ahead_request: Callable[..., AiohttpClientMockResponse],
 ) -> None:
     """Test the Nord Pool sensor with empty response."""
 
@@ -108,38 +109,20 @@ async def test_sensor_empty_response(
     assert next_price.state == "0.63858"
 
     aioclient_mock.clear_requests()
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-09-30",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[1],
+    aioclient_mock.clear_requests()
+
+    mock_day_ahead_request(
+        "2025-09-30",
+        json_data=responses[1],
     )
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-01",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[0],
+    mock_day_ahead_request(
+        "2025-10-01",
+        json_data=responses[0],
     )
+
     # Future date without data should return 204
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-02",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
+    mock_day_ahead_request(
+        "2025-10-02",
         status=HTTPStatus.NO_CONTENT,
     )
 
@@ -160,38 +143,18 @@ async def test_sensor_empty_response(
     assert next_price.state == "0.66068"
 
     aioclient_mock.clear_requests()
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-09-30",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[1],
+    mock_day_ahead_request(
+        "2025-09-30",
+        json_data=responses[1],
     )
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-01",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
-        json=responses[0],
+    mock_day_ahead_request(
+        "2025-10-01",
+        json_data=responses[0],
     )
+
     # Future date without data should return 204
-    aioclient_mock.request(
-        "GET",
-        url=API + "/DayAheadPrices",
-        params={
-            "date": "2025-10-02",
-            "market": "DayAhead",
-            "deliveryArea": "SE3,SE4",
-            "currency": "SEK",
-        },
+    mock_day_ahead_request(
+        "2025-10-02",
         status=HTTPStatus.NO_CONTENT,
     )
 
