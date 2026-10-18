@@ -14,6 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.matter import DOMAIN
 from homeassistant.components.matter.discovery import async_discover_entities
 from homeassistant.components.matter.models import MatterEntityInfo
+from homeassistant.components.thread import dataset_store
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
@@ -121,3 +122,16 @@ async def matter_node(
     return await setup_integration_with_node_fixture(
         hass, node_fixture, matter_client, attributes
     )
+
+
+@pytest.fixture
+def short_border_agent_discovery_timeout() -> Generator[None]:
+    """Skip the Thread store's border agent discovery wait, which never elapses under a frozen clock."""
+    with patch.object(dataset_store, "BORDER_AGENT_DISCOVERY_TIMEOUT", 0):
+        yield
+
+
+@pytest.fixture
+def mock_thread_discovery(mock_async_zeroconf: MagicMock) -> MagicMock:
+    """Adding a Thread dataset starts Thread discovery, which would open a real socket."""
+    return mock_async_zeroconf
