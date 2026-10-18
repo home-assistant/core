@@ -68,8 +68,10 @@ async def ws_add_dataset(
 
     try:
         result = await dataset_store.async_add_dataset(hass, source, tlv)
-    except TLVError as exc:
-        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(exc))
+    except HomeAssistantError as exc:
+        if not isinstance(error := exc.__cause__, TLVError):
+            raise
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(error))
         return
 
     # The outcome rides in the result payload rather than an error: existing

@@ -24,7 +24,10 @@ from .dataset_store import (
     DatasetEntry,
     async_add_dataset,
     async_get_dataset,
+    async_get_dataset_source,
     async_get_preferred_dataset,
+    async_update_dataset,
+    dataset_extended_pan_id,
 )
 from .llm_api import async_register_llm_api
 from .websocket_api import async_setup as async_setup_ws_api
@@ -42,11 +45,14 @@ __all__ = [
     "async_follow_pending_dataset",
     "async_get_dataset",
     "async_get_dataset_changes",
+    "async_get_dataset_source",
     "async_get_preferred_dataset",
     "async_merge_network",
     "async_register_border_router",
     "async_rotate_network_key",
     "async_set_network",
+    "async_update_dataset",
+    "dataset_extended_pan_id",
     "new_network_dataset_tlvs",
 ]
 

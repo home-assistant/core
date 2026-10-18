@@ -1440,6 +1440,9 @@
     "message_too_long": {
       "message": "The message is too long: the device accepts at most {max_bytes} bytes of text."
     },
+    "not_a_border_router": {
+      "message": "The selected device is not a Matter Thread border router."
+    },
     "preset_active_not_removable": {
       "message": "The active preset cannot be removed. Select another preset first."
     },
@@ -1571,6 +1574,18 @@
     },
     "thermostat_setpoint_hold_not_supported": {
       "message": "The thermostat does not support setpoint holds."
+    },
+    "thread_dataset_not_newer": {
+      "message": "Home Assistant already has a different Thread dataset with the same or a newer active timestamp for the network of this border router, so nothing was imported."
+    },
+    "thread_dataset_read_failed": {
+      "message": "Could not read the Thread dataset of the border router."
+    },
+    "thread_dataset_unusable": {
+      "message": "The border router returned no usable Thread dataset."
+    },
+    "thread_network_missing": {
+      "message": "The border router has no Thread network."
     }
   },
   "issues": {

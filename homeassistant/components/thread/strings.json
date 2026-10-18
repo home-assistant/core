@@ -31,6 +31,9 @@
     "invalid_dataset": {
       "message": "Invalid dataset"
     },
+    "invalid_dataset_tlv": {
+      "message": "The Thread dataset is malformed."
+    },
     "network_changing": {
       "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
     },
