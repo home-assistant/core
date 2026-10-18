@@ -12,8 +12,11 @@ from .dataset_store import (
     active_timestamp,
     async_add_dataset,
     async_get_dataset,
+    async_get_dataset_source,
     async_get_preferred_dataset,
     async_get_store,
+    async_update_dataset,
+    dataset_extended_pan_id,
     datasets_equivalent,
 )
 from .network_change import (
@@ -69,6 +72,7 @@ __all__ = [
     "async_drop_unless_landed",
     "async_get_dataset",
     "async_get_dataset_lock",
+    "async_get_dataset_source",
     "async_get_preferred_dataset",
     "async_get_propagation_windows",
     "async_get_store",
@@ -83,6 +87,8 @@ __all__ = [
     "async_register_border_router_manager",
     "async_rotate_network_key",
     "async_run_dataset_change",
+    "async_update_dataset",
+    "dataset_extended_pan_id",
     "datasets_equivalent",
 ]
 

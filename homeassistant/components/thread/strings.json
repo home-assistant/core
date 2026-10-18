@@ -37,6 +37,9 @@
     "invalid_dataset": {
       "message": "Invalid dataset"
     },
+    "invalid_dataset_tlv": {
+      "message": "The Thread dataset is malformed."
+    },
     "network_change_unconfirmed": {
       "message": "A change to this Thread network is not confirmed yet: Home Assistant is still reading back its border routers, so its stored dataset may be out of date. Try again once it is confirmed."
     },

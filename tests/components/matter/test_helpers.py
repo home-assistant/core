@@ -10,15 +10,18 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.matter.const import DOMAIN
 from homeassistant.components.matter.helpers import (
+    MissingNode,
     endpoint_requires_child_device,
     get_child_device_owner,
+    get_device_endpoints,
     get_device_id,
     get_entity_child_device_owner,
+    get_node_device_identifier,
     get_node_from_device_entry,
     write_error_status,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .common import (
     TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
@@ -232,6 +235,31 @@ async def test_get_node_from_device_entry(
         node_from_device_entry = get_node_from_device_entry(hass, device_entry)
 
     assert "Matter server information is not available" in str(runtime_error.value)
+
+
+async def test_get_device_endpoints(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+) -> None:
+    """A child device stands for its own endpoint, the node device not for it."""
+    node = await setup_integration_with_node_fixture(
+        hass, "eve_energy_20ecn4101", matter_client
+    )
+    top = entity_registry.async_get("switch.eve_energy_20ecn4101_top")
+    assert top is not None
+    assert top.device_id is not None
+    node_device = device_registry.async_get_device_by_identifier(
+        get_node_device_identifier(matter_client.server_info, node.node_id),
+        top.config_entry_id,
+    )
+    assert node_device is not None
+
+    assert get_device_endpoints(hass, top.device_id) == (node, [node.endpoints[1]])
+    assert get_device_endpoints(hass, node_device.id) == (node, [node.endpoints[0]])
+    with pytest.raises(MissingNode):
+        get_device_endpoints(hass, "no-such-device")
 
 
 SUCCESS = clusters.Globals.Enums.status.kSuccess

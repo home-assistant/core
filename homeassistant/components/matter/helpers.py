@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from chip.clusters import Objects as clusters
 from matter_server.client.models.device_types import OnOffPlugInUnit
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     from .adapter import MatterAdapter
     from .models import MatterEntityInfo
+    from .thread_border_router import ThreadDatasetImporter
 
 
 # Output device types whose named sibling endpoints split into child devices.
@@ -73,6 +74,7 @@ class MatterEntryData:
 
     adapter: MatterAdapter
     listen_task: asyncio.Task
+    thread_datasets: ThreadDatasetImporter
     ble_proxy: MatterBleProxy | None = None
 
 
@@ -370,6 +372,33 @@ def node_from_ha_device_id(hass: HomeAssistant, ha_device_id: str) -> MatterNode
     if device is None:
         raise MissingNode(f"Invalid device ID: {ha_device_id}")
     return get_node_from_device_entry(hass, device)
+
+
+@callback
+def get_device_endpoints(
+    hass: HomeAssistant, ha_device_id: str
+) -> tuple[MatterNode, list[MatterEndpoint]]:
+    """Return the node of a device and the endpoints the device stands for.
+
+    Not those of bridged devices and child devices on the same node. Raise
+    MissingNode for a device of no Matter node.
+    """
+    if (node := node_from_ha_device_id(hass, ha_device_id)) is None:
+        raise MissingNode(
+            f"Could not resolve Matter node from device id {ha_device_id}"
+        )
+    # Found by the node lookup above, a child device included.
+    device = cast("dr.DeviceEntry", dr.async_get(hass).async_get(ha_device_id))
+    server_info = cast("ServerInfoMessage", get_matter(hass).matter_client.server_info)
+
+    def is_own(endpoint: MatterEndpoint) -> bool:
+        # An endpoint split into a child device stands for that one.
+        if (owner := get_child_device_owner(endpoint)) is not None:
+            return get_child_device_identifier(server_info, owner) in device.identifiers
+        device_id = get_device_id(server_info, endpoint)
+        return (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{device_id}") in device.identifiers
+
+    return node, [endpoint for endpoint in node.endpoints.values() if is_own(endpoint)]
 
 
 def get_device_id_from_identifiers(device: dr.AnyDeviceEntry) -> str | None:
