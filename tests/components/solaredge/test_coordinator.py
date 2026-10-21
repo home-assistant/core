@@ -39,9 +39,9 @@ from homeassistant.components.solaredge.const import (
 from homeassistant.components.solaredge.coordinator import SolarEdgeModulesCoordinator
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    CONF_API_KEY,
     CONF_NAME,
     CONF_PASSWORD,
+    CONF_TOKEN,
     CONF_USERNAME,
     STATE_UNKNOWN,
     UnitOfEnergy,
@@ -51,7 +51,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from . import setup_integration
-from .conftest import API_KEY, PASSWORD, SITE_ID, USERNAME
+from .conftest import PASSWORD, SITE_ID, TOKEN, USERNAME
 
 
 @pytest.fixture(autouse=True)
@@ -59,20 +59,19 @@ def enable_all_entities(entity_registry_enabled_by_default: None) -> None:
     """Make sure all entities are enabled."""
 
 
-@patch("homeassistant.components.solaredge.SolarEdge")
 async def test_solaredgeoverviewdataservice_energy_values_validity(
-    mock_solaredge: MagicMock,
     recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
+    solaredge_api: MagicMock,
 ) -> None:
     """Test overview energy data validity."""
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
         title=DEFAULT_NAME,
-        data={CONF_NAME: DEFAULT_NAME, CONF_SITE_ID: SITE_ID, CONF_API_KEY: API_KEY},
+        data={CONF_NAME: DEFAULT_NAME, CONF_SITE_ID: SITE_ID, CONF_TOKEN: TOKEN},
     )
-    mock_solaredge().get_details = AsyncMock(
+    solaredge_api.get_details = AsyncMock(
         return_value={"details": {"status": "active"}}
     )
     mock_config_entry.add_to_hass(hass)
@@ -89,7 +88,7 @@ async def test_solaredgeoverviewdataservice_energy_values_validity(
             "currentPower": {"power": 0.0},
         }
     }
-    mock_solaredge().get_overview = AsyncMock(return_value=mock_overview_data)
+    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
     freezer.tick(OVERVIEW_UPDATE_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -99,7 +98,7 @@ async def test_solaredgeoverviewdataservice_energy_values_validity(
 
     # Invalid energy values, lifeTimeData energy is lower than last year, month or day.
     mock_overview_data["overview"]["lifeTimeData"]["energy"] = 0
-    mock_solaredge().get_overview = AsyncMock(return_value=mock_overview_data)
+    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
     freezer.tick(OVERVIEW_UPDATE_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -110,7 +109,7 @@ async def test_solaredgeoverviewdataservice_energy_values_validity(
 
     # New valid energy values update
     mock_overview_data["overview"]["lifeTimeData"]["energy"] = 100001
-    mock_solaredge().get_overview = AsyncMock(return_value=mock_overview_data)
+    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
     freezer.tick(OVERVIEW_UPDATE_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -121,7 +120,7 @@ async def test_solaredgeoverviewdataservice_energy_values_validity(
 
     # Invalid energy values, lastYearData energy is lower than last month or day.
     mock_overview_data["overview"]["lastYearData"]["energy"] = 0
-    mock_solaredge().get_overview = AsyncMock(return_value=mock_overview_data)
+    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
     freezer.tick(OVERVIEW_UPDATE_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -139,7 +138,7 @@ async def test_solaredgeoverviewdataservice_energy_values_validity(
     mock_overview_data["overview"]["lastYearData"]["energy"] = 0.0
     mock_overview_data["overview"]["lastMonthData"]["energy"] = 0.0
     mock_overview_data["overview"]["lastDayData"]["energy"] = 0.0
-    mock_solaredge().get_overview = AsyncMock(return_value=mock_overview_data)
+    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
     freezer.tick(OVERVIEW_UPDATE_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
