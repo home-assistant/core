@@ -1,6 +1,7 @@
 """Define pytest.fixtures available for all tests."""
 
 from collections.abc import Generator
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -103,3 +104,25 @@ def mock_test_rtsp_auth() -> Generator[MagicMock]:
         instance.main.return_value = True
 
         yield instance
+
+
+LAN_SERVICES = {"rtsp": 1, "upnp": 1, "web": 1, "hiksdk": 1}
+
+
+def lan_services_state(services: dict[str, int]) -> SimpleNamespace:
+    """Return a parsed servicesSwitch state."""
+    return SimpleNamespace(
+        rtsp=services["rtsp"], raw={"servicesSwitch": dict(services)}
+    )
+
+
+@pytest.fixture(autouse=True)
+def mock_lan_client() -> Generator[MagicMock]:
+    """Mock the camera's local command-port client so no test reaches the LAN."""
+    with patch(
+        "homeassistant.components.ezviz.switch.HcNetSdkPurePythonClient"
+    ) as client_cls:
+        client = client_cls.return_value
+        client.services_switch_state.return_value = lan_services_state(LAN_SERVICES)
+        client.services_switch_set.return_value = SimpleNamespace(succeeded=True)
+        yield client
