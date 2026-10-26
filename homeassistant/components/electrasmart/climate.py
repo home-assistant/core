@@ -1,10 +1,11 @@
 """Support for the Electra climate."""
 
+import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 from typing import Any, override
 
-from electrasmart.api import STATUS_SUCCESS, Attributes, ElectraApiError
 from electrasmart.device import ElectraAirConditioner, OperationMode
 from electrasmart.device.const import MAX_TEMP, MIN_TEMP, Feature
 
@@ -24,7 +25,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
@@ -146,10 +147,7 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
             self._attr_swing_modes = swing_modes
             self._attr_supported_features |= ClimateEntityFeature.SWING_MODE
 
-        self._attr_preset_modes = [
-            PRESET_NONE,
-            PRESET_SHABAT,
-        ]
+        self._update_preset_modes()
 
         self._was_available = True
 
@@ -227,30 +225,61 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set AC fan mode."""
         mode = FAN_HASS_TO_ELECTRA[fan_mode]
-        self._device.set_fan_speed(mode)
-        await self._async_operate_electra_ac()
+
+        def _set_fan_mode() -> Callable[[], None]:
+            """Change the fan speed and return the way back."""
+            previous = self._device.get_fan_speed()
+            self._device.set_fan_speed(mode)
+            return lambda: self._device.set_fan_speed(previous)
+
+        await self._async_operate_electra_ac(_set_fan_mode)
 
     @override
     async def async_turn_on(self) -> None:
         """Turn on, keeping the mode the AC was last running in."""
-        if not self._device.turn_on():
-            # The unit reports no previous mode to restore, so fall back to
-            # cooling rather than leaving the AC off.
-            self._device.set_mode(HVAC_MODE_HASS_TO_ELECTRA[HVACMode.COOL])
 
-        await self._async_operate_electra_ac()
+        def _turn_on() -> Callable[[], None]:
+            """Turn the unit on and return the way back."""
+            was_on = self._device.is_on()
+            previous_mode = self._device.get_mode()
+            if not self._device.turn_on():
+                # The unit reports no previous mode to restore, so fall back to
+                # cooling rather than leaving the AC off.
+                self._device.set_mode(HVAC_MODE_HASS_TO_ELECTRA[HVACMode.COOL])
+
+            def _restore() -> None:
+                self._device.set_mode(previous_mode)
+                if not was_on:
+                    self._device.turn_off()
+
+            return _restore
+
+        await self._async_operate_electra_ac(_turn_on)
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set hvac mode."""
 
-        if hvac_mode == HVACMode.OFF:
-            self._device.turn_off()
-        else:
-            self._device.set_mode(HVAC_MODE_HASS_TO_ELECTRA[hvac_mode])
-            self._device.turn_on()
+        def _set_hvac_mode() -> Callable[[], None]:
+            """Change the mode and return the way back."""
+            was_on = self._device.is_on()
+            previous_mode = self._device.get_mode()
+            if hvac_mode == HVACMode.OFF:
+                self._device.turn_off()
+            else:
+                self._device.set_mode(HVAC_MODE_HASS_TO_ELECTRA[hvac_mode])
+                self._device.turn_on()
 
-        await self._async_operate_electra_ac()
+            def _restore() -> None:
+                self._device.set_mode(previous_mode)
+                if was_on:
+                    self._device.turn_on()
+                else:
+                    self._device.turn_off()
+
+            return _restore
+
+        await self._async_operate_electra_ac(_set_hvac_mode)
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -260,8 +289,28 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         and this entity only supports a target temperature, so the value is
         always there.
         """
-        self._device.set_temperature(int(kwargs[ClimateServiceArgument.TEMPERATURE]))
-        await self._async_operate_electra_ac()
+        temperature = int(kwargs[ClimateServiceArgument.TEMPERATURE])
+
+        def _set_temperature() -> Callable[[], None]:
+            """Change the target and return the way back."""
+            previous = self._device.get_temperature()
+            self._device.set_temperature(temperature)
+            return lambda: self._device.set_temperature(previous)
+
+        await self._async_operate_electra_ac(_set_temperature)
+
+    def _update_preset_modes(self) -> None:
+        """Offer Shabat only for a unit that reports the flag.
+
+        A unit reports the flag on every poll once it reports it at all, so the
+        offered list is rebuilt from the telemetry instead of being fixed at
+        setup: a unit that starts reporting the flag later offers the preset
+        without a reload, and one that stops reporting it loses the preset with
+        the state it belongs to.
+        """
+        self._attr_preset_modes = [PRESET_NONE]
+        if self._device.get_shabat_mode() is not None:
+            self._attr_preset_modes.append(PRESET_SHABAT)
 
     def _update_device_attrs(self) -> None:
         self._attr_fan_mode = FAN_ELECTRA_TO_HASS[self._device.get_fan_speed()]
@@ -286,6 +335,7 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
         self._attr_preset_mode = (
             PRESET_SHABAT if self._device.get_shabat_mode() else PRESET_NONE
         )
+        self._update_preset_modes()
 
         # ``hvac_mode`` is ``off`` while the unit is off, which hides the mode
         # it will turn back on to. That mode is not in the cloud payload once
@@ -315,54 +365,90 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         """Set AC swing mdde."""
-        if swing_mode == SWING_BOTH:
-            self._device.set_horizontal_swing(True)
-            self._device.set_vertical_swing(True)
 
-        elif swing_mode == SWING_VERTICAL:
-            self._device.set_horizontal_swing(False)
-            self._device.set_vertical_swing(True)
+        def _set_swing() -> Callable[[], None]:
+            """Change the swings and return the way back."""
+            was_horizontal = self._device.is_horizontal_swing()
+            was_vertical = self._device.is_vertical_swing()
+            if swing_mode == SWING_BOTH:
+                self._device.set_horizontal_swing(True)
+                self._device.set_vertical_swing(True)
 
-        elif swing_mode == SWING_HORIZONTAL:
-            self._device.set_horizontal_swing(True)
-            self._device.set_vertical_swing(False)
-        else:
-            self._device.set_horizontal_swing(False)
-            self._device.set_vertical_swing(False)
+            elif swing_mode == SWING_VERTICAL:
+                self._device.set_horizontal_swing(False)
+                self._device.set_vertical_swing(True)
 
-        await self._async_operate_electra_ac()
+            elif swing_mode == SWING_HORIZONTAL:
+                self._device.set_horizontal_swing(True)
+                self._device.set_vertical_swing(False)
+            else:
+                self._device.set_horizontal_swing(False)
+                self._device.set_vertical_swing(False)
+
+            def _restore() -> None:
+                self._device.set_horizontal_swing(was_horizontal)
+                self._device.set_vertical_swing(was_vertical)
+
+            return _restore
+
+        await self._async_operate_electra_ac(_set_swing)
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Set Preset mode."""
-        if preset_mode == PRESET_SHABAT:
-            self._device.set_shabat_mode(True)
-        else:
-            self._device.set_shabat_mode(False)
+        """Set Preset mode.
 
-        await self._async_operate_electra_ac()
+        The support the unit reports is re-checked in turn, under the lock: a
+        call that waited for another command may outlive the telemetry that
+        offered it, and ``PRESET_NONE`` is on offer for every unit, so writing
+        the flag on one that does not report it would make it look like the
+        unit does.
+        """
+        async with self.coordinator.command_lock(self._device.mac):
+            reported = self._device.get_shabat_mode()
+            if reported is None:
+                if preset_mode == PRESET_SHABAT:
+                    raise ServiceValidationError(
+                        f"{self.entity_id} does not report the Shabat flag"
+                    )
+                # ``PRESET_NONE`` is on offer for every unit, and clearing a
+                # preset the unit does not report has nothing to write.
+                return
 
-    async def _async_operate_electra_ac(self) -> None:
-        """Send HVAC parameters to API."""
+            self._device.set_shabat_mode(preset_mode == PRESET_SHABAT)
+            try:
+                await self.async_send_operation_state()
+            except HomeAssistantError, asyncio.CancelledError:
+                self._device.set_shabat_mode(reported)
+                self._update_device_attrs()
+                self._async_write_ha_state()
+                raise
 
-        try:
-            resp = await self.coordinator.api.set_state(self._device)
-        except ElectraApiError as exp:
-            raise HomeAssistantError(
-                f"Error communicating with Electra API: {exp}"
-            ) from exp
+        self._update_device_attrs()
+        self._async_write_ha_state()
 
-        if not (
-            resp[Attributes.STATUS] == STATUS_SUCCESS
-            and resp[Attributes.DATA][Attributes.RES] == STATUS_SUCCESS
-        ):
-            self._async_write_ha_state()
-            raise HomeAssistantError(
-                f"Failed to update {self.entity_id}, error: {resp}"
-            )
+    async def _async_operate_electra_ac(
+        self, mutate: Callable[[], Callable[[], None]]
+    ) -> None:
+        """Apply a change to the AC and send it, as one operation.
 
-        # The API keeps serving the previous state for a few seconds, so the
-        # polls of this device are skipped until it catches up.
-        self.coordinator.async_command_sent(self._device.mac)
+        ``mutate`` changes the device and returns the way back. Both run inside
+        the command lock of the AC, so the value it captures is the one the
+        device carried when this command's turn came, and not a value another
+        command had left on it. A write the cloud refuses or that is cancelled
+        puts the device back and republishes what the device then carries,
+        because the device is shared with the other platforms, which send the
+        whole operation state again and would otherwise apply a change that
+        never landed.
+        """
+        async with self.coordinator.command_lock(self._device.mac):
+            restore = mutate()
+            try:
+                await self.async_send_operation_state()
+            except HomeAssistantError, asyncio.CancelledError:
+                restore()
+                self._update_device_attrs()
+                self._async_write_ha_state()
+                raise
+
         self._update_device_attrs()
         self._async_write_ha_state()

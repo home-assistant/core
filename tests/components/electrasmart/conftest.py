@@ -47,6 +47,7 @@ def _mock_device(mac: str, name: str) -> Mock:
         get_mode=Mock(return_value=OperationMode.MODE_COOL),
         get_last_mode=Mock(return_value=OperationMode.MODE_COOL),
         get_sensor_temperature=Mock(return_value=24),
+        get_sleep_mode=Mock(return_value=False),
         get_temperature=Mock(return_value=22),
         get_shabat_mode=Mock(return_value=False),
         turn_on=Mock(return_value=True),
@@ -55,6 +56,7 @@ def _mock_device(mac: str, name: str) -> Mock:
         set_horizontal_swing=Mock(return_value=None),
         set_mode=Mock(return_value=None),
         set_shabat_mode=Mock(return_value=None),
+        set_sleep_mode=Mock(return_value=None),
         set_temperature=Mock(return_value=None),
         set_vertical_swing=Mock(return_value=None),
     )
