@@ -24,6 +24,7 @@ CONF_TIME_MEMORY = "time_memory"
 
 DEFAULT_CACHE = True
 DEFAULT_CACHE_DIR = "tts"
+DEFAULT_PREGENERATE = False
 DEFAULT_TIME_MEMORY = 300
 
 DOMAIN: Final = "tts"
@@ -64,6 +65,7 @@ class TextToSpeechServiceArgument(StrEnum):
     MEDIA_PLAYER_ENTITY_ID = "media_player_entity_id"
     MESSAGE = "message"
     OPTIONS = "options"
+    PREGENERATE = "pregenerate"
 
 
 _DEPRECATED_ATTR_CACHE = DeprecatedConstantEnum(
