@@ -5,7 +5,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import cast, override
 
-from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
+from pyoverkiz.enums import (
+    OverkizAttribute,
+    OverkizCommand,
+    OverkizCommandParam,
+    OverkizState,
+    UIClass,
+    UIWidget,
+)
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -19,9 +26,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OverkizDataConfigEntry
 from .const import IGNORED_OVERKIZ_DEVICES
-from .coordinator import OverkizDataUpdateCoordinator
 from .cover import SUPPORTED_DEVICES as SUPPORTED_COVER_DEVICES
-from .entity import OverkizDescriptiveEntity
+from .entity import OverkizExecutableEntity
 
 BOOST_MODE_DURATION_DELAY = 1
 OPERATING_MODE_DELAY = 3
@@ -35,10 +41,16 @@ class OverkizNumberDescription(NumberEntityDescription):
 
     min_value_state_name: str | None = None
     max_value_state_name: str | None = None
+    # Device attributes holding the fallback bounds.
+    min_value_attribute_name: str | None = None
+    max_value_attribute_name: str | None = None
     inverted: bool = False
     set_native_value: (
         Callable[[float, Callable[..., Awaitable[None]]], Awaitable[None]] | None
     ) = None
+
+    # Restrict to these device types (UIWidget/UIClass).
+    device_types: list[UIWidget | UIClass] | None = None
 
 
 async def _async_set_native_value_boost_mode_duration(
@@ -217,6 +229,39 @@ NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
         device_class=NumberDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MINUTES,
     ),
+    # Oven/DynamicOven
+    OverkizNumberDescription(
+        key=OverkizState.CORE_TARGET_TEMPERATURE,
+        name="Target temperature",
+        command=OverkizCommand.SET_TARGET_TEMPERATURE,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=30,
+        native_max_value=275,
+        native_step=5,
+        min_value_state_name=OverkizState.CORE_TARGET_TEMPERATURE_CURRENT_LOWER_BOUND,
+        max_value_state_name=OverkizState.CORE_TARGET_TEMPERATURE_CURRENT_UPPER_BOUND,
+        min_value_attribute_name=OverkizAttribute.CORE_TARGET_TEMPERATURE_LOWER_BOUND,
+        max_value_attribute_name=OverkizAttribute.CORE_TARGET_TEMPERATURE_UPPER_BOUND,
+        mode=NumberMode.BOX,
+        device_types=[UIClass.OVEN],
+    ),
+    OverkizNumberDescription(
+        key=OverkizState.CORE_TARGET_TIME,
+        name="Cooking duration",
+        command=OverkizCommand.SET_TARGET_TIME,
+        device_class=NumberDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_min_value=60,
+        native_max_value=36000,
+        native_step=1,
+        min_value_state_name=OverkizState.CORE_TARGET_TIME_CURRENT_LOWER_BOUND,
+        max_value_state_name=OverkizState.CORE_TARGET_TIME_CURRENT_UPPER_BOUND,
+        min_value_attribute_name=OverkizAttribute.CORE_TARGET_TIME_LOWER_BOUND,
+        max_value_attribute_name=OverkizAttribute.CORE_TARGET_TIME_UPPER_BOUND,
+        mode=NumberMode.BOX,
+        device_types=[UIClass.OVEN],
+    ),
 ]
 
 SUPPORTED_STATES = {description.key: description for description in NUMBER_DESCRIPTIONS}
@@ -248,6 +293,12 @@ async def async_setup_entry(
             if not device.supports_command(description.command):
                 continue
 
+            if description.device_types is not None and not (
+                device.widget in description.device_types
+                or device.ui_class in description.device_types
+            ):
+                continue
+
             # Mirror the cover's position inversion.
             if description.key == OverkizState.CORE_MEMORIZED_1_POSITION and (
                 cover_description := (
@@ -270,33 +321,50 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class OverkizNumber(OverkizDescriptiveEntity, NumberEntity):
+class OverkizNumber(OverkizExecutableEntity, NumberEntity):
     """Representation of an Overkiz Number."""
 
     entity_description: OverkizNumberDescription
 
-    def __init__(
-        self,
-        device_url: str,
-        coordinator: OverkizDataUpdateCoordinator,
-        description: OverkizNumberDescription,
-    ) -> None:
-        """Initialize a device."""
-        super().__init__(device_url, coordinator, description)
+    @property
+    @override
+    def native_min_value(self) -> float:
+        """Return the minimum value."""
+        return self._bound(
+            self.entity_description.min_value_state_name,
+            self.entity_description.min_value_attribute_name,
+            super().native_min_value,
+        )
 
-        if self.entity_description.min_value_state_name and (
-            state := self.device.states.get(
-                self.entity_description.min_value_state_name
-            )
-        ):
-            self._attr_native_min_value = cast(float, state.value)
+    @property
+    @override
+    def native_max_value(self) -> float:
+        """Return the maximum value."""
+        return self._bound(
+            self.entity_description.max_value_state_name,
+            self.entity_description.max_value_attribute_name,
+            super().native_max_value,
+        )
 
-        if self.entity_description.max_value_state_name and (
-            state := self.device.states.get(
-                self.entity_description.max_value_state_name
-            )
+    def _bound(
+        self, state_name: str | None, attribute_name: str | None, default: float
+    ) -> float:
+        """Return a bound from the device state, then its attribute, then the default."""
+        if (
+            state_name
+            and (state := self.device.states.get(state_name))
+            and state.value is not None
         ):
-            self._attr_native_max_value = cast(float, state.value)
+            return cast(float, state.value)
+
+        if (
+            attribute_name
+            and (attribute := self.device.attributes.get(attribute_name))
+            and attribute.value is not None
+        ):
+            return cast(float, attribute.value)
+
+        return default
 
     @property
     @override

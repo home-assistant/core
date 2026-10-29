@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyoverkiz.enums import OverkizState
+from pyoverkiz.models import Setup
 import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -25,6 +26,8 @@ from .helpers import (
     async_deliver_events,
     device_state_changed_event,
     device_unavailable_event,
+    oven_local_control_event,
+    oven_remote_control_event,
 )
 
 MEMORIZED_POSITION = FixtureDevice(
@@ -57,12 +60,23 @@ TOWEL_DRYER_DRYING_DURATION = FixtureDevice(
     "io://1234-5678-5643/5237136#1",
     "number.my_home_bathroom_towel_dryer_drying_duration",
 )
+OVEN_TARGET_TEMPERATURE = FixtureDevice(
+    "setup/cloud_sauter_sop6615lb.json",
+    "ogp://1234-5678-9123/16000211",
+    "number.oven_target_temperature",
+)
+OVEN_COOKING_DURATION = FixtureDevice(
+    "setup/cloud_sauter_sop6615lb.json",
+    "ogp://1234-5678-9123/16000211",
+    "number.oven_cooking_duration",
+)
 
 SNAPSHOT_FIXTURES = [
     MEMORIZED_POSITION,
     OFFICE_BLINDS_MEMORIZED_POSITION,
     EXPECTED_NUMBER_OF_SHOWER,
     COMFORT_ROOM_TEMPERATURE,
+    OVEN_TARGET_TEMPERATURE,
 ]
 
 
@@ -109,6 +123,18 @@ async def test_number_entities_snapshot(
             90,
             "setDryingDuration",
             id="towel_dryer_drying_duration",
+        ),
+        pytest.param(
+            OVEN_TARGET_TEMPERATURE,
+            40,
+            "setTargetTemperature",
+            id="oven_target_temperature",
+        ),
+        pytest.param(
+            OVEN_COOKING_DURATION,
+            1200,
+            "setTargetTime",
+            id="oven_cooking_duration",
         ),
     ],
 )
@@ -180,6 +206,108 @@ async def test_number_dynamic_min_max(
     assert state.attributes["max"] == 4
 
 
+async def test_oven_number_bounds_follow_mode(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the oven temperature bounds follow the bounds of the current mode."""
+    await setup_overkiz_integration(fixture=OVEN_TARGET_TEMPERATURE.fixture)
+
+    temperature = hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id)
+    assert temperature.attributes["min"] == 30
+    assert temperature.attributes["max"] == 50
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                OVEN_TARGET_TEMPERATURE.device_url,
+                [
+                    {"name": "core:ModeState", "type": 3, "value": "fanCooking"},
+                    {
+                        "name": "core:TargetTemperatureCurrentLowerBoundState",
+                        "type": 2,
+                        "value": 35,
+                    },
+                    {
+                        "name": "core:TargetTemperatureCurrentUpperBoundState",
+                        "type": 2,
+                        "value": 250,
+                    },
+                ],
+            )
+        ],
+    )
+
+    temperature = hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id)
+    assert temperature.attributes["min"] == 35
+    assert temperature.attributes["max"] == 250
+
+
+def _absolute_oven_bounds(setup: Setup) -> None:
+    """Drop the mode bounds and advertise absolute bounds unlike the defaults."""
+    oven = setup.devices[0]
+    oven.states["core:TargetTemperatureCurrentLowerBoundState"].value = None
+    oven.states["core:TargetTemperatureCurrentUpperBoundState"].value = None
+    oven.attributes["core:TargetTemperatureLowerBound"].value = 40
+    oven.attributes["core:TargetTemperatureUpperBound"].value = 250
+    oven.attributes["core:TargetTimeLowerBound"].value = 120
+    oven.attributes["core:TargetTimeUpperBound"].value = 18000
+
+
+async def test_oven_number_bounds_from_attributes(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test the oven controls fall back to the absolute bounds of the device."""
+    await setup_overkiz_integration(
+        fixture=OVEN_TARGET_TEMPERATURE.fixture, mutate=_absolute_oven_bounds
+    )
+
+    temperature = hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id)
+    assert temperature.attributes["min"] == 40
+    assert temperature.attributes["max"] == 250
+
+    duration = hass.states.get(OVEN_COOKING_DURATION.entity_id)
+    assert duration.attributes["min"] == 120
+    assert duration.attributes["max"] == 18000
+
+
+def _no_oven_bounds(setup: Setup) -> None:
+    """Drop the mode bounds and the absolute bounds."""
+    _absolute_oven_bounds(setup)
+    oven = setup.devices[0]
+    for name in (
+        "core:TargetTemperatureLowerBound",
+        "core:TargetTemperatureUpperBound",
+        "core:TargetTimeLowerBound",
+        "core:TargetTimeUpperBound",
+    ):
+        oven.attributes[name].value = None
+
+
+async def test_oven_number_default_bounds(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test the oven controls fall back to the default bounds."""
+    await setup_overkiz_integration(
+        fixture=OVEN_TARGET_TEMPERATURE.fixture, mutate=_no_oven_bounds
+    )
+
+    temperature = hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id)
+    assert temperature.attributes["min"] == 30
+    assert temperature.attributes["max"] == 275
+
+    duration = hass.states.get(OVEN_COOKING_DURATION.entity_id)
+    assert duration.attributes["min"] == 60
+    assert duration.attributes["max"] == 36000
+
+
 async def test_number_state_update(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
@@ -242,3 +370,33 @@ async def test_number_unavailability(
     assert (
         hass.states.get(EXPECTED_NUMBER_OF_SHOWER.entity_id).state == STATE_UNAVAILABLE
     )
+
+
+async def test_oven_number_local_control_transition(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the oven number follows localControl blocks delivered after setup."""
+    await setup_overkiz_integration(fixture=OVEN_TARGET_TEMPERATURE.fixture)
+
+    assert hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id).state != STATE_UNAVAILABLE
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [oven_local_control_event(OVEN_TARGET_TEMPERATURE.device_url)],
+    )
+
+    assert hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id).state == STATE_UNAVAILABLE
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [oven_remote_control_event(OVEN_TARGET_TEMPERATURE.device_url)],
+    )
+
+    assert hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id).state != STATE_UNAVAILABLE
