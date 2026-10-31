@@ -30,6 +30,14 @@
       }
     }
   },
+  "exceptions": {
+    "virtual_input_failed": {
+      "message": "Failed to set virtual input {port}."
+    },
+    "virtual_input_not_supported": {
+      "message": "{name} does not support virtual inputs."
+    }
+  },
   "options": {
     "step": {
       "configure_stream": {
@@ -38,6 +46,36 @@
         },
         "title": "Axis device video stream options"
       }
+    }
+  },
+  "services": {
+    "activate_virtual_input": {
+      "description": "Activates a virtual input on an Axis device, which can trigger action rules on the device.",
+      "fields": {
+        "device_id": {
+          "description": "The Axis device to activate the virtual input on.",
+          "name": "Device"
+        },
+        "port": {
+          "description": "Number of the virtual input.",
+          "name": "Virtual input"
+        }
+      },
+      "name": "Activate virtual input"
+    },
+    "deactivate_virtual_input": {
+      "description": "Deactivates a virtual input on an Axis device.",
+      "fields": {
+        "device_id": {
+          "description": "The Axis device to deactivate the virtual input on.",
+          "name": "[%key:component::axis::services::activate_virtual_input::fields::device_id::name%]"
+        },
+        "port": {
+          "description": "[%key:component::axis::services::activate_virtual_input::fields::port::description%]",
+          "name": "[%key:component::axis::services::activate_virtual_input::fields::port::name%]"
+        }
+      },
+      "name": "Deactivate virtual input"
     }
   }
 }

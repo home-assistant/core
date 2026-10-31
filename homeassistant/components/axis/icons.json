@@ -1,0 +1,10 @@
+{
+  "services": {
+    "activate_virtual_input": {
+      "service": "mdi:toggle-switch"
+    },
+    "deactivate_virtual_input": {
+      "service": "mdi:toggle-switch-off"
+    }
+  }
+}
