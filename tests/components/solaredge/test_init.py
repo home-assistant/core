@@ -9,6 +9,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.solaredge.api import SolarEdgeConnectionError
+from homeassistant.components.solaredge.api import SolarEdgeRateLimitError
 from homeassistant.components.solaredge.const import CONF_SITE_ID, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
@@ -141,6 +142,24 @@ async def test_api_key_config_not_ready(
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
+
+async def test_rate_limit_retry_after_is_preserved(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_api: Mock,
+) -> None:
+    """Test setup preserves the provider retry delay."""
+    solaredge_api.get_details.side_effect = SolarEdgeRateLimitError(
+        retry_after=120, monthly_limit=False
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch("homeassistant.config_entries.async_call_later") as mock_call:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert int(mock_call.call_args.args[1]) == 120
 
 async def test_web_login_config_not_ready(
     recorder_mock: Recorder, hass: HomeAssistant, solaredge_web_api: AsyncMock
