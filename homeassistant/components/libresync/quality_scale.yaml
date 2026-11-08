@@ -63,14 +63,20 @@ rules:
   dynamic-devices:
     status: exempt
     comment: Each config entry is one hub.
-  entity-category: todo
+  entity-category: done
   entity-device-class: done
-  entity-disabled-by-default: todo
-  entity-translations: todo
+  entity-disabled-by-default:
+    status: exempt
+    comment: Every entity is a primary control of the hub, none is noisy.
+  entity-translations: done
   exception-translations: done
-  icon-translations: todo
+  icon-translations: done
   reconfiguration-flow: done
-  repair-issues: todo
+  repair-issues:
+    status: exempt
+    comment: |
+      Nothing at runtime needs the user to act: the hub reconnects on its own,
+      and a hub that stops answering is shown as unavailable.
   stale-devices:
     status: exempt
     comment: Each config entry is one hub, removed with its entry.
