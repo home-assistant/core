@@ -14,6 +14,7 @@ import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.selector import TextSelector
 from homeassistant.helpers.service_info.ssdp import (
     ATTR_UPNP_FRIENDLY_NAME,
@@ -25,6 +26,21 @@ from . import unsupported_module
 from .const import DEFAULT_NAME, DOMAIN
 
 STEP_USER_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): TextSelector()})
+
+
+async def _async_identify(host: str) -> DiscoveredDevice | str:
+    """Probe a hub by address, returning it or the error to show.
+
+    A hub built on a module this integration cannot drive aborts the flow.
+    """
+    device, info = await asyncio.gather(async_probe(host), async_query_lssdp(host))
+    if (module := unsupported_module(info)) is not None:
+        raise AbortFlow("unsupported_hub", description_placeholders={"module": module})
+    if device is None:
+        return "cannot_connect"
+    if not device.udn:
+        return "no_identity"
+    return device
 
 
 class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -44,18 +60,9 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST]
-            device, info = await asyncio.gather(
-                async_probe(host), async_query_lssdp(host)
-            )
-            if (module := unsupported_module(info)) is not None:
-                return self.async_abort(
-                    reason="unsupported_hub",
-                    description_placeholders={"module": module},
-                )
-            if device is None:
-                errors["base"] = "cannot_connect"
-            elif not device.udn:
-                errors["base"] = "no_identity"
+            device = await _async_identify(host)
+            if isinstance(device, str):
+                errors["base"] = device
             else:
                 await self.async_set_unique_id(device.udn, raise_on_progress=False)
                 self._abort_if_unique_id_configured(updates={CONF_HOST: host})
@@ -64,6 +71,31 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_SCHEMA, errors=errors
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle a change of the hub's address."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = user_input[CONF_HOST]
+            device = await _async_identify(host)
+            if isinstance(device, str):
+                errors["base"] = device
+            else:
+                await self.async_set_unique_id(device.udn, raise_on_progress=False)
+                self._abort_if_unique_id_mismatch()
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_HOST: host}
+                )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
         )
 
     @override
