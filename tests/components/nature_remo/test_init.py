@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 from aionatureremo import Appliance, NatureRemoAuthError, NatureRemoConnectionError
 from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.nature_remo.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
@@ -12,8 +13,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from . import async_poll
-
-from tests.common import MockConfigEntry
 
 
 async def test_setup_and_unload(
