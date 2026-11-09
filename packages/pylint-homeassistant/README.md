@@ -189,6 +189,7 @@ Every check has a code following the
 | `W7467` | [`home-assistant-device-automation-static-schema-first`](#w7467-home-assistant-device-automation-static-schema-first) | Dynamic device automation validator should start with the static schema |
 | `W7468` | [`home-assistant-device-automation-validated-twice`](#w7468-home-assistant-device-automation-validated-twice) | Dynamic device automation validator should not validate the result of the static schema again |
 | `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
+| `W7470` | [`home-assistant-direct-http-request`](#w7470-home-assistant-direct-http-request) | Integrations should not make HTTP requests directly; use a library published on PyPI |
 
 ## `home_assistant_logger` checker
 
@@ -1990,3 +1991,37 @@ async def async_attach_trigger(
     """Attach a trigger."""
     event_data = {ATTR_DEVICE_ID: config[CONF_DEVICE_ID]}
 ```
+
+
+## `home_assistant_direct_http_request` checker
+
+Prevents new integration code from talking to a device or service over HTTP
+itself.
+
+### `W7470`: `home-assistant-direct-http-request`
+
+All API-specific code has to be part of a third-party library published on
+PyPI ([docs](https://developers.home-assistant.io/docs/api_lib_index)). The
+check flags HTTP requests made with `requests`, `aiohttp` or `httpx` from an
+integration: module level request functions such as `requests.get()`, and
+request methods (`get`, `post`, `request`, `ws_connect`, ...) on a session or
+client, such as the one returned by `async_get_clientsession()`.
+
+Importing these packages is fine. Catching their exceptions, or passing a
+session to a library, does not make a request.
+
+```python
+# Bad
+session = async_get_clientsession(hass)
+async with session.get(f"http://{host}/api/status") as response:
+    data = await response.json()
+
+# Good
+client = MyDeviceClient(host, session=async_get_clientsession(hass))
+data = await client.get_status()
+```
+
+Integrations which exist to make generic HTTP requests (such as `rest`),
+entity base components and Home Assistant's own infrastructure are allowed to
+make requests. Requests that existed before this check was added disable it
+on the line; don't add new ones, but move the communication into a library.

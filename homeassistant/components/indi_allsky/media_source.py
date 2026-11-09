@@ -353,6 +353,7 @@ class IndiAllSkyMediaSource(MediaSource):
         if path.startswith("latest"):
             session = entry.runtime_data.session
             try:
+                # pylint: disable-next=home-assistant-direct-http-request
                 async with session.get(
                     url, allow_redirects=False, timeout=REDIRECT_TIMEOUT
                 ) as resp:
