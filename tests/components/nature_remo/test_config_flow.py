@@ -93,6 +93,8 @@ async def test_reauth_flow_success(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
     assert result["errors"] == {}
+    # The account the entry is titled after tells apart two Nature accounts.
+    assert result["description_placeholders"]["name"] == "Alice"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_TOKEN: "new-token"}

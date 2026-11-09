@@ -72,6 +72,7 @@ class NatureRemoConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ask for a new personal access token for the same account."""
+        reauth_entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
             user, error_code = await self._async_validate(user_input[CONF_API_TOKEN])
@@ -79,7 +80,7 @@ class NatureRemoConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(user.id)
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
                 return self.async_update_reload_and_abort(
-                    self._get_reauth_entry(), data_updates=user_input
+                    reauth_entry, data_updates=user_input
                 )
             if error_code is not None:
                 errors["base"] = error_code
@@ -87,5 +88,8 @@ class NatureRemoConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reauth_confirm",
             data_schema=STEP_TOKEN_DATA_SCHEMA,
             errors=errors,
-            description_placeholders=TOKEN_URL_PLACEHOLDERS,
+            description_placeholders={
+                **TOKEN_URL_PLACEHOLDERS,
+                "name": reauth_entry.title,
+            },
         )

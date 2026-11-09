@@ -17,7 +17,7 @@
         "data_description": {
           "api_token": "Personal access token for the same Nature account."
         },
-        "description": "The access token is no longer valid. Enter a new personal access token issued at {token_url}."
+        "description": "The access token for {name} is no longer valid. Enter a new personal access token issued at {token_url}."
       },
       "user": {
         "data": {
