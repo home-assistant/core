@@ -964,9 +964,6 @@
         'temperature_offset': 0.0,
       }),
     ]),
-    'entry_data': dict({
-      'api_token': '**REDACTED**',
-    }),
     'rate_limit': dict({
       'limit': 30,
       'remaining': 25,
