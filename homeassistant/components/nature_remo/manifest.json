@@ -13,6 +13,6 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["aionatureremo"],
-  "quality_scale": "silver",
+  "quality_scale": "bronze",
   "requirements": ["aionatureremo==0.4.0"]
 }
