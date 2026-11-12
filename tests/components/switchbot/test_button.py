@@ -58,6 +58,7 @@ BOT_SWITCH_ENTITY_ID = "switch.test_name"
     [
         ("art_frame", "SwitchbotArtFrame", "01113e10"),
         ("art_frame_luma", "SwitchbotArtFrame2", "0111f1c0"),
+        ("ai_memory_frame", "SwitchbotAIMemoryFrame", "011295d0"),
     ],
 )
 @pytest.mark.parametrize(
