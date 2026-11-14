@@ -28,10 +28,14 @@ from homeassistant.const import (
     UnitOfFrequency,
     UnitOfPower,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import VictronModbusConfigEntry
+from .coordinator import (
+    VictronModbusConfigEntry,
+    VictronModbusCoordinator,
+    VictronModbusData,
+)
 from .entity import VictronModbusEntity, VictronModbusEntityDescription
 
 # Entities only ever read the coordinators' cached state between updates.
@@ -43,6 +47,11 @@ class VictronModbusSensorDescription(
     SensorEntityDescription, VictronModbusEntityDescription
 ):
     """Describe a Victron Modbus sensor."""
+
+
+# A reading a sensor shows: its description, the library component and
+# attribute it is read from, and its phase (None for the totals).
+type _Reading = tuple[VictronModbusSensorDescription, str, str, int | None]
 
 
 # The total power, read as ``power.total``.
@@ -156,7 +165,7 @@ async def async_setup_entry(
     entities: list[VictronModbusSensor] = []
     # Readings the device reported as unavailable at setup, which it either lacks
     # or can't give yet; each one gets its sensor once it reports a value.
-    pending: list[tuple[VictronModbusSensorDescription, str, str, int | None]] = []
+    pending: list[_Reading] = []
 
     def add(
         description: VictronModbusSensorDescription,
@@ -179,18 +188,6 @@ async def async_setup_entry(
             VictronModbusSensor(data, description, component, attribute, phase)
         )
 
-    @callback
-    def add_recovered() -> None:
-        """Add the sensors of readings that have a value now."""
-        recovered = [
-            reading
-            for reading in pending
-            if getattr(getattr(device, reading[1]), reading[2]) is not None
-        ]
-        for reading in recovered:
-            pending.remove(reading)
-        async_add_entities(VictronModbusSensor(data, *reading) for reading in recovered)
-
     add(_TOTAL_POWER, "power", "total")
     for description in _METER:
         add(description, "meter", description.key)
@@ -207,7 +204,50 @@ async def async_setup_entry(
             add(description, f"phase_{phase}", description.key, phase)
     async_add_entities(entities)
     for coordinator in (data.power, data.readings):
-        entry.async_on_unload(coordinator.async_add_listener(add_recovered))
+        if readings := [
+            reading
+            for reading in pending
+            if data.coordinator_for(reading[0].sub_system) is coordinator
+        ]:
+            _add_when_reported(entry, data, coordinator, readings, async_add_entities)
+
+
+def _add_when_reported(
+    entry: VictronModbusConfigEntry,
+    data: VictronModbusData,
+    coordinator: VictronModbusCoordinator,
+    readings: list[_Reading],
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add the sensors of ``readings`` once the device reports a value for them.
+
+    A listener keeps its coordinator polling even when all its sensors are
+    disabled, so it is removed as soon as every reading has its sensor.
+    """
+    remove: CALLBACK_TYPE | None = None
+
+    @callback
+    def stop() -> None:
+        nonlocal remove
+        if remove is not None:
+            remove()
+            remove = None
+
+    @callback
+    def add_recovered() -> None:
+        recovered = [
+            reading
+            for reading in readings
+            if getattr(getattr(coordinator.device, reading[1]), reading[2]) is not None
+        ]
+        for reading in recovered:
+            readings.remove(reading)
+        async_add_entities(VictronModbusSensor(data, *reading) for reading in recovered)
+        if not readings:
+            stop()
+
+    remove = coordinator.async_add_listener(add_recovered)
+    entry.async_on_unload(stop)
 
 
 class VictronModbusSensor(VictronModbusEntity, SensorEntity):

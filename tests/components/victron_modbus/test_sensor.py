@@ -253,6 +253,13 @@ async def test_only_reported_readings_get_a_sensor(
     )
     assert device.hw_version is None
 
+    # Only a coordinator with a pending reading listens for it; the power
+    # coordinator has just its sensors (the total and three phases).
+    power = mock_config_entry.runtime_data.power
+    readings = mock_config_entry.runtime_data.readings
+    assert len(power._listeners) == 4
+    listeners = len(readings._listeners)
+
     # The reading comes back without a reload.
     mock_unit.holding[0x3048] = 2300  # L2 voltage: 23.00 V
     await _next_poll(hass, freezer)
@@ -263,6 +270,8 @@ async def test_only_reported_readings_get_a_sensor(
     )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == "23.0"
+    # Its sensor took the place of the listener that waited for it.
+    assert len(readings._listeners) == listeners
 
 
 async def test_unloaded_entry_adds_no_sensors(
