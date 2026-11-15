@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util, slugify
 
 from . import NordPoolConfigEntry
+from .cheapest_window import NordpoolCheapestWindowSensor
 from .const import LOGGER
 from .coordinator import NordPoolDataUpdateCoordinator
 from .entity import NordpoolBaseEntity
@@ -301,6 +302,7 @@ async def async_setup_entry(
             NordpoolDailyAveragePriceSensor(coordinator, description, area, currency)
             for description in DAILY_AVERAGE_PRICES_SENSOR_TYPES
         )
+        entities.append(NordpoolCheapestWindowSensor(coordinator, area, currency))
         for block_prices in entry.runtime_data.get_data_current_day().block_prices:
             LOGGER.debug(
                 "Setting up block price sensors for"

@@ -16,6 +16,9 @@
       "block_start_time": {
         "default": "mdi:clock-time-twelve-outline"
       },
+      "cheapest_window": {
+        "default": "mdi:cash-clock"
+      },
       "currency": {
         "default": "mdi:currency-usd"
       },
@@ -46,6 +49,9 @@
     }
   },
   "services": {
+    "get_cheapest_window": {
+      "service": "mdi:cash-clock"
+    },
     "get_price_indices_for_date": {
       "service": "mdi:cash-multiple"
     },

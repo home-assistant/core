@@ -50,6 +50,23 @@
       "block_start_time": {
         "name": "{block} time from"
       },
+      "cheapest_window": {
+        "name": "Cheapest window",
+        "state_attributes": {
+          "end": {
+            "name": "End time"
+          },
+          "search_end": {
+            "name": "Search end"
+          },
+          "search_start": {
+            "name": "Search start"
+          },
+          "start": {
+            "name": "Start time"
+          }
+        }
+      },
       "currency": {
         "name": "Currency"
       },
@@ -110,9 +127,30 @@
     },
     "no_day_data": {
       "message": "Data for current day is missing"
+    },
+    "window_longer_than_horizon": {
+      "message": "The requested window is longer than the search horizon."
     }
   },
   "services": {
+    "get_cheapest_window": {
+      "description": "Finds the cheapest consecutive period of prices inside a search horizon and shows it in the cheapest window sensor.",
+      "fields": {
+        "config_entry": {
+          "description": "[%key:component::nordpool::services::get_prices_for_date::fields::config_entry::description%]",
+          "name": "[%key:component::nordpool::services::get_prices_for_date::fields::config_entry::name%]"
+        },
+        "duration": {
+          "description": "Length of the period to search for, in whole hours.",
+          "name": "Duration"
+        },
+        "horizon": {
+          "description": "Length of the search interval that starts now, in whole hours.",
+          "name": "Search horizon"
+        }
+      },
+      "name": "Get cheapest window"
+    },
     "get_price_indices_for_date": {
       "description": "Retrieves the price indices for a specific date.",
       "fields": {
