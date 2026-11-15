@@ -1,0 +1,171 @@
+"""Tests for the cheapest window extension of the Nord Pool integration."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import probatio
+from pynordpool import DeliveryPeriodEntry
+import pytest
+
+from homeassistant.components.nordpool.cheapest_window import (
+    ATTR_CONFIG_ENTRY,
+    ATTR_DURATION,
+    ATTR_HORIZON,
+    SERVICE_GET_CHEAPEST_WINDOW,
+    find_cheapest_window,
+)
+from homeassistant.components.nordpool.const import DOMAIN
+from homeassistant.const import STATE_UNKNOWN
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+
+from tests.common import MockConfigEntry
+
+CHEAPEST_WINDOW_SE3 = "sensor.nord_pool_se3_cheapest_window"
+CHEAPEST_WINDOW_SE4 = "sensor.nord_pool_se4_cheapest_window"
+
+
+async def submit_request(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    duration: int,
+    horizon: int,
+) -> dict[str, Any]:
+    """Submit a cheapest window request."""
+    response: dict[str, Any] | None = await hass.services.async_call(
+        DOMAIN,
+        SERVICE_GET_CHEAPEST_WINDOW,
+        {
+            ATTR_CONFIG_ENTRY: entry.entry_id,
+            ATTR_DURATION: duration,
+            ATTR_HORIZON: horizon,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert response is not None
+    return response
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_request_updates_sensor(
+    hass: HomeAssistant, load_int: MockConfigEntry
+) -> None:
+    """Test a request is carried through to the sensor of each area."""
+    response = await submit_request(hass, load_int, 3, 12)
+    await hass.async_block_till_done()
+
+    assert response["SE3"] == {
+        "average_price": pytest.approx(0.7249825),
+        "currency": "SEK",
+        "start": "2025-10-01T23:30:00+00:00",
+        "end": "2025-10-02T02:30:00+00:00",
+        "search_start": "2025-10-01T18:00:00+00:00",
+        "search_end": "2025-10-02T06:00:00+00:00",
+    }
+    # Each area uses its own prices.
+    assert response["SE4"]["average_price"] == pytest.approx(0.8224366666666667)
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert state.attributes["unit_of_measurement"] == "SEK/kWh"
+    assert float(state.state) == pytest.approx(response["SE3"]["average_price"])
+    assert state.attributes["start"] == "2025-10-01T23:30:00+00:00"
+    assert state.attributes["end"] == "2025-10-02T02:30:00+00:00"
+    assert state.attributes["search_start"] == "2025-10-01T18:00:00+00:00"
+    assert state.attributes["search_end"] == "2025-10-02T06:00:00+00:00"
+
+    state_se4 = hass.states.get(CHEAPEST_WINDOW_SE4)
+    assert state_se4 is not None
+    assert float(state_se4.state) == pytest.approx(response["SE4"]["average_price"])
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_new_request_replaces_previous(
+    hass: HomeAssistant, load_int: MockConfigEntry
+) -> None:
+    """Test a new request replaces the previous one."""
+    await submit_request(hass, load_int, 3, 12)
+    first = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert first is not None
+    assert first.attributes["start"] == "2025-10-01T23:30:00+00:00"
+
+    await submit_request(hass, load_int, 1, 1)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert float(state.state) == pytest.approx(1.4272375)
+    assert state.attributes["start"] == "2025-10-01T18:00:00+00:00"
+    assert state.attributes["end"] == "2025-10-01T19:00:00+00:00"
+    assert state.attributes["search_start"] == "2025-10-01T18:00:00+00:00"
+    assert state.attributes["search_end"] == "2025-10-01T19:00:00+00:00"
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_window_spans_delivery_periods(
+    hass: HomeAssistant, load_int: MockConfigEntry
+) -> None:
+    """Test the cheapest window spans prices of consecutive delivery periods."""
+    response = await submit_request(hass, load_int, 6, 12)
+
+    start = datetime.fromisoformat(response["SE3"]["start"])
+    end = datetime.fromisoformat(response["SE3"]["end"])
+
+    # Nord Pool delivery periods end and start at midnight in Europe/Oslo.
+    assert start < datetime(2025, 10, 1, 22, 0, tzinfo=UTC) < end
+    assert end - start == timedelta(hours=6)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_request_longer_than_horizon(
+    hass: HomeAssistant, load_int: MockConfigEntry
+) -> None:
+    """Test a window that does not fit the search horizon is rejected."""
+    with pytest.raises(ServiceValidationError) as err:
+        await submit_request(hass, load_int, 5, 3)
+
+    assert err.value.translation_key == "window_longer_than_horizon"
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("duration", "horizon"),
+    [(0, 12), (25, 24), (3, 0), (3, 25)],
+)
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_request_out_of_range(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+    duration: int,
+    horizon: int,
+) -> None:
+    """Test durations and horizons outside the supported range are rejected."""
+    with pytest.raises(probatio.Invalid):
+        await submit_request(hass, load_int, duration, horizon)
+
+
+def test_cheapest_window_requires_full_coverage() -> None:
+    """Test no window is returned when prices do not cover the search interval."""
+    search_start = datetime(2025, 10, 1, 12, 0, tzinfo=UTC)
+    entries = [
+        DeliveryPeriodEntry(
+            start=search_start,
+            end=search_start + timedelta(hours=1),
+            entry={"SE3": 500.0},
+        )
+    ]
+
+    assert (
+        find_cheapest_window(
+            entries,
+            "SE3",
+            search_start,
+            search_start + timedelta(hours=2),
+            timedelta(hours=1),
+        )
+        is None
+    )
