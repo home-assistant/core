@@ -3,7 +3,9 @@
 from enum import StrEnum
 import logging
 
+from aiohttp import ClientError
 import probatio
+from pynintendoauth.exceptions import HttpException
 from pynintendoparental.const import DAYS_OF_WEEK
 from pynintendoparental.device import Device
 from pynintendoparental.enum import SafeLaunchSetting
@@ -43,6 +45,7 @@ class NintendoParentalService(StrEnum):
     """Store keys for Nintendo Parental services."""
 
     ADD_BONUS_TIME = "add_bonus_time"
+    CANCEL_BONUS_TIME = "cancel_bonus_time"
     UPDATE_PIN_CODE = "update_pin_code"
     PLAYER_USAGE_REPORT = "player_usage_report"
     DEVICE_USAGE_REPORT = "device_usage_report"
@@ -121,6 +124,17 @@ def async_setup_services(
                 probatio.Optional(
                     NintendoParentalServiceArgument.MAX_PLAY_TIME
                 ): probatio.All(int, probatio.Range(min=0, max=360)),
+            }
+        ),
+    )
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        NintendoParentalService.CANCEL_BONUS_TIME,
+        async_cancel_bonus_time,
+        probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
             }
         ),
     )
@@ -208,6 +222,25 @@ async def async_add_bonus_time(call: ServiceCall) -> None:
             translation_domain=DOMAIN,
             translation_key="add_bonus_time_failed",
             translation_placeholders={"status": err.status},
+        ) from err
+
+
+async def async_cancel_bonus_time(call: ServiceCall) -> None:
+    """Cancel bonus time on a device."""
+    device_id: str = call.data[CommonServiceArgument.DEVICE_ID]
+    device = _get_nintendo_device(call.hass, device_id)
+    try:
+        await device.cancel_extra_time()
+    except (
+        ExtraPlayingTimeRequestError,
+        HttpException,
+        ClientError,
+        TimeoutError,
+    ) as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="cancel_bonus_time_failed",
+            translation_placeholders={"error": str(err)},
         ) from err
 
 
