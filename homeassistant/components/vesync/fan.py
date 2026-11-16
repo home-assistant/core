@@ -4,6 +4,8 @@ import logging
 from typing import Any, cast, override
 
 from pyvesync.base_devices import VeSyncFanBase, VeSyncPurifier
+from pyvesync.const import DeviceStatus
+from pyvesync.devices.vesyncpurifier import VeSyncAirBaseV2
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.core import HomeAssistant, callback
@@ -20,6 +22,7 @@ from .const import (
     VS_DEVICES,
     VS_DISCOVERY,
     VS_FAN_MODE_AUTO,
+    VS_FAN_MODE_ECO,
     VS_FAN_MODE_MANUAL,
     VS_FAN_MODE_NORMAL,
     VS_FAN_MODE_PET,
@@ -40,6 +43,7 @@ VS_TO_HA_MODE_MAP = {
     VS_FAN_MODE_PET: VS_FAN_MODE_PET,
     VS_FAN_MODE_MANUAL: VS_FAN_MODE_MANUAL,
     VS_FAN_MODE_NORMAL: VS_FAN_MODE_NORMAL,
+    VS_FAN_MODE_ECO: VS_FAN_MODE_ECO,
 }
 
 PARALLEL_UPDATES = 1
@@ -142,36 +146,47 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
     @override
     def is_on(self) -> bool:
         """Return True if device is on."""
-        return self.device.state.device_status == "on"
+        return self.device.state.device_status == DeviceStatus.ON
 
     @property
     @override
     def oscillating(self) -> bool:
         """Return True if device is oscillating."""
         # Tower fans report a single-axis oscillation status.
-        if rgetattr(self.device, "state.oscillation_status") == "on":
+        if rgetattr(self.device, "state.oscillation_status") == DeviceStatus.ON:
             return True
         # Pedestal fans report vertical and horizontal oscillation separately;
         # the fan is considered oscillating when either axis is active.
-        if rgetattr(self.device, "state.vertical_oscillation_status") == "on":
+        if (
+            rgetattr(self.device, "state.vertical_oscillation_status")
+            == DeviceStatus.ON
+        ):
             return True
-        return rgetattr(self.device, "state.horizontal_oscillation_status") == "on"
+        return (
+            rgetattr(self.device, "state.horizontal_oscillation_status")
+            == DeviceStatus.ON
+        )
 
     @property
     @override
     def percentage(self) -> int | None:
-        """Return the currently set speed."""
+        """Return the current speed."""
 
         current_level = self.device.state.fan_level
-        if self.device.state.mode in (VS_FAN_MODE_MANUAL, VS_FAN_MODE_NORMAL):
-            if current_level == 0:
-                return 0
-            # The device can report an out-of-range level (e.g. -1) when the
-            # speed is not applicable; treat it as unknown instead of crashing.
-            if current_level in self.device.fan_levels:
-                return ordered_list_item_to_percentage(
-                    self.device.fan_levels, current_level
-                )
+        in_manual_mode = self.device.state.mode in (
+            VS_FAN_MODE_MANUAL,
+            VS_FAN_MODE_NORMAL,
+        )
+        # The legacy purifier API reports the manual setting, not the running level
+        if not in_manual_mode and not isinstance(self.device, VeSyncAirBaseV2):
+            return None
+        if current_level in self.device.fan_levels:
+            return ordered_list_item_to_percentage(
+                self.device.fan_levels, current_level
+            )
+        if current_level == 0 and in_manual_mode:
+            return 0
+        # Unknown or out-of-range level (e.g. -1 or the 255 sentinel)
         return None
 
     @property
@@ -313,6 +328,8 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
         elif vs_mode == VS_FAN_MODE_NORMAL:
             if hasattr(self.device, "set_normal_mode"):
                 success = await self.device.set_normal_mode()
+        elif vs_mode == VS_FAN_MODE_ECO:
+            success = await self.device.set_mode(VS_FAN_MODE_ECO)
 
         if not success:
             if self.device.last_response:

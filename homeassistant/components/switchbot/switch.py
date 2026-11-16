@@ -8,7 +8,6 @@ import logging
 from typing import Any, override
 
 import switchbot
-from switchbot import SwitchbotOperationError
 
 from homeassistant.components.switch import (
     SwitchDeviceClass,
@@ -23,7 +22,11 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import AIRPURIFIER_BASIC_MODELS, AIRPURIFIER_TABLE_MODELS, DOMAIN
 from .coordinator import SwitchbotConfigEntry, SwitchbotDataUpdateCoordinator
-from .entity import SwitchbotEntity, SwitchbotSwitchedEntity, exception_handler
+from .entity import (
+    SwitchbotConnectionPolledEntity,
+    SwitchbotSwitchedEntity,
+    exception_handler,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -55,6 +58,17 @@ AIRPURIFIER_TABLE_SWITCHES: tuple[SwitchbotSwitchEntityDescription, ...] = (
         is_on_fn=lambda device: device.is_wireless_charging_on(),
         turn_on_fn=lambda device: device.open_wireless_charging(),
         turn_off_fn=lambda device: device.close_wireless_charging(),
+    ),
+)
+
+CIRCULATOR_FAN_PRO_SWITCHES: tuple[SwitchbotSwitchEntityDescription, ...] = (
+    SwitchbotSwitchEntityDescription(
+        key="vertical_oscillation",
+        translation_key="vertical_oscillation",
+        device_class=SwitchDeviceClass.SWITCH,
+        is_on_fn=lambda device: device.get_vertical_oscillating_state(),
+        turn_on_fn=lambda device: device.set_vertical_oscillation(True),
+        turn_off_fn=lambda device: device.set_vertical_oscillation(False),
     ),
 )
 
@@ -97,6 +111,11 @@ async def async_setup_entry(
                 SwitchbotFanHorizontalOscillationSwitch(coordinator),
                 SwitchbotFanVerticalOscillationSwitch(coordinator),
             ]
+        )
+    elif isinstance(coordinator.device, switchbot.SwitchbotCirculatorFanPro):
+        async_add_entities(
+            SwitchbotGenericSwitch(coordinator, desc)
+            for desc in CIRCULATOR_FAN_PRO_SWITCHES
         )
     else:
         async_add_entities([SwitchBotSwitch(coordinator)])
@@ -193,11 +212,12 @@ class SwitchBotSwitch(SwitchbotSwitchedEntity, SwitchEntity, RestoreEntity):
         }
 
 
-class SwitchBotReverseOnOffDirectionsSwitch(SwitchbotEntity, SwitchEntity):
+class SwitchBotReverseOnOffDirectionsSwitch(
+    SwitchbotConnectionPolledEntity, SwitchEntity
+):
     """Representation of the Bot's reverse on/off directions setting."""
 
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_entity_registry_enabled_default = False
     _attr_translation_key = "reverse_on_off_directions"
     _device: switchbot.Switchbot
 
@@ -205,18 +225,6 @@ class SwitchBotReverseOnOffDirectionsSwitch(SwitchbotEntity, SwitchEntity):
         """Initialize the setting switch."""
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.base_unique_id}_reverse_on_off_directions"
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Fetch the setting after the entity is enabled."""
-        await super().async_added_to_hass()
-        self.async_schedule_update_ha_state(force_refresh=True)
-
-    @property
-    @override
-    def should_poll(self) -> bool:
-        """Return True because advertisements do not include this setting."""
-        return True
 
     @property
     @override
@@ -249,14 +257,9 @@ class SwitchBotReverseOnOffDirectionsSwitch(SwitchbotEntity, SwitchEntity):
         self.async_write_ha_state()
 
     @override
-    async def async_update(self) -> None:
+    async def _async_read_value(self) -> None:
         """Fetch the latest Bot settings."""
-        try:
-            await self._device.update()
-        except SwitchbotOperationError:
-            _LOGGER.debug(
-                "Failed to update Bot settings for %s", self._address, exc_info=True
-            )
+        await self._device.update()
 
 
 class SwitchbotMultiChannelSwitch(SwitchbotSwitchedEntity, SwitchEntity):

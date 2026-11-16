@@ -5,6 +5,7 @@ from enum import IntEnum
 import logging
 from typing import Any, override
 
+import probatio
 from pyephember2.pyephember2 import (
     EphEmber,
     ZoneMode,
@@ -15,7 +16,6 @@ from pyephember2.pyephember2 import (
     zone_name,
     zone_target_temperature,
 )
-import voluptuous as vol
 
 from homeassistant.components.climate import (
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
@@ -31,6 +31,7 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -43,7 +44,10 @@ SCAN_INTERVAL = timedelta(seconds=120)
 OPERATION_LIST = [HVACMode.HEAT_COOL, HVACMode.HEAT, HVACMode.OFF]
 
 PLATFORM_SCHEMA = CLIMATE_PLATFORM_SCHEMA.extend(
-    {vol.Required(CONF_USERNAME): cv.string, vol.Required(CONF_PASSWORD): cv.string}
+    {
+        probatio.Required(CONF_USERNAME): cv.string,
+        probatio.Required(probatio.Secret(CONF_PASSWORD)): cv.string,
+    }
 )
 
 EPH_TO_HA_STATE = {
@@ -76,14 +80,9 @@ def setup_platform(
 
     try:
         ember = EphEmber(username, password)
-    except RuntimeError:
-        _LOGGER.error("Cannot login to EphEmber")
-
-    try:
         homes = ember.get_zones()
-    except RuntimeError:
-        _LOGGER.error("Fail to get zones")
-        return
+    except RuntimeError as err:
+        raise PlatformNotReady(f"Cannot connect to EphEmber: {err}") from err
 
     add_entities(
         EphEmberThermostat(ember, zone) for home in homes for zone in home["zones"]
@@ -94,7 +93,7 @@ class EphEmberThermostat(ClimateEntity):
     """Representation of a EphEmber thermostat."""
 
     _attr_hvac_modes = OPERATION_LIST
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(self, ember, zone) -> None:
         """Initialize the thermostat."""
@@ -120,13 +119,13 @@ class EphEmberThermostat(ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return zone_current_temperature(self._zone)
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return zone_target_temperature(self._zone)
 
@@ -164,7 +163,7 @@ class EphEmberThermostat(ClimateEntity):
         if self._hot_water:
             return
 
-        if temperature == self.target_temperature:
+        if temperature == self.native_target_temperature:
             return
 
         if temperature > self.max_temp or temperature < self.min_temp:
@@ -193,8 +192,18 @@ class EphEmberThermostat(ClimateEntity):
 
     def update(self) -> None:
         """Get the latest data."""
-        self._ember.get_zones()
-        self._zone = self._ember.get_zone(self._zone["zoneid"])
+        try:
+            self._ember.get_zones()
+            self._zone = self._ember.get_zone(self._zone["zoneid"])
+        except RuntimeError as err:
+            if self._attr_available:
+                _LOGGER.warning("Unable to update %s: %s", self._zone_name, err)
+            self._attr_available = False
+            return
+
+        if not self._attr_available:
+            _LOGGER.info("%s is available again", self._zone_name)
+        self._attr_available = True
 
     @staticmethod
     def map_mode_hass_eph(operation_mode):
