@@ -84,6 +84,7 @@ from .const import (
 from .helpers import (
     PowerwallKeyRejectedError,
     async_get_ble_parent,
+    async_get_local_networks,
     async_verify_local_gateway,
     cloud_energy_site,
 )
@@ -613,7 +614,12 @@ class EnergySitePairingFlow[_ResultT: FlowResult[Any, Any]](
         )
 
         try:
-            self._discovered_host = await energy_site.find_gateway_address() or ""
+            self._discovered_host = (
+                await energy_site.find_gateway_address(
+                    await async_get_local_networks(self.hass)
+                )
+                or ""
+            )
         except (ClientError, TeslaFleetError) as err:
             LOGGER.warning("Gateway address discovery failed: %s", err)
             self._discovered_host = ""

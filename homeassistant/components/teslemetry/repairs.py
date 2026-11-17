@@ -51,6 +51,7 @@ from .const import (
 from .helpers import (
     GatewayMismatchError,
     PowerwallKeyRejectedError,
+    async_get_local_networks,
     async_verify_local_gateway,
     cloud_energy_site,
 )
@@ -294,7 +295,9 @@ class GatewayNotFoundRepairFlow(RepairsFlow):
             return self.async_abort(reason="cannot_connect")
 
         try:
-            host = await cloud_energy_site(energy_data.api).find_gateway_address()
+            host = await cloud_energy_site(energy_data.api).find_gateway_address(
+                await async_get_local_networks(self.hass)
+            )
         except (ClientError, TeslaFleetError) as err:
             LOGGER.debug("Gateway address lookup failed: %s", err)
             host = None
