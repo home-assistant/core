@@ -2850,7 +2850,7 @@ async def test_bluetooth_discovery_outdoor_plug_eu_key(hass: HomeAssistant) -> N
     ("sensor_type", "frame_class", "suffix"),
     [
         ("art_frame_luma", "SwitchbotArtFrame2", "11f1c0"),
-        ("ai_memory_frame", "SwitchbotAIMemoryFrame", "1295d0"),
+        ("ai_memory_frame", "SwitchbotEInkPhotoMagnet", "1295d0"),
     ],
 )
 @pytest.mark.parametrize("pairing", [0, 1])

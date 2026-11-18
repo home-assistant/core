@@ -206,7 +206,7 @@ PLATFORMS_BY_TYPE = {
         Platform.BINARY_SENSOR,
         Platform.BUTTON,
     ],
-    SupportedModels.AI_MEMORY_FRAME.value: [
+    SupportedModels.E_INK_PHOTO_MAGNET.value: [
         Platform.SENSOR,
         Platform.BINARY_SENSOR,
         Platform.BUTTON,
@@ -309,7 +309,7 @@ CLASS_BY_DEVICE = {
     ),
     SupportedModels.ART_FRAME.value: switchbot.SwitchbotArtFrame,
     SupportedModels.ART_FRAME_2.value: switchbot.SwitchbotArtFrame2,
-    SupportedModels.AI_MEMORY_FRAME.value: switchbot.SwitchbotAIMemoryFrame,
+    SupportedModels.E_INK_PHOTO_MAGNET.value: switchbot.SwitchbotEInkPhotoMagnet,
     SupportedModels.KEYPAD_VISION.value: switchbot.SwitchbotKeypadVision,
     SupportedModels.KEYPAD_VISION_PRO.value: switchbot.SwitchbotKeypadVision,
     SupportedModels.METER_PRO.value: switchbot.SwitchbotMeterPro,
