@@ -63,7 +63,11 @@ from .const import (
     SIGNAL_HASS_CAST_SHOW_VIEW,
     HomeAssistantControllerData,
 )
-from .discovery import setup_internal_discovery
+from .discovery import (
+    async_stop_discovery,
+    config_entry_updated,
+    setup_internal_discovery,
+)
 from .helpers import (
     CastStatusListener,
     ChromecastInfo,
@@ -131,6 +135,7 @@ def _async_create_cast_device(
         # This is a dynamic group, do not add it but connect to the service.
         group = DynamicCastGroup(hass, config_entry, info)
         group.async_setup()
+        config_entry.async_on_unload(group._async_tear_down)  # noqa: SLF001
         return None
 
     return CastMediaPlayerEntity(hass, config_entry, info)
@@ -143,7 +148,16 @@ async def async_setup_entry(
 ) -> None:
     """Set up Cast from a config entry."""
     # Import CEC IGNORE attributes
-    pychromecast.IGNORE_CEC += config_entry.data.get(CONF_IGNORE_CEC) or []
+    ignore_cec: list[str] = config_entry.data.get(CONF_IGNORE_CEC) or []
+    pychromecast.IGNORE_CEC += ignore_cec
+
+    def _remove_ignore_cec() -> None:
+        """Undo the CEC IGNORE attributes added during setup."""
+        for pattern in ignore_cec:
+            if pattern in pychromecast.IGNORE_CEC:
+                pychromecast.IGNORE_CEC.remove(pattern)
+
+    config_entry.async_on_unload(_remove_ignore_cec)
 
     wanted_uuids = config_entry.data.get(CONF_UUID) or None
 
@@ -160,9 +174,21 @@ async def async_setup_entry(
         if cast_device is not None:
             async_add_entities([cast_device])
 
-    async_dispatcher_connect(hass, SIGNAL_CAST_DISCOVERED, async_cast_discovered)
+    config_entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_CAST_DISCOVERED, async_cast_discovered)
+    )
     ChromeCastZeroconf.set_zeroconf(await zeroconf.async_get_instance(hass))
-    hass.async_add_executor_job(setup_internal_discovery, hass, config_entry)
+    config_entry.async_on_unload(config_entry.add_update_listener(config_entry_updated))
+
+    async def _async_stop_discovery(*_args: object) -> None:
+        """Stop internal discovery on unload or on Home Assistant stop."""
+        await async_stop_discovery(hass, config_entry)
+
+    config_entry.async_on_unload(
+        hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _async_stop_discovery)
+    )
+    config_entry.async_on_unload(_async_stop_discovery)
+    await hass.async_add_executor_job(setup_internal_discovery, hass, config_entry)
 
 
 class CastDevice:
@@ -220,7 +246,7 @@ class CastDevice:
         if self._cast_info.uuid is not None:
             # Remove the entity from the added casts so that it can dynamically
             # be re-added again.
-            self._config_entry.runtime_data.added_cast_devices.remove(
+            self._config_entry.runtime_data.added_cast_devices.discard(
                 self._cast_info.uuid
             )
         if self._add_remove_handler:

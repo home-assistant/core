@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, override
 import pychromecast.discovery
 import pychromecast.models
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import dispatcher_send
 
@@ -96,15 +95,20 @@ def setup_internal_discovery(
     config_entry.runtime_data.browser = browser
     browser.start_discovery()
 
-    def stop_discovery(event):
-        """Stop discovery of new chromecasts."""
-        _LOGGER.debug("Stopping internal pychromecast discovery")
-        browser.stop_discovery()
-        hass.data[INTERNAL_DISCOVERY_RUNNING_KEY].release()
 
-    hass.bus.listen_once(EVENT_HOMEASSISTANT_STOP, stop_discovery)
+async def async_stop_discovery(
+    hass: HomeAssistant, config_entry: CastConfigEntry
+) -> None:
+    """Stop internal discovery and release the lock so a later setup can start it."""
+    runtime_data = config_entry.runtime_data
+    if (browser := runtime_data.browser) is None:
+        # Discovery was not started by this config entry
+        return
 
-    config_entry.add_update_listener(config_entry_updated)
+    runtime_data.browser = None
+    _LOGGER.debug("Stopping internal pychromecast discovery")
+    await hass.async_add_executor_job(browser.stop_discovery)
+    hass.data[INTERNAL_DISCOVERY_RUNNING_KEY].release()
 
 
 async def config_entry_updated(
