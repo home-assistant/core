@@ -126,6 +126,18 @@ async def matter_node(
 
 
 @pytest.fixture
+def answer_reads_from_the_cache(matter_client: MagicMock) -> None:
+    """Have a device answer reads with what it reported last."""
+
+    async def read(node_id: int, attribute_path: str | list[str]) -> dict[str, Any]:
+        attributes = matter_client.get_node(node_id).node_data.attributes
+        paths = [attribute_path] if isinstance(attribute_path, str) else attribute_path
+        return {path: attributes.get(path) for path in paths}
+
+    matter_client.read_attribute.side_effect = read
+
+
+@pytest.fixture
 def short_border_agent_discovery_timeout() -> Generator[None]:
     """Skip the Thread store's border agent discovery wait, which never elapses under a frozen clock."""
     with patch.object(dataset_store, "BORDER_AGENT_DISCOVERY_TIMEOUT", 0):
