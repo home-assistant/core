@@ -42,6 +42,10 @@
     },
     "network_dataset_changed": {
       "message": "A Thread dataset of this network was stored while the change was being prepared. Try again."
+
+    },
+    "network_devices_moving": {
+      "message": "Devices are being moved onto one of these Thread networks. Try again once that is done."
     },
     "no_border_router": {
       "message": "Home Assistant manages no border router on this network."

@@ -31,6 +31,7 @@ from .util import (
     compose_default_network_name,
     generate_random_pan_id,
     get_allowed_channel,
+    parse_dataset,
     update_issues,
 )
 
@@ -187,8 +188,12 @@ async def _async_refused_mid_change(
         _send_refusal(connection, msg, "router_dataset_invalid")
         return True
     windows = await async_get_propagation_windows(hass)
-    if remaining := windows.seconds_left(active.extended_pan_id.lower()):
+    extended_pan_id = active.extended_pan_id.lower()
+    if remaining := windows.pending_seconds_left(extended_pan_id):
         _send_refusal(connection, msg, "dataset_propagating", remaining=str(remaining))
+        return True
+    if windows.seconds_left(extended_pan_id):
+        _send_refusal(connection, msg, "network_devices_moving")
         return True
     return False
 
@@ -211,10 +216,27 @@ async def websocket_create_network(
     """Create a new Thread network.
 
     Also mid-change: the router leaves its mesh, and a reset is the way out of
-    a pending dataset that never completes.
+    a pending dataset that never completes. Not while devices are moved onto or
+    off the router's network, which may need it to get back.
     """
     # The channel picked here must not race another writer's change.
     async with async_get_dataset_lock(hass):
+        windows = await async_get_propagation_windows(hass)
+        if held := windows.held_networks():
+            try:
+                tlvs = await data.get_active_dataset_tlvs()
+                xpan = (
+                    None
+                    if tlvs is None
+                    else parse_dataset(tlvs).get(MeshcopTLVType.EXTPANID)
+                )
+            except HomeAssistantError as exc:
+                connection.send_error(msg["id"], "get_dataset_failed", str(exc))
+                return
+            if xpan is not None and str(xpan).lower() in held:
+                _send_refusal(connection, msg, "devices_moving")
+                return
+
         channel = await get_allowed_channel(hass, data.url) or DEFAULT_CHANNEL
 
         try:
@@ -308,7 +330,7 @@ async def websocket_set_network(
         # Until its window closes, the stored dataset is ahead of the mesh.
         if xpan := dataset.get(MeshcopTLVType.EXTPANID):
             windows = await async_get_propagation_windows(hass)
-            if remaining := windows.seconds_left(str(xpan).lower()):
+            if remaining := windows.pending_seconds_left(str(xpan).lower()):
                 _send_refusal(
                     connection, msg, "dataset_propagating", remaining=str(remaining)
                 )

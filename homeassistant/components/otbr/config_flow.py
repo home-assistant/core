@@ -141,7 +141,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
             ):
                 # Until its window closes, the stored dataset is ahead of the mesh.
                 if thread_dataset_xpan and (
-                    remaining := windows.seconds_left(thread_dataset_xpan)
+                    remaining := windows.pending_seconds_left(thread_dataset_xpan)
                 ):
                     raise DatasetPropagating(remaining, thread_dataset_xpan)
                 await api.set_active_dataset_tlvs(bytes.fromhex(thread_dataset_tlv))
@@ -367,7 +367,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
             assert self._hassio_discovery is not None
         if user_input is None:
             windows = await async_get_propagation_windows(self.hass)
-            remaining = windows.seconds_left(self._held_for)
+            remaining = windows.pending_seconds_left(self._held_for)
             return self.async_show_form(
                 step_id="hassio_confirm",
                 errors={"base": "dataset_propagating"} if remaining else None,
