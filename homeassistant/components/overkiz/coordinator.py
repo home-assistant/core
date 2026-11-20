@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, NoReturn, override
 
-from aiohttp import ClientConnectorError, ServerDisconnectedError
+from aiohttp import ClientConnectorError, ClientError, ServerDisconnectedError
 from pyoverkiz.client import OverkizClient
 from pyoverkiz.enums import EventName, ExecutionState, Protocol
 from pyoverkiz.exceptions import (
@@ -114,6 +114,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self._default_update_interval = UPDATE_INTERVAL
         self.reload_requested = False
         self._auth_failed_since: datetime | None = None
+        self._refreshed_once = False
 
         self.is_stateless = all(
             device.identifier.protocol in (Protocol.RTS, Protocol.INTERNAL)
@@ -171,6 +172,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             except TooManyRequestsError as exception:
                 raise UpdateFailed("Too many requests, try again later.") from exception
 
+            self._auth_failed_since = None
+            self._refreshed_once = True
             return self.devices
 
         self.reload_requested = False
@@ -184,6 +187,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
         self._auth_failed_since = None
+        self._refreshed_once = True
 
         # Restore the default update interval if no executions are pending
         if not self.executions:
@@ -197,6 +201,11 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         The cloud sometimes answers "bad credentials" for valid ones, so log in
         again and only start the reauth flow when it keeps failing.
         """
+        # Setup and its retries build a new coordinator each time, so only retry
+        # once a refresh has worked, otherwise the window would never elapse.
+        if not self._refreshed_once:
+            raise ConfigEntryAuthFailed("Invalid authentication.") from exception
+
         now = dt_util.utcnow()
         if self._auth_failed_since is None:
             self._auth_failed_since = now
@@ -205,11 +214,19 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
         try:
             await self.client.login()
-        except BadCredentialsError, NotAuthenticatedError:
-            LOGGER.debug("Login still rejected, retrying", exc_info=True)
+        except (
+            BadCredentialsError,
+            NotAuthenticatedError,
+            TooManyRequestsError,
+            TimeoutError,
+            ClientError,
+        ):
+            LOGGER.debug("Login still failing, retrying", exc_info=True)
         raise UpdateFailed(
             "Invalid authentication, retrying.",
-            retry_after=RATE_LIMIT_RETRY_AFTER.total_seconds(),
+            retry_after=max(
+                RATE_LIMIT_RETRY_AFTER, self._default_update_interval
+            ).total_seconds(),
         ) from exception
 
     async def _get_devices(self) -> dict[str, Device]:
