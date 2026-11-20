@@ -45,8 +45,14 @@
     "dataset_propagating": {
       "message": "This network is still mid-change: a pending dataset sent from Home Assistant has {remaining} seconds of its delay left. Wait for it to complete, then try again."
     },
+    "devices_moving": {
+      "message": "Devices are being moved onto or off this border router's Thread network, and may need it to get back. Try again once they have moved."
+    },
     "invalid_channel": {
       "message": "The channel must be between 11 and 26, not {channel}."
+    },
+    "network_devices_moving": {
+      "message": "Devices are being moved onto this Thread network. Try again once that is done."
     },
     "pending_dataset_in_place": {
       "message": "A pending dataset is already in place: a change is propagating through the mesh. Wait for it to complete, then try again."

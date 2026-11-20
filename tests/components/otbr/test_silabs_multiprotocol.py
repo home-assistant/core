@@ -451,6 +451,23 @@ async def test_the_router_refuses_a_second_pending_dataset(
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_async_change_channel_refused_while_devices_move(
+    hass: HomeAssistant,
+) -> None:
+    """Devices moved onto the network refuse a channel change, as such."""
+    windows = await async_get_propagation_windows(hass)
+    with patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_pending:
+        async with windows.async_hold(("f642646da209b1c0",), 900):
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await otbr_silabs_multiprotocol.async_change_channel(
+                    hass, 15, delay=5 * 300
+                )
+
+    assert exc_info.value.translation_key == "network_devices_moving"
+    set_pending.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
 async def test_a_router_behind_the_store_is_refused(hass: HomeAssistant) -> None:
     """A router running an older dataset than the one stored is refused unsent."""
     newer = tlv_parser.parse_tlv(DATASET_CH16.hex())

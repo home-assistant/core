@@ -118,7 +118,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
     ):
         extended_pan_id = str(xpan).lower()
         windows = await async_get_propagation_windows(hass)
-        if remaining := windows.seconds_left(extended_pan_id):
+        if remaining := windows.pending_seconds_left(extended_pan_id):
             entry.async_on_unload(async_read_back_later(hass, otbrdata, remaining))
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))

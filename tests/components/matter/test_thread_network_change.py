@@ -10,6 +10,7 @@ from matter_server.client.exceptions import NotConnected
 import pytest
 from python_otbr_api import tlv_parser
 
+from homeassistant.components.matter.thread_border_router import network_change_pending
 from homeassistant.components.thread import (
     async_add_dataset,
     async_get_propagation_windows,
@@ -173,7 +174,8 @@ async def test_merge(hass: HomeAssistant, matter_client: MagicMock) -> None:
     stamp = pending[tlv_parser.MeshcopTLVType.ACTIVETIMESTAMP]
     assert isinstance(stamp, tlv_parser.Timestamp)
     assert stamp.seconds == 2
-    # Other writes to either network wait.
+    # Moves of Matter devices wait, and so do other writes to either network.
+    assert network_change_pending(hass)
     windows = await async_get_propagation_windows(hass)
     assert windows.seconds_left(ROUTER_XPAN) == 300
     assert windows.seconds_left(PREFERRED_XPAN) == 300
@@ -243,6 +245,7 @@ async def test_merge_lost_answer(
         await async_merge_network(hass, ROUTER_XPAN)
 
     assert exc_info.value.translation_key == "change_outcome_unknown"
+    assert network_change_pending(hass)
     windows = await async_get_propagation_windows(hass)
     assert windows.seconds_left(ROUTER_XPAN) == 300 + LATE_TAKE_S
 

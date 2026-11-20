@@ -377,11 +377,15 @@ class OTBRData:
             )
         extended_pan_id = str(xpan).lower()
         windows = await async_get_propagation_windows(hass)
-        if remaining := windows.seconds_left(extended_pan_id):
+        if remaining := windows.pending_seconds_left(extended_pan_id):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="dataset_propagating",
                 translation_placeholders={"remaining": str(remaining)},
+            )
+        if windows.seconds_left(extended_pan_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="network_devices_moving"
             )
         # A router behind the stored dataset, or at its timestamp with another
         # one, missed a change.
@@ -426,7 +430,9 @@ class OTBRData:
                 # Report the write's error, not a failed read.
                 with suppress(HomeAssistantError):
                     stored = await self._async_store_channel_change(hass, moved, False)
-                if not stored and (remaining := windows.seconds_left(extended_pan_id)):
+                if not stored and (
+                    remaining := windows.pending_seconds_left(extended_pan_id)
+                ):
                     # The leader may take it yet.
                     call_off = async_read_back_later(hass, self, remaining)
                     if entry := hass.config_entries.async_get_entry(self.entry_id):

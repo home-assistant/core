@@ -316,7 +316,7 @@ async def test_merge_while_propagating(
         return False
 
     await windows.async_write(
-        (propagating,), 120, write, write_timeout=0, in_flight=not_in_flight
+        (propagating,), 120, write, write_timeout=60, in_flight=not_in_flight
     )
 
     with pytest.raises(HomeAssistantError) as exc_info:
@@ -914,4 +914,17 @@ async def test_move_refused(hass: HomeAssistant, preferred: str) -> None:
         with pytest.raises(HomeAssistantError) as exc_info:
             await async_move_network(hass, XPAN_2, *args)
         assert exc_info.value.translation_key == key
+    assert manager.written == []
+
+
+async def test_merge_while_devices_move(hass: HomeAssistant, preferred: str) -> None:
+    """No network is changed while devices are moved onto it."""
+    manager = _register(hass, {"b": DATASET_2})
+    windows = await async_get_propagation_windows(hass)
+
+    async with windows.async_hold((XPAN_1,), 900):
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await async_merge_network(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "network_devices_moving"
     assert manager.written == []

@@ -19,6 +19,7 @@ from homeassistant.components.thread.pending_dataset import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 XPAN_A = "f642646da209b1c0"
@@ -215,3 +216,84 @@ async def test_closed_windows_are_dropped_from_disk(
     )
 
     assert set(hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY]["data"]) == {XPAN_B}
+
+
+async def test_holds_are_kept_apart(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    """A hold keeps writes off a network; each hold ends on its own."""
+    windows = await async_get_propagation_windows(hass)
+
+    async with windows.async_hold((XPAN_A.upper(),), 900) as hold:
+        assert windows.seconds_left(XPAN_A) == 900
+        # It is no pending dataset of the network.
+        assert windows.pending_seconds_left(XPAN_A) == 0
+        async with windows.async_hold((XPAN_A,), 100):
+            assert windows.seconds_left(XPAN_A) == 900
+        assert windows.seconds_left(XPAN_A) == 900
+
+        freezer.tick(800)
+        assert windows.seconds_left(XPAN_A) == 100
+        await hold.async_extend(900)
+        assert windows.seconds_left(XPAN_A) == 900
+        # Kept on disk for a restart meanwhile.
+        assert len(hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY]["data"]) == 1
+
+    assert windows.seconds_left(XPAN_A) == 0
+    assert hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY]["data"] == {}
+
+
+async def test_a_hold_kept_past_its_move(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    """A hold kept past its move stays, on disk too, until it runs out."""
+    windows = await async_get_propagation_windows(hass)
+
+    async with windows.async_hold((XPAN_A,), 900) as hold:
+        hold.keep_for(300)
+        freezer.tick(100)
+
+    assert windows.seconds_left(XPAN_A) == 200
+    assert windows.pending_seconds_left(XPAN_A) == 0
+    assert len(hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY]["data"]) == 1
+
+    freezer.tick(201)
+    assert windows.seconds_left(XPAN_A) == 0
+    # Dropped with the next change.
+    async with windows.async_hold((XPAN_B,), 10):
+        pass
+    assert hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY]["data"] == {}
+
+
+async def test_a_hold_cut_off_while_saved_is_handed_back(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """A move cancelled while its hold is first saved leaves no hold behind."""
+    windows = await async_get_propagation_windows(hass)
+    original = Store.async_save
+    saving = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def slow_save(self: Store, data: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            saving.set()
+            await release.wait()
+        await original(self, data)
+
+    async def move() -> None:
+        async with windows.async_hold((XPAN_A,), 900):
+            await asyncio.Event().wait()
+
+    with patch.object(Store, "async_save", slow_save):
+        task = asyncio.create_task(move())
+        await saving.wait()
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert windows.seconds_left(XPAN_A) == 0
+    assert hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY]["data"] == {}

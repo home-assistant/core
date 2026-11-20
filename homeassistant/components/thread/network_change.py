@@ -341,13 +341,20 @@ async def _async_pick_router(
 def _check_not_propagating(
     windows: PropagationWindows, extended_pan_ids: Collection[str]
 ) -> None:
-    """Refuse while a pending dataset of one of the networks propagates."""
+    """Refuse while a pending dataset of one of the networks propagates.
+
+    Or while devices are being moved onto one of them.
+    """
     for extended_pan_id in extended_pan_ids:
-        if remaining := windows.seconds_left(extended_pan_id):
+        if remaining := windows.pending_seconds_left(extended_pan_id):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="dataset_propagating",
                 translation_placeholders={"remaining": str(remaining)},
+            )
+        if windows.seconds_left(extended_pan_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="network_devices_moving"
             )
 
 

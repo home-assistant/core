@@ -1068,6 +1068,80 @@ async def test_hassio_discovery_flow_waits_until_the_preferred_network_propagate
 @pytest.mark.usefixtures(
     "get_border_agent_id", "multiprotocol_addon_manager_mock", "otbr_addon_info"
 )
+async def test_a_held_back_flow_counts_down_the_pending_dataset_only(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Devices moved onto the preferred network do not lengthen its countdown."""
+    now = dt_util.utcnow().timestamp()
+    hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY] = {
+        "version": PROPAGATION_WINDOWS_STORAGE_VERSION,
+        # DATASET_CH15's extended PAN ID, a pending dataset and a device move
+        "data": {
+            "f642646da209b1d0": [now + 300, 300],
+            "held:f642646da209b1d0:move": [now + 900, 900],
+        },
+    }
+    url = "http://core-silabs-multiprotocol:8081"
+    aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
+    with patch(
+        "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+        return_value=DATASET_CH15.hex(),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            otbr.DOMAIN, context={"source": "hassio"}, data=HASSIO_DATA
+        )
+    assert result["description_placeholders"] == {"remaining": "300"}
+
+    freezer.tick(300)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["step_id"] == "hassio_confirm"
+    assert result["errors"] is None
+    assert result["description_placeholders"] == {"remaining": "0"}
+
+
+@pytest.mark.usefixtures(
+    "get_border_agent_id", "multiprotocol_addon_manager_mock", "otbr_addon_info"
+)
+async def test_hassio_discovery_flow_is_not_held_back_by_device_moves(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Devices moved onto the preferred network keep no router out of it."""
+    hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY] = {
+        "version": PROPAGATION_WINDOWS_STORAGE_VERSION,
+        # Held for DATASET_CH15's extended PAN ID
+        "data": {
+            "held:f642646da209b1d0:move": [dt_util.utcnow().timestamp() + 300, 300]
+        },
+    }
+    url = "http://core-silabs-multiprotocol:8081"
+    aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
+    aioclient_mock.put(f"{url}/node/dataset/active", status=HTTPStatus.CREATED)
+    aioclient_mock.put(f"{url}/node/state", status=HTTPStatus.OK)
+
+    with (
+        patch(
+            "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+            return_value=DATASET_CH15.hex(),
+        ),
+        patch("homeassistant.components.otbr.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            otbr.DOMAIN, context={"source": "hassio"}, data=HASSIO_DATA
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == HASSIO_DATA.uuid
+
+
+@pytest.mark.usefixtures(
+    "get_border_agent_id", "multiprotocol_addon_manager_mock", "otbr_addon_info"
+)
 async def test_hassio_rediscovery_moves_a_held_back_flow(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,

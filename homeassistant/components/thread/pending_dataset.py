@@ -6,10 +6,12 @@ router, or another integration's, must wait until it has.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Coroutine
+from contextlib import asynccontextmanager
 import math
 import time
 from typing import Any
+from uuid import uuid4
 
 from homeassistant.core import HassJob, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -71,8 +73,32 @@ class PropagationWindows:
             }
 
     def seconds_left(self, extended_pan_id: str) -> int:
-        """Return the seconds a network's window has left, zero when none is open."""
+        """Return the seconds a network's window has left, zero when none is open.
+
+        Devices being moved onto the network hold it open too.
+        """
+        key = extended_pan_id.lower()
+        held = f"{_HELD}{key}:"
+        return max(
+            (
+                _seconds_left(window)
+                for name, window in self._windows.items()
+                if name == key or name.startswith(held)
+            ),
+            default=0,
+        )
+
+    def pending_seconds_left(self, extended_pan_id: str) -> int:
+        """Return the seconds a pending dataset written to a network propagates."""
         return _seconds_left(self._windows.get(extended_pan_id.lower()))
+
+    def held_networks(self) -> set[str]:
+        """Return the networks devices being moved hold."""
+        return {
+            name.split(":")[1]
+            for name, window in self._windows.items()
+            if name.startswith(_HELD) and _seconds_left(window)
+        }
 
     async def async_write(
         self,
@@ -117,6 +143,27 @@ class PropagationWindows:
         # Counted from the router's answer, not from the request.
         await self._async_set(_from_now(keys, delay))
 
+    @asynccontextmanager
+    async def async_hold(
+        self, extended_pan_ids: Collection[str], seconds: float
+    ) -> AsyncIterator[NetworkHold]:
+        """Keep the networks' windows open while devices are moved between them.
+
+        Opened for seconds, the longest the move can take, so that a restart
+        meanwhile keeps it. Each move holds the networks on its own, so moves
+        run side by side; handed back when the move ends, unless the hold is
+        kept past it.
+        """
+        hold = NetworkHold(
+            self._async_set,
+            {f"{_HELD}{key}:{uuid4().hex}" for key in _keys(extended_pan_ids)},
+        )
+        try:
+            await hold.async_extend(seconds)
+            yield hold
+        finally:
+            await self._async_set(dict.fromkeys(hold.keys, hold.kept))
+
     async def _async_set(self, windows: dict[str, _Window | None]) -> None:
         for key, window in windows.items():
             if window is None:
@@ -127,14 +174,46 @@ class PropagationWindows:
             key for key, window in self._windows.items() if not _seconds_left(window)
         ]:
             del self._windows[key]
-        # On disk, the deadline is on the wall clock.
+        # On disk, the deadline is on the wall clock. A save cut off would land
+        # after the next one and undo it.
         offset = dt_util.utcnow().timestamp() - time.monotonic()
-        await self._store.async_save(
-            {
-                key: [deadline + offset, length]
-                for key, (deadline, length) in self._windows.items()
-            }
+        await asyncio.shield(
+            self._store.async_save(
+                {
+                    key: [deadline + offset, length]
+                    for key, (deadline, length) in self._windows.items()
+                }
+            )
         )
+
+
+class NetworkHold:
+    """Networks held while devices are moved between them."""
+
+    def __init__(
+        self,
+        set_windows: Callable[[dict[str, _Window | None]], Awaitable[None]],
+        keys: set[str],
+    ) -> None:
+        """Initialize for the records of the hold."""
+        self._set_windows = set_windows
+        self.keys = keys
+        self.kept: _Window | None = None
+
+    async def async_extend(self, seconds: float) -> None:
+        """Hold the networks for seconds from now, on disk too."""
+        await self._set_windows(_from_now(self.keys, seconds))
+
+    def keep_for(self, seconds: float) -> None:
+        """Keep the networks held for seconds from now, past the move's end.
+
+        Zero hands them back when the move ends.
+        """
+        self.kept = (time.monotonic() + seconds, seconds) if seconds > 0 else None
+
+
+# Prefixes the records of devices being moved onto a network.
+_HELD = "held:"
 
 
 def _keys(extended_pan_ids: Collection[str]) -> set[str]:
