@@ -22,12 +22,21 @@ CONF_RANDOM_ID = "random_id"
 CONF_CONFIRMED_ID = "confirmed_id"
 # The first derived ID a setup saw, for an entry with a random ID.
 CONF_DERIVED_ID = "stable_id"
+# The IDs other devices at the entry's address gave as their own.
+CONF_OWN_IDS = "own_ids"
+# The entities a setup disabled itself, rather than their disabled device, as they
+# were about to move to an enabled one, with the device they were on.
+CONF_DISABLED_FOR_A_MOVE = "disabled_for_a_move"
 
 # Default values
 DEFAULT_PORT = 80
 
 # The key of the data of the repair issues for the entry they are about.
 ISSUE_ENTRY_ID = "entry_id"
+# The keys of the data of the repair issue of ambiguous identities.
+ISSUE_DEVICES = "devices"
+ISSUE_ENTITIES = "entities"
+ISSUE_STREAM_IDS = "stream_ids"
 
 # Sent, with the entry ID, once the device rejected the credentials of the entry.
 SIGNAL_CREDENTIALS_REJECTED = f"{DOMAIN}_credentials_rejected_{{}}"

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, override
 from pyhik.image import ImageSetting, ImageSettingType
 
 from homeassistant.components.number import NumberEntity, NumberEntityDescription
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
+from homeassistant.const import PERCENTAGE, EntityCategory, Platform, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -335,6 +335,8 @@ def _usable_range(setting: ImageSetting) -> bool:
 
 class HikvisionImageNumber(HikvisionImageEntity, NumberEntity):
     """A number for a ranged image setting."""
+
+    _platform_domain = Platform.NUMBER
 
     entity_description: HikvisionNumberEntityDescription
     _attr_native_step = 1

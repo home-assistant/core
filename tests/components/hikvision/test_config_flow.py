@@ -15,10 +15,10 @@ import requests
 from homeassistant.components.hikvision.const import (
     CONF_CONFIRMED_ID,
     CONF_DERIVED_ID,
+    CONF_OWN_IDS,
     CONF_RANDOM_ID,
     DOMAIN,
 )
-from homeassistant.components.hikvision.identity import CONF_OWN_IDS
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
