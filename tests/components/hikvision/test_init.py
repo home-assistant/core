@@ -36,13 +36,13 @@ from homeassistant.components.hikvision import (
 )
 from homeassistant.components.hikvision.const import (
     CONF_DERIVED_ID,
+    CONF_DISABLED_FOR_A_MOVE,
+    CONF_OWN_IDS,
     CONF_RANDOM_ID,
     DOMAIN,
 )
 from homeassistant.components.hikvision.coordinator import STOP_RETRY_INTERVAL
 from homeassistant.components.hikvision.identity import (
-    CONF_DISABLED_FOR_A_MOVE,
-    CONF_OWN_IDS,
     async_link_entity,
     async_restore_device_disabled,
 )

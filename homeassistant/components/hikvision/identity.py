@@ -24,9 +24,15 @@ from .const import (
     CONF_CONFIRMED_ID,
     CONF_DECLINED,
     CONF_DERIVED_ID,
+    CONF_DISABLED_FOR_A_MOVE,
+    CONF_DISABLED_WITH,
+    CONF_OWN_IDS,
     CONF_RANDOM_ID,
     DOMAIN,
+    ISSUE_DEVICES,
+    ISSUE_ENTITIES,
     ISSUE_ENTRY_ID,
+    ISSUE_STREAM_IDS,
 )
 
 if TYPE_CHECKING:
@@ -34,14 +40,6 @@ if TYPE_CHECKING:
 
 # The names of the events, as the unique IDs of their entities have them.
 EVENT_NAMES = frozenset(SENSOR_MAP.values())
-
-# In the entry's data: the IDs other devices at its address gave as their own.
-CONF_OWN_IDS = "own_ids"
-
-# The keys of the data of the repair issue of ambiguous identities.
-ISSUE_DEVICES = "devices"
-ISSUE_ENTITIES = "entities"
-ISSUE_STREAM_IDS = "stream_ids"
 
 
 def is_random_id_made_up(camera_id: object) -> bool:
@@ -489,18 +487,6 @@ def _async_has_earlier_made_up_ids(
         async_earlier_devices(hass, entry, device_id)
         or async_earlier_entities(hass, entry, device_id)
     )
-
-
-# The entities a setup disabled itself, rather than their disabled device, as they
-# were about to move to an enabled one, with the device they were on: see
-# async_restore_device_disabled. In the entry's data, saved as the registries are:
-# Home Assistant can stop before they are given back, and the next setup does it.
-CONF_DISABLED_FOR_A_MOVE = "disabled_for_a_move"
-
-
-# In the entry's data: the entities a move took off their disabled device, still
-# disabled, by registry ID, with that device. Enabled once it is.
-CONF_DISABLED_WITH = "disabled_with"
 
 
 # What a move to a disabled device, or its disabled entry, disables an entity with.
