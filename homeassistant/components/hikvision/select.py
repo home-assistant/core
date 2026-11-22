@@ -7,7 +7,7 @@ from typing import override
 from pyhik.image import ImageSetting, ImageSettingType
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -81,6 +81,8 @@ async def async_setup_entry(
 
 class HikvisionImageSelect(HikvisionImageChoiceEntity, SelectEntity):
     """A select for an image setting with a list of choices."""
+
+    _platform_domain = Platform.SELECT
 
     entity_description: HikvisionSelectEntityDescription
 
