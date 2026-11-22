@@ -54,6 +54,7 @@ from .coordinator import (
     async_complete,
     async_mark_login_rejected,
     async_run_to_end,
+    async_start_reauth,
     async_stop_stream,
     log_credentials_rejected,
 )
@@ -572,7 +573,7 @@ def _async_watch_stream_credentials(
         ) or not _reauth_wanted(hass, entry, data.connection):
             return
         log_credentials_rejected(entry)
-        entry.async_start_reauth(hass)
+        async_start_reauth(hass, entry)
 
     @callback
     def _async_check() -> None:
@@ -1032,7 +1033,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -
         ):
             # Refused while unloading, with no image settings to resume it.
             log_credentials_rejected(entry)
-            entry.async_start_reauth(hass)
+            async_start_reauth(hass, entry)
         for coordinator in coordinators:
             # Without hiding why the unload failed.
             try:

@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 import contextlib
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 import logging
 import threading
@@ -13,13 +13,16 @@ from typing import TYPE_CHECKING, Any, override
 from pyhik.image import PRIVILEGE_SUB_STATUSES, ImageSetting, ImageWriteResult
 from pyhik.isapi import ISAPIAuthError, ISAPIClient, ISAPIConnectionError, ISAPIError
 
+from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigEntryState
 from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.translation import async_get_cached_translations
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     ATTR_MESSAGE,
@@ -37,6 +40,14 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(seconds=30)
+# How often to look whether a form of the entry, which keeps Home Assistant from
+# asking for new credentials, has been closed
+REAUTH_RETRY_INTERVAL = timedelta(minutes=1)
+# What cancels the wait of each entry to ask for new credentials once its forms are
+# closed: one at a time, whichever setup started it.
+_REAUTH_WAITS: HassKey[dict[str, Callable[[], None]]] = HassKey(
+    f"{DOMAIN}_reauth_waits"
+)
 # The cameras of an NVR share one client and one lock, so they are polled one after
 # the other. A slower poll keeps a write from waiting behind dozens of reads.
 NVR_SCAN_INTERVAL = timedelta(minutes=5)
@@ -243,6 +254,85 @@ async def async_run_to_end[_T](
                 )
         raise
     return future.result()
+
+
+@callback
+def async_start_reauth(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
+    """Ask for new credentials, as soon as Home Assistant can.
+
+    Home Assistant does not start a reauthentication while another flow of the entry
+    is open, a form to reconfigure it for example. If that form is closed without a
+    change, nothing would ask again, and the entry would stay stopped with the
+    rejected password. So this asks again, once no such form is open. Saving the
+    form reloads the entry, and unloading it, removing or disabling it, a setup that
+    loads it again, or Home Assistant stopping, ends this. A setup that fails does
+    not: the entry stays stopped.
+
+    Not while the entry is unloading: an unload that succeeds ends this, and one
+    that fails leaves the entry stopped, so it still asks then. Nor once new
+    settings were saved, credentials or where and how the device is reached: Home
+    Assistant has ended the reauthentication flows for them, and the unload of the
+    reload that applies them may fail. One wait at a time, ended once the prompt
+    opens: a closed prompt is not brought back.
+    """
+    entry.async_start_reauth(hass)
+    data = entry.runtime_data
+    # By entry, not in its runtime data: a wait kept by a failed setup is still the
+    # one a later setup finds.
+    waits = hass.data.setdefault(_REAUTH_WAITS, {})
+
+    @callback
+    def _async_stop() -> None:
+        if (cancel := waits.pop(entry.entry_id, None)) is not None:
+            cancel()
+
+    if not any(entry.async_get_active_flows(hass, {SOURCE_RECONFIGURE})):
+        # Asked now: a wait from before, for a form closed since, would bring the
+        # prompt back once it is closed.
+        _async_stop()
+        return
+    if entry.entry_id in waits:
+        return
+    # The settings the device refused.
+    refused = dict(data.connection)
+
+    @callback
+    def _async_retry(_now: datetime) -> None:
+        if (
+            hass.config_entries.async_get_entry(entry.entry_id) is not entry
+            or entry.disabled_by is not None
+            or (
+                entry.state is ConfigEntryState.LOADED
+                and getattr(entry, "runtime_data", None) is not data
+            )
+        ):
+            # Removed, disabled, or set up again since: nothing to ask for.
+            _async_stop()
+            return
+        if (
+            any(entry.async_get_active_flows(hass, {SOURCE_RECONFIGURE}))
+            or entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+        ):
+            return
+        if all(entry.data.get(key) == value for key, value in refused.items()):
+            entry.async_start_reauth(hass)
+        _async_stop()
+
+    @callback
+    def _async_unloaded() -> None:
+        # A setup that fails cleans up too: the entry then stays stopped, with no
+        # prompt while the form is open, so the wait goes on.
+        if entry.state in (
+            ConfigEntryState.SETUP_IN_PROGRESS,
+            ConfigEntryState.SETUP_RETRY,
+        ):
+            return
+        _async_stop()
+
+    waits[entry.entry_id] = async_track_time_interval(
+        hass, _async_retry, REAUTH_RETRY_INTERVAL, cancel_on_shutdown=True
+    )
+    entry.async_on_unload(_async_unloaded)
 
 
 async def async_stop_stream(hass: HomeAssistant, data: HikvisionData) -> None:
@@ -594,7 +684,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 )
             )
             log_credentials_rejected(self.config_entry)
-            self.config_entry.async_start_reauth(self.hass)
+            async_start_reauth(self.hass, self.config_entry)
 
     async def _async_reject_credentials(
         self, *, after_failed_unload: bool = False
@@ -634,7 +724,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             )
         )
         log_credentials_rejected(self.config_entry)
-        self.config_entry.async_start_reauth(self.hass)
+        async_start_reauth(self.hass, self.config_entry)
 
     async def async_stream_rejected(self) -> None:
         """Deal with the event stream being refused the password of this client.
