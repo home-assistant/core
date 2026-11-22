@@ -222,12 +222,22 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 unit_of_measurement=consumption_unit,
             )
 
-            last_stat = await get_instance(self.hass).async_add_executor_job(
-                get_last_statistics, self.hass, 1, consumption_statistic_id, True, set()
+            last_stats = await get_instance(self.hass).async_add_executor_job(
+                self._get_last_statistics,
+                (
+                    consumption_statistic_id,
+                    cost_statistic_id,
+                    compensation_statistic_id,
+                ),
             )
+            last_stat = last_stats[consumption_statistic_id]
             if not last_stat:
                 _LOGGER.debug("Updating statistic for the first time")
-                cost_reads = await self._async_get_cost_reads(
+                (
+                    cost_reads,
+                    bill_reads,
+                    bill_costs,
+                ) = await self._async_get_cost_reads(
                     account, self.api.utility.timezone()
                 )
                 cost_sum = 0.0
@@ -257,20 +267,23 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                         "Statistics migration completed. Skipping update for now"
                     )
                     continue
-                cost_reads = await self._async_get_cost_reads(
-                    account,
-                    self.api.utility.timezone(),
-                    last_stat[consumption_statistic_id][0]["start"],
+                cost_reads, bill_reads, bill_costs = await self._async_get_cost_reads(
+                    account, self.api.utility.timezone(), last_stat[0]["start"]
                 )
-                if not cost_reads:
+                bill_costs = (
+                    bill_costs
+                    or _on_bill_costs(
+                        last_stat,
+                        last_stats[cost_statistic_id],
+                        last_stats[compensation_statistic_id],
+                    )
+                ) and account.read_resolution is not ReadResolution.BILLING
+                if not cost_reads and not bill_costs:
                     _LOGGER.debug("No recent usage/cost data. Skipping update")
                     continue
-                start = min(
-                    cost_reads[0].start_time,
-                    dt_util.utc_from_timestamp(
-                        last_stat[consumption_statistic_id][0]["start"]
-                    ),
-                )
+                start = dt_util.utc_from_timestamp(last_stat[0]["start"])
+                if cost_reads:
+                    start = min(cost_reads[0].start_time, start)
                 _LOGGER.debug("Getting statistics at: %s", start)
                 # In the common case there should be a previous statistic at start time
                 # so we only need to fetch one statistic. If there isn't any, fetch all.
@@ -339,14 +352,15 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 consumption_sum += consumption_state
                 return_sum += return_state
 
-                cost_statistics.append(
-                    StatisticData(start=start, state=cost_state, sum=cost_sum)
-                )
-                compensation_statistics.append(
-                    StatisticData(
-                        start=start, state=compensation_state, sum=compensation_sum
+                if not bill_costs:
+                    cost_statistics.append(
+                        StatisticData(start=start, state=cost_state, sum=cost_sum)
                     )
-                )
+                    compensation_statistics.append(
+                        StatisticData(
+                            start=start, state=compensation_state, sum=compensation_sum
+                        )
+                    )
                 consumption_statistics.append(
                     StatisticData(
                         start=start, state=consumption_state, sum=consumption_sum
@@ -355,6 +369,42 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 return_statistics.append(
                     StatisticData(start=start, state=return_state, sum=return_sum)
                 )
+
+            if bill_costs:
+                cost_rows = last_stats[cost_statistic_id]
+                compensation_rows = last_stats[compensation_statistic_id]
+                if last_stat:
+                    bill_reads = await self._async_get_bill_reads(
+                        account,
+                        dt_util.utc_from_timestamp(
+                            min(cost_rows[0]["start"], compensation_rows[0]["start"])
+                        )
+                        if cost_rows and compensation_rows
+                        else None,
+                        dt_util.now(),
+                    )
+                # A bill that isn't rated yet comes back as $0. Appending it
+                # would block the finalized bill from being added later.
+                while bill_reads and not bill_reads[-1].provided_cost:
+                    bill_reads = bill_reads[:-1]
+                for rows, statistics, sign in (
+                    (cost_rows, cost_statistics, 1),
+                    (compensation_rows, compensation_statistics, -1),
+                ):
+                    money_sum = rows[0]["sum"] if rows else 0.0
+                    for bill_read in bill_reads:
+                        if (
+                            rows
+                            and bill_read.start_time.timestamp() <= rows[0]["start"]
+                        ):
+                            continue
+                        state = max(0, sign * bill_read.provided_cost)
+                        money_sum += state
+                        statistics.append(
+                            StatisticData(
+                                start=bill_read.start_time, state=state, sum=money_sum
+                            )
+                        )
 
             _LOGGER.debug(
                 "Adding %s statistics for %s",
@@ -386,6 +436,17 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             async_add_external_statistics(self.hass, return_metadata, return_statistics)
 
         return last_changed_per_account
+
+    def _get_last_statistics(
+        self, statistic_ids: tuple[str, ...]
+    ) -> dict[str, list[Any]]:
+        """Get the last two statistics of each statistic ID, newest first."""
+        return {
+            statistic_id: get_last_statistics(
+                self.hass, 2, statistic_id, True, {"sum"}
+            ).get(statistic_id, [])
+            for statistic_id in statistic_ids
+        }
 
     def _get_statistics(
         self, start: datetime, statistic_ids: set[str]
@@ -452,11 +513,12 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             None,
             {"start", "state", "sum"},
         )
-        for source_id, source_stats in existing_stats.items():
-            _LOGGER.debug("Found %d statistics for %s", len(source_stats), source_id)
+        for source_id in list(need_migration_source_ids):
+            source_stats = existing_stats.get(source_id)
             if not source_stats:
                 need_migration_source_ids.remove(source_id)
                 continue
+            _LOGGER.debug("Found %d statistics for %s", len(source_stats), source_id)
             target_id = migration_map[source_id]
 
             updated_source_stats: list[StatisticData] = []
@@ -543,9 +605,24 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 need_migration_source_ids.add(source_id)
         return need_migration_source_ids
 
+    async def _async_get_bill_reads(
+        self, account: Account, start: datetime | None, end: datetime
+    ) -> list[CostRead]:
+        """Get cost reads at bill resolution."""
+        _LOGGER.debug("Getting monthly cost reads: %s - %s", start, end)
+        try:
+            bill_reads = await self.api.async_get_cost_reads(
+                account, AggregateType.BILL, start, end
+            )
+        except ApiException as err:
+            _LOGGER.error("Error getting monthly cost reads: %s", err)
+            raise
+        _LOGGER.debug("Got %s monthly cost reads", len(bill_reads))
+        return bill_reads
+
     async def _async_get_cost_reads(
         self, account: Account, time_zone_str: str, start_time: float | None = None
-    ) -> list[CostRead]:
+    ) -> tuple[list[CostRead], list[CostRead], bool]:
         """Get cost reads.
 
         If start_time is None, get cost reads since account activation,
@@ -555,6 +632,10 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         - month resolution for all years (since account activation)
         - day resolution for past 3 years (if account's read resolution supports it)
         - hour resolution for past 2 months (if account's read resolution supports it)
+
+        Returns the merged cost reads, the bill reads if they were fetched, and
+        whether the day and hour reads have usage but only $0 costs. Utilities
+        like ConEd, PSE and SCL only provide costs at bill resolution.
         """
 
         def _update_with_finer_cost_reads(
@@ -579,18 +660,13 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             start = datetime.fromtimestamp(start_time, tz=tz) - timedelta(days=30)
         end = dt_util.now(tz)
         cost_reads: list[CostRead] = []
+        bill_reads: list[CostRead] = []
+        fine_reads: list[CostRead] = []
         if start_time is None or account.read_resolution is ReadResolution.BILLING:
-            _LOGGER.debug("Getting monthly cost reads: %s - %s", start, end)
-            try:
-                cost_reads = await self.api.async_get_cost_reads(
-                    account, AggregateType.BILL, start, end
-                )
-            except ApiException as err:
-                _LOGGER.error("Error getting monthly cost reads: %s", err)
-                raise
-            _LOGGER.debug("Got %s monthly cost reads", len(cost_reads))
+            bill_reads = await self._async_get_bill_reads(account, start, end)
+            cost_reads = list(bill_reads)
             if account.read_resolution is ReadResolution.BILLING:
-                return cost_reads
+                return cost_reads, bill_reads, False
 
         if start_time is None or account.read_resolution is ReadResolution.DAY:
             daily_start = end - timedelta(days=3 * 365)
@@ -606,8 +682,9 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 raise
             _LOGGER.debug("Got %s daily cost reads", len(daily_cost_reads))
             _update_with_finer_cost_reads(cost_reads, daily_cost_reads)
+            fine_reads += daily_cost_reads
             if account.read_resolution is ReadResolution.DAY:
-                return cost_reads
+                return cost_reads, bill_reads, _costs_missing(fine_reads)
 
         hourly_start = end - timedelta(days=2 * 30)
         if start is not None:
@@ -622,5 +699,27 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             raise
         _LOGGER.debug("Got %s hourly cost reads", len(hourly_cost_reads))
         _update_with_finer_cost_reads(cost_reads, hourly_cost_reads)
+        fine_reads += hourly_cost_reads
         _LOGGER.debug("Got %s cost reads", len(cost_reads))
-        return cost_reads
+        return cost_reads, bill_reads, _costs_missing(fine_reads)
+
+
+def _costs_missing(reads: list[CostRead]) -> bool:
+    """Return whether the reads have usage but every cost is $0."""
+    return any(
+        read.consumption or read.imported or read.exported for read in reads
+    ) and not any(read.provided_cost for read in reads)
+
+
+def _on_bill_costs(usage_rows: list[Any], *money_rows_list: list[Any]) -> bool:
+    """Return whether bill costs were stored, going by the last statistics.
+
+    Interval costs are stored at every usage timestamp, while bill costs are
+    stored at the start of each bill, so their last timestamps differ.
+    """
+    usage_starts = [row["start"] for row in usage_rows]
+    for money_rows in money_rows_list:
+        count = min(len(money_rows), len(usage_starts))
+        if [row["start"] for row in money_rows[:count]] != usage_starts[:count]:
+            return True
+    return False
