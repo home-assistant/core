@@ -11,7 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import HikvisionConfigEntry
+from . import HikvisionConfigEntry, HikvisionData
 from .const import DOMAIN, SIGNAL_CREDENTIALS_REJECTED
 from .entity import HikvisionEntity
 
@@ -24,6 +24,14 @@ STREAM_TYPE_SUB = 2
 
 class _LoginRejected(Exception):
     """The device rejected the credentials before a request could be sent."""
+
+
+def _login_rejected(data: HikvisionData) -> bool:
+    """Return whether the credentials must not be sent: the device rejected them.
+
+    The event stream is refused them in its thread, before the entry is told.
+    """
+    return data.login_rejected or data.camera.stream_auth_failed
 
 
 def _login_rejected_error() -> HomeAssistantError:
@@ -133,11 +141,11 @@ class HikvisionCamera(HikvisionEntity, Camera):
         def _get_snapshot() -> bytes | None:
             # Checked again when the job runs: the credentials can be rejected
             # while it waits for a worker.
-            if data.login_rejected:
+            if _login_rejected(data):
                 raise _LoginRejected
             return camera.get_snapshot(channel)
 
-        if data.login_rejected:
+        if _login_rejected(data):
             raise _login_rejected_error()
         try:
             return await self.hass.async_add_executor_job(_get_snapshot)
@@ -151,6 +159,6 @@ class HikvisionCamera(HikvisionEntity, Camera):
     @override
     async def stream_source(self) -> str | None:
         """Return the stream source URL; none once the credentials were rejected."""
-        if self._data.login_rejected:
+        if _login_rejected(self._data):
             return None
         return self._camera.get_stream_url(self._channel, stream_type=self._stream_type)
