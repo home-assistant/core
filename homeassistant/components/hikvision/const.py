@@ -20,8 +20,12 @@ CONF_DECLINED = "declined_copies"
 CONF_RANDOM_ID = "random_id"
 # Set by the user's confirmation: True, or the derived ID the device then gave.
 CONF_CONFIRMED_ID = "confirmed_id"
-# The first derived ID a setup saw, for an entry with a random ID.
-CONF_DERIVED_ID = "stable_id"
+
+# The stable ID pyHik 0.5.1 derives from the serial number or MAC address of a device
+# whose entry keeps an ID made up at random, or its own: what tells the device apart
+# since. Learned by a setup, not confirmed by the user: unlike a confirmed one, it
+# does not make a reauthentication check an ID the device gives as its own.
+CONF_STABLE_ID = "stable_id"
 # The IDs other devices at the entry's address gave as their own.
 CONF_OWN_IDS = "own_ids"
 # The entities a setup disabled itself, rather than their disabled device, as they

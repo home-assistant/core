@@ -24,6 +24,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.translation import async_get_cached_translations
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.async_ import create_eager_task
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     ATTR_MESSAGE,
@@ -293,6 +294,37 @@ def run_marking_rejection[_T](
         raise
 
 
+# The settings whose credentials the device rejected, by entry, until a setup with
+# them works: kept apart from the runtime data, which a failed setup has none of.
+_REJECTED: HassKey[dict[str, dict[str, object]]] = HassKey(f"{DOMAIN}_rejected")
+
+
+@callback
+def async_note_rejected(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, connection: dict[str, object]
+) -> None:
+    """Note the settings the device rejected the credentials of.
+
+    Home Assistant starts no reauthentication while a form of the entry is open:
+    the form asks for one as it closes (see the config flow's async_remove).
+    """
+    hass.data.setdefault(_REJECTED, {})[entry.entry_id] = dict(connection)
+
+
+@callback
+def async_forget_rejected(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
+    """Forget the settings noted as rejected: a setup with the entry's worked."""
+    hass.data.get(_REJECTED, {}).pop(entry.entry_id, None)
+
+
+@callback
+def async_take_rejected(
+    hass: HomeAssistant, entry: HikvisionConfigEntry
+) -> dict[str, object] | None:
+    """Return, and forget, the settings noted as rejected for the entry."""
+    return hass.data.get(_REJECTED, {}).pop(entry.entry_id, None)
+
+
 @callback
 def async_mark_login_rejected(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
     """Record that the credentials of the entry's setup must not be sent again.
@@ -305,6 +337,7 @@ def async_mark_login_rejected(hass: HomeAssistant, entry: HikvisionConfigEntry) 
     if data.login_rejected:
         return
     data.login_rejected = True
+    async_note_rejected(hass, entry, data.connection)
     async_dispatcher_send(hass, SIGNAL_CREDENTIALS_REJECTED.format(entry.entry_id))
 
 
