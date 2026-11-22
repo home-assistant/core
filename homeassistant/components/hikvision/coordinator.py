@@ -368,6 +368,11 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                     self._spellings.setdefault(path.lower(), path)
         # A write sends back the whole document it read: no other request between.
         self.lock = asyncio.Lock()
+        # The settings, in lowercase, that this setup made an entity for, with the
+        # entity's platform and unique ID. Not what is left in the entity registry
+        # from an earlier setup: a setting that is no longer accepted, or now has
+        # an entity of another platform, may still have an entry there.
+        self.setting_entities: set[tuple[str, str, str]] = set()
         # Set under the lock, for the life of this client.
         self.credentials_rejected = False
         self.closed = False
@@ -630,6 +635,41 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 f"the event stream of {self.config_entry.title}",
                 partial(async_stop_stream, self.hass, data),
             )
+
+    async def async_diagnostics_request[_T](
+        self, job: Callable[..., _T], *args: Any
+    ) -> _T:
+        """Send a request for the diagnostics, as a poll or a write is sent.
+
+        One request at a time on the client, waited for to its end even if the
+        download is cancelled, and not sent once this client is closing, or its
+        credentials were rejected or replaced. Raises HomeAssistantError then.
+
+        A 401 the job raises as an ISAPIAuthError is dealt with as for a write:
+        the stream is stopped and new credentials are asked for.
+        """
+        try:
+            async with self.lock:
+                if self.closed or self.credentials_rejected or self._stopping:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="image_settings_closed",
+                    )
+                return await self._async_send(job, *args)
+        except ISAPIAuthError as err:
+            if err.status_code == 401:
+                await async_complete(self._async_reject_credentials())
+            raise
+
+    async def async_read_values(self) -> dict[str, str]:
+        """Read the current values for the diagnostics, spelled as a poll spells them.
+
+        Sent as async_diagnostics_request sends a request: the cached values are
+        stale when no entity listens, as the coordinator does not poll then.
+        """
+        return self._as_settings_spell(
+            await self.async_diagnostics_request(self.client.get_image_values)
+        )
 
     @property
     def _device_name(self) -> str:

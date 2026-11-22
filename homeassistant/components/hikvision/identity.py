@@ -555,7 +555,9 @@ def async_link_to_kept_devices(
             else None
         )
         if (
-            is_nvr
+            # Only the platforms that follow register that device.
+            before_platforms
+            and is_nvr
             and id_rest is not None
             and entity.disabled_by is er.RegistryEntryDisabler.DEVICE
             and (named_channel := _channel_in(id_rest)) is not None

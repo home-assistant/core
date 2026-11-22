@@ -6,7 +6,7 @@ from typing import Any, override
 from pyhik.image import ImageSettingType
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -62,6 +62,8 @@ async def async_setup_entry(
 
 class HikvisionImageSwitch(HikvisionImageEntity, SwitchEntity):
     """A switch for an on/off image setting."""
+
+    _platform_domain = Platform.SWITCH
 
     entity_description: HikvisionSwitchEntityDescription
 

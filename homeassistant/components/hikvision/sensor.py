@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -103,6 +103,8 @@ class HikvisionImageSensor(HikvisionImageChoiceEntity, SensorEntity):
     Shown like the select would show it: the same translated option, and the off
     option of a linked mode while its feature is off.
     """
+
+    _platform_domain = Platform.SENSOR
 
     entity_description: HikvisionSensorEntityDescription
 

@@ -1,9 +1,10 @@
 """Base entity for Hikvision integration."""
 
-from typing import override
+from typing import ClassVar, override
 
 from pyhik.image import ImageSetting
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -106,6 +107,8 @@ class HikvisionImageEntity(CoordinatorEntity[HikvisionImageCoordinator]):
     """Base class for the image setting entities of a camera."""
 
     _attr_has_entity_name = True
+    # The platform of the entity: its unique ID is only unique within it.
+    _platform_domain: ClassVar[Platform]
 
     def __init__(
         self,
@@ -125,6 +128,9 @@ class HikvisionImageEntity(CoordinatorEntity[HikvisionImageCoordinator]):
         # From the key of the description, not from the path: the firmware can spell
         # or shape a path differently, and the entity must stay the same.
         self._attr_unique_id = f"{data.device_id}_image_{description.key}"
+        coordinator.setting_entities.add(
+            (path.lower(), self._platform_domain, self._attr_unique_id)
+        )
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, data.device_id)},
             name=data.device_name,

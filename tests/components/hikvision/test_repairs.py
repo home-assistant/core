@@ -3051,6 +3051,51 @@ async def test_an_entity_of_a_disabled_nvr_stays_disabled_by_it_after_a_repair(
 
 
 @pytest.mark.usefixtures("own_id", "mock_hik_nvr")
+async def test_an_entity_of_no_channel_left_on_a_disabled_channel_goes_to_its_nvr(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a repair that keeps the current ones moves it off another channel.
+
+    It names a channel that has no device, and is on a disabled one: no setup
+    follows to move it, so it goes to the NVR now, still disabled.
+    """
+    await _set_up_with_ties(hass, freezer, mock_config_entry, rests=())
+    nvr = _current_device(hass, mock_config_entry)
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{mock_config_entry.unique_id}_1"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    stray = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{mock_config_entry.unique_id}_Line Crossing_3",
+        config_entry=mock_config_entry,
+        device_id=channel.id,
+    )
+    device_registry.async_update_device(
+        channel.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    assert entity_registry.async_get(stray.entity_id).disabled_by is (
+        er.RegistryEntryDisabler.DEVICE
+    )
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, _issue_id(mock_config_entry))
+
+    data = await process_repair_fix_flow(client, data["flow_id"], json={"keep": nvr.id})
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    moved = entity_registry.async_get(stray.entity_id)
+    assert moved.device_id == nvr.id
+    assert moved.disabled_by is not None
+
+
+@pytest.mark.usefixtures("own_id", "mock_hik_nvr")
 async def test_a_channel_entity_moved_back_to_its_disabled_device_stays_disabled_by_it(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
