@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
 import logging
-import math
 from typing import Any
 import uuid
 from xml.etree.ElementTree import ParseError
@@ -43,7 +42,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
 )
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util.hass_dict import HassKey
 
@@ -59,6 +58,7 @@ from .const import (
     SOURCE_USERS_TIMEOUT,
 )
 from .coordinator import (
+    ClientCloser,
     ConnectionReplacedError,
     HikvisionImageClient,
     HikvisionImageCoordinator,
@@ -68,8 +68,10 @@ from .coordinator import (
     async_start_reauth,
     async_stop_later,
     async_stop_stream,
+    connection_replaced,
     entry_removed,
     log_credentials_rejected,
+    run_marking_rejection,
     stream_stop_holds,
 )
 from .identity import (
@@ -108,15 +110,10 @@ _STREAMS_LEFT: HassKey[dict[str, list[HikvisionData]]] = HassKey(
 )
 
 
-# How long to wait before trying the image settings again after a failed read,
-# twice as long after each failed reload in a row, up to the limit: each reload
-# restarts the event stream and the video.
+# How long to wait before trying the image settings again after a failed read
 IMAGE_SETTINGS_RETRY_INTERVAL = timedelta(minutes=5)
 # How long the setup reads the cameras of an NVR, before leaving the rest for later.
 NVR_DISCOVERY_TIME = timedelta(minutes=1)
-IMAGE_SETTINGS_RETRY_MAX = timedelta(hours=6)
-# The failed reads in a row, by entry, across its setups.
-_IMAGE_RETRIES: HassKey[dict[str, int]] = HassKey(f"{DOMAIN}_image_retries")
 # The entries whose next setup is the retry's reload: one the user started, or a
 # restart, checks again the cameras found without the settings for good.
 _RETRY_RELOADS: HassKey[set[str]] = HassKey(f"{DOMAIN}_retry_reloads")
@@ -140,10 +137,6 @@ _CAMERAS_READ: HassKey[
         ],
     ]
 ] = HassKey(f"{DOMAIN}_cameras_read")
-# Enough to reach the limit.
-_IMAGE_RETRY_DOUBLINGS = math.ceil(
-    math.log2(IMAGE_SETTINGS_RETRY_MAX / IMAGE_SETTINGS_RETRY_INTERVAL)
-)
 
 # What the event stream feeds, in the order they are set up: before the image
 # settings are read, as a camera that is slow to answer must not hold back the
@@ -184,8 +177,6 @@ class HikvisionData:
     image_coordinators: list[HikvisionImageCoordinator] = field(default_factory=list)
     # The stop of the event stream, shared by everything that stops it
     stream_stop: asyncio.Task[None] | None = None
-    # Whether a reload is scheduled to read the image settings again
-    image_retry_scheduled: bool = False
     # Whether pyHik made up the ID the device gives, a random one
     random_stream_id: bool = False
     # The settings of the entry this setup connected with
@@ -532,9 +523,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         async_restore_device_disabled(hass, entry)
         async_enable_with_former_devices(hass, entry)
         entry.async_on_unload(async_track_former_devices(hass, entry))
-        if not entry.runtime_data.image_retry_scheduled:
-            # Read, or not to be tried again: the next failure waits the least.
-            hass.data.get(_IMAGE_RETRIES, {}).pop(entry.entry_id, None)
 
         entry.async_on_unload(_async_watch_stream_credentials(hass, entry))
     except BaseException as err:
@@ -813,6 +801,62 @@ async def _async_send_while_wanted[_T](
         ) from err
 
 
+async def _async_login_rejected(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, refusal: int | None = None
+) -> None:
+    """Stop everything that would send a password the device refuses, and ask again.
+
+    The stream and the image settings use the same login. The refusal is numbered
+    as it was heard, if it was not (see HikvisionData.refusals).
+    """
+    data = entry.runtime_data
+    if refusal is None:
+        refusal = data.refusals = data.refusals + 1
+    async_mark_login_rejected(hass, entry)
+    if coordinators := data.image_coordinators:
+        # Stops the stream too, and asks for new credentials.
+        await coordinators[0].async_stream_rejected(
+            after_failed_unload=data.unload_failed, refusal=refusal
+        )
+        return
+    try:
+        await async_stop_stream(hass, data)
+    except Exception:
+        # New credentials are asked for all the same: nothing else would. Nor would
+        # anything stop it, which still sends the rejected ones.
+        _LOGGER.exception(
+            "Error while stopping the event stream of %s", data.device_name
+        )
+        async_stop_later(
+            hass,
+            f"the event stream of {entry.title}",
+            partial(async_stop_stream, hass, data),
+        )
+    # Not once the entry is going away, or set up again with a stream of its own.
+    if hass.is_stopping or getattr(entry, "runtime_data", None) is not data:
+        return
+    if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS and not data.unload_failed:
+        # If the unload fails, the entry stays loaded with its stream stopped: new
+        # credentials are asked for then.
+        data.stream_rejection_deferred = refusal
+        return
+    # Still loaded after an unload that failed, unless new settings were saved for
+    # it, or the same ones checked with the device meanwhile.
+    if (
+        entry.state
+        not in (
+            ConfigEntryState.LOADED,
+            ConfigEntryState.UNLOAD_IN_PROGRESS,
+            ConfigEntryState.FAILED_UNLOAD,
+        )
+        or not _reauth_wanted(hass, entry, data.connection)
+        or refusal <= data.refusals_checked
+    ):
+        return
+    log_credentials_rejected(entry)
+    async_start_reauth(hass, entry)
+
+
 # What the watch of the credentials is registered for, after the ID of the stream:
 # no event has this name. pyHik calls every callback when its stream changes state.
 STREAM_CREDENTIALS = "stream_credentials"
@@ -836,60 +880,13 @@ def _async_watch_stream_credentials(
     camera = data.camera
     handled = False
 
-    async def _async_rejected(refusal: int) -> None:
-        if coordinators := data.image_coordinators:
-            # Stops the stream too, and asks for new credentials.
-            await coordinators[0].async_stream_rejected(
-                after_failed_unload=data.unload_failed, refusal=refusal
-            )
-            return
-        try:
-            await async_stop_stream(hass, data)
-        except Exception:
-            # New credentials are asked for all the same: nothing else would. Nor
-            # would anything stop it, which still sends the rejected ones.
-            _LOGGER.exception(
-                "Error while stopping the event stream of %s", data.device_name
-            )
-            async_stop_later(
-                hass,
-                f"the event stream of {entry.title}",
-                partial(async_stop_stream, hass, data),
-            )
-        # Not once the entry is going away, or set up again with a stream of its own.
-        if hass.is_stopping or entry.runtime_data is not data:
-            return
-        if (
-            entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
-            and not data.unload_failed
-        ):
-            # If the unload fails, the entry stays loaded with its stream stopped:
-            # new credentials are asked for then.
-            data.stream_rejection_deferred = refusal
-            return
-        # Still loaded after an unload that failed, unless new settings were saved
-        # for it, or the same ones checked with the device meanwhile.
-        if (
-            entry.state
-            not in (
-                ConfigEntryState.LOADED,
-                ConfigEntryState.UNLOAD_IN_PROGRESS,
-                ConfigEntryState.FAILED_UNLOAD,
-            )
-            or not _reauth_wanted(hass, entry, data.connection)
-            or refusal <= data.refusals_checked
-        ):
-            return
-        log_credentials_rejected(entry)
-        async_start_reauth(hass, entry)
-
     @callback
     def _async_check() -> None:
         nonlocal handled
         # Not once the stream is being stopped: on purpose, or by a request that
         # found the password rejected, which deals with it. A stop that failed, as
         # the one of an unload that failed for it can, left the stream running.
-        if handled or not camera.stream_auth_failed:
+        if handled or data.login_rejected or not camera.stream_auth_failed:
             return
         refusal = data.refusals = data.refusals + 1
         if stream_stop_holds(data):
@@ -907,7 +904,7 @@ def _async_watch_stream_credentials(
         async_mark_login_rejected(hass, entry)
         entry.async_create_background_task(
             hass,
-            async_complete(_async_rejected(refusal)),
+            async_complete(_async_login_rejected(hass, entry, refusal)),
             f"{DOMAIN} stream credentials",
         )
 
@@ -999,6 +996,13 @@ async def _async_setup_image_settings(
         # closed twice: a path that already closed it is not repeated.
         await _async_close()
         raise
+    if discovery.retries:
+        _async_retry_image_settings_later(
+            hass,
+            entry,
+            discovery.retries,
+            (host, port, username, password, ssl, verify_ssl),
+        )
     if not coordinators:
         await _async_close()
     return coordinators
@@ -1027,7 +1031,12 @@ def _async_had_camera_settings(
 def _async_record_camera_endpoints(
     hass: HomeAssistant, entry: HikvisionConfigEntry
 ) -> None:
-    """Record that the camera endpoints of the device answered, with its ID."""
+    """Record that the camera endpoints of the device answered, with its ID.
+
+    Not once new connection settings were saved: the device may be another.
+    """
+    if connection_replaced(entry):
+        return
     data = entry.runtime_data
     read = True if data.random_stream_id else data.stream_id
     if entry.data.get(CONF_CAMERA_ENDPOINTS) != read:
@@ -1059,6 +1068,13 @@ class _ImageDiscovery:
         self._close = close
         # Whether a device set up as a recorder may be a camera that was busy.
         self._maybe_a_busy_camera = False
+        # What failed and may work later, to read again.
+        self.retries: list[_Probe] = []
+
+    def _retry(self, probe: _Probe) -> None:
+        """Read this again later."""
+        if probe not in self.retries:
+            self.retries.append(probe)
 
     async def _async_send[_T](self, job: Callable[[], _T]) -> _T:
         """Send a discovery request, one at a time on the client.
@@ -1133,6 +1149,7 @@ class _ImageDiscovery:
         self,
         coordinator: HikvisionImageCoordinator,
         what: str,
+        probe: _Probe,
         failed_for_good: set[int] | None = None,
     ) -> bool:
         """Read the first values; return whether they could be read.
@@ -1152,7 +1169,7 @@ class _ImageDiscovery:
             # The events work without the image settings, so do not hold them back.
             _LOGGER.warning("Unable to read the image values of %s: %s", what, err)
             if _may_work_later(err):
-                _async_retry_image_settings_later(self._hass, self._entry)
+                self._retry(probe)
             elif failed_for_good is not None and coordinator.channel is not None:
                 failed_for_good.add(coordinator.channel)
             return False
@@ -1176,7 +1193,7 @@ class _ImageDiscovery:
             return []
         except ISAPIConnectionError as err:
             _LOGGER.warning("Unable to read the image settings of %s: %s", host, err)
-            _async_retry_image_settings_later(self._hass, self._entry)
+            self._retry(READ_CAMERA)
             return []
         except ISAPIError as err:
             if await self._async_found_a_recorder():
@@ -1184,13 +1201,13 @@ class _ImageDiscovery:
             if isinstance(err, ISAPINotSupportedError):
                 _LOGGER.debug("%s does not support image settings now", host)
                 if _may_work_later(err):
-                    _async_retry_image_settings_later(self._hass, self._entry)
+                    self._retry(READ_CAMERA)
             else:
                 _LOGGER.warning(
                     "Unable to read the image settings of %s: %s", host, err
                 )
                 if _may_work_later(err):
-                    _async_retry_image_settings_later(self._hass, self._entry)
+                    self._retry(READ_CAMERA)
             return []
         except HomeAssistantError:
             # What stops the setup.
@@ -1204,7 +1221,7 @@ class _ImageDiscovery:
         coordinator = HikvisionImageCoordinator(
             self._hass, self._entry, self._shared, settings
         )
-        if not await self._async_first_refresh(coordinator, host):
+        if not await self._async_first_refresh(coordinator, host, READ_CAMERA):
             return []
         return [coordinator]
 
@@ -1215,7 +1232,7 @@ class _ImageDiscovery:
         to them on the NVR's endpoints.
         """
         data = self._entry.runtime_data
-        if data.random_stream_id and data.device_id != str(self._entry.unique_id):
+        if _id_made_up_anew(self._entry, data):
             # Its ID is made up anew at each connection: set up again, its entities
             # would be registered under yet another one.
             return False
@@ -1257,7 +1274,7 @@ class _ImageDiscovery:
                 raise await self._async_rejected() from err
             if _may_work_later(err):
                 # Whether it is logged or not: the device may only have been busy.
-                _async_retry_image_settings_later(self._hass, self._entry)
+                self._retry(LIST_CHANNELS)
             if quiet or isinstance(err, ISAPINotSupportedError):
                 _LOGGER.debug("%s does not list image channels: %s", host, err)
             elif isinstance(err, ISAPIAuthError):
@@ -1291,11 +1308,7 @@ class _ImageDiscovery:
         An error keeps it a recorder; tried again if it may only have been busy.
         """
         entry = self._entry
-        if (
-            not entry.data.get(CONF_RECORDER)
-            or entry.data.get(CONF_RECORDER_ID) is not None
-            or entry.runtime_data.device_type == "NVR"
-        ):
+        if not _maybe_a_camera_after_all(entry):
             return False
         try:
             await self._async_send(self._shared.client.get_image_settings)
@@ -1315,15 +1328,7 @@ class _ImageDiscovery:
                 "Unexpected error reading the camera endpoints of %s", self._host
             )
             return False
-        self._hass.config_entries.async_update_entry(
-            entry,
-            data={
-                key: value
-                for key, value in entry.data.items()
-                if key not in (CONF_RECORDER, CONF_RECORDER_ID)
-            },
-        )
-        _async_record_camera_endpoints(self._hass, entry)
+        _async_set_up_as_a_camera(self._hass, entry)
         self._hass.config_entries.async_schedule_reload(entry.entry_id)
         return True
 
@@ -1357,7 +1362,7 @@ class _ImageDiscovery:
         if not listed and self._maybe_a_busy_camera:
             # No channel confirms it is a recorder: its camera endpoints are asked
             # again later.
-            _async_retry_image_settings_later(self._hass, self._entry)
+            self._retry(READ_CAMERA)
         image_channels = sorted(
             (
                 image_channel
@@ -1395,7 +1400,8 @@ class _ImageDiscovery:
                         host,
                         len(left),
                     )
-                    _async_retry_image_settings_later(self._hass, self._entry)
+                for channel in left:
+                    self._retry(read_channel(channel))
                 break
             channel = image_channel.id
             turns[channel] = max(turns.values(), default=0) + 1
@@ -1410,7 +1416,7 @@ class _ImageDiscovery:
                 _LOGGER.debug("%s has no image settings: %s", what, err)
                 read.pop(channel, None)
                 if _may_work_later(err):
-                    _async_retry_image_settings_later(self._hass, self._entry)
+                    self._retry(read_channel(channel))
                     absent.discard(channel)
                 else:
                     # Tried: not one left for a later setup to read.
@@ -1429,7 +1435,7 @@ class _ImageDiscovery:
                 # Not shown as read before by a setup out of time.
                 read.pop(channel, None)
                 if _may_work_later(err):
-                    _async_retry_image_settings_later(self._hass, self._entry)
+                    self._retry(read_channel(channel))
                     absent.discard(channel)
                 else:
                     # Tried, for good: not one left for a later setup to read.
@@ -1455,7 +1461,9 @@ class _ImageDiscovery:
             absent.discard(channel)
             # Last in the order once read; not shown as read before if it failed.
             read.pop(channel, None)
-            if await self._async_first_refresh(coordinator, what, absent):
+            if await self._async_first_refresh(
+                coordinator, what, read_channel(channel), absent
+            ):
                 coordinators.append(coordinator)
                 _keep_read(read, channel, settings, coordinator)
             else:
@@ -1577,6 +1585,45 @@ def _may_work_later(err: BaseException) -> bool:
     return False
 
 
+# Reads again a part of the image settings that could not be read: the requests to
+# make one after the other, each with the client given to it. They are separate, so
+# that nothing more is sent once the password is known to be refused.
+type _Step = Callable[[ISAPIClient], object]
+type _Probe = tuple[_Step, ...]
+
+
+class _RetryStale(Exception):
+    """Nothing more was wanted from the retry while a step of it waited to run."""
+
+
+def _get_settings(client: ISAPIClient) -> None:
+    """Read the image settings of a standalone camera."""
+    client.get_image_settings()
+
+
+def _get_values(client: ISAPIClient) -> None:
+    """Read the image values of a standalone camera."""
+    client.get_image_values()
+
+
+def _get_channels(client: ISAPIClient) -> bool:
+    """List the image channels of an NVR; return whether it lists a camera."""
+    return any(
+        channel.enabled is not False
+        for channel in client.get_image_channels(proxy=True)
+    )
+
+
+def _get_channel_settings(client: ISAPIClient, channel: int) -> None:
+    """Read the image settings of a camera attached to an NVR."""
+    client.get_image_settings(channel, proxy=True)
+
+
+def _get_channel_values(client: ISAPIClient, channel: int) -> None:
+    """Read the image values of a camera attached to an NVR."""
+    client.get_image_values(channel, proxy=True)
+
+
 @callback
 def _async_forget_another_recorder(
     hass: HomeAssistant, entry: HikvisionConfigEntry, stream_id: str, random_id: bool
@@ -1608,8 +1655,18 @@ def _async_forget_another_recorder(
 
 @callback
 def _async_record_recorder(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
-    """Record that the device is a recorder, with the ID it gives unless made up."""
+    """Record that a device that reports the type of a camera is a recorder.
+
+    With the ID it gives, unless a made-up one. Not once new connection settings
+    were saved: the device may be another.
+    """
+    if connection_replaced(entry):
+        return
     data = entry.runtime_data
+    _LOGGER.info(
+        "%s reports the type of a camera but is a recorder: setting it up as an NVR",
+        data.host,
+    )
     hass.config_entries.async_update_entry(
         entry,
         data={
@@ -1620,66 +1677,307 @@ def _async_record_recorder(hass: HomeAssistant, entry: HikvisionConfigEntry) -> 
     )
 
 
-def _async_retry_image_settings_later(
-    hass: HomeAssistant, entry: HikvisionConfigEntry
-) -> None:
-    """Try the image settings again later, by reloading the entry.
+def _maybe_a_camera_after_all(entry: HikvisionConfigEntry) -> bool:
+    """Return whether a device set up as a recorder may be a camera that replaced it.
 
-    The camera may only have been busy or restarting, and without this its image
-    entities would be missing until the integration is reloaded by hand. The
-    timer goes with the entry: an unload, or a failed setup, cancels it. One per
-    setup, whatever failed: each camera of an NVR that fails asks for it, and one
-    reload reads them all again.
+    One recorded under a made-up ID, which reports the type of a camera: a camera
+    with a made-up ID too cannot be told apart by its ID, only by its endpoints.
     """
-    data = entry.runtime_data
-    if data.image_retry_scheduled:
-        return
-    data.image_retry_scheduled = True
-    retries = hass.data.setdefault(_IMAGE_RETRIES, {})
-    failed = retries.get(entry.entry_id, 0)
-    retries[entry.entry_id] = failed + 1
-    # The doubling stops once past the limit: the delay would overflow.
-    delay = min(
-        IMAGE_SETTINGS_RETRY_INTERVAL * 2 ** min(failed, _IMAGE_RETRY_DOUBLINGS),
-        IMAGE_SETTINGS_RETRY_MAX,
+    return (
+        bool(entry.data.get(CONF_RECORDER))
+        and entry.data.get(CONF_RECORDER_ID) is None
+        and entry.runtime_data.device_type != "NVR"
     )
 
-    @callback
-    def _reload(_now: datetime) -> None:
-        # Nor once the password was rejected: a reload would send it again, and
-        # cancel the reauthentication that waits for a new one.
-        if (
+
+@callback
+def _async_set_up_as_a_camera(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
+    """Record that a device set up as a recorder is a camera: its endpoints answer."""
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            key: value
+            for key, value in entry.data.items()
+            if key not in (CONF_RECORDER, CONF_RECORDER_ID)
+        },
+    )
+    _async_record_camera_endpoints(hass, entry)
+
+
+@callback
+def _async_camera_settings_read(
+    hass: HomeAssistant, entry: HikvisionConfigEntry
+) -> bool:
+    """Record a camera whose settings a retry read; return whether to set it up again.
+
+    A camera, also if its values fail now, as the setup records it. One set up as
+    a recorder is set up again as a camera at once, as the setup does.
+    """
+    _async_record_camera_endpoints(hass, entry)
+    if not _maybe_a_camera_after_all(entry):
+        return False
+    _async_set_up_as_a_camera(hass, entry)
+    return True
+
+
+@callback
+def _async_listed_to_set_up(
+    hass: HomeAssistant,
+    entry: HikvisionConfigEntry,
+    data: HikvisionData,
+    found: object,
+    list_failed: bool,
+) -> bool:
+    """Return whether the channels a retry listed are worth setting the entry up again.
+
+    With no camera, only an NVR whose list failed at setup: it may connect them
+    later. Not one listed only because the camera's endpoints failed: nothing
+    changed, and each retry would reload it. A device not set up as an NVR is
+    taken for a recorder only as the setup would: otherwise the camera's error
+    stands.
+    """
+    if not found:
+        return data.is_nvr and list_failed
+    return data.is_nvr or not (
+        _async_had_camera_settings(hass, entry) or _id_made_up_anew(entry, data)
+    )
+
+
+READ_CAMERA: _Probe = (_get_settings, _get_values)
+LIST_CHANNELS: _Probe = (_get_channels,)
+
+
+def read_channel(channel: int) -> _Probe:
+    """Return the probe of a camera attached to an NVR."""
+    return (
+        partial(_get_channel_settings, channel=channel),
+        partial(_get_channel_values, channel=channel),
+    )
+
+
+def _id_made_up_anew(entry: HikvisionConfigEntry, data: HikvisionData) -> bool:
+    """Return whether the device made up another ID than the one the entry keeps.
+
+    Set up again as a recorder, its entities would be registered under yet another
+    one, made up at that connection.
+    """
+    return data.random_stream_id and data.device_id != str(entry.unique_id)
+
+
+@callback
+def _async_check_for_a_recorder(
+    hass: HomeAssistant,
+    entry: HikvisionConfigEntry,
+    probe: _Probe,
+    queue: list[_Probe],
+) -> None:
+    """List the channels next if the camera's endpoints failed, as the setup does.
+
+    A recorder that reports a camera type answers them with an error, a 403 too.
+    """
+    if (
+        probe is READ_CAMERA
+        and LIST_CHANNELS not in queue
+        and not _async_had_camera_settings(hass, entry)
+    ):
+        queue.append(LIST_CHANNELS)
+
+
+def _run_step(step: _Step, client: ISAPIClient, title: str) -> object:
+    """Run a step of a probe; an unexpected error is one that will not work.
+
+    Dropped then, as an error that does not work later: the other probes are
+    still tried, now and later.
+    """
+    try:
+        return step(client)
+    except ISAPIError:
+        raise
+    except Exception as err:
+        _LOGGER.exception(
+            "Unexpected error reading again the image settings of %s", title
+        )
+        raise ISAPIError(f"Unexpected error: {err}") from err
+
+
+async def _async_close_retry_client(
+    hass: HomeAssistant, title: str, client: ISAPIClient
+) -> None:
+    """Close a client of a retry, also one made for a retry cancelled meanwhile.
+
+    Tried again until it closes, as nothing else knows it.
+    """
+    try:
+        await ClientCloser(hass, title, client).async_close()
+    except Exception:
+        _LOGGER.exception("Error closing the image settings client of %s", title)
+
+
+@callback
+def _async_retry_image_settings_later(
+    hass: HomeAssistant,
+    entry: HikvisionConfigEntry,
+    probes: list[_Probe],
+    client_args: tuple[Any, ...],
+) -> None:
+    """Try again, later, to read what the device did not give.
+
+    The camera may only have been busy or restarting, and without this its image
+    entities would be missing until the integration is reloaded by hand. Reloading
+    stops the event stream and starts it again, and a camera that stays out of reach
+    would do it every time: so what failed is read again, every few minutes, with a
+    client of its own, and the entry is reloaded only once something can be read.
+    One retry per entry; it goes with the entry, which an unload or a failed setup
+    ends.
+    """
+    pending = list(probes)
+    # The setup's, not a fallback a retry added: that one would reload the entry.
+    list_failed = LIST_CHANNELS in probes
+    running = False
+    data = entry.runtime_data
+
+    def _replaced() -> bool:
+        """Return whether the retry's setup is no longer the one to deal with."""
+        # The settings the entry has now are not the ones this retry sends.
+        return (
             hass.is_stopping
+            or _connection_settings(entry) != data.connection
+            or getattr(entry, "runtime_data", None) is not data
+        )
+
+    def _stale() -> bool:
+        """Return whether nothing more is wanted from the retry.
+
+        Read from the executor too: plain reads.
+        """
+        # A request would send a rejected password again, and a reload would cancel
+        # the reauthentication that waits for a new one. A probe that ends after
+        # the entry was unloaded, or once it began to unload, must not bring it back,
+        # nor send the settings the entry no longer has.
+        return (
+            _replaced()
+            or entry.state is not ConfigEntryState.LOADED
+            or data.stream_stop is not None
             or data.login_rejected
-            # Recorded by the worker the refusal came back to, before the event
-            # loop marks it.
+            # Set in the worker that got a 401, before the loop deals with it.
             or data.rejected_in_a_worker
+            # Set by pyHik in the stream's thread, before the callback that marks
+            # the login rejected has run.
             or data.camera.stream_auth_failed
-            or any(
-                coordinator.credentials_rejected
-                for coordinator in data.image_coordinators
-            )
-        ):
-            return
-        if entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
-            # Still set up, as an NVR reads its cameras one after the other: later.
-            _arm()
-            return
-        # Nor once its unload has begun: the timer only goes once it is done, and the
-        # reload would set the entry up again.
-        if entry.state is ConfigEntryState.LOADED:
-            hass.data.setdefault(_RETRY_RELOADS, set()).add(entry.entry_id)
-            hass.config_entries.async_schedule_reload(entry.entry_id)
+            or any(c.credentials_rejected for c in data.image_coordinators)
+        )
 
-    def _arm() -> None:
-        entry.async_on_unload(async_call_later(hass, delay, _reload))
+    _async_close_client = partial(_async_close_retry_client, hass, entry.title)
 
-    _arm()
+    def _step_unless_stale(step: _Step, client: ISAPIClient) -> object:
+        """Run a step, unless nothing more is wanted from the retry.
+
+        A busy executor can start it late, after the check before it was handed
+        over: once the password was rejected, the entry began to unload, or its
+        settings changed.
+        """
+        if _stale():
+            raise _RetryStale
+        return _run_step(step, client, entry.title)
+
+    def _check_stale() -> None:
+        """Raise if nothing more is wanted from the retry."""
+        if _stale():
+            raise _RetryStale
+
+    async def _async_probe() -> None:
+        nonlocal pending
+        client = await async_run_to_end(
+            hass, ISAPIClient, *client_args, on_result=_async_close_client
+        )
+        try:
+            recovered = False
+            still_failing: list[_Probe] = []
+            # Grows when a camera that was busy turns out to be a recorder. The
+            # camera's endpoints first: once they answer, it is not one.
+            queue = sorted(pending, key=lambda probe: probe is LIST_CHANNELS)
+            for probe in queue:
+                for index, step in enumerate(probe):
+                    _check_stale()
+                    try:
+                        # A 401 is marked in the worker: a request queued behind
+                        # it does not send the password again.
+                        found = await async_run_to_end(
+                            hass,
+                            run_marking_rejection,
+                            data,
+                            _step_unless_stale,
+                            step,
+                            client,
+                        )
+                    except ISAPIAuthError as err:
+                        if err.status_code == 401:
+                            pending = []
+                            # Also while the entry unloads: if the unload fails, it
+                            # asks for new credentials then.
+                            if not _replaced() and not data.login_rejected:
+                                await async_complete(_async_login_rejected(hass, entry))
+                            return
+                        # It does not allow it, and will not change its mind.
+                        _async_check_for_a_recorder(hass, entry, probe, queue)
+                        break
+                    except ISAPIError as err:
+                        _async_check_for_a_recorder(hass, entry, probe, queue)
+                        if _may_work_later(err):
+                            still_failing.append(probe)
+                        break
+                    if probe is READ_CAMERA and index == 0:
+                        _check_stale()
+                        if _async_camera_settings_read(hass, entry):
+                            recovered = True
+                            break
+                else:
+                    if probe is LIST_CHANNELS and not _async_listed_to_set_up(
+                        hass, entry, data, found, list_failed
+                    ):
+                        continue
+                    if probe is LIST_CHANNELS and not data.is_nvr:
+                        # It may not be the same device any more.
+                        _check_stale()
+                        # As the setup does: set up again as an NVR at once.
+                        _async_record_recorder(hass, entry)
+                    recovered = True
+            pending = [] if recovered else still_failing
+            # The last probe took time: check again before reloading.
+            if recovered and not _stale():
+                hass.data.setdefault(_RETRY_RELOADS, set()).add(entry.entry_id)
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+        except _RetryStale:
+            pending = []
+        finally:
+            await _async_close_client(client)
+
+    @callback
+    def _async_retry(_now: datetime) -> None:
+        nonlocal running
+        if not pending or running or _stale():
+            return
+        running = True
+
+        async def _async_run() -> None:
+            nonlocal running
+            try:
+                await _async_probe()
+            finally:
+                running = False
+
+        entry.async_create_background_task(
+            hass, _async_run(), f"{DOMAIN} image settings retry"
+        )
+
+    entry.async_on_unload(
+        async_track_time_interval(hass, _async_retry, IMAGE_SETTINGS_RETRY_INTERVAL)
+    )
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
     """Forget what is kept for the next setups of the entry, its password too."""
-    for kept in (_SLOW_CHANNELS, _CHANNEL_TURNS, _CAMERAS_READ, _IMAGE_RETRIES):
+    for kept in (_SLOW_CHANNELS, _CHANNEL_TURNS, _CAMERAS_READ):
         hass.data.get(kept, {}).pop(entry.entry_id, None)
     hass.data.get(_RETRY_RELOADS, set()).discard(entry.entry_id)
     # The wait to ask for new credentials, with the settings refused and their
