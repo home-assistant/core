@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable, Generator
+import contextlib
 from contextlib import contextmanager
 from datetime import timedelta
 import logging
@@ -1399,6 +1400,54 @@ async def test_a_rejection_cancelled_while_the_stream_stops_still_completes(
         == STATE_UNAVAILABLE
     )
     assert coordinator.credentials_rejected
+
+
+@pytest.mark.usefixtures("update_service")
+async def test_a_poll_cancelled_while_dealing_with_a_401_stops_the_polls(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a poll cancelled while its 401 is dealt with polls no more.
+
+    A cancelled poll raises no ConfigEntryAuthFailed, so the next one would send the
+    rejected password again, and ask again for credentials once the prompt is
+    dismissed.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    mock_image_settings.get_image_values.side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+    started = threading.Event()
+    finish = threading.Event()
+
+    def _slow_disconnect() -> None:
+        started.set()
+        finish.wait(5)
+
+    mock_hikcamera.return_value.disconnect = _slow_disconnect
+    poll = _poll(hass, freezer, coordinator)
+    await hass.async_add_executor_job(started.wait, 5)
+
+    poll.cancel()
+    await asyncio.sleep(0)
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await poll
+    await hass.async_block_till_done(wait_background_tasks=True)
+    [flow] = hass.config_entries.flow.async_progress()
+    hass.config_entries.flow.async_abort(flow["flow_id"])
+    polls = mock_image_settings.get_image_values.call_count
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_image_settings.get_image_values.call_count == polls
+    assert not hass.config_entries.flow.async_progress()
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -3053,6 +3102,76 @@ async def test_a_write_after_a_failed_poll_waits_for_a_poll_to_be_available(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert coordinator.last_update_success
     assert hass.states.get("switch.front_camera_highlight_compensation").state == "off"
+
+
+@pytest.mark.usefixtures("mock_hikcamera", "mock_image_settings")
+async def test_a_refusal_whose_settings_were_checked_meanwhile_asks_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a refusal waiting for a request is dropped once the settings checked.
+
+    A reconfiguration checked them with the device, and saved them, while it
+    waited: dealt with as a new refusal, it would ask for credentials again.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    data = mock_config_entry.runtime_data
+
+    async with coordinator.lock:
+        refused = hass.async_create_task(coordinator.async_stream_rejected())
+        await _turns()
+        data.refusals_checked = data.refusals
+    await refused
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.usefixtures("update_service")
+@pytest.mark.parametrize(
+    ("method", "start"),
+    [("set_image_setting", _write), ("get_image_values", _poll)],
+    ids=["write", "poll"],
+)
+async def test_a_refusal_whose_settings_were_checked_as_the_stream_stops_asks_nothing(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+    method: str,
+    start: Callable[..., asyncio.Task[Any]],
+) -> None:
+    """Test a request's refusal is dropped once the settings checked meanwhile.
+
+    A reconfiguration checked them with the device, and saved them, while the
+    stream stopped: dealt with as a new refusal, it would ask for credentials
+    again.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    data = mock_config_entry.runtime_data
+    stopping = threading.Event()
+    release = threading.Event()
+
+    def _slow_disconnect() -> None:
+        stopping.set()
+        release.wait(5)
+
+    mock_hikcamera.return_value.disconnect.side_effect = _slow_disconnect
+    getattr(mock_image_settings, method).side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+    request = start(hass, freezer, coordinator)
+    assert await hass.async_add_executor_job(stopping.wait, 5)
+    data.refusals_checked = data.refusals
+    release.set()
+    with contextlib.suppress(HomeAssistantError):
+        await request
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
