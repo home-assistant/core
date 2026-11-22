@@ -36,13 +36,17 @@ from homeassistant.components.hikvision import (
     switch,
 )
 from homeassistant.components.hikvision.const import (
-    CONF_DERIVED_ID,
+    CONF_CONFIRMED_ID,
     CONF_DISABLED_FOR_A_MOVE,
     CONF_OWN_IDS,
     CONF_RANDOM_ID,
+    CONF_STABLE_ID,
     DOMAIN,
 )
-from homeassistant.components.hikvision.coordinator import STOP_RETRY_INTERVAL
+from homeassistant.components.hikvision.coordinator import (
+    STOP_RETRY_INTERVAL,
+    async_take_rejected,
+)
 from homeassistant.components.hikvision.identity import (
     async_link_entity,
     async_restore_device_disabled,
@@ -1359,6 +1363,29 @@ async def test_a_refusal_while_the_image_platforms_are_set_up_fails_the_setup(
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_removed_entry_forgets_the_settings_its_camera_rejected(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the rejected settings kept for a form go with the entry.
+
+    With their password: removed instead of authenticated again, nothing would
+    take them until a restart.
+    """
+    mock_image_settings.get_image_settings.side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert async_take_rejected(hass, mock_config_entry) is None
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
 async def test_image_settings_client_closed_on_unload(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -2121,6 +2148,46 @@ async def test_another_device_whose_id_extends_this_one_does_not_hold_it(
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
+_KNOWN_ONLY_BY = uuid.uuid5(uuid.NAMESPACE_URL, "serialNumber:known-only-by")
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        pytest.param({CONF_STABLE_ID: str(_KNOWN_ONLY_BY)}, id="stable_id"),
+        pytest.param({CONF_CONFIRMED_ID: str(_KNOWN_ONLY_BY)}, id="confirmed_id"),
+    ],
+)
+async def test_a_device_another_entry_knows_only_by_a_recorded_id_is_not_set_up(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    recorded: dict[str, str],
+) -> None:
+    """Test a device another entry recorded as its own is not taken by this one.
+
+    The other keeps a random ID, with nothing registered under the device's, and
+    is not loaded: once this one had it, the other could not be set up again.
+    """
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        title="Other",
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True, **recorded},
+        unique_id=str(uuid.uuid4()),
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    other.add_to_hass(hass)
+    mock_hikcamera.return_value.get_id = _KNOWN_ONLY_BY
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"identity_taken_{mock_config_entry.entry_id}"
+    )
+
+
 @pytest.mark.usefixtures("mock_hikcamera")
 async def test_a_device_whose_entities_another_entry_has_is_not_set_up(
     hass: HomeAssistant,
@@ -2270,7 +2337,7 @@ async def test_a_made_up_entry_whose_derived_id_another_entry_has_is_not_set_up(
         other.entry_id
     )
     # Not learned: the entry's own camera, back, would not be its device any more.
-    assert CONF_DERIVED_ID not in mock_config_entry.data
+    assert CONF_STABLE_ID not in mock_config_entry.data
 
 
 @pytest.mark.parametrize("other_disabled", [False, True], ids=["enabled", "disabled"])
@@ -2718,7 +2785,8 @@ async def test_an_entry_streaming_a_derived_id_holds_it_from_another_entry(
     """Test the ID an entry with a made-up one streams under is not set up again.
 
     Its entities are under its made-up ID: another entry for the derived ID would
-    open a second stream of the device. Once it is unloaded, the other is set up.
+    open a second stream of the device. Nor once it is unloaded: it recorded the
+    derived ID as its device's, and could not be set up again.
     """
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
@@ -2745,9 +2813,9 @@ async def test_an_entry_streaming_a_derived_id_holds_it_from_another_entry(
     assert issue_registry.async_get_issue(DOMAIN, f"identity_taken_{other.entry_id}")
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
-    assert await hass.config_entries.async_reload(other.entry_id)
+    await hass.config_entries.async_reload(other.entry_id)
     await hass.async_block_till_done()
-    assert other.state is ConfigEntryState.LOADED
+    assert other.state is ConfigEntryState.SETUP_ERROR
 
 
 # An own ID can have a "_" in it, after what has the form of a made-up one: also
@@ -4608,14 +4676,18 @@ async def test_settings_replaced_while_the_platforms_set_up_skip_the_discovery(
     mock_hikcamera.return_value.disconnect.assert_called()
 
 
+@pytest.mark.parametrize("forms", [0, 1])
 async def test_a_rejection_after_the_setup_was_cancelled_asks_for_credentials(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_hikcamera: MagicMock,
+    forms: int,
 ) -> None:
     """Test a connection the device rejects after the setup was cancelled asks again.
 
-    A cancelled setup raises no error that would ask for new credentials.
+    A cancelled setup raises no error that would ask for new credentials. With a
+    form of the entry open, Home Assistant holds the prompt back: it comes once
+    the form closes.
     """
     camera = mock_hikcamera.return_value
     camera.get_id = None
@@ -4630,6 +4702,9 @@ async def test_a_rejection_after_the_setup_was_cancelled_asks_for_credentials(
 
     mock_hikcamera.side_effect = _connect
     mock_config_entry.add_to_hass(hass)
+    opened = [
+        await mock_config_entry.start_reconfigure_flow(hass) for _ in range(forms)
+    ]
     setup = hass.async_create_task(
         hass.config_entries.async_setup(mock_config_entry.entry_id)
     )
@@ -4640,6 +4715,9 @@ async def test_a_rejection_after_the_setup_was_cancelled_asks_for_credentials(
     finish.set()
     with contextlib.suppress(asyncio.CancelledError):
         await setup
+    await hass.async_block_till_done()
+    for form in opened:
+        hass.config_entries.flow.async_abort(form["flow_id"])
     await hass.async_block_till_done()
 
     flows = hass.config_entries.flow.async_progress()
@@ -5235,3 +5313,35 @@ async def test_no_retry_of_the_image_settings_once_the_unload_began(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_the_stable_id_recorded_first_is_kept(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a later setup does not replace the stable ID an entry recorded.
+
+    A device that now gives another one is not known to be the same: the checks of
+    a reconfiguration or a reauthentication must still find the first.
+    """
+    first = str(uuid.uuid5(uuid.NAMESPACE_OID, "first"))
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Front Camera",
+        unique_id=str(uuid.uuid4()),
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
+            CONF_RANDOM_ID: True,
+            CONF_STABLE_ID: first,
+        },
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid5(uuid.NAMESPACE_OID, "other")
+
+    await setup_integration(hass, entry)
+
+    assert entry.data[CONF_STABLE_ID] == first

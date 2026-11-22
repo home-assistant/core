@@ -27,11 +27,12 @@ from syrupy.filters import props
 from homeassistant.components.hikvision.const import (
     CONF_CONFIRMED_ID,
     CONF_DECLINED,
-    CONF_DERIVED_ID,
     CONF_DISABLED_FOR_A_MOVE,
     CONF_OWN_IDS,
+    CONF_RANDOM_ID,
     CONF_RECORDER,
     CONF_RECORDER_ID,
+    CONF_STABLE_ID,
     DOMAIN,
 )
 from homeassistant.components.hikvision.coordinator import SCAN_INTERVAL
@@ -41,7 +42,15 @@ from homeassistant.components.hikvision.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_SSL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+    Platform,
+)
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -114,7 +123,7 @@ async def test_credentials_are_redacted(
             **mock_config_entry.data,
             CONF_OWN_IDS: ["own-id-of-another-device"],
             CONF_CONFIRMED_ID: "confirmed-derived-id",
-            CONF_DERIVED_ID: "learned-derived-id",
+            CONF_STABLE_ID: "learned-derived-id",
             CONF_DECLINED: ["declined-copy-registry-id"],
             **recorded,
         },
@@ -140,6 +149,39 @@ async def test_credentials_are_redacted(
     assert data["declined_copies"] == "**REDACTED**"
     # Kept only while a setup or a repair moves entities: redacted then too.
     assert CONF_DISABLED_FOR_A_MOVE in TO_REDACT
+
+
+@pytest.mark.usefixtures("raw_documents", "mock_image_settings")
+async def test_the_stable_id_of_an_entry_with_a_made_up_id_is_redacted(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the stable ID recorded for an entry that keeps a made-up ID is redacted.
+
+    It comes from the device's serial number or MAC address.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Front Camera",
+        unique_id=str(uuid.uuid4()),
+        data={
+            CONF_HOST: "192.0.2.1",
+            CONF_PORT: 80,
+            CONF_USERNAME: "admin",
+            CONF_PASSWORD: "secret",
+            CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
+            CONF_RANDOM_ID: True,
+        },
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid5(uuid.NAMESPACE_OID, "serial")
+    await setup_integration(hass, entry)
+    assert CONF_STABLE_ID in entry.data
+
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert result["entry"]["data"][CONF_STABLE_ID] == "**REDACTED**"
 
 
 @pytest.mark.usefixtures("raw_documents", "mock_image_settings")

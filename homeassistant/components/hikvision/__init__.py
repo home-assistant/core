@@ -51,6 +51,7 @@ from .const import (
     CONF_CONFIRMED_ID,
     CONF_RECORDER,
     CONF_RECORDER_ID,
+    CONF_STABLE_ID,
     CONNECTION_KEYS,
     DOMAIN,
     ISSUE_ENTRY_ID,
@@ -61,7 +62,9 @@ from .coordinator import (
     HikvisionImageClient,
     HikvisionImageCoordinator,
     async_close_client,
+    async_forget_rejected,
     async_mark_login_rejected,
+    async_note_rejected,
     async_stop_later,
     async_stop_stream,
 )
@@ -207,9 +210,24 @@ type HikvisionConfigEntry = ConfigEntry[HikvisionData]
 def _async_confirm_made_up_id(
     hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
 ) -> None:
-    """Stop the setup until the user confirms the device is the entry's."""
+    """Stop the setup until the user confirms the device is the entry's.
+
+    See needs_device_confirmation. A device that gives another derived ID than the
+    stable ID recorded for an entry with a made-up ID would take them too.
+    """
     issue_id = unconfirmed_id_issue_id(entry.entry_id)
-    if not needs_device_confirmation(entry, camera_id):
+    if needs_device_confirmation(entry, camera_id):
+        translation_key = (
+            "unconfirmed_id" if origin_unknown(entry) else "changed_device"
+        )
+    elif (
+        isinstance(camera_id, uuid.UUID)
+        and not is_random_id_made_up(camera_id)
+        and (stable_id := entry.data.get(CONF_STABLE_ID)) is not None
+        and str(camera_id) != stable_id
+    ):
+        translation_key = "changed_device"
+    else:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
         return
     ir.async_create_issue(
@@ -224,9 +242,7 @@ def _async_confirm_made_up_id(
         },
         is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
-        translation_key=(
-            "unconfirmed_id" if origin_unknown(entry) else "changed_derived_id"
-        ),
+        translation_key=translation_key,
         translation_placeholders={"name": entry.title},
     )
     raise ConfigEntryError(
@@ -236,10 +252,34 @@ def _async_confirm_made_up_id(
     )
 
 
+@callback
+def _async_record_stable_id(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
+) -> None:
+    """Record the first stable ID a device gives for an entry with a made-up ID.
+
+    pyHik 0.5.1 derives it from the serial number or MAC address, or it is the
+    device's own: a reconfiguration or a reauthentication checks the device against
+    it, as the setup takes the device that answers. A random one, from a device
+    with neither, tells nothing.
+    """
+    if (
+        CONF_STABLE_ID in entry.data
+        or is_random_id_made_up(camera_id)
+        or not is_made_up_id(entry)
+    ):
+        return
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_STABLE_ID: str(camera_id)}
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
     """Set up Hikvision from a config entry."""
     _check_no_platforms_left(hass, entry)
     await _async_stop_earlier_streams(hass, entry)
+    # Found again by this setup, if the device still rejects them.
+    async_forget_rejected(hass, entry)
     # Before the first await: a flow can save new settings while this setup still
     # connects with these, which are the ones it must be compared with.
     connection = _connection_settings(entry)
@@ -269,6 +309,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         device_id = str(entry.unique_id)
     async_check_identity_owner(hass, entry, device_id, stream_id)
     # Not before the ownership check: another entry's device would keep its ID here.
+    _async_record_stable_id(hass, entry, camera_id)
     async_learn_derived_id(hass, entry, camera_id)
     async_record_own_id(hass, entry, camera_id)
     given_ids = async_settle_identities(hass, entry, device_id, stream_id, made_up)
@@ -577,6 +618,9 @@ async def _async_connect(
             and late.auth_failed
             and _reauth_wanted(hass, entry, connection)
         ):
+            # Noted first: a form of the entry open now holds the prompt back,
+            # and asks for it as it closes.
+            async_note_rejected(hass, entry, connection)
             entry.async_start_reauth(hass)
 
     def _connect() -> HikCamera:
@@ -1511,6 +1555,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -
     for kept in (_SLOW_CHANNELS, _CHANNEL_TURNS, _CAMERAS_READ, _IMAGE_RETRIES):
         hass.data.get(kept, {}).pop(entry.entry_id, None)
     hass.data.get(_RETRY_RELOADS, set()).discard(entry.entry_id)
+    # The settings of a rejection, with their password, kept for a form.
+    async_forget_rejected(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
@@ -1624,6 +1670,7 @@ def _auth_failed_error(
     when one is wanted: otherwise the setup is only not ready.
     """
     if _reauth_wanted(hass, entry, connection):
+        async_note_rejected(hass, entry, connection)
         return ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
         )
