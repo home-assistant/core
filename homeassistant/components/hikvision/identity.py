@@ -23,12 +23,12 @@ from homeassistant.util.hass_dict import HassKey
 from .const import (
     CONF_CONFIRMED_ID,
     CONF_DECLINED,
-    CONF_DERIVED_ID,
     CONF_DISABLED_FOR_A_MOVE,
     CONF_DISABLED_WITH,
     CONF_OWN_IDS,
     CONF_RANDOM_ID,
     CONF_RECORDER,
+    CONF_STABLE_ID,
     DOMAIN,
     ISSUE_DEVICES,
     ISSUE_ENTITIES,
@@ -152,7 +152,7 @@ def another_derived_id(entry: HikvisionConfigEntry, camera_id: object) -> bool:
     """
     if (confirmed := entry.data.get(CONF_CONFIRMED_ID)) is None:
         # Or the first one a setup learned.
-        confirmed = entry.data.get(CONF_DERIVED_ID)
+        confirmed = entry.data.get(CONF_STABLE_ID)
     # A random one now is not the confirmed device's either: any device without a
     # serial number or MAC address gives one.
     return confirmed is not None and confirmed_id(camera_id) != confirmed
@@ -435,7 +435,7 @@ def async_record_random_id(
         if own and entry.data[CONF_RANDOM_ID]:
             data = {**entry.data, CONF_RANDOM_ID: False}
             data.pop(CONF_CONFIRMED_ID, None)
-            data.pop(CONF_DERIVED_ID, None)
+            data.pop(CONF_STABLE_ID, None)
             hass.config_entries.async_update_entry(entry, data=data)
             # Its copies are not those of a made-up ID: nothing to choose from.
             ir.async_delete_issue(
@@ -475,7 +475,7 @@ def async_learn_derived_id(
     if (
         entry.data.get(CONF_RANDOM_ID)
         and CONF_CONFIRMED_ID not in entry.data
-        and CONF_DERIVED_ID not in entry.data
+        and CONF_STABLE_ID not in entry.data
     ):
         _async_record_first_derived_id(hass, entry, camera_id)
 
@@ -491,7 +491,7 @@ def _async_record_first_derived_id(
     """
     if (derived := confirmed_id(camera_id)) is not True:
         hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_DERIVED_ID: derived}
+            entry, data={**entry.data, CONF_STABLE_ID: derived}
         )
 
 
@@ -1489,6 +1489,55 @@ def identity_taken_issue_id(entry_id: str) -> str:
     return f"identity_taken_{entry_id}"
 
 
+def recorded_ids_of(entry: HikvisionConfigEntry) -> tuple[str, ...]:
+    """Return the device IDs an entry recorded as its device's, besides its own.
+
+    The stable one a setup recorded, and until then the derived one the user
+    confirmed the device with: an entry that keeps a random ID may know its device
+    only by them.
+    """
+    confirmed = entry.data.get(CONF_CONFIRMED_ID)
+    return tuple(
+        recorded
+        for recorded in (
+            entry.data.get(CONF_STABLE_ID),
+            confirmed if isinstance(confirmed, str) else None,
+        )
+        if recorded is not None
+    )
+
+
+@callback
+def held_or_registered_ids(
+    hass: HomeAssistant, entry: HikvisionConfigEntry
+) -> set[str]:
+    """Return the device IDs the entry's setup holds, or its devices have as their own.
+
+    From the setup's check to its unload, a setup that failed included. Those of
+    its devices also as an older setup registered them before such IDs were
+    recorded: not a channel's, "_<digits>" after its device's ID.
+    """
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    nvr = _has_nvr(devices)
+    return {
+        *(
+            known
+            for known, holder in hass.data.get(_HELD_IDS, {}).items()
+            if holder == entry.entry_id
+        ),
+        *(
+            identifier
+            for device in devices
+            for domain, identifier in device.identifiers
+            if domain == DOMAIN
+            and not (
+                re.fullmatch(r".+_\d+", identifier)
+                and _registered_as_channel(device, nvr)
+            )
+        ),
+    }
+
+
 @callback
 def async_check_identity_owner(
     hass: HomeAssistant, entry: HikvisionConfigEntry, *device_ids: str
@@ -1509,30 +1558,17 @@ def async_check_identity_owner(
     for other in hass.config_entries.async_entries(DOMAIN):
         if other.entry_id == entry.entry_id or other.source == SOURCE_IGNORE:
             continue
-        other_devices = dr.async_entries_for_config_entry(dev_reg, other.entry_id)
-        other_nvr = _has_nvr(other_devices)
         # The complete IDs the other entry is known by: one that starts with this
         # device's ID, then "_", is another device's, not an entity or channel.
         others = {
             str(other.unique_id),
             *own_ids_of(other),
-            *(known for known, holder in held.items() if holder == other.entry_id),
-            # Its devices' own, as an older setup registered them before such IDs
-            # were recorded: not a channel, "_<digits>" after its device's ID.
-            *(
-                identifier
-                for device in other_devices
-                for domain, identifier in device.identifiers
-                if domain == DOMAIN
-                and not (
-                    re.fullmatch(r".+_\d+", identifier)
-                    and _registered_as_channel(device, other_nvr)
-                )
-            ),
+            *held_or_registered_ids(hass, other),
         }
         if (
             # Its own ID, also before it has entities, as while it is disabled.
             str(other.unique_id) in device_ids
+            or any(recorded in device_ids for recorded in recorded_ids_of(other))
             or any(held.get(device_id) == other.entry_id for device_id in device_ids)
             or any(
                 _of_id(entity.unique_id, device_id, others)
