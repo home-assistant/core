@@ -40,7 +40,6 @@ from homeassistant.components.hikvision import (
     _CHANNEL_TURNS,
     _SLOW_CHANNELS,
     IMAGE_SETTINGS_RETRY_INTERVAL,
-    IMAGE_SETTINGS_RETRY_MAX,
     NVR_DISCOVERY_TIME,
 )
 from homeassistant.components.hikvision.const import (
@@ -69,6 +68,7 @@ from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchServi
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    CONF_HOST,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -299,6 +299,82 @@ async def test_the_retry_does_not_ask_again_a_camera_without_the_settings(
     assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert sorted(asked) == [1, 2]
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_an_unexpected_error_of_one_camera_does_not_stop_the_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test the retry reads the other cameras when one fails unexpectedly.
+
+    It would end the retry each time, before the cameras behind it.
+    """
+    errors = {
+        1: [ISAPIConnectionError("timeout"), ValueError("bad XML")],
+        2: [ISAPIConnectionError("timeout")],
+    }
+
+    def _get_image_settings(
+        channel: int = 1, proxy: bool = False
+    ) -> list[ImageSetting]:
+        for error in errors[channel][:1]:
+            errors[channel].remove(error)
+            raise error
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = _get_image_settings
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(HLC_2) is None
+
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(HLC_2).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_the_reload_of_a_recovered_retry_does_not_ask_a_camera_without_them(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test the reload a recovered retry starts skips a camera refused for good.
+
+    As the retry itself does: it would be refused, and logged, again.
+    """
+    errors = {
+        1: [ISAPINotSupportedError("not supported", 403, "notSupport")] * 3,
+        2: [ISAPIError("busy", 503, "serviceUnavailable")],
+    }
+    asked: list[int] = []
+
+    def _get_image_settings(
+        channel: int = 1, proxy: bool = False
+    ) -> list[ImageSetting]:
+        asked.append(channel)
+        for error in errors[channel][:1]:
+            errors[channel].remove(error)
+            raise error
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = _get_image_settings
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(HLC_2) is None
+
+    asked.clear()
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(HLC_2).state == STATE_ON
+    assert set(asked) == {2}
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
@@ -653,27 +729,44 @@ async def test_attached_cameras_are_tried_again_after_a_connection_error(
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
-@pytest.mark.parametrize("failing", ["get_image_channels", "get_image_settings"])
-async def test_attached_cameras_are_tried_again_after_a_server_error(
+async def test_one_camera_that_stays_out_of_reach_does_not_reload_the_entry(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
     mock_nvr_image_settings: MagicMock,
-    failing: str,
+    image_values: dict[str, str],
 ) -> None:
-    """Test an NVR that answered busy gets the image entities when it recovers."""
-    working = getattr(mock_nvr_image_settings, failing).side_effect
-    getattr(mock_nvr_image_settings, failing).side_effect = ISAPIError("busy", 503)
+    """Test the cameras that work are not interrupted by the one that does not."""
+    offline = True
 
+    def get_image_values(channel: int = 1, proxy: bool = False) -> dict[str, str]:
+        if channel == 2 and offline:
+            raise ISAPIConnectionError("Timeout")
+        return dict(image_values)
+
+    mock_nvr_image_settings.get_image_values.side_effect = get_image_values
     await setup_integration(hass, mock_config_entry)
-    assert not mock_config_entry.runtime_data.image_coordinators
+    assert hass.states.get(HLC_1).state == STATE_ON
+    assert hass.states.get(HLC_2) is None
 
-    getattr(mock_nvr_image_settings, failing).side_effect = working
+    for _ in range(3):
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Only the camera that failed was asked again, and the entry was not reloaded.
+    assert mock_hikcamera.call_count == 1
+    mock_hikcamera.return_value.disconnect.assert_not_called()
+    assert mock_nvr_image_settings.get_image_channels.call_count == 1
+    assert hass.states.get(HLC_1).state == STATE_ON
+
+    offline = False
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get(HLC_1).state == STATE_ON
+    assert mock_hikcamera.call_count == 2
     assert hass.states.get(HLC_2).state == STATE_ON
 
 
@@ -702,6 +795,121 @@ async def test_cameras_left_after_the_discovery_time_are_tried_again_later(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(HLC_2).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_the_list_of_cameras_is_tried_again_after_a_connection_error(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_nvr_image_settings: MagicMock,
+) -> None:
+    """Test an NVR that was busy is read again, without reloading the entry."""
+    working = mock_nvr_image_settings.get_image_channels.return_value
+    mock_nvr_image_settings.get_image_channels.return_value = None
+    mock_nvr_image_settings.get_image_channels.side_effect = ISAPIConnectionError(
+        "Timeout"
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_hikcamera.call_count == 1
+
+    mock_nvr_image_settings.get_image_channels.side_effect = None
+    mock_nvr_image_settings.get_image_channels.return_value = working
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_hikcamera.call_count == 2
+    assert hass.states.get(HLC_1).state == STATE_ON
+    # A device that says it is an NVR needs no record of it.
+    assert CONF_RECORDER not in mock_config_entry.data
+
+
+async def test_a_recorder_that_reports_a_camera_type_is_tried_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test a timeout listing the cameras is retried when the type says camera."""
+    assert mock_hikcamera.return_value.get_type == "Camera"
+
+    def get_image_settings(channel: int = 1, proxy: bool = False):
+        if not proxy:
+            raise PROXY_ERROR
+        return settings
+
+    working = mock_nvr_image_settings.get_image_channels.return_value
+    mock_nvr_image_settings.get_image_settings.side_effect = get_image_settings
+    mock_nvr_image_settings.get_image_channels.return_value = None
+    mock_nvr_image_settings.get_image_channels.side_effect = ISAPIConnectionError(
+        "Timeout"
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(HLC_1) is None
+
+    mock_nvr_image_settings.get_image_channels.side_effect = None
+    mock_nvr_image_settings.get_image_channels.return_value = working
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # One reload, set up as an NVR at once.
+    assert mock_hikcamera.call_count == 2
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    assert hass.states.get(HLC_1).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_recorder_found_as_the_settings_change_is_not_recorded(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test the retry records nothing about a device it may no longer talk to.
+
+    The connection settings changed while it listed the cameras.
+    """
+
+    def get_image_settings(channel: int = 1, proxy: bool = False):
+        if not proxy:
+            raise PROXY_ERROR
+        return settings
+
+    working = mock_nvr_image_settings.get_image_channels.return_value
+    mock_nvr_image_settings.get_image_settings.side_effect = get_image_settings
+    mock_nvr_image_settings.get_image_channels.return_value = None
+    mock_nvr_image_settings.get_image_channels.side_effect = ISAPIConnectionError(
+        "Timeout"
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    def get_image_channels(*args: Any, **kwargs: Any) -> list[ImageChannelInfo]:
+        hass.loop.call_soon_threadsafe(
+            lambda: hass.config_entries.async_update_entry(
+                mock_config_entry,
+                data={**mock_config_entry.data, CONF_HOST: "192.168.1.200"},
+            )
+        )
+        return working
+
+    mock_nvr_image_settings.get_image_channels.side_effect = get_image_channels
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert CONF_RECORDER not in mock_config_entry.data
+    reload.assert_not_called()
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
@@ -774,16 +982,15 @@ async def test_the_cameras_that_fail_take_turns_at_the_setups(
         firsts = [tried[0]]
         for _ in range(3):
             before = len(tried)
-            freezer.tick(IMAGE_SETTINGS_RETRY_MAX + timedelta(seconds=1))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done(wait_background_tasks=True)
+            await hass.config_entries.async_reload(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
             firsts.append(tried[before])
 
     assert firsts == asked
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
-async def test_the_setups_after_one_out_of_time_keep_the_cameras_it_read(
+async def test_the_cameras_a_setup_out_of_time_left_all_get_entities(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
@@ -791,12 +998,11 @@ async def test_the_setups_after_one_out_of_time_keep_the_cameras_it_read(
     settings: list[ImageSetting],
     image_values: dict[str, str],
 ) -> None:
-    """Test cameras none of which is slow all get entities, one setup at a time.
+    """Test cameras none of which is slow all get entities, then are not read again.
 
-    Each takes too long for all to fit in one setup: the next reads those left
-    first, and keeps the ones read before, then stops retrying. The next setups
-    read the one read longest ago, and keep the others as they are now, also
-    unavailable.
+    Each takes too long for all to fit in one setup: those left are read later.
+    The next setups read the one read longest ago, and keep the others as they
+    are now, also unavailable.
     """
     asked: list[int] = []
 
@@ -813,9 +1019,10 @@ async def test_the_setups_after_one_out_of_time_keep_the_cameras_it_read(
         assert hass.states.get(HLC_1).state == STATE_ON
         assert hass.states.get(HLC_2) is None
 
-        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
+        for _ in range(2):
+            freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
 
         assert hass.states.get(HLC_1).state == STATE_ON
         assert hass.states.get(HLC_2).state == STATE_ON
@@ -854,11 +1061,11 @@ async def test_the_setups_after_one_out_of_time_keep_the_cameras_it_read(
         assert asked[-1] == 2
         assert hass.states.get(HLC_1).state == STATE_UNAVAILABLE
         reads = mock_nvr_image_settings.get_image_settings.call_count
-        freezer.tick(IMAGE_SETTINGS_RETRY_MAX)
+        freezer.tick(timedelta(hours=6))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    # Nothing left: no setup reads them again.
+    # Nothing left: none is read again.
     assert mock_nvr_image_settings.get_image_settings.call_count == reads
 
 
@@ -898,7 +1105,7 @@ async def test_cameras_without_image_settings_are_not_tried_again_and_again(
     getattr(mock_nvr_image_settings, failing).side_effect = _fails
     await setup_integration(hass, mock_config_entry)
     for _ in range(4):
-        freezer.tick(IMAGE_SETTINGS_RETRY_MAX + timedelta(seconds=1))
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -1149,22 +1356,85 @@ async def test_a_camera_left_by_one_that_fails_fast_is_read_first_by_the_retry(
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
-async def test_cameras_that_fail_together_are_tried_again_with_one_reload(
+async def test_cameras_that_fail_together_are_tried_again_by_one_retry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_nvr_image_settings: MagicMock,
 ) -> None:
-    """Test each camera that fails does not schedule a reload of its own."""
+    """Test each camera that fails does not start a retry of its own."""
     mock_nvr_image_settings.get_image_settings.side_effect = ISAPIConnectionError(
         "Timeout"
     )
     with patch(
-        "homeassistant.components.hikvision.async_call_later",
+        "homeassistant.components.hikvision.async_track_time_interval",
         return_value=lambda: None,
-    ) as call_later:
+    ) as track:
         await setup_integration(hass, mock_config_entry)
 
-    assert call_later.call_count == 1
+    assert track.call_count == 1
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_an_nvr_that_lists_no_camera_on_a_retry_is_set_up_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+) -> None:
+    """Test the list of an NVR that answers at last is read, even with no camera.
+
+    Its cameras may be connected later: the reload reads the list once more.
+    """
+    mock_nvr_image_settings.get_image_channels.side_effect = ISAPIConnectionError(
+        "Timeout"
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    mock_nvr_image_settings.get_image_channels.side_effect = None
+    mock_nvr_image_settings.get_image_channels.return_value = [
+        ImageChannelInfo(1, False, None)
+    ]
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_a_camera_that_is_still_busy_on_a_retry_is_not_set_up_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test the entry is reloaded only once the camera gives its settings."""
+
+    def get_image_settings(channel: int = 1, proxy: bool = False):
+        if channel == 2:
+            raise PROXY_ERROR
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = get_image_settings
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(HLC_2) is None
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        reload.assert_not_called()
+
+        mock_nvr_image_settings.get_image_settings.side_effect = (
+            lambda channel=1, proxy=False: settings
+        )
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
@@ -2627,6 +2897,86 @@ async def test_a_camera_that_replaced_a_recorder_with_a_made_up_id_is_a_camera(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_config_entry.runtime_data.is_nvr is recorder
     await _async_check_read_again(hass, freezer, mock_image_settings, retry)
+
+
+async def _async_set_up_a_recorder_replaced_by_a_busy_camera(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Set up a recorder recorded under a made-up ID, whose camera endpoints are busy.
+
+    Its replacement, a camera that makes up its ID too, lists no camera.
+    """
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+    mock_image_settings.get_image_settings.side_effect = ISAPIError(
+        "busy", 503, "serviceUnavailable"
+    )
+    mock_image_settings.get_image_channels.side_effect = None
+    mock_image_settings.get_image_channels.return_value = []
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=str(uuid.uuid4()),
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True, CONF_RECORDER: True},
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.runtime_data.is_nvr
+
+
+async def test_a_retry_that_reads_the_camera_settings_sets_a_recorder_up_as_one(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a retry that reads the camera settings sets it up again as a camera.
+
+    As the setup does: once its settings are read, also if its values are refused.
+    """
+    await _async_set_up_a_recorder_replaced_by_a_busy_camera(
+        hass, mock_config_entry, mock_hikcamera, mock_image_settings
+    )
+    mock_image_settings.get_image_settings.side_effect = None
+    mock_image_settings.get_image_values.side_effect = ISAPIAuthError(
+        "Forbidden", 403, "notSupport"
+    )
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert CONF_RECORDER not in mock_config_entry.data
+    reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+async def test_a_retry_that_lists_no_camera_does_not_reload_a_recorder(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test an empty list, read after the camera endpoints failed, reloads nothing.
+
+    Nothing changed: each retry would interrupt the events.
+    """
+    await _async_set_up_a_recorder_replaced_by_a_busy_camera(
+        hass, mock_config_entry, mock_hikcamera, mock_image_settings
+    )
+    lists = mock_image_settings.get_image_channels.call_count
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_image_settings.get_image_channels.call_count > lists
+    reload.assert_not_called()
 
 
 async def _async_check_read_again(
