@@ -134,8 +134,9 @@ async def _async_read_raw_documents(
     """Read the raw documents as the coordinator sends any request.
 
     One request each: the coordinator checks before each one that the credentials
-    were not rejected or replaced meanwhile. None past the deadline, nor after one
-    that did not reach the camera: each would wait as long, holding the client.
+    were not rejected or replaced meanwhile, as the event stream can have them
+    rejected while the first is sent. None past the deadline, nor after one that
+    did not reach the camera: each would wait as long, holding the client.
     """
     documents: dict[str, str] = {}
     unreached = False

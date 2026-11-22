@@ -41,6 +41,7 @@ from homeassistant.components.hikvision.diagnostics import (
     TO_REDACT,
     async_get_config_entry_diagnostics,
 )
+from homeassistant.components.hikvision.tasks import async_run_to_end
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     CONF_HOST,
@@ -684,6 +685,41 @@ async def test_a_raw_document_stops_waiting_for_its_turn_at_the_deadline(
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_raw_document_whose_worker_starts_too_late_is_not_read(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a read a busy executor starts past the deadline is not sent.
+
+    Checked before it was handed over: sent, it would hold the client for another
+    timeout of the device.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+
+    async def _started_late(*args: Any, **kwargs: Any) -> Any:
+        freezer.tick(2)
+        return await async_run_to_end(*args, **kwargs)
+
+    with (
+        patch(
+            "homeassistant.components.hikvision.coordinator.async_run_to_end",
+            _started_late,
+        ),
+        pytest.raises(TimeoutError),
+    ):
+        await coordinator.async_diagnostics_request(
+            mock_image_settings.request_raw,
+            "GET",
+            "/x",
+            deadline=hass.loop.time() + 1,
+        )
+    mock_image_settings.request_raw.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
 async def test_raw_documents_are_not_read_with_a_rejected_password(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -774,6 +810,38 @@ async def test_raw_documents_are_not_read_with_credentials_replaced_meanwhile(
     assert result["image_settings"]["raw_documents"] == {
         "capabilities": raw_documents[CAPABILITIES],
         "values": "error: the image settings client is closing",
+    }
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_password_the_stream_rejects_meanwhile_is_not_sent_again(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    raw_documents: dict[str, str],
+) -> None:
+    """Test the second document is not asked for once the stream had it rejected.
+
+    The rejection comes while the first document is read.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+
+    def _rejected_meanwhile(method: str, endpoint: str) -> RawResponse:
+        coordinator.credentials_rejected = True
+        return RawResponse(200, raw_documents[endpoint].encode())
+
+    mock_image_settings.request_raw.side_effect = _rejected_meanwhile
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    mock_image_settings.request_raw.assert_called_once_with("GET", CAPABILITIES)
+    assert result["image_settings"]["raw_documents"] == {
+        "capabilities": raw_documents[CAPABILITIES],
+        "values": "error: credentials rejected",
     }
 
 
