@@ -265,9 +265,7 @@ async def async_stop_stream(hass: HomeAssistant, data: HikvisionData) -> None:
     # jobs as it stops, and the stream thread would keep the process running.
     for attempt in range(2):
         task = data.stream_stop
-        if task is None or (
-            task.done() and (task.cancelled() or task.exception() is not None)
-        ):
+        if task is None or not stream_stop_holds(data):
             task = data.stream_stop = create_eager_task(_async_disconnect())
         try:
             await async_complete(task)
@@ -327,6 +325,18 @@ def run_marking_rejection[_T](
         if err.status_code == 401:
             data.rejected_in_a_worker = True
         raise
+
+
+def stream_stop_holds(data: HikvisionData) -> bool:
+    """Return whether the event stream is stopped, or being stopped.
+
+    Not by a stop that failed, or was cancelled before the disconnect could run:
+    the stream may still be running, and the next stop tries again.
+    """
+    task = data.stream_stop
+    return task is not None and not (
+        task.done() and (task.cancelled() or task.exception() is not None)
+    )
 
 
 @callback
@@ -390,6 +400,14 @@ class HikvisionImageClient:
         def _send(*job_args: Any) -> _T:
             if hass.is_stopping or connection_replaced(entry):
                 raise ConnectionReplacedError
+            # The stream may have had the password rejected after the caller
+            # checked it, also during the setup, before the watch of the stream
+            # deals with it.
+            if (
+                self.credentials_rejected
+                or entry.runtime_data.camera.stream_auth_failed
+            ):
+                raise ISAPIAuthError("The device rejected the credentials", 401)
             return run_marking_rejection(entry.runtime_data, job, *job_args)
 
         async def _async_failed(err: BaseException) -> None:
@@ -720,6 +738,22 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         self._async_show_rejected()
         log_credentials_rejected(self.config_entry)
         self.config_entry.async_start_reauth(self.hass)
+
+    async def async_stream_rejected(self, *, after_failed_unload: bool = False) -> None:
+        """Deal with the event stream being refused the password of this client.
+
+        The image settings use the same login: nothing sends it again, and new
+        credentials are asked for. A request that is running ends first, as its
+        result would make the entities available again.
+
+        After a failed unload, which may have shut the coordinator down, as for
+        a 401 that came during the unload (see async_unload_failed).
+        """
+        # Before the first await: a request waiting for the lock is refused.
+        self.credentials_rejected = True
+        async with self.lock:
+            pass
+        await self._async_reject_credentials(after_failed_unload=after_failed_unload)
 
     async def _async_stop_the_others(self) -> None:
         """Stop the polling of the other cameras of an NVR, which share the login.

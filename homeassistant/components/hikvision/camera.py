@@ -67,6 +67,19 @@ def _refused_error(data: HikvisionData) -> HomeAssistantError:
     return _login_rejected_error()
 
 
+def _login_rejected(data: HikvisionData) -> bool:
+    """Return whether the credentials must not be sent: the device rejected them.
+
+    The event stream, or a request, is refused them in its thread, before the entry
+    is told.
+    """
+    return (
+        data.login_rejected
+        or data.rejected_in_a_worker
+        or data.camera.stream_auth_failed
+    )
+
+
 def _login_rejected_error() -> HomeAssistantError:
     """Return the error for a request not sent: another failed login could lock the account."""
     return HomeAssistantError(translation_domain=DOMAIN, translation_key="invalid_auth")
@@ -150,7 +163,7 @@ class _SharedSnapshot:
         # Checked again when the job runs: the credentials can be rejected, or the
         # cameras removed by a reload with new settings, while it waits for a
         # worker.
-        if self._data.login_rejected or self._data.rejected_in_a_worker:
+        if _login_rejected(self._data):
             raise _LoginRejected
         # Nor once Home Assistant stops: it can cancel the request waited for
         # without stopping its worker, and the device refuses a second one.
@@ -780,7 +793,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image from the camera."""
-        if self._data.login_rejected:
+        if _login_rejected(self._data):
             raise _refused_error(self._data)
         try:
             return await self._snapshot.async_get()
@@ -804,15 +817,10 @@ class HikvisionCamera(HikvisionEntity, Camera):
     async def stream_source(self) -> str | None:
         """Return the stream source URL.
 
-        None once the credentials were rejected, also by a worker before the loop
-        records it, or the camera is being removed: a WebRTC provider registered
-        with it would keep using it.
+        None once the credentials were refused, or the camera is being removed: a
+        WebRTC provider registered with it would keep using it.
         """
-        if (
-            self._data.login_rejected
-            or self._data.rejected_in_a_worker
-            or self._removed
-        ):
+        if _login_rejected(self._data) or self._removed:
             return None
         if (
             (task := asyncio.current_task()) is not None
