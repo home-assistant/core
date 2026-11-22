@@ -33,6 +33,7 @@ from homeassistant.components.hikvision.coordinator import (
     async_stop_later,
     async_stop_stream,
 )
+from homeassistant.components.hikvision.tasks import async_run_to_end
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     HomeAssistantService,
@@ -311,6 +312,111 @@ async def test_a_cancelled_download_that_gets_a_401_still_rejects_the_password(
     assert [
         flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
     ] == [SOURCE_REAUTH] * rejected
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_download_the_executor_starts_after_the_stream_is_refused_is_not_sent(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a request already handed to a busy executor is not sent once refused.
+
+    The download checked the password before handing the request over; the stream
+    had it rejected before the executor started it.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    refused: list[asyncio.Task] = []
+    # Once: the refusal's own stop of the stream is run to its end too.
+    rejections = [coordinator.async_stream_rejected]
+
+    async def _refused_while_queued(*args: Any, **kwargs: Any) -> Any:
+        pending = list(rejections)
+        rejections.clear()
+        refused.extend(hass.async_create_task(reject()) for reject in pending)
+        return await async_run_to_end(*args, **kwargs)
+
+    with (
+        patch(
+            "homeassistant.components.hikvision.coordinator.async_run_to_end",
+            _refused_while_queued,
+        ),
+        pytest.raises(ISAPIAuthError),
+    ):
+        await coordinator.async_diagnostics_request(
+            mock_image_settings.request_raw, "GET", "/ISAPI/System/deviceInfo"
+        )
+    await asyncio.gather(*refused)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_image_settings.request_raw.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera", "update_service")
+async def test_a_write_waiting_when_the_stream_is_refused_is_not_sent(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a write that gets its turn after the stream had the password refused.
+
+    It was waiting before the refusal: it must not send the password again.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    started = threading.Event()
+    finish = threading.Event()
+
+    def _slow_poll() -> dict[str, str]:
+        started.set()
+        finish.wait(5)
+        return {}
+
+    # A poll is running: the write, then the refusal, wait for it.
+    mock_image_settings.get_image_values.side_effect = _slow_poll
+    poll = _poll(hass, freezer, coordinator)
+    assert await hass.async_add_executor_job(started.wait, 5)
+    write = _write(hass, freezer, coordinator)
+    await _turns()
+    refused = hass.async_create_task(coordinator.async_stream_rejected())
+    await _turns()
+    finish.set()
+
+    with pytest.raises(HomeAssistantError) as err:
+        await write
+    await refused
+    await poll
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert err.value.translation_key == "invalid_auth"
+    mock_image_settings.set_image_setting.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_image_settings")
+async def test_a_refused_stream_stops_before_a_running_request_ends(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the event stream stops at once, while a poll or a write holds the client.
+
+    Its retries would go on sending the rejected password until the request ends,
+    and can lock the account.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    disconnect = mock_hikcamera.return_value.disconnect
+    disconnect.reset_mock()
+
+    async with coordinator.lock:
+        refused = hass.async_create_task(coordinator.async_stream_rejected())
+        # The disconnect runs in a worker.
+        async with asyncio.timeout(5):
+            while not disconnect.called:
+                await asyncio.sleep(0.01)
+    await refused
 
 
 @pytest.mark.usefixtures("mock_hikcamera")

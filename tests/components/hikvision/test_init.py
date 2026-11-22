@@ -10,7 +10,7 @@ import logging
 import threading
 from types import ModuleType
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 import uuid
 from xml.etree.ElementTree import ParseError
 
@@ -31,6 +31,7 @@ from homeassistant.components.hikvision import (
     IMAGE_SETTINGS_RETRY_INTERVAL,
     IMAGE_SETTINGS_RETRY_MAX,
     PLATFORMS,
+    STREAM_CREDENTIALS,
     async_needs_a_restart,
     binary_sensor,
     switch,
@@ -44,12 +45,19 @@ from homeassistant.components.hikvision.const import (
     DOMAIN,
 )
 from homeassistant.components.hikvision.coordinator import (
+    SCAN_INTERVAL,
     STOP_RETRY_INTERVAL,
+    async_note_rejected,
     async_take_rejected,
 )
 from homeassistant.components.hikvision.identity import (
     async_link_entity,
     async_restore_device_disabled,
+)
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -67,6 +75,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -879,6 +888,40 @@ async def test_image_values_are_not_retried_when_the_camera_will_not_give_them(
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
+async def test_no_retry_of_the_image_settings_once_the_stream_was_refused(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the retry does not reload the entry with a password the stream had refused.
+
+    The reload would send it again, and end the reauthentication that waits for a
+    new one.
+    """
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("timeout")
+    await setup_integration(hass, mock_config_entry)
+    assert not mock_config_entry.runtime_data.image_coordinators
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    [flow] = hass.config_entries.flow.async_progress()
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    mock_schedule_reload.assert_not_called()
+    assert [f["flow_id"] for f in hass.config_entries.flow.async_progress()] == [
+        flow["flow_id"]
+    ]
+
+
 @pytest.mark.usefixtures("mock_hikcamera")
 async def test_retry_of_the_image_settings_is_cancelled_on_unload(
     hass: HomeAssistant,
@@ -1424,6 +1467,697 @@ async def test_recorder_listing_is_tried_again_after_a_timeout(
     await hass.async_block_till_done()
 
     assert client.get_image_channels.call_count == 2
+
+
+def _credentials_callback(camera: MagicMock):
+    """Return what the integration registered to watch the credentials."""
+    registered = [
+        call.args
+        for call in camera.add_update_callback.call_args_list
+        if call.args[1] == f"{TEST_DEVICE_ID}.{STREAM_CREDENTIALS}"
+    ]
+    assert len(registered) == 1
+    return registered[0][0]
+
+
+async def test_credentials_rejected_by_the_event_stream_start_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a camera without image settings still asks for new credentials."""
+    await setup_integration(hass, mock_config_entry)
+    assert not hass.config_entries.flow.async_progress()
+
+    # pyHik stops the stream and calls its callbacks, from the stream thread.
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # pyHik only slows the stream down, so it is stopped here.
+    camera.disconnect.assert_called_once()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+    # The log says nothing more is tried.
+    assert (
+        "rejected the username or password: nothing more is sent to it until it is "
+        "reauthenticated"
+    ) in caplog.text
+
+
+@pytest.mark.parametrize("when", ["while_unloading", "dealt_with_after", "after"])
+@pytest.mark.parametrize(
+    ("replaced", "asked"),
+    [
+        pytest.param({}, True, id="same_settings"),
+        pytest.param({CONF_PASSWORD: "corrected"}, False, id="new_password"),
+        pytest.param({CONF_HOST: "192.0.2.2"}, False, id="new_host"),
+    ],
+)
+async def test_a_stream_refused_around_a_failed_unload_asks_after_it(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    replaced: dict[str, object],
+    asked: bool,
+    when: str,
+) -> None:
+    """Test a refusal around an unload that fails still asks for credentials.
+
+    The entry stays loaded, and has no image settings to resume the request: the
+    refusal came while it unloaded, or after the unload failed. Not for settings
+    saved meanwhile: the old ones were refused.
+    """
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+
+    async def _refused(wait_background_tasks: bool) -> None:
+        camera.stream_auth_failed = True
+        await hass.async_add_executor_job(callback, "")
+        await hass.async_block_till_done(wait_background_tasks=wait_background_tasks)
+
+    async def _failing_unload(*args: object) -> None:
+        if when != "after":
+            # Dealt with in the background: before the unload fails, or after.
+            await _refused(when == "while_unloading")
+        if replaced:
+            hass.config_entries.async_update_entry(
+                mock_config_entry, data={**mock_config_entry.data, **replaced}
+            )
+        raise HomeAssistantError("stuck")
+
+    with patch.object(
+        hass.config_entries, "async_unload_platforms_or_raise", _failing_unload
+    ):
+        assert not await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    if when == "after":
+        await _refused(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
+    assert mock_config_entry.runtime_data.unload_failed
+    camera.disconnect.assert_called()
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == (
+        [SOURCE_REAUTH] if asked else []
+    )
+
+
+@pytest.mark.parametrize("forms", [0, 1])
+async def test_a_stream_refused_while_its_stop_fails_is_left_to_the_next_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    forms: int,
+) -> None:
+    """Test a refusal while the unload stops the stream asks for nothing.
+
+    The platforms are gone: the entry is unloaded all the same, and the stop is
+    tried again until it works. The next setup asks, if the device still refuses
+    the password. Also with a reconfigure form open.
+    """
+    await setup_integration(hass, mock_config_entry)
+    opened = [
+        await mock_config_entry.start_reconfigure_flow(hass) for _ in range(forms)
+    ]
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+    stopping = threading.Event()
+    refused = threading.Event()
+
+    def _stuck_disconnect() -> None:
+        stopping.set()
+        refused.wait(5)
+        # Once: the stop at the end of the test works.
+        camera.disconnect.side_effect = None
+        raise RuntimeError("stuck")
+
+    camera.disconnect.side_effect = _stuck_disconnect
+    unload = hass.async_create_task(
+        hass.config_entries.async_unload(mock_config_entry.entry_id)
+    )
+    assert await hass.async_add_executor_job(stopping.wait, 5)
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(callback, "")
+    for _ in range(10):
+        await asyncio.sleep(0)
+    refused.set()
+    await unload
+    await hass.async_block_till_done(wait_background_tasks=True)
+    for form in opened:
+        hass.config_entries.flow.async_abort(form["flow_id"])
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert not hass.config_entries.flow.async_progress()
+    stops = camera.disconnect.call_count
+    freezer.tick(STOP_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert camera.disconnect.call_count == stops + 1
+
+
+async def test_a_refusal_queued_before_the_unload_ended_is_ignored(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a stream refusal heard as the unload ends finds the entry gone.
+
+    The stop of the stream failed, so nothing holds it back: queued in the loop,
+    it runs once the entry no longer has this setup.
+    """
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+    camera.disconnect.side_effect = [RuntimeError("stuck"), None]
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(callback, "")
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert "Exception in callback" not in caplog.text
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_a_refusal_after_the_entry_was_removed_asks_for_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a stream left running by a failed unload asks nothing once removed.
+
+    Home Assistant no longer knows the entry: starting its reauthentication fails.
+    """
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms_or_raise",
+        side_effect=HomeAssistantError("stuck"),
+    ):
+        assert not await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.config_entries.async_remove(mock_config_entry.entry_id)
+
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(callback, "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_a_poll_refused_after_the_entry_was_removed_asks_for_nothing(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a poll a failed unload left running asks nothing once removed.
+
+    Home Assistant no longer knows the entry: starting its reauthentication fails.
+    """
+    await setup_integration(hass, mock_config_entry)
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms_or_raise",
+        side_effect=HomeAssistantError("stuck"),
+    ):
+        assert not await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    started = threading.Event()
+    finish = threading.Event()
+
+    def _refused(*args: object, **kwargs: object) -> None:
+        started.set()
+        finish.wait(5)
+        raise ISAPIAuthError("Invalid credentials", 401)
+
+    mock_image_settings.get_image_values.side_effect = _refused
+    freezer.tick(coordinator.update_interval + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    assert await hass.async_add_executor_job(started.wait, 5)
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    finish.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.parametrize("unload_failed", [False, True])
+async def test_a_stream_refused_once_the_unload_failed_asks_at_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    unload_failed: bool,
+) -> None:
+    """Test a refusal dealt with after the unload failed, still unloading, asks.
+
+    Home Assistant marks the entry as failed to unload a moment after the unload
+    dealt with what it deferred: a refusal deferred then would never be asked for.
+    """
+    await setup_integration(hass, mock_config_entry)
+    data = mock_config_entry.runtime_data
+    camera = mock_hikcamera.return_value
+    mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+    data.unload_failed = unload_failed
+
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == (
+        [SOURCE_REAUTH] if unload_failed else []
+    )
+    assert data.stream_rejection_deferred is not unload_failed
+    mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+
+async def _async_refused_after_an_unload_that_failed_to_stop(
+    hass: HomeAssistant, entry: MockConfigEntry, camera: MagicMock
+) -> None:
+    """Fail the unload before the stream is stopped, then refuse the stream."""
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms_or_raise",
+        side_effect=HomeAssistantError("stuck"),
+    ):
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.FAILED_UNLOAD
+    camera.disconnect.reset_mock()
+
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_a_stream_refused_after_a_failed_stop_asks_for_credentials(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a stream left running by an unload that failed to stop it is dealt with.
+
+    The stop failed, so the stream may still be sending the rejected password: it
+    is stopped again, and new credentials are asked for.
+    """
+    await setup_integration(hass, mock_config_entry)
+    assert not mock_config_entry.runtime_data.image_coordinators
+    camera = mock_hikcamera.return_value
+
+    await _async_refused_after_an_unload_that_failed_to_stop(
+        hass, mock_config_entry, camera
+    )
+
+    camera.disconnect.assert_called_once()
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+@pytest.mark.usefixtures("mock_image_settings")
+async def test_a_stream_refused_after_a_failed_stop_stops_the_image_settings(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the same with image settings, whose coordinators the unload shut down."""
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    camera = mock_hikcamera.return_value
+
+    await _async_refused_after_an_unload_that_failed_to_stop(
+        hass, mock_config_entry, camera
+    )
+
+    camera.disconnect.assert_called_once()
+    assert isinstance(coordinator.last_exception, ConfigEntryAuthFailed)
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+async def test_a_stream_that_is_only_down_does_not_start_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the callback is called for every change of the stream."""
+    await setup_integration(hass, mock_config_entry)
+
+    camera = mock_hikcamera.return_value
+    camera.stream_connected = False
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_credentials_refused_before_the_watch_started_start_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a refusal that came while the entry was still being set up is not lost.
+
+    Nor is the rejected password sent again to discover the image settings.
+    """
+    mock_hikcamera.return_value.stream_auth_failed = True
+
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_image_settings.get_image_settings.assert_not_called()
+    mock_hikcamera.return_value.disconnect.assert_called()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_the_first_read_is_not_sent_once_the_stream_was_refused(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a refusal during the discovery stops the first read of the values too."""
+    camera = mock_hikcamera.return_value
+    settings = mock_image_settings.get_image_settings.return_value
+
+    def _discover() -> list:
+        camera.stream_auth_failed = True
+        return settings
+
+    mock_image_settings.get_image_settings.side_effect = _discover
+
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_image_settings.get_image_values.assert_not_called()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_a_discovery_queued_when_the_stream_is_refused_is_not_sent(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a discovery request that starts after the stream was refused is not sent.
+
+    The request was checked before it was queued, but a busy executor started it
+    late.
+    """
+    reads = iter([False])
+    type(mock_hikcamera.return_value).stream_auth_failed = PropertyMock(
+        side_effect=lambda: next(reads, True)
+    )
+
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_image_settings.get_image_settings.assert_not_called()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_credentials_rejected_by_the_event_stream_stop_the_image_settings(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the image settings do not send the rejected password either."""
+    await setup_integration(hass, mock_config_entry)
+    entity_id = "number.front_camera_brightness"
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+    reads = mock_image_settings.get_image_values.call_count
+
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(SCAN_INTERVAL * 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert mock_image_settings.get_image_values.call_count == reads
+    camera.disconnect.assert_called()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_a_read_that_ends_after_the_stream_was_refused_shows_nothing(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a read running when the stream is refused does not bring the entities back.
+
+    It ends with the old password's answer: the entities stay unavailable, and the
+    polling stays stopped.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity_id = "number.front_camera_brightness"
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    values = mock_image_settings.get_image_values.return_value
+    started = threading.Event()
+    release = threading.Event()
+
+    def _slow_read(*args: object, **kwargs: object) -> object:
+        started.set()
+        release.wait(10)
+        return values
+
+    mock_image_settings.get_image_values.side_effect = _slow_read
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_add_executor_job(started.wait, 10)
+
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    try:
+        await hass.async_add_executor_job(_credentials_callback(camera), "")
+        for _ in range(10):
+            await asyncio.sleep(0)
+    finally:
+        release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    reads = mock_image_settings.get_image_values.call_count
+    freezer.tick(SCAN_INTERVAL * 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert coordinator.credentials_rejected
+    assert mock_image_settings.get_image_values.call_count == reads
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_credentials_rejected_by_the_stream_are_dealt_with_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the callback, which is called for every change, does not repeat itself."""
+    await setup_integration(hass, mock_config_entry)
+
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    callback = _credentials_callback(camera)
+    for _ in range(3):
+        await hass.async_add_executor_job(callback, "")
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    camera.disconnect.assert_called_once()
+    assert len(hass.config_entries.flow.async_progress()) == 1
+
+
+async def test_nothing_is_sent_while_the_stream_is_being_stopped(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a write that comes while the stream is stopped does not send the password."""
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    started = threading.Event()
+    release = threading.Event()
+
+    def disconnect() -> None:
+        started.set()
+        release.wait(10)
+
+    # A plain function, so that it runs in a thread and blocks only itself.
+    camera.disconnect = disconnect
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_add_executor_job(started.wait, 10)
+
+    try:
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                NUMBER_DOMAIN,
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.front_camera_brightness",
+                    NumberServiceArgument.VALUE: 20,
+                },
+                blocking=True,
+            )
+    finally:
+        release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_image_settings.set_image_setting.assert_not_called()
+
+
+async def test_a_failed_stream_stop_after_the_stream_was_refused_still_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test new credentials are asked for even if the stream could not be stopped.
+
+    Nothing else would ask for them: the refusal is dealt with once. Nor stop the
+    stream, which still sends the rejected ones: the stop is tried again.
+    """
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    camera.disconnect.side_effect = [RuntimeError("thread stuck"), None]
+    camera.stream_auth_failed = True
+
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Error while stopping the event stream of Front Camera" in caplog.text
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert camera.disconnect.call_count == 1
+
+    freezer.tick(STOP_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert camera.disconnect.call_count == 2
+    camera.disconnect.side_effect = None
+
+
+async def test_no_reauth_once_home_assistant_stops_while_the_stream_stops(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the refusal of the stream starts no flow once Home Assistant stops."""
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+
+    def _stopping_meanwhile() -> None:
+        hass.loop.call_soon_threadsafe(hass.set_state, CoreState.stopping)
+
+    camera.disconnect.side_effect = _stopping_meanwhile
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.set_state(CoreState.running)
+
+    camera.disconnect.assert_called_once()
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_no_reauth_for_a_refusal_heard_after_the_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a refusal that was queued before the unload asks for nothing.
+
+    The unload stopped the stream: a reauthentication would outlive the entry.
+    """
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(callback, "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.usefixtures("mock_image_settings")
+async def test_refusals_heard_together_are_dealt_with_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test two refusals heard while a request runs are dealt with once.
+
+    The first waits for the request to end before it stops the stream.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+    camera.stream_auth_failed = True
+
+    def heard_twice() -> None:
+        callback("")
+        callback("")
+
+    with patch.object(
+        coordinator, "async_stream_rejected", wraps=coordinator.async_stream_rejected
+    ) as rejected:
+        async with coordinator.lock:
+            await hass.async_add_executor_job(heard_twice)
+            await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert rejected.await_count == 1
+    assert len(hass.config_entries.flow.async_progress()) == 1
+
+
+async def test_credentials_watch_is_removed_on_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test nothing is left registered on a camera that is shut down."""
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    camera.remove_update_callback.assert_any_call(
+        callback, f"{TEST_DEVICE_ID}.{STREAM_CREDENTIALS}"
+    )
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -5372,3 +6106,25 @@ async def test_the_stable_id_recorded_first_is_kept(
     await setup_integration(hass, entry)
 
     assert entry.data[CONF_STABLE_ID] == first
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_removed_entry_keeps_no_rejected_password(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the settings of a rejection go with the entry, a late one's too.
+
+    The password the device rejected would be kept until a restart otherwise.
+    """
+    await setup_integration(hass, mock_config_entry)
+    connection = mock_config_entry.runtime_data.connection
+    async_note_rejected(hass, mock_config_entry, connection)
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert async_take_rejected(hass, mock_config_entry) is None
+    # A rejection whose callback comes after the removal.
+    async_note_rejected(hass, mock_config_entry, connection)
+
+    assert async_take_rejected(hass, mock_config_entry) is None

@@ -31,7 +31,7 @@ from homeassistant.components.camera import (
     async_get_stream_source,
     async_register_webrtc_provider,
 )
-from homeassistant.components.hikvision import PLATFORMS
+from homeassistant.components.hikvision import PLATFORMS, STREAM_CREDENTIALS
 from homeassistant.components.hikvision.camera import (
     SOURCE_USERS_TIMEOUT,
     _async_retire_stream,
@@ -2498,15 +2498,18 @@ async def test_a_snapshot_waiting_for_a_worker_is_not_sent_once_rejected(
     mock_hikcamera.return_value.get_snapshot.assert_not_called()
 
 
-@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize("by_the_stream", [False, True], ids=["worker", "stream"])
 async def test_a_stream_made_before_a_rejection_is_not_given_again(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    by_the_stream: bool,
 ) -> None:
     """Test the stream is not given once a worker had the credentials rejected.
 
     Made before, it is not asked for its source again: a recording started before
-    the retirement would start it with them.
+    the retirement would start it with them. Also once the event stream had them
+    rejected, before its callback told the entry.
     """
     await setup_integration(hass, mock_config_entry)
     entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
@@ -2516,7 +2519,10 @@ async def test_a_stream_made_before_a_rejection_is_not_given_again(
     ):
         assert await entity.async_create_stream() is not None
 
-        mock_config_entry.runtime_data.rejected_in_a_worker = True
+        if by_the_stream:
+            mock_hikcamera.return_value.stream_auth_failed = True
+        else:
+            mock_config_entry.runtime_data.rejected_in_a_worker = True
 
         assert await entity.async_create_stream() is None
 
@@ -3450,3 +3456,47 @@ async def test_the_provider_that_took_over_is_registered_again_after_the_old_one
     assert second.calls[-1] == ("register", entity)
     assert second.calls.count(("register", entity)) == 2
     unregister_second()
+
+
+async def test_password_refused_to_the_event_stream_stops_the_video(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a camera without image settings stops its video once the stream is refused.
+
+    The event stream is what notices a changed password on such a camera. A
+    snapshot is refused from the moment pyHik records it, before the entry is told.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity("camera.front_camera")
+    assert entity is not None
+    stream = Stream(
+        hass,
+        "rtsp://example.invalid",
+        {},
+        MagicMock(),
+        DynamicStreamSettings(preload_stream=True),
+    )
+    entity.stream = stream
+    camera = mock_hikcamera.return_value
+    [watch] = [
+        call.args[0]
+        for call in camera.add_update_callback.call_args_list
+        if call.args[1] == f"{TEST_DEVICE_ID}.{STREAM_CREDENTIALS}"
+    ]
+
+    camera.stream_auth_failed = True
+    with pytest.raises(HomeAssistantError, match="rejected the username or password"):
+        await entity.async_camera_image()
+    with patch.object(Stream, "_stop") as stop_worker:
+        # pyHik calls its callbacks from the stream thread.
+        await hass.async_add_executor_job(watch, "")
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    stop_worker.assert_awaited()
+    assert entity.stream is None
+    assert mock_config_entry.runtime_data.login_rejected
+    assert await async_get_stream_source(hass, "camera.front_camera") is None
+    camera.get_snapshot.assert_not_called()
+    camera.get_stream_url.assert_not_called()

@@ -111,9 +111,7 @@ async def async_stop_stream(hass: HomeAssistant, data: HikvisionData) -> None:
     # jobs as it stops, and the stream thread would keep the process running.
     for attempt in range(2):
         task = data.stream_stop
-        if task is None or (
-            task.done() and (task.cancelled() or task.exception() is not None)
-        ):
+        if task is None or not stream_stop_holds(data):
             task = data.stream_stop = create_eager_task(_async_disconnect())
         try:
             await async_complete(task)
@@ -306,8 +304,11 @@ def async_note_rejected(
     """Note the settings the device rejected the credentials of.
 
     Home Assistant starts no reauthentication while a form of the entry is open:
-    the form asks for one as it closes (see the config flow's async_remove).
+    the form asks for one as it closes (see the config flow's async_remove). Not
+    for an entry removed meanwhile: its password would be kept until a restart.
     """
+    if hass.config_entries.async_get_entry(entry.entry_id) is not entry:
+        return
     hass.data.setdefault(_REJECTED, {})[entry.entry_id] = dict(connection)
 
 
@@ -323,6 +324,27 @@ def async_take_rejected(
 ) -> dict[str, object] | None:
     """Return, and forget, the settings noted as rejected for the entry."""
     return hass.data.get(_REJECTED, {}).pop(entry.entry_id, None)
+
+
+@callback
+def entry_removed(hass: HomeAssistant, entry: HikvisionConfigEntry) -> bool:
+    """Return whether the entry was removed: what still runs of it asks for nothing.
+
+    Starting its reauthentication would fail, as Home Assistant no longer knows it.
+    """
+    return hass.config_entries.async_get_entry(entry.entry_id) is not entry
+
+
+def stream_stop_holds(data: HikvisionData) -> bool:
+    """Return whether the event stream is stopped, or being stopped.
+
+    Not by a stop that failed, or was cancelled before the disconnect could run:
+    the stream may still be running, and the next stop tries again.
+    """
+    task = data.stream_stop
+    return task is not None and not (
+        task.done() and (task.cancelled() or task.exception() is not None)
+    )
 
 
 @callback
@@ -377,12 +399,13 @@ class HikvisionImageClient(ClientCloser):
         *args: Any,
         on_result: Callable[[_T], Awaitable[None]] | None = None,
         on_error: Callable[[BaseException], Awaitable[None]] | None = None,
+        deadline: float | None = None,
     ) -> _T:
         """Send a request to the device. The caller holds the lock.
 
         Checked again when a worker starts it, which a busy executor can delay: not
         sent once new settings were saved, or Home Assistant began to stop
-        (ConnectionReplacedError). Run to its end even if the caller is cancelled,
+        (ConnectionReplacedError), nor past the deadline (TimeoutError). Run to its end even if the caller is cancelled,
         which on_result or on_error are then given what it did. A 401 is recorded
         before the lock is released, in both cases: what waits for the lock must
         not send the rejected password again.
@@ -391,6 +414,17 @@ class HikvisionImageClient(ClientCloser):
         def _send(*job_args: Any) -> _T:
             if hass.is_stopping or connection_replaced(entry):
                 raise ConnectionReplacedError
+            if deadline is not None and hass.loop.time() >= deadline:
+                # It would hold the client for another timeout of the device.
+                raise TimeoutError
+            # The stream may have had the password rejected after the caller
+            # checked it, also during the setup, before the watch of the stream
+            # deals with it.
+            if (
+                self.credentials_rejected
+                or entry.runtime_data.camera.stream_auth_failed
+            ):
+                raise ISAPIAuthError("The device rejected the credentials", 401)
             return run_marking_rejection(entry.runtime_data, job, *job_args)
 
         async def _async_failed(err: BaseException) -> None:
@@ -557,7 +591,11 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 # A poll that was queued must not run once the entry is unloading,
                 # nor raise ConfigEntryAuthFailed for a rejection found meanwhile:
                 # that would start a reauthentication during the reload.
-                if self.closed or self._stopping:
+                if (
+                    self.closed
+                    or self._stopping
+                    or entry_removed(self.hass, self.config_entry)
+                ):
                     raise UpdateFailed(
                         translation_domain=DOMAIN,
                         translation_key="image_settings_closed",
@@ -580,7 +618,9 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             ):
                 # Even if cancelled: a stopped stream must still get its reauth.
                 await async_complete(self._async_poll_rejected())
-                if not self._stopping:
+                if not self._stopping and not entry_removed(
+                    self.hass, self.config_entry
+                ):
                     raise ConfigEntryAuthFailed(
                         translation_domain=DOMAIN, translation_key="invalid_auth"
                     ) from err
@@ -620,7 +660,11 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         Home Assistant is stopping, or new credentials were saved: the reload that
         applies them makes a new client and a new stream.
         """
-        return self.hass.is_stopping or self._connection_replaced
+        return (
+            self.hass.is_stopping
+            or self._connection_replaced
+            or entry_removed(self.hass, self.config_entry)
+        )
 
     @property
     def _connection_replaced(self) -> bool:
@@ -633,6 +677,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         *args: Any,
         on_result: Callable[[_T], Awaitable[None]] | None = None,
         on_error: Callable[[BaseException], Awaitable[None]] | None = None,
+        deadline: float | None = None,
     ) -> _T:
         """Send a request to the camera. The caller holds the lock.
 
@@ -647,6 +692,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 *args,
                 on_error=on_error or self._async_cancelled_request_failed,
                 on_result=on_result,
+                deadline=deadline,
             )
         except ConnectionReplacedError as err:
             # What the caller raises when it finds it before the request: a
@@ -679,8 +725,9 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             await self._async_stop_the_others()
             # Published here too: a cancelled poll raises nothing.
             self._async_show_rejected()
-            log_credentials_rejected(self.config_entry)
-            self.config_entry.async_start_reauth(self.hass)
+            if not entry_removed(self.hass, self.config_entry):
+                log_credentials_rejected(self.config_entry)
+                self.config_entry.async_start_reauth(self.hass)
 
     @callback
     def _async_show_rejected(self) -> None:
@@ -704,7 +751,10 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             self.async_update_listeners()
 
     async def _async_reject_credentials(
-        self, *, after_failed_unload: bool = False
+        self,
+        *,
+        after_failed_unload: bool = False,
+        stream_stop: asyncio.Task[None] | None = None,
     ) -> None:
         """Stop everything that would send the rejected password, and ask for one.
 
@@ -723,15 +773,46 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         if _called_off():
             # The unload, or the reload, stops the stream right after.
             return
-        await self._async_stop_stream()
+        await (stream_stop or self._async_stop_stream())
         if _called_off():
             # The unload began while the stream was stopping.
             return
         await self._async_stop_the_others()
         await self.async_shutdown()
         self._async_show_rejected()
-        log_credentials_rejected(self.config_entry)
-        self.config_entry.async_start_reauth(self.hass)
+        if not entry_removed(self.hass, self.config_entry):
+            log_credentials_rejected(self.config_entry)
+            self.config_entry.async_start_reauth(self.hass)
+
+    async def async_stream_rejected(self, *, after_failed_unload: bool = False) -> None:
+        """Deal with the event stream being refused the password of this client.
+
+        The image settings use the same login: nothing sends it again, and new
+        credentials are asked for. A request that is running ends first, as its
+        result would make the entities available again.
+
+        After a failed unload, which may have shut the coordinator down, as for
+        a 401 that came during the unload (see async_unload_failed).
+        """
+        # Before the first await: a request waiting for the lock is refused.
+        self.credentials_rejected = True
+        # The stream at once: its retries go on sending the rejected password while
+        # a poll or a write holds the lock, and can lock the account.
+        stream_stop = create_eager_task(self._async_stop_stream())
+        try:
+            async with self.lock:
+                pass
+        finally:
+            # Ended first, also if this caller is cancelled, as the lock is waited
+            # for: what stops the stream must not be left running unawaited.
+            await async_complete(stream_stop)
+        # Again: an unload may have failed meanwhile, and the request that ended
+        # made the entities available again after it showed them rejected.
+        await self._async_reject_credentials(
+            after_failed_unload=after_failed_unload
+            or self.config_entry.runtime_data.unload_failed,
+            stream_stop=stream_stop,
+        )
 
     async def _async_stop_the_others(self) -> None:
         """Stop the polling of the other cameras of an NVR, which share the login.
@@ -829,7 +910,8 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                     )
                 if deadline is not None and self.hass.loop.time() >= deadline:
                     raise TimeoutError
-                return await self._async_send(job, *args)
+                # Checked again as a worker starts it: a busy executor can delay it.
+                return await self._async_send(job, *args, deadline=deadline)
             finally:
                 lock.release()
         except ISAPIAuthError as err:
