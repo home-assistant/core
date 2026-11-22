@@ -48,9 +48,17 @@ TO_REDACT = {
     "title",
     "unique_id",
 }
-# Read by the diagnostics integration, which adds the repair issues: the title in
-# their placeholders, device IDs in their data.
-ISSUE_KEYS_TO_REDACT = {"name", ISSUE_DEVICES, ISSUE_ENTITIES, ISSUE_STREAM_IDS}
+# Read by the diagnostics integration, which adds the repair issues: the titles in
+# their placeholders, device IDs in their data. Only a persistent issue is exported
+# with them; the others are redacted too, should one become persistent.
+ISSUE_KEYS_TO_REDACT = {
+    CONF_CONFIRMED_ID,
+    ISSUE_DEVICES,
+    ISSUE_ENTITIES,
+    ISSUE_STREAM_IDS,
+    "name",
+    "other",
+}
 
 # The camera's own documents, as it sends them: they hold image settings only,
 # and are what is needed to report a camera model or add it to pyhik's tests.

@@ -14,14 +14,18 @@ from freezegun.api import FrozenDateTimeFactory
 from pyhik.image import ImageWriteResult
 from pyhik.isapi import ISAPIAuthError, ISAPIConnectionError, ISAPINotSupportedError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
 
 from homeassistant.components.camera import async_get_image
 from homeassistant.components.hikvision import (
     EVENT_PLATFORMS,
     async_retire_replaced_connection,
 )
-from homeassistant.components.hikvision.const import DOMAIN
+from homeassistant.components.hikvision.const import DOMAIN, EVENT_IMAGE_SETTING_CHANGED
 from homeassistant.components.hikvision.coordinator import (
     SCAN_INTERVAL,
     STOP_RETRY_INTERVAL,
@@ -931,13 +935,14 @@ async def test_a_cancelled_write_that_fails_still_shows_what_it_switched_off(
     mock_config_entry: MockConfigEntry,
     mock_image_settings: MagicMock,
 ) -> None:
-    """Test a blocker switched off before a failed request is shown.
+    """Test a blocker switched off before a failed request is shown, and logged.
 
     Also when the action was cancelled while the request ran: the camera is in that
     state anyway.
     """
     await setup_integration(hass, mock_config_entry)
     coordinator = mock_config_entry.runtime_data.image_coordinator
+    events = async_capture_events(hass, EVENT_IMAGE_SETTING_CHANGED)
     started = threading.Event()
     finish = threading.Event()
 
@@ -961,6 +966,7 @@ async def test_a_cancelled_write_that_fails_still_shows_what_it_switched_off(
 
     # Stored under the setting's own spelling.
     assert coordinator.data[HLC_PATH] == "false"
+    assert [e.data["name"] for e in events] == ["Front Camera Highlight compensation"]
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
