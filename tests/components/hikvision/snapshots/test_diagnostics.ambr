@@ -345,28 +345,18 @@
         }),
         'ImageFlip/ImageFlipStyle': dict({
           'known': True,
-          'linked_enabled_path': None,
+          'linked_enabled_path': 'ImageFlip/enabled',
           'max': None,
           'min': None,
-          'off_value': None,
+          'off_value': 'OFF',
           'options': list([
+            'OFF',
             'LEFTRIGHT',
             'UPDOWN',
             'CENTER',
           ]),
           'type': 'select',
           'value': None,
-        }),
-        'ImageFlip/enabled': dict({
-          'known': True,
-          'linked_enabled_path': None,
-          'max': None,
-          'min': None,
-          'off_value': None,
-          'options': list([
-          ]),
-          'type': 'switch',
-          'value': 'false',
         }),
         'IrcutFilter/IrcutFilterType': dict({
           'known': True,

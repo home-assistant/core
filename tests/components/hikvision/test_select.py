@@ -584,6 +584,67 @@ async def test_no_link_to_an_entity_this_setup_did_not_add(
     )
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_hikcamera")
+async def test_flip_direction_turns_flip_on_and_off(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    image_values: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the flip direction select, with the off option that pyHik adds.
+
+    The camera leaves the direction out while flip is off, and takes flip on only
+    with it: a direction turns flip on, and off writes only the flag.
+    """
+    caplog.set_level(logging.DEBUG, "homeassistant.components.hikvision")
+    await setup_integration(hass, mock_config_entry)
+    state = hass.states.get(FLIP_DIRECTION)
+    assert state.state == "off"
+    assert state.attributes["options"] == ["off", "leftright", "updown", "center"]
+
+    mock_image_settings.get_image_values.return_value = {
+        **image_values,
+        "ImageFlip/enabled": "true",
+        "ImageFlip/ImageFlipStyle": "UPDOWN",
+    }
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: FLIP_DIRECTION, ATTR_OPTION: "updown"},
+        blocking=True,
+    )
+    setting, value = mock_image_settings.set_image_linked_setting.call_args.args
+    assert (setting.path, setting.linked_enabled_path, value) == (
+        "ImageFlip/ImageFlipStyle",
+        "ImageFlip/enabled",
+        "UPDOWN",
+    )
+    assert "setting ImageFlip/ImageFlipStyle to UPDOWN, ImageFlip/enabled to true" in (
+        caplog.text
+    )
+    assert hass.states.get(FLIP_DIRECTION).state == "updown"
+
+    caplog.clear()
+    mock_image_settings.get_image_values.return_value = image_values
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: FLIP_DIRECTION, ATTR_OPTION: "off"},
+        blocking=True,
+    )
+    setting, value = mock_image_settings.set_image_linked_setting.call_args.args
+    assert value == "OFF"
+    assert not setting.off_value_written
+    # Only the flag is stored as changed: the camera has no direction "OFF".
+    assert "setting ImageFlip/enabled to false" in caplog.text
+    assert "ImageFlipStyle to OFF" not in caplog.text
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    assert coordinator.data.get("ImageFlip/ImageFlipStyle") != "OFF"
+    mock_image_settings.set_image_setting.assert_not_called()
+    assert hass.states.get(FLIP_DIRECTION).state == "off"
+
+
 @pytest.mark.usefixtures("mock_hikcamera")
 async def test_linked_mode_off(
     hass: HomeAssistant,

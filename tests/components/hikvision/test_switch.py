@@ -50,6 +50,7 @@ from .conftest import TEST_DEVICE_ID
 
 HLC = "switch.front_camera_highlight_compensation"
 SMART_LIGHT = "switch.front_camera_smart_supplement_light"
+ROTATE = "switch.front_camera_rotate"
 IMAGE_FLIP = "switch.front_camera_image_flip"
 
 
@@ -85,11 +86,13 @@ async def test_enabled_by_default(
 
     assert hass.states.get(HLC).state == STATE_ON
     assert hass.states.get(SMART_LIGHT).state == STATE_OFF
-    assert hass.states.get(IMAGE_FLIP) is None
+    assert hass.states.get(ROTATE) is None
     assert (
-        entity_registry.async_get(IMAGE_FLIP).disabled_by
+        entity_registry.async_get(ROTATE).disabled_by
         is er.RegistryEntryDisabler.INTEGRATION
     )
+    # The camera has a flip direction: pyHik folds the flag into its select.
+    assert entity_registry.async_get(IMAGE_FLIP) is None
 
 
 @pytest.mark.usefixtures("mock_hikcamera")

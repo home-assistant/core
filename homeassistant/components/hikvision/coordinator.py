@@ -756,11 +756,14 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         self, setting: ImageSetting, value: str, context: Context | None = None
     ) -> None:
         """Write a mode that also controls an enabled flag, such as BLC."""
-        updates = {setting.path: value}
+        off = (
+            setting.off_value is not None and value.lower() == setting.off_value.lower()
+        )
+        # The off option that pyHik adds to a mode without one, such as the flip
+        # direction, is not written: the camera only has its flag turned off.
+        updates = {} if off and not setting.off_value_written else {setting.path: value}
         if setting.linked_enabled_path:
-            updates[setting.linked_enabled_path] = (
-                "false" if value == setting.off_value else "true"
-            )
+            updates[setting.linked_enabled_path] = "false" if off else "true"
         await self._async_write(
             partial(self.client.set_image_linked_setting, **self._target),
             (setting, value),

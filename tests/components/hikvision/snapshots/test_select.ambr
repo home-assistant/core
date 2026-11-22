@@ -141,6 +141,7 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
         'leftright',
         'updown',
         'center',
@@ -181,6 +182,7 @@
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Front Camera Flip direction',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
         'leftright',
         'updown',
         'center',
@@ -191,7 +193,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unavailable',
+    'state': 'off',
   })
 # ---
 # name: test_all_entities[select.front_camera_night_to_day_sensitivity-entry]

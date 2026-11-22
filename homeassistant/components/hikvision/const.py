@@ -44,6 +44,8 @@ IMAGE_SWITCH_SETTINGS: tuple[ImageSwitchSetting, ...] = (
         path="Exposure/OverexposeSuppress/enabled",
         enabled_by_default=True,
     ),
+    # Like the backlight compensation switch: a camera with a flip direction gets
+    # the flip direction select instead, which turns flip off with its "off" option.
     ImageSwitchSetting(key="image_flip", path="ImageFlip/enabled"),
     # Called corridor mode by ISAPI: the picture is turned a quarter turn.
     ImageSwitchSetting(key="rotate", path="corridor/enabled"),

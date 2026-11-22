@@ -387,6 +387,7 @@
         "state": {
           "center": "Center",
           "leftright": "Left-right",
+          "off": "[%key:common::state::off%]",
           "updown": "Up-down"
         }
       },
@@ -634,6 +635,7 @@
         "state": {
           "center": "[%key:component::hikvision::entity::select::flip_direction::state::center%]",
           "leftright": "[%key:component::hikvision::entity::select::flip_direction::state::leftright%]",
+          "off": "[%key:common::state::off%]",
           "updown": "[%key:component::hikvision::entity::select::flip_direction::state::updown%]"
         }
       },
