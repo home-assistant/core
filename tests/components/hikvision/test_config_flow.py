@@ -25,7 +25,6 @@ from homeassistant.components.hikvision.const import (
     CONF_STABLE_ID,
     DOMAIN,
 )
-from homeassistant.components.hikvision.coordinator import async_mark_login_rejected
 from homeassistant.components.stream import Stream
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -1277,46 +1276,6 @@ async def test_a_reauth_ended_while_it_checks_saves_nothing(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "settings_changed"
     assert mock_config_entry.data[CONF_PASSWORD] == TEST_PASSWORD
-
-
-@pytest.mark.parametrize(("saved", "asked"), [(False, True), (True, False)])
-async def test_a_rejection_during_a_reconfiguration_asks_for_credentials_after(
-    hass: HomeAssistant,
-    mock_hikcamera: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    saved: bool,
-    asked: bool,
-) -> None:
-    """Test the credentials rejected while the form was open are asked for after.
-
-    Home Assistant starts no reauthentication while the form is open. Not once it
-    saved new settings: the reload applies them.
-    """
-    await setup_integration(hass, mock_config_entry)
-    result = await mock_config_entry.start_reconfigure_flow(hass)
-    async_mark_login_rejected(hass, mock_config_entry)
-    await hass.async_block_till_done()
-    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
-
-    if saved:
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                CONF_HOST: TEST_HOST,
-                CONF_PORT: TEST_PORT,
-                CONF_SSL: False,
-                CONF_VERIFY_SSL: True,
-                CONF_USERNAME: TEST_USERNAME,
-                CONF_PASSWORD: "new-password",
-            },
-        )
-        assert result["reason"] == "reconfigure_successful"
-    else:
-        hass.config_entries.flow.async_abort(result["flow_id"])
-    await hass.async_block_till_done()
-
-    flows = list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
-    assert bool(flows) is asked
 
 
 async def test_reconfigure_flow(

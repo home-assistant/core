@@ -24,7 +24,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import AbortFlow, UnknownFlow
 from homeassistant.helpers.selector import (
     TextSelector,
@@ -49,7 +49,7 @@ from .const import (
     DEFAULT_PORT,
     DOMAIN,
 )
-from .coordinator import connection_replaced
+from .coordinator import async_end_reauth_wait
 from .identity import (
     async_record_random_id,
     confirmed_id,
@@ -261,7 +261,12 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Handle the device rejecting the stored credentials."""
+        """Handle the device rejecting the stored credentials.
+
+        A wait to ask for them ends: Home Assistant can start this flow itself, as
+        after a setup that failed with them, and a prompt dismissed would come back.
+        """
+        async_end_reauth_wait(self.hass, self._get_reauth_entry())
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -350,26 +355,6 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             # Another entry can have taken the device while this was asked.
             device=(device_id, "wrong_device"),
         )
-
-    @callback
-    @override
-    def async_remove(self) -> None:
-        """Ask for new credentials if the device rejected them during a reconfiguration.
-
-        Home Assistant does not start a reauthentication while one is open: the
-        entry would stay without its controls, and nothing would ask. Not once new
-        settings were saved: the reload applies them.
-        """
-        if self.source != SOURCE_RECONFIGURE:
-            return
-        entry = self.hass.config_entries.async_get_entry(self._reconfigure_entry_id)
-        if (
-            entry is not None
-            and entry.state is ConfigEntryState.LOADED
-            and entry.runtime_data.login_rejected
-            and not connection_replaced(entry)
-        ):
-            entry.async_start_reauth(self.hass)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -610,6 +595,11 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             data.pop(CONF_RECORDER_ID, None)
             data.pop(CONF_CAMERA_ENDPOINTS, None)
         self.hass.config_entries.async_update_entry(entry, data=data)
+        # The device took these, also if they are the refused ones: none is asked
+        # for once a form is closed, nor by a refusal still being dealt with.
+        async_end_reauth_wait(self.hass, entry)
+        if (checked := getattr(entry, "runtime_data", None)) is not None:
+            checked.settings_checked = True
         if async_needs_a_restart(self.hass, entry):
             # Only a restart sets up an entry whose unload failed, also with the same
             # settings: a repair issue asks for it, and nothing connects meanwhile.

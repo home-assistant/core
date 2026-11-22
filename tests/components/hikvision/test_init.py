@@ -44,15 +44,22 @@ from homeassistant.components.hikvision.const import (
     DOMAIN,
 )
 from homeassistant.components.hikvision.coordinator import (
+    REAUTH_RETRY_INTERVAL,
     SCAN_INTERVAL,
     STOP_RETRY_INTERVAL,
+    async_start_reauth,
 )
 from homeassistant.components.number import (
     ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
     SERVICE_SET_VALUE,
 )
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_HOST,
@@ -66,7 +73,12 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     Platform,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    CoreState,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -78,6 +90,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.event import async_track_time_interval
 
 from . import setup_integration
 from .conftest import TEST_DEVICE_ID, TEST_HOST, TEST_PASSWORD, TEST_PORT, TEST_USERNAME
@@ -1499,6 +1512,130 @@ async def test_a_stream_refused_once_the_unload_failed_asks_at_once(
     mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
 
 
+async def _async_save_checked_settings_while_refused(
+    hass: HomeAssistant, entry: MockConfigEntry, camera: MagicMock
+) -> None:
+    """Fail the unload, refuse the stream, and save the same settings meanwhile.
+
+    The form saves them while the refusal is being dealt with, its stream stopping.
+    """
+    await setup_integration(hass, entry)
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms_or_raise",
+        side_effect=HomeAssistantError("boom"),
+    ):
+        await hass.config_entries.async_unload(entry.entry_id)
+    started, release = threading.Event(), threading.Event()
+
+    def _disconnect() -> None:
+        started.set()
+        release.wait(5)
+
+    camera.disconnect.side_effect = _disconnect
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    assert await hass.async_add_executor_job(started.wait, 5)
+
+    form = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        form["flow_id"],
+        {
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
+            CONF_USERNAME: TEST_USERNAME,
+        },
+    )
+    assert result["reason"] == "reconfigure_restart_required"
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_settings_checked_while_a_refusal_is_dealt_with_ask_for_none(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test settings a form checked and saved, unchanged, call off the prompt.
+
+    After a failed unload, the refusal is dealt with while the form saves them:
+    the device took them, as the password was set back on it.
+    """
+    await _async_save_checked_settings_while_refused(
+        hass, mock_config_entry, mock_hikcamera.return_value
+    )
+
+    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+async def test_a_refusal_deferred_by_the_reload_of_checked_settings_asks_for_none(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a refusal whose stop ends while checked settings reload asks nothing.
+
+    The form saves the same settings, which the device took, while the stream of an
+    old refusal still stops: the reload's unload defers it, and then fails.
+    """
+    await setup_integration(hass, mock_config_entry)
+    data = mock_config_entry.runtime_data
+    camera = mock_hikcamera.return_value
+    started, release = threading.Event(), threading.Event()
+
+    def _disconnect() -> None:
+        started.set()
+        release.wait(5)
+
+    camera.disconnect.side_effect = _disconnect
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    assert await hass.async_add_executor_job(started.wait, 5)
+
+    async def _failing_unload(*args: object) -> None:
+        release.set()
+        async with asyncio.timeout(5):
+            while not data.stream_rejection_deferred:
+                await asyncio.sleep(0.01)
+        raise HomeAssistantError("stuck")
+
+    form = await mock_config_entry.start_reconfigure_flow(hass)
+    with patch.object(
+        hass.config_entries, "async_unload_platforms_or_raise", _failing_unload
+    ):
+        await hass.config_entries.flow.async_configure(
+            form["flow_id"],
+            {
+                CONF_HOST: TEST_HOST,
+                CONF_PORT: TEST_PORT,
+                CONF_SSL: False,
+                CONF_VERIFY_SSL: True,
+                CONF_USERNAME: TEST_USERNAME,
+            },
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert data.unload_failed
+    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+@pytest.mark.usefixtures("mock_image_settings")
+async def test_settings_checked_while_the_image_settings_deal_with_a_refusal(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the image settings, which share the stream's login, ask for none either."""
+    await _async_save_checked_settings_while_refused(
+        hass, mock_config_entry, mock_hikcamera.return_value
+    )
+
+    assert mock_config_entry.runtime_data.image_coordinators
+    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
 async def _async_refused_after_an_unload_that_failed_to_stop(
     hass: HomeAssistant, entry: MockConfigEntry, camera: MagicMock
 ) -> None:
@@ -1907,6 +2044,792 @@ async def test_credentials_watch_is_removed_on_unload(
     camera.remove_update_callback.assert_any_call(
         callback, f"{TEST_DEVICE_ID}.{STREAM_CREDENTIALS}"
     )
+
+
+async def test_reauth_is_asked_again_when_a_reconfigure_form_is_closed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the entry does not stay stopped, without a prompt, behind a form."""
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Home Assistant does not start a reauthentication next to the form.
+    camera.disconnect.assert_called_once()
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_RECONFIGURE]
+
+    # Still open: nothing changes.
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_RECONFIGURE]
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_REAUTH]
+
+
+async def test_a_dismissed_prompt_is_not_brought_back_by_a_closed_form(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a refusal while the prompt and a form are open asks nothing later."""
+    await setup_integration(hass, mock_config_entry)
+    mock_config_entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    form = await mock_config_entry.start_reconfigure_flow(hass)
+
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    for flow in hass.config_entries.flow.async_progress():
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert form["type"] is FlowResultType.FORM
+    assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_a_prompt_home_assistant_opened_itself_ends_the_wait(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a prompt dismissed is not brought back by the wait for a closed form.
+
+    Home Assistant opens one itself after a setup that failed with the credentials,
+    as when the form closes while the setup cleans up.
+    """
+    await setup_integration(hass, mock_config_entry)
+    form = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    hass.config_entries.flow.async_abort(form["flow_id"])
+    mock_config_entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    for flow in hass.config_entries.flow.async_progress():
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_settings_saved_unchanged_after_a_failed_unload_end_the_wait(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test settings the device took, the refused ones too, ask for no credentials.
+
+    The password was set back on the device: the entry waits for the restart.
+    """
+    await setup_integration(hass, mock_config_entry)
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms_or_raise",
+        side_effect=HomeAssistantError("boom"),
+    ):
+        await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    form = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    result = await hass.config_entries.flow.async_configure(
+        form["flow_id"],
+        {
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
+            CONF_USERNAME: TEST_USERNAME,
+        },
+    )
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_restart_required"
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        # While discovering the image settings...
+        "get_image_settings",
+        # ...or reading their first values.
+        "get_image_values",
+    ],
+)
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_reauth_is_asked_once_a_form_closes_after_a_failed_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    refused: str,
+) -> None:
+    """Test a setup refused while a form is open still asks once it is closed.
+
+    Home Assistant cleans up the failed setup as it would unload it: the wait for
+    the form must outlive that, as the entry stays stopped.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    getattr(mock_image_settings, refused).side_effect = ISAPIAuthError("No", 401)
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_RECONFIGURE]
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_REAUTH]
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_reauth_is_asked_once_a_form_closes_after_a_cancelled_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a setup refused, then cancelled, while a form is open still asks.
+
+    Home Assistant marks the setup failed before it cleans it up: the wait for the
+    form must outlive that, as the entry stays stopped.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    settings = mock_image_settings.get_image_settings.return_value
+    started, release = threading.Event(), threading.Event()
+
+    def _discover(*args: object, **kwargs: object) -> object:
+        started.set()
+        release.wait(5)
+        return settings
+
+    mock_image_settings.get_image_settings.side_effect = _discover
+    reload = hass.async_create_task(
+        hass.config_entries.async_reload(mock_config_entry.entry_id)
+    )
+    assert await hass.async_add_executor_job(started.wait, 5)
+    # Refused meanwhile, as by the event stream.
+    async_start_reauth(hass, mock_config_entry)
+    reload.cancel()
+    release.set()
+    with contextlib.suppress(asyncio.CancelledError):
+        await reload
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_RECONFIGURE]
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_REAUTH]
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_failed_setups_behind_a_form_keep_one_wait(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test two setups refused while a form is open bring one prompt, once.
+
+    Each has its own runtime data, half a wait apart: a second wait would bring
+    the prompt back once the user closed it.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    mock_image_settings.get_image_values.side_effect = ISAPIAuthError("No", 401)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(REAUTH_RETRY_INTERVAL / 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL / 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    [reauth] = hass.config_entries.flow.async_progress()
+    assert reauth["context"]["source"] == SOURCE_REAUTH
+    hass.config_entries.flow.async_abort(reauth["flow_id"])
+    for _ in range(2):
+        freezer.tick(REAUTH_RETRY_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def _async_tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+def _sources(hass: HomeAssistant) -> list[str]:
+    return [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ]
+
+
+async def test_reauth_is_asked_once_a_form_closes_after_a_refused_connection(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a setup refused at its first connection, while a form is open, asks later.
+
+    It has no runtime data yet: the wait keeps the settings it connected with.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.get_id = None
+    camera.auth_failed = True
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert _sources(hass) == [SOURCE_RECONFIGURE]
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await _async_tick(hass, freezer)
+    assert _sources(hass) == [SOURCE_REAUTH]
+
+
+async def test_a_wait_does_not_ask_while_a_setup_runs(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a check of the wait during a setup waits for its outcome.
+
+    The setup loads: the wait ends, with no prompt for credentials that work.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.get_id = None
+    camera.auth_failed = True
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    camera.get_id = TEST_DEVICE_ID
+    camera.auth_failed = False
+    states: list[ConfigEntryState] = []
+
+    @callback
+    def check() -> None:
+        states.append(mock_config_entry.state)
+        async_fire_time_changed(hass)
+
+    def start_stream() -> None:
+        # The next check of the wait comes while the setup runs.
+        freezer.tick(REAUTH_RETRY_INTERVAL)
+        hass.loop.call_soon_threadsafe(check)
+
+    camera.start_stream.side_effect = start_stream
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert states == [ConfigEntryState.SETUP_IN_PROGRESS]
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    await _async_tick(hass, freezer)
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_a_setup_refused_after_a_failed_one_takes_over_its_wait(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the wait a failed setup kept is for the later setup it refused too.
+
+    That one loaded: a wait still for the failed one would end at its next check,
+    as the entry is set up again, and nothing would ask once the form is closed.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.get_id = None
+    camera.auth_failed = True
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    camera.get_id = TEST_DEVICE_ID
+    camera.auth_failed = False
+    camera.add_update_callback.reset_mock()
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _async_tick(hass, freezer)
+    assert _sources(hass) == [SOURCE_RECONFIGURE]
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await _async_tick(hass, freezer)
+    assert _sources(hass) == [SOURCE_REAUTH]
+
+
+async def test_a_wait_taken_over_ends_when_that_setup_unloads(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the setup that took over the wait ends it when it unloads, as its own.
+
+    The next setup cannot connect at all: it is retried, and asks if refused.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.get_id = None
+    camera.auth_failed = True
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    camera.get_id = TEST_DEVICE_ID
+    camera.auth_failed = False
+    camera.add_update_callback.reset_mock()
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    camera.get_id = None
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await _async_tick(hass, freezer)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_the_wait_kept_after_a_failed_setup_ends_once_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a wait kept through a setup that loaded ends once the entry is unloaded.
+
+    The failed setup's clean up took the unload callback that would end it.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.get_id = None
+    camera.auth_failed = True
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    camera.get_id = TEST_DEVICE_ID
+    camera.auth_failed = False
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await _async_tick(hass, freezer)
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.parametrize("ended_by", ["removed", "disabled", "loaded_again"])
+async def test_the_wait_kept_after_a_failed_setup_ends_with_the_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    ended_by: str,
+) -> None:
+    """Test the wait a failed setup keeps asks nothing once the entry is gone.
+
+    Nor once it was set up again with the credentials working.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    values = mock_image_settings.get_image_values.return_value
+    mock_image_settings.get_image_values.side_effect = ISAPIAuthError("No", 401)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.config_entries.flow.async_abort(result["flow_id"])
+
+    if ended_by == "removed":
+        await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    elif ended_by == "disabled":
+        await hass.config_entries.async_set_disabled_by(
+            mock_config_entry.entry_id, ConfigEntryDisabler.USER
+        )
+    else:
+        mock_image_settings.get_image_values.side_effect = None
+        mock_image_settings.get_image_values.return_value = values
+        mock_hikcamera.return_value.stream_auth_failed = False
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        assert mock_config_entry.state is ConfigEntryState.LOADED
+    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_reauth_is_asked_again_only_once_behind_a_closed_form(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the prompt that came back is not brought back again once it is closed.
+
+    The user may close it on purpose: the entry stays as it is until a reload.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    [reauth] = hass.config_entries.flow.async_progress()
+
+    hass.config_entries.flow.async_abort(reauth["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_reauth_is_not_asked_again_once_the_entry_is_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the wait for a closed form ends with the entry."""
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({CONF_PASSWORD: "corrected"}, id="password"),
+        pytest.param({CONF_HOST: "192.0.2.2"}, id="host"),
+        pytest.param({CONF_PORT: 8080}, id="port"),
+        pytest.param({CONF_SSL: True}, id="ssl"),
+    ],
+)
+async def test_reauth_is_not_asked_again_once_new_credentials_were_saved(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    changes: dict[str, object],
+) -> None:
+    """Test the wait for a closed form ends without asking once it has no reason to.
+
+    Saving the form reloads the entry, and the unload of that reload can fail,
+    with the new settings saved: a password, or where and how the device is
+    reached, which the form checked already.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, **changes}
+    )
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # Nor later: the wait is over.
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_reauth_is_waited_for_once_however_often_it_is_asked(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a second request behind the same form does not add a second wait.
+
+    An unload that fails asks again: a second wait would bring the prompt back
+    after the user closed the one the first brought.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(REAUTH_RETRY_INTERVAL / 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    # Asked again, half a wait later.
+    async_start_reauth(hass, mock_config_entry)
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL / 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    [reauth] = hass.config_entries.flow.async_progress()
+    hass.config_entries.flow.async_abort(reauth["flow_id"])
+    for _ in range(2):
+        freezer.tick(REAUTH_RETRY_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_a_wait_ends_once_reauth_is_asked_after_the_form_closed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a request that opens the prompt ends the wait for the form.
+
+    An unload that fails can ask again before the wait looks: the prompt opens
+    then, and the wait must not bring it back once the user closed it.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.config_entries.flow.async_abort(result["flow_id"])
+
+    async_start_reauth(hass, mock_config_entry)
+    [reauth] = hass.config_entries.flow.async_progress()
+    assert reauth["context"]["source"] == SOURCE_REAUTH
+    hass.config_entries.flow.async_abort(reauth["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.parametrize("when", ["while_unloading", "after"])
+async def test_a_stream_refused_around_a_failed_unload_waits_for_the_form(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    when: str,
+) -> None:
+    """Test a refusal around a failed unload asks once an open form is closed.
+
+    Home Assistant asks for nothing while a form of the entry is open. Closed
+    without a change, the device would stay stopped without a prompt.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+
+    async def _refused() -> None:
+        camera.stream_auth_failed = True
+        await hass.async_add_executor_job(callback, "")
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    async def _failing_unload(*args: object) -> None:
+        if when == "while_unloading":
+            await _refused()
+        raise HomeAssistantError("stuck")
+
+    with patch.object(
+        hass.config_entries, "async_unload_platforms_or_raise", _failing_unload
+    ):
+        assert not await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    if when == "after":
+        await _refused()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_RECONFIGURE]
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    [reauth] = hass.config_entries.flow.async_progress()
+    assert reauth["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_reauth_is_asked_after_an_unload_that_failed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the wait goes on while the entry unloads, and asks if the unload fails.
+
+    The entry is then still stopped, with the rejected password.
+    """
+    await setup_integration(hass, mock_config_entry)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(_credentials_callback(camera), "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not hass.config_entries.flow.async_progress()
+
+    # The unload failed.
+    mock_config_entry.mock_state(hass, ConfigEntryState.FAILED_UNLOAD)
+    freezer.tick(REAUTH_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_REAUTH]
+
+
+async def test_the_wait_for_a_closed_form_ends_when_home_assistant_stops(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the timer is one Home Assistant cancels as it stops.
+
+    Stopping does not unload the entry.
+    """
+    await setup_integration(hass, mock_config_entry)
+    await mock_config_entry.start_reconfigure_flow(hass)
+    camera = mock_hikcamera.return_value
+    camera.stream_auth_failed = True
+
+    with patch(
+        "homeassistant.components.hikvision.coordinator.async_track_time_interval",
+        wraps=async_track_time_interval,
+    ) as track:
+        await hass.async_add_executor_job(_credentials_callback(camera), "")
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    track.assert_called_once()
+    assert track.call_args.kwargs["cancel_on_shutdown"] is True
+
+
+async def test_a_stream_callback_queued_before_the_unload_does_nothing_after_it(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test an old stream does not start a reauthentication on an unloaded entry."""
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    camera.disconnect.reset_mock()
+
+    camera.stream_auth_failed = True
+    await hass.async_add_executor_job(callback, "")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    camera.disconnect.assert_not_called()
+    assert not hass.config_entries.flow.async_progress()
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
