@@ -24,6 +24,7 @@ from homeassistant.components.camera import (
     async_get_stream_source,
     async_register_webrtc_provider,
 )
+from homeassistant.components.hikvision import STREAM_CREDENTIALS
 from homeassistant.components.hikvision.const import DOMAIN
 from homeassistant.components.hikvision.coordinator import (
     SCAN_INTERVAL,
@@ -520,3 +521,47 @@ async def test_a_snapshot_waiting_for_a_worker_is_not_sent_once_rejected(
         await entity.async_camera_image()
 
     mock_hikcamera.return_value.get_snapshot.assert_not_called()
+
+
+async def test_password_refused_to_the_event_stream_stops_the_video(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a camera without image settings stops its video once the stream is refused.
+
+    The event stream is what notices a changed password on such a camera. A
+    snapshot is refused from the moment pyHik records it, before the entry is told.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity("camera.front_camera")
+    assert entity is not None
+    stream = Stream(
+        hass,
+        "rtsp://example.invalid",
+        {},
+        MagicMock(),
+        DynamicStreamSettings(preload_stream=True),
+    )
+    entity.stream = stream
+    camera = mock_hikcamera.return_value
+    [watch] = [
+        call.args[0]
+        for call in camera.add_update_callback.call_args_list
+        if call.args[1] == f"{TEST_DEVICE_ID}.{STREAM_CREDENTIALS}"
+    ]
+
+    camera.stream_auth_failed = True
+    with pytest.raises(HomeAssistantError, match="rejected the username or password"):
+        await entity.async_camera_image()
+    with patch.object(Stream, "_stop") as stop_worker:
+        # pyHik calls its callbacks from the stream thread.
+        await hass.async_add_executor_job(watch, "")
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    stop_worker.assert_awaited_once()
+    assert entity.stream is None
+    assert mock_config_entry.runtime_data.login_rejected
+    assert await async_get_stream_source(hass, "camera.front_camera") is None
+    camera.get_snapshot.assert_not_called()
+    camera.get_stream_url.assert_not_called()
