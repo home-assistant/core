@@ -2399,6 +2399,31 @@ async def test_a_failed_stream_stop_after_a_rejected_write_still_asks_for_creden
     assert mock_hikcamera.return_value.disconnect.call_count == 2
 
 
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_no_request_is_sent_once_another_worker_got_a_401(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a write queued behind a 401 a retry's worker got is not sent.
+
+    The worker marks it before the loop deals with it.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    mock_config_entry.runtime_data.rejected_in_a_worker = True
+
+    with (
+        patch(
+            "homeassistant.components.hikvision.coordinator.async_mark_login_rejected"
+        ),
+        pytest.raises(ISAPIAuthError),
+    ):
+        await coordinator._async_send(mock_image_settings.set_image_setting)
+
+    mock_image_settings.set_image_setting.assert_not_called()
+
+
 async def test_a_failed_stream_stop_after_a_rejection_is_tried_again(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

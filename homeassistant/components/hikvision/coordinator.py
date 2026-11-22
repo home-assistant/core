@@ -538,12 +538,15 @@ class HikvisionImageClient:
             # The stream may have had the password rejected after the caller
             # checked it, also during the setup, before the watch of the stream
             # deals with it.
+            data = entry.runtime_data
             if (
                 self.credentials_rejected
-                or entry.runtime_data.camera.stream_auth_failed
+                or data.camera.stream_auth_failed
+                # A 401 another worker got, as a retry's.
+                or data.rejected_in_a_worker
             ):
                 raise ISAPIAuthError("The device rejected the credentials", 401)
-            return run_marking_rejection(entry.runtime_data, job, *job_args)
+            return run_marking_rejection(data, job, *job_args)
 
         async def _async_failed(err: BaseException) -> None:
             self._async_record_rejection(hass, entry, err)

@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 import contextlib
+import dataclasses
 from datetime import timedelta
 from functools import partial
 import json
@@ -16,6 +17,7 @@ from xml.etree.ElementTree import ParseError
 
 from freezegun.api import FrozenDateTimeFactory
 from pyhik.constants import CAM_DEVICE
+from pyhik.image import ImageChannelInfo, ImageSetting
 from pyhik.isapi import (
     ISAPIAuthError,
     ISAPIConnectionError,
@@ -30,16 +32,18 @@ from homeassistant.components.hikvision import (
     _STREAMS_LEFT,
     EVENT_PLATFORMS,
     IMAGE_SETTINGS_RETRY_INTERVAL,
-    IMAGE_SETTINGS_RETRY_MAX,
     PLATFORMS,
     STREAM_CREDENTIALS,
+    HikvisionData,
     async_needs_a_restart,
     binary_sensor,
     switch,
 )
 from homeassistant.components.hikvision.const import (
+    CONF_CAMERA_ENDPOINTS,
     CONF_OWN_IDS,
     CONF_RANDOM_ID,
+    CONF_RECORDER,
     CONF_STABLE_ID,
     DOMAIN,
 )
@@ -47,6 +51,7 @@ from homeassistant.components.hikvision.coordinator import (
     REAUTH_RETRY_INTERVAL,
     SCAN_INTERVAL,
     STOP_RETRY_INTERVAL,
+    async_run_to_end,
     async_start_reauth,
 )
 from homeassistant.components.number import (
@@ -738,7 +743,7 @@ async def test_image_settings_are_tried_again_after_a_failure(
     getattr(mock_image_settings, failing).side_effect = None
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_config_entry.runtime_data.image_coordinators
@@ -762,72 +767,10 @@ async def test_image_settings_are_tried_again_after_a_server_error(
     mock_image_settings.get_image_settings.side_effect = None
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_config_entry.runtime_data.image_coordinators
-
-
-@pytest.mark.usefixtures("mock_hikcamera")
-async def test_a_camera_that_stays_offline_is_reloaded_less_and_less_often(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    mock_config_entry: MockConfigEntry,
-    mock_image_settings: MagicMock,
-) -> None:
-    """Test each failed reload waits twice as long, until one reads the settings.
-
-    Each reload restarts the event stream and the video of the camera.
-    """
-    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("down")
-    await setup_integration(hass, mock_config_entry)
-    calls = mock_image_settings.get_image_settings.call_count
-
-    async def _wait(delay: timedelta) -> int:
-        freezer.tick(delay)
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        return mock_image_settings.get_image_settings.call_count
-
-    # The first retry, then one that waits twice as long.
-    assert await _wait(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1)) > calls
-    calls = mock_image_settings.get_image_settings.call_count
-    assert await _wait(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1)) == calls
-    assert await _wait(IMAGE_SETTINGS_RETRY_INTERVAL) > calls
-
-    # Read at last: the next failure waits the least again.
-    mock_image_settings.get_image_settings.side_effect = None
-    calls = mock_image_settings.get_image_settings.call_count
-    assert await _wait(IMAGE_SETTINGS_RETRY_INTERVAL * 4) > calls
-    assert mock_config_entry.runtime_data.image_coordinators
-    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("down")
-    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-    calls = mock_image_settings.get_image_settings.call_count
-    assert await _wait(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1)) > calls
-
-
-@pytest.mark.usefixtures("mock_hikcamera")
-async def test_a_camera_offline_for_days_is_still_tried_at_the_limit(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    mock_config_entry: MockConfigEntry,
-    mock_image_settings: MagicMock,
-) -> None:
-    """Test the wait stays at the limit after many failed reloads.
-
-    Doubled without end, it would overflow, and the setup of the camera fail.
-    """
-    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("down")
-    await setup_integration(hass, mock_config_entry)
-
-    for _ in range(45):
-        calls = mock_image_settings.get_image_settings.call_count
-        freezer.tick(IMAGE_SETTINGS_RETRY_MAX)
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        assert mock_config_entry.state is ConfigEntryState.LOADED
-        assert mock_image_settings.get_image_settings.call_count > calls
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -844,7 +787,7 @@ async def test_image_settings_are_not_retried_after_an_unexpected_error(
 
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_isapi_client.assert_not_called()
 
@@ -874,7 +817,7 @@ async def test_image_values_are_not_retried_when_the_camera_will_not_give_them(
 
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_image_settings.get_image_values.assert_not_called()
     assert mock_config_entry.state is ConfigEntryState.LOADED
@@ -885,12 +828,13 @@ async def test_no_retry_of_the_image_settings_once_the_stream_was_refused(
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
     mock_image_settings: MagicMock,
 ) -> None:
     """Test the retry does not reload the entry with a password the stream had refused.
 
     The reload would send it again, and end the reauthentication that waits for a
-    new one.
+    new one. Nor does it send the password itself.
     """
     mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("timeout")
     await setup_integration(hass, mock_config_entry)
@@ -900,18 +844,316 @@ async def test_no_retry_of_the_image_settings_once_the_stream_was_refused(
     await hass.async_add_executor_job(_credentials_callback(camera), "")
     await hass.async_block_till_done(wait_background_tasks=True)
     [flow] = hass.config_entries.flow.async_progress()
+    mock_isapi_client.reset_mock()
 
     with patch.object(
         hass.config_entries, "async_schedule_reload"
     ) as mock_schedule_reload:
         freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_schedule_reload.assert_not_called()
+    mock_isapi_client.assert_not_called()
     assert [f["flow_id"] for f in hass.config_entries.flow.async_progress()] == [
         flow["flow_id"]
     ]
+
+
+@pytest.mark.parametrize("when", ["before_the_retry", "once_its_client_is_made"])
+async def test_no_retry_once_the_stream_was_refused_before_its_callback_ran(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
+    mock_image_settings: MagicMock,
+    when: str,
+) -> None:
+    """Test the retry heeds pyHik's flag, set in the stream's thread at once.
+
+    The callback that marks the login rejected runs later, in the event loop:
+    meanwhile the retry must not send the refused password, nor reload the entry.
+    """
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("timeout")
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    client = mock_isapi_client.return_value
+    mock_isapi_client.reset_mock()
+    if when == "before_the_retry":
+        camera.stream_auth_failed = True
+    else:
+
+        def _refused_meanwhile(*args: object) -> MagicMock:
+            camera.stream_auth_failed = True
+            return client
+
+        mock_isapi_client.side_effect = _refused_meanwhile
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    reload.assert_not_called()
+    client.get_image_settings.assert_not_called()
+    assert mock_isapi_client.called is (when != "before_the_retry")
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_retry_that_finds_a_lasting_error_is_not_tried_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a camera that was busy, then refuses the read, is left alone."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIError("busy", 503)
+    await setup_integration(hass, mock_config_entry)
+    mock_image_settings.get_image_settings.side_effect = ISAPIAuthError(
+        "Forbidden", 403
+    )
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_isapi_client.reset_mock()
+
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    reload.assert_not_called()
+    mock_isapi_client.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize("meanwhile", ["unloading", "new_host"])
+async def test_a_retry_stops_once_the_entry_unloads_or_its_settings_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    meanwhile: str,
+) -> None:
+    """Test a probe sends nothing more, and reloads nothing, once that happened.
+
+    During an unload the entry still has the retry's setup; new settings are those
+    a reload connects with, not the ones this retry has.
+    """
+    settings = mock_image_settings.get_image_settings.return_value
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+
+    def _change() -> None:
+        if meanwhile == "unloading":
+            mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+        else:
+            hass.config_entries.async_update_entry(
+                mock_config_entry,
+                data={**mock_config_entry.data, CONF_HOST: "192.168.1.200"},
+            )
+
+    def get_image_settings() -> list[ImageSetting]:
+        hass.loop.call_soon_threadsafe(_change)
+        return settings
+
+    mock_image_settings.get_image_settings.side_effect = get_image_settings
+    mock_image_settings.get_image_values.reset_mock()
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    mock_image_settings.get_image_values.assert_not_called()
+    reload.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "meanwhile", ["login_rejected", "stream_auth_failed", "unloading", "new_settings"]
+)
+async def test_a_retry_step_the_executor_starts_late_is_not_sent_once_stale(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+    meanwhile: str,
+) -> None:
+    """Test a request of the retry already handed to a busy executor is not sent.
+
+    After the retry checked: the stream had the password rejected (pyHik's flag,
+    set in the stream's thread, counts before the callback that marks the login
+    rejected has run), the entry began to unload, or its settings changed.
+    """
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    data = mock_config_entry.runtime_data
+    mock_image_settings.get_image_settings.reset_mock()
+
+    async def _stale_while_queued(
+        hass: HomeAssistant, job: Any, *args: Any, **kwargs: Any
+    ) -> Any:
+        if args and args[-1] is mock_image_settings:
+            # A step, handed to the executor: it is no longer wanted now.
+            if meanwhile == "login_rejected":
+                data.login_rejected = True
+            elif meanwhile == "stream_auth_failed":
+                mock_hikcamera.return_value.stream_auth_failed = True
+            elif meanwhile == "unloading":
+                mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+            else:
+                hass.config_entries.async_update_entry(
+                    mock_config_entry,
+                    data={**mock_config_entry.data, CONF_HOST: "192.168.1.200"},
+                )
+        return await async_run_to_end(hass, job, *args, **kwargs)
+
+    with (
+        patch(
+            "homeassistant.components.hikvision.async_run_to_end",
+            _stale_while_queued,
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    mock_image_settings.get_image_settings.assert_not_called()
+    reload.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("meanwhile", "deferred"),
+    [
+        pytest.param("unloading", True, id="unloading"),
+        pytest.param("new_settings", False, id="new_settings"),
+    ],
+)
+async def test_a_retry_refused_while_the_entry_unloads_asks_if_the_unload_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+    meanwhile: str,
+    deferred: bool,
+) -> None:
+    """Test a 401 that a retry gets while the entry unloads is kept for later.
+
+    If the unload fails, the stream would keep using the refused password with no
+    prompt. Not for settings saved meanwhile: the refused ones are not the entry's.
+    """
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    data = mock_config_entry.runtime_data
+    changed = threading.Event()
+
+    def _change() -> None:
+        if meanwhile == "unloading":
+            mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+        else:
+            hass.config_entries.async_update_entry(
+                mock_config_entry,
+                data={**mock_config_entry.data, CONF_HOST: "192.168.1.200"},
+            )
+        changed.set()
+
+    def get_image_settings() -> list[ImageSetting]:
+        # Sent, then the entry changes while the camera answers.
+        hass.loop.call_soon_threadsafe(_change)
+        changed.wait(timeout=10)
+        raise ISAPIAuthError("No", 401)
+
+    mock_image_settings.get_image_settings.side_effect = get_image_settings
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert data.stream_rejection_deferred is deferred
+    assert data.login_rejected is deferred
+    assert mock_hikcamera.return_value.disconnect.called is deferred
+    mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_retry_cancelled_while_its_client_is_made_closes_it(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the client of a retry the unload cancelled is closed once it exists."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    started = threading.Event()
+    release = threading.Event()
+
+    def make_client(*args: Any) -> MagicMock:
+        started.set()
+        assert release.wait(5)
+        return mock_image_settings
+
+    mock_isapi_client.side_effect = make_client
+    mock_image_settings.close.reset_mock()
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    async with asyncio.timeout(5):
+        while not started.is_set():
+            await asyncio.sleep(0)
+
+    unload = hass.async_create_task(
+        hass.config_entries.async_unload(mock_config_entry.entry_id)
+    )
+    for _ in range(10):
+        await asyncio.sleep(0)
+    release.set()
+    await unload
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_image_settings.close.assert_called_once()
+    mock_image_settings.get_image_settings.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_retry_still_running_is_not_started_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a camera that is slow to answer the retry is not asked twice at once."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    started = threading.Event()
+    release = threading.Event()
+
+    def get_image_settings() -> None:
+        started.set()
+        assert release.wait(5)
+        raise ISAPIConnectionError("busy")
+
+    mock_image_settings.get_image_settings.side_effect = get_image_settings
+    mock_isapi_client.reset_mock()
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    async with asyncio.timeout(5):
+        while not started.is_set():
+            await asyncio.sleep(0)
+
+    # The timer runs its callback at once: no wait, the first retry is blocked.
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_isapi_client.call_count == 1
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -929,7 +1171,7 @@ async def test_retry_of_the_image_settings_is_cancelled_on_unload(
     mock_image_settings.get_image_settings.side_effect = None
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
@@ -1378,7 +1620,7 @@ async def test_recorder_listing_is_tried_again_after_a_timeout(
 
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert client.get_image_channels.call_count == 2
 
@@ -2029,6 +2271,36 @@ async def test_refusals_heard_together_are_dealt_with_once(
     assert len(hass.config_entries.flow.async_progress()) == 1
 
 
+@pytest.mark.parametrize("meanwhile", ["reloaded", "unloading"])
+async def test_no_reauth_once_the_entry_changed_while_the_stream_stops(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    meanwhile: str,
+) -> None:
+    """Test a refusal asks for nothing once the entry was set up again, or unloads.
+
+    A new setup has a stream of its own; an entry that unloads needs nothing.
+    """
+    await setup_integration(hass, mock_config_entry)
+    camera = mock_hikcamera.return_value
+    callback = _credentials_callback(camera)
+
+    async def stop(hass: HomeAssistant, data: HikvisionData) -> None:
+        if meanwhile == "reloaded":
+            mock_config_entry.runtime_data = dataclasses.replace(data)
+        else:
+            mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+
+    camera.stream_auth_failed = True
+    with patch("homeassistant.components.hikvision.async_stop_stream", stop):
+        await hass.async_add_executor_job(callback, "")
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not hass.config_entries.flow.async_progress()
+    mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+
 async def test_credentials_watch_is_removed_on_unload(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -2071,7 +2343,7 @@ async def test_reauth_is_asked_again_when_a_reconfigure_form_is_closed(
     # Still open: nothing changes.
     freezer.tick(REAUTH_RETRY_INTERVAL)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert [
         flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
     ] == [SOURCE_RECONFIGURE]
@@ -2079,7 +2351,7 @@ async def test_reauth_is_asked_again_when_a_reconfigure_form_is_closed(
     hass.config_entries.flow.async_abort(result["flow_id"])
     freezer.tick(REAUTH_RETRY_INTERVAL)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert [
         flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
@@ -2832,6 +3104,568 @@ async def test_a_stream_callback_queued_before_the_unload_does_nothing_after_it(
     assert not hass.config_entries.flow.async_progress()
 
 
+async def test_a_camera_that_stays_out_of_reach_does_not_stop_the_events(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the entry is not reloaded, which restarts the stream, to try again."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    reads = mock_image_settings.get_image_settings.call_count
+
+    for _ in range(3):
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # It was read again each time, with a client that was closed after use.
+    assert mock_image_settings.get_image_settings.call_count == reads + 3
+    assert mock_image_settings.close.call_count == 3 + 1
+    # The entry, and its event stream, were left alone.
+    assert mock_hikcamera.call_count == 1
+    mock_hikcamera.return_value.disconnect.assert_not_called()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    # Once it can be read the entry is loaded again, once.
+    mock_image_settings.get_image_settings.side_effect = None
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_hikcamera.call_count == 2
+    assert mock_config_entry.runtime_data.image_coordinators
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_the_retry_stops_when_the_camera_rejects_the_password(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the retry does not send a rejected password again."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    mock_image_settings.get_image_settings.side_effect = ISAPIAuthError("No", 401)
+    mock_image_settings.get_image_settings.reset_mock()
+
+    for _ in range(3):
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_image_settings.get_image_settings.call_count == 1
+    assert not mock_config_entry.runtime_data.image_coordinators
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_no_reload_when_the_password_is_refused_during_the_last_probe(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a reload would not send the refused password again."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    data = mock_config_entry.runtime_data
+
+    def get_image_values() -> dict[str, str]:
+        # The event stream is refused the password while the probe is running.
+        data.login_rejected = True
+        return {}
+
+    mock_image_settings.get_image_settings.side_effect = None
+    mock_image_settings.get_image_values.side_effect = get_image_values
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data is data
+    assert data.image_coordinators == []
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_probe_that_ends_during_the_unload_does_not_load_the_entry_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a probe that was running when the entry was unloaded does not reload it."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    started = threading.Event()
+    release = threading.Event()
+
+    def get_image_values() -> dict[str, str]:
+        started.set()
+        assert release.wait(5)
+        return {}
+
+    mock_image_settings.get_image_settings.side_effect = None
+    # A plain function, so that it runs in a thread and blocks only itself.
+    mock_image_settings.get_image_values = get_image_values
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    async with asyncio.timeout(5):
+        while not started.is_set():
+            await asyncio.sleep(0)
+
+    unload = hass.async_create_task(
+        hass.config_entries.async_unload(mock_config_entry.entry_id)
+    )
+    # The clock is frozen, so wait for the state, not for time.
+    async with asyncio.timeout(5):
+        while mock_config_entry.state is ConfigEntryState.LOADED:
+            await asyncio.sleep(0)
+    release.set()
+    await unload
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_the_values_are_not_read_if_the_password_is_refused_meanwhile(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a probe checks again between its two requests."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    data = mock_config_entry.runtime_data
+
+    def get_image_settings() -> list:
+        # The event stream is refused the password while this is being read.
+        data.login_rejected = True
+        return []
+
+    mock_image_settings.get_image_settings.side_effect = get_image_settings
+    mock_image_settings.get_image_values.reset_mock()
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_image_settings.get_image_values.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_probe_refused_the_password_asks_for_new_credentials(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the rejection is entry-wide, so that nothing else sends the password."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+
+    mock_image_settings.get_image_settings.side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.runtime_data.login_rejected
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_retry_401_is_marked_in_its_worker(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a 401 a probe gets is marked before the loop deals with it.
+
+    A snapshot or a request queued behind it must not send the password again.
+    """
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    mock_image_settings.get_image_settings.side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+
+    with patch("homeassistant.components.hikvision._async_login_rejected"):
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    data = mock_config_entry.runtime_data
+    assert data.rejected_in_a_worker
+    assert not data.login_rejected
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_no_retry_once_a_worker_got_a_401(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the retry heeds a 401 a worker marked, before the loop records it."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    client = mock_isapi_client.return_value
+    client.reset_mock()
+    mock_config_entry.runtime_data.rejected_in_a_worker = True
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    reload.assert_not_called()
+    client.get_image_settings.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_probe_of_an_earlier_setup_does_not_reload_the_new_one(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a slow probe that ends after a reload leaves the new setup alone."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    old = mock_config_entry.runtime_data
+    started = threading.Event()
+    release = threading.Event()
+
+    def get_image_values() -> dict[str, str]:
+        started.set()
+        assert release.wait(5)
+        return {}
+
+    mock_image_settings.get_image_settings.side_effect = None
+    # A plain function, so that it runs in a thread and blocks only itself.
+    mock_image_settings.get_image_values = get_image_values
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    async with asyncio.timeout(5):
+        while not started.is_set():
+            await asyncio.sleep(0)
+
+    # A new setup took the place of the one that started the probe.
+    new = dataclasses.replace(old)
+    mock_config_entry.runtime_data = new
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data is new
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_probe_of_an_earlier_setup_does_not_reject_the_new_password(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a refusal that comes after a reload is not held against the new setup."""
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+    started = threading.Event()
+    release = threading.Event()
+
+    def get_image_values() -> dict[str, str]:
+        started.set()
+        assert release.wait(5)
+        raise ISAPIAuthError("Invalid credentials", 401)
+
+    mock_image_settings.get_image_settings.side_effect = None
+    mock_image_settings.get_image_values = get_image_values
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    async with asyncio.timeout(5):
+        while not started.is_set():
+            await asyncio.sleep(0)
+
+    new = dataclasses.replace(mock_config_entry.runtime_data)
+    mock_config_entry.runtime_data = new
+    mock_hikcamera.return_value.disconnect.reset_mock()
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not new.login_rejected
+    mock_hikcamera.return_value.disconnect.assert_not_called()
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_busy_recorder_is_read_as_a_recorder_when_it_answers_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test a camera endpoint that is not there leads to the channels of a recorder."""
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+
+    client.get_image_settings.side_effect = ISAPINotSupportedError("Not found", 404)
+    client.get_image_channels.side_effect = None
+    client.get_image_channels.reset_mock()
+    client.get_image_channels.return_value = [ImageChannelInfo(1, True, 1)]
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    client.get_image_channels.assert_called_once()
+    reload.assert_called_once_with(mock_config_entry.entry_id)
+    # Set up again as an NVR at once.
+    assert mock_config_entry.data[CONF_RECORDER] is True
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_retry_that_lists_no_camera_is_not_a_recorder(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test a device that lists no camera is not set up again as an NVR."""
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIConnectionError("busy")
+    await setup_integration(hass, mock_config_entry)
+
+    client.get_image_settings.side_effect = ISAPINotSupportedError("Not found", 404)
+    client.get_image_channels.side_effect = None
+    client.get_image_channels.return_value = [ImageChannelInfo(1, False, None)]
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    reload.assert_not_called()
+    assert CONF_RECORDER not in mock_config_entry.data
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize("status", [500, 503])
+async def test_a_camera_that_answered_busy_is_read_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    status: int,
+) -> None:
+    """Test a server error of the camera is tried again, without a manual reload."""
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIError("busy", status)
+    await setup_integration(hass, mock_config_entry)
+
+    client.get_image_settings.side_effect = None
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize(
+    "error",
+    [
+        ISAPIError("unavailable", 503),
+        ISAPIAuthError("Insufficient permissions", 403),
+    ],
+    ids=["server_error", "forbidden"],
+)
+async def test_a_retry_falls_back_to_the_recorder_on_a_server_error(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    error: ISAPIError,
+) -> None:
+    """Test a recorder that refuses the camera endpoint is not retried forever.
+
+    Also with a 403, as the setup does.
+    """
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIConnectionError("timeout")
+    await setup_integration(hass, mock_config_entry)
+
+    # Its recorder endpoints work, the camera's does not.
+    client.get_image_settings.side_effect = error
+    client.get_image_channels.side_effect = None
+    client.get_image_channels.reset_mock()
+    client.get_image_channels.return_value = [ImageChannelInfo(1, True, 1)]
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    client.get_image_channels.assert_called_once()
+    reload.assert_called_once_with(mock_config_entry.entry_id)
+    # Set up again as an NVR at once.
+    assert mock_config_entry.data[CONF_RECORDER] is True
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_retry_that_reads_the_camera_settings_finds_no_recorder(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test a camera whose settings answer is not taken for a recorder.
+
+    Its values fail, and it also lists channels: as an NVR, its image entities
+    would be replaced. Recorded as a camera, as the setup does.
+    """
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIConnectionError("timeout")
+    await setup_integration(hass, mock_config_entry)
+
+    client.get_image_settings.side_effect = None
+    client.get_image_settings.return_value = []
+    client.get_image_values.side_effect = ISAPIError("unavailable", 503)
+    client.get_image_channels.side_effect = None
+    client.get_image_channels.return_value = [ImageChannelInfo(1, True, 1)]
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert CONF_RECORDER not in mock_config_entry.data
+    assert mock_config_entry.data[CONF_CAMERA_ENDPOINTS] == TEST_DEVICE_ID
+    reload.assert_not_called()
+
+
+async def test_entities_a_disabled_recorder_found_by_a_retry_disabled_stay_disabled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the reload after a retry found a recorder keeps them disabled.
+
+    Its platforms move the reported ones to their cameras' devices, enabled: they
+    stay disabled there. One not reported stays on the recorder, disabled by it.
+    """
+    mock_hikcamera.return_value.current_event_states = {"Motion": [(False, 1)]}
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIConnectionError("timeout")
+    mock_config_entry.add_to_hass(hass)
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+    )
+    motion, staying = (
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{TEST_DEVICE_ID}_Motion_{channel}",
+            config_entry=mock_config_entry,
+            device_id=recorder.id,
+        )
+        for channel in (1, 3)
+    )
+    device_registry.async_update_device(
+        recorder.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    client.get_image_settings.side_effect = ISAPIError("unavailable", 503)
+    client.get_image_channels.side_effect = None
+    client.get_image_channels.return_value = [ImageChannelInfo(1, True, 1)]
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{TEST_DEVICE_ID}_1"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    kept = entity_registry.async_get(motion.entity_id)
+    assert kept.device_id == channel.id
+    assert kept.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    left = entity_registry.async_get(staying.entity_id)
+    assert left.device_id == recorder.id
+    assert left.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_retry_does_not_take_a_camera_read_before_for_a_recorder(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test a camera whose image settings were read before stays a camera.
+
+    Set up as an NVR, its image entities would be replaced by new ones.
+    """
+    client = mock_isapi_client.return_value
+    # It lists no setting: its camera endpoints still answered.
+    client.get_image_settings.side_effect = None
+    client.get_image_settings.return_value = []
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.data[CONF_CAMERA_ENDPOINTS] == TEST_DEVICE_ID
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    client.get_image_settings.side_effect = ISAPIConnectionError("timeout")
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    client.get_image_settings.side_effect = ISAPIError("unavailable", 503)
+    client.get_image_channels.side_effect = None
+    client.get_image_channels.reset_mock()
+    client.get_image_channels.return_value = [ImageChannelInfo(1, True, 1)]
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    client.get_image_channels.assert_not_called()
+    reload.assert_not_called()
+    assert CONF_RECORDER not in mock_config_entry.data
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_busy_camera_and_recorder_list_are_each_read_once_a_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test the list of a recorder is read once per retry, though both failed."""
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIError("busy", 503)
+    client.get_image_channels.side_effect = ISAPIError("busy", 503)
+    await setup_integration(hass, mock_config_entry)
+    client.get_image_channels.reset_mock()
+
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert client.get_image_channels.call_count == 1
+
+
 @pytest.mark.usefixtures("mock_hikcamera")
 async def test_a_camera_error_is_logged_once_when_it_is_no_recorder_either(
     hass: HomeAssistant,
@@ -3502,6 +4336,36 @@ async def test_an_entry_without_an_id_keeps_the_first_one_made_up_for_it(
     assert mock_config_entry.data[CONF_RANDOM_ID] is True
     assert before
     assert _identities(hass, mock_config_entry)[0] == before
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_discovery_whose_settings_were_replaced_meanwhile_records_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test what the old connection found is not recorded for the new one.
+
+    New connection settings were saved while the camera endpoints answered: the
+    device may be another, which the reload that follows reads again.
+    """
+    mock_config_entry.add_to_hass(hass)
+
+    def _get_image_settings(*args: object, **kwargs: object) -> list[object]:
+        hass.loop.call_soon_threadsafe(
+            lambda: hass.config_entries.async_update_entry(
+                mock_config_entry,
+                data={**mock_config_entry.data, CONF_HOST: "192.168.1.200"},
+            )
+        )
+        return []
+
+    mock_isapi_client.return_value.get_image_settings.side_effect = _get_image_settings
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert CONF_CAMERA_ENDPOINTS not in mock_config_entry.data
 
 
 async def test_a_device_whose_entities_another_entry_has_is_not_set_up(
@@ -5540,17 +6404,22 @@ async def test_image_values_are_retried_only_when_they_may_work_later(
     error: Exception,
     retried: bool,
 ) -> None:
-    """Test the values follow the same rule as the settings: busy or unreachable."""
+    """Test the values follow the same rule as the settings: busy or unreachable.
+
+    While they still fail, the entry is not reloaded.
+    """
     mock_image_settings.get_image_values.side_effect = error
     await setup_integration(hass, mock_config_entry)
     assert not mock_config_entry.runtime_data.image_coordinators
+    reads = mock_image_settings.get_image_values.call_count
 
     with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
         freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert schedule_reload.called is retried
+    assert (mock_image_settings.get_image_values.call_count > reads) is retried
+    schedule_reload.assert_not_called()
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -5568,7 +6437,7 @@ async def test_image_settings_are_not_retried_while_home_assistant_stops(
     with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
         freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     hass.set_state(CoreState.running)
 
     schedule_reload.assert_not_called()
@@ -5617,7 +6486,7 @@ async def test_a_retry_due_while_the_setup_still_runs_waits_for_it(
     mock_image_settings.get_image_settings.side_effect = None
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_config_entry.runtime_data.image_coordinators
