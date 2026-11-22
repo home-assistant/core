@@ -270,14 +270,15 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 cost_reads, bill_reads, bill_costs = await self._async_get_cost_reads(
                     account, self.api.utility.timezone(), last_stat[0]["start"]
                 )
-                bill_costs = (
-                    bill_costs
-                    or _on_bill_costs(
+                if bill_costs is None:
+                    bill_costs = _on_bill_costs(
                         last_stat,
                         last_stats[cost_statistic_id],
                         last_stats[compensation_statistic_id],
                     )
-                ) and account.read_resolution is not ReadResolution.BILLING
+                bill_costs = (
+                    bill_costs and account.read_resolution is not ReadResolution.BILLING
+                )
                 if not cost_reads and not bill_costs:
                     _LOGGER.debug("No recent usage/cost data. Skipping update")
                     continue
@@ -287,10 +288,13 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 _LOGGER.debug("Getting statistics at: %s", start)
                 # In the common case there should be a previous statistic at start time
                 # so we only need to fetch one statistic. If there isn't any, fetch all.
+                # Bill costs aren't stored at usage timestamps and keep their own sums.
                 stats = await get_instance(self.hass).async_add_executor_job(
                     self._get_statistics,
                     start,
-                    {
+                    {consumption_statistic_id, return_statistic_id}
+                    if bill_costs
+                    else {
                         cost_statistic_id,
                         compensation_statistic_id,
                         consumption_statistic_id,
@@ -622,7 +626,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
 
     async def _async_get_cost_reads(
         self, account: Account, time_zone_str: str, start_time: float | None = None
-    ) -> tuple[list[CostRead], list[CostRead], bool]:
+    ) -> tuple[list[CostRead], list[CostRead], bool | None]:
         """Get cost reads.
 
         If start_time is None, get cost reads since account activation,
@@ -634,8 +638,8 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         - hour resolution for past 2 months (if account's read resolution supports it)
 
         Returns the merged cost reads, the bill reads if they were fetched, and
-        whether the day and hour reads have usage but only $0 costs. Utilities
-        like ConEd, PSE and SCL only provide costs at bill resolution.
+        whether costs only come with bills, going by the day and hour reads.
+        Utilities like ConEd, PSE and SCL only provide costs at bill resolution.
         """
 
         def _update_with_finer_cost_reads(
@@ -684,7 +688,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             _update_with_finer_cost_reads(cost_reads, daily_cost_reads)
             fine_reads += daily_cost_reads
             if account.read_resolution is ReadResolution.DAY:
-                return cost_reads, bill_reads, _costs_missing(fine_reads)
+                return cost_reads, bill_reads, _bill_costs(fine_reads)
 
         hourly_start = end - timedelta(days=2 * 30)
         if start is not None:
@@ -701,14 +705,19 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         _update_with_finer_cost_reads(cost_reads, hourly_cost_reads)
         fine_reads += hourly_cost_reads
         _LOGGER.debug("Got %s cost reads", len(cost_reads))
-        return cost_reads, bill_reads, _costs_missing(fine_reads)
+        return cost_reads, bill_reads, _bill_costs(fine_reads)
 
 
-def _costs_missing(reads: list[CostRead]) -> bool:
-    """Return whether the reads have usage but every cost is $0."""
-    return any(
-        read.consumption or read.imported or read.exported for read in reads
-    ) and not any(read.provided_cost for read in reads)
+def _bill_costs(reads: list[CostRead]) -> bool | None:
+    """Return whether the reads have usage but every cost is $0.
+
+    Return None if the reads have neither usage nor cost.
+    """
+    if any(read.provided_cost for read in reads):
+        return False
+    if any(read.consumption or read.imported or read.exported for read in reads):
+        return True
+    return None
 
 
 def _on_bill_costs(usage_rows: list[Any], *money_rows_list: list[Any]) -> bool:

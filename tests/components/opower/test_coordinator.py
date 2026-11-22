@@ -1028,25 +1028,43 @@ async def test_coordinator_bill_costs_start_with_last_usage(
     assert (await _get_stats(hass, "cost"))[-1] == (_ny(5), 30.0, 100.0)
 
 
+CLEARED_COST = [(_ny(3), 60.0, 60.0), (_ny(4), 0.0, 60.0)]
+CLEARED_COMPENSATION = [(_ny(3), 0.0, 0.0), (_ny(4), 5.0, 5.0)]
+
+
 @pytest.mark.usefixtures("recorder_mock", "elec_account_only")
 @pytest.mark.parametrize(
-    ("compensation", "expected_compensation"),
+    ("cost", "compensation", "expected_cost", "expected_compensation"),
     [
         pytest.param(
-            [(_ny(4, 15), 0.0, 3.0)], [(_ny(4, 15), 0.0, 3.0)], id="cost_only"
+            [],
+            [(_ny(4, 15), 0.0, 3.0)],
+            CLEARED_COST,
+            [(_ny(4, 15), 0.0, 3.0)],
+            id="cost",
         ),
-        pytest.param([], [(_ny(3), 0.0, 0.0), (_ny(4), 5.0, 5.0)], id="both"),
+        pytest.param(
+            [(_ny(4, 15), 0.0, 40.0)],
+            [],
+            [(_ny(4, 15), 0.0, 40.0)],
+            CLEARED_COMPENSATION,
+            id="compensation",
+        ),
+        pytest.param([], [], CLEARED_COST, CLEARED_COMPENSATION, id="both"),
     ],
 )
 async def test_coordinator_bill_costs_backfill(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
+    cost: list[StatRow],
     compensation: list[StatRow],
+    expected_cost: list[StatRow],
     expected_compensation: list[StatRow],
 ) -> None:
-    """Test clearing the money statistics backfills them from all bills."""
+    """Test clearing a money statistic backfills it from all bills."""
     _seed_usage(hass, [(_ny(4, 15), 1.0, 1.0)])
+    _seed(hass, "cost", cost)
     _seed(hass, "compensation", compensation)
     await async_wait_recording_done(hass)
 
@@ -1056,8 +1074,63 @@ async def test_coordinator_bill_costs_backfill(
     await async_wait_recording_done(hass)
 
     assert _bill_fetch_starts(mock_opower_api) == [None]
-    assert await _get_stats(hass, "cost") == [
-        (_ny(3), 60.0, 60.0),
-        (_ny(4), 0.0, 60.0),
-    ]
+    assert await _get_stats(hass, "cost") == expected_cost
     assert await _get_stats(hass, "compensation") == expected_compensation
+
+
+@pytest.mark.usefixtures("recorder_mock", "elec_account_only")
+async def test_coordinator_bill_costs_without_usage_at_bill_start(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test updating when the last bill starts at an hour without usage."""
+    _seed_usage(hass, [(_ny(4, 30, 23), 1.0, 1.0), (_ny(5, 1, 1), 1.0, 2.0)])
+    _seed(hass, "cost", [(_ny(4), 70.0, 70.0), (_ny(5), 80.0, 150.0)])
+    _seed(hass, "compensation", [(_ny(4), 0.0, 0.0), (_ny(5), 0.0, 0.0)])
+    await async_wait_recording_done(hass)
+
+    _mock_reads(
+        mock_opower_api,
+        [_bill(4, 70.0), _bill(5, 80.0), _bill(6, 90.0)],
+        _hours(5, 1, 3),
+    )
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    assert (await _get_stats(hass, "cost"))[-1] == (_ny(6), 90.0, 240.0)
+    assert (await _get_stats(hass, "consumption"))[-1] == (_ny(5, 1, 2), 1.0, 3.0)
+
+
+@pytest.mark.usefixtures("recorder_mock", "elec_account_only")
+async def test_coordinator_interval_costs_with_uneven_history(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test interval costs are kept when the cost history ends before usage."""
+    _seed_usage(hass, [(_ny(1, 1, hour), 1.0, 1.0 + hour) for hour in range(3)])
+    _seed(hass, "cost", [(_ny(1, 1, hour), 0.5, 0.5 + hour / 2) for hour in range(2)])
+    _seed(hass, "compensation", [(_ny(1, 1, hour), 0.0, 0.0) for hour in range(2)])
+    await async_wait_recording_done(hass)
+
+    _mock_reads(
+        mock_opower_api,
+        [_bill(1, 50.0)],
+        [
+            CostRead(
+                start_time=_ny(1, 1, hour),
+                end_time=_ny(1, 1, hour + 1),
+                consumption=1.0,
+                provided_cost=0.5,
+            )
+            for hour in range(4)
+        ],
+    )
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    assert _bill_fetch_starts(mock_opower_api) == []
+    assert (await _get_stats(hass, "cost"))[-1] == (_ny(1, 1, 3), 0.5, 2.0)
