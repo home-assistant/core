@@ -8,6 +8,10 @@ DOMAIN = "hikvision"
 # own ID is too short. Not known for entries created before it was recorded.
 CONF_RANDOM_ID = "random_id"
 
+# The stable ID pyHik 0.5.1 derives from the serial number or MAC address of a device
+# whose entry keeps an ID made up at random: what tells the device apart since.
+CONF_STABLE_ID = "stable_id"
+
 # Set once a device that reports the type of a camera is found to be a recorder:
 # it is then set up as an NVR, its cameras each on a device of their own.
 CONF_RECORDER = "recorder"

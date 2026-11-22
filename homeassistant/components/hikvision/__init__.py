@@ -46,7 +46,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .const import CONF_RANDOM_ID, CONF_RECORDER, DOMAIN
+from .const import CONF_RANDOM_ID, CONF_RECORDER, CONF_STABLE_ID, DOMAIN
 from .coordinator import (
     HikvisionImageClient,
     HikvisionImageCoordinator,
@@ -145,6 +145,23 @@ def _async_record_random_id(
         return
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, CONF_RANDOM_ID: random_id}
+    )
+
+
+@callback
+def _async_record_stable_id(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
+) -> None:
+    """Record the first stable ID a device gives for an entry with a made-up ID.
+
+    pyHik 0.5.1 derives it from the serial number or MAC address: a reconfiguration
+    or a reauthentication checks the device against it. A random one, from a device
+    with neither, tells nothing.
+    """
+    if CONF_STABLE_ID in entry.data or is_random_id_made_up(camera_id):
+        return
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_STABLE_ID: str(camera_id)}
     )
 
 
@@ -284,6 +301,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     _async_record_random_id(hass, entry, camera_id)
     made_up = isinstance(camera_id, uuid.UUID) and is_made_up_id(entry)
     if made_up:
+        _async_record_stable_id(hass, entry, camera_id)
         # pyHik before 0.5.1 makes up a random ID for a device whose own ID is too
         # short, a new one at every connection. An entry created with such an ID
         # keeps it, so its device and entities stay the same. An entry with a real
