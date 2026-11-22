@@ -23,7 +23,13 @@ from homeassistant.helpers.selector import (
 )
 
 from . import async_needs_a_restart
-from .const import CONF_CONFIRMED_ID, CONF_DECLINED, CONF_RANDOM_ID, DOMAIN
+from .const import (
+    CONF_CONFIRMED_ID,
+    CONF_DECLINED,
+    CONF_RANDOM_ID,
+    CONF_STABLE_ID,
+    DOMAIN,
+)
 from .identity import (
     async_earlier_devices,
     async_earlier_entities,
@@ -735,19 +741,19 @@ class UnconfirmedIdRepairFlow(RepairsFlow):
                     description_placeholders={"name": entry.title},
                     errors={"base": "device_changed"},
                 )
-            recorded = entry.data.get(CONF_CONFIRMED_ID)
-            if CONF_RANDOM_ID in entry.data and not (
-                entry.data[CONF_RANDOM_ID]
-                and isinstance(recorded, str)
-                and recorded != confirmed
-            ):
-                # Recorded meanwhile by a reauthentication, which leaves the issue.
-                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            if entry.data.get(CONF_RANDOM_ID) is False:
+                # Its own, as a reauthentication found out meanwhile: it leaves the
+                # issue. One recorded as made up can still be asked about the
+                # stable ID it gives.
+                ir.async_delete_issue(
+                    self.hass, DOMAIN, unconfirmed_id_issue_id(entry.entry_id)
+                )
                 return self.async_abort(reason="already_finished")
             self.hass.config_entries.async_update_entry(
                 entry,
+                # The next setup records the stable ID the device gives now.
                 data={
-                    **entry.data,
+                    **{k: v for k, v in entry.data.items() if k != CONF_STABLE_ID},
                     CONF_RANDOM_ID: True,
                     CONF_CONFIRMED_ID: confirmed,
                 },

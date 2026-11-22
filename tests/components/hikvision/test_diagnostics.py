@@ -22,15 +22,25 @@ from syrupy.filters import props
 from homeassistant.components.hikvision.const import (
     CONF_CONFIRMED_ID,
     CONF_OWN_IDS,
+    CONF_RANDOM_ID,
     CONF_RECORDER,
     CONF_RECORDER_ID,
+    CONF_STABLE_ID,
     DOMAIN,
 )
 from homeassistant.components.hikvision.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_SSL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+    Platform,
+)
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -123,6 +133,39 @@ async def test_credentials_are_redacted(
     assert result["entry"]["unique_id"] == "**REDACTED**"
     assert data["own_ids"] == "**REDACTED**"
     assert data["confirmed_id"] == "**REDACTED**"
+
+
+@pytest.mark.usefixtures("raw_documents", "mock_image_settings")
+async def test_the_stable_id_of_an_entry_with_a_made_up_id_is_redacted(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the stable ID recorded for an entry that keeps a made-up ID is redacted.
+
+    It comes from the device's serial number or MAC address.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Front Camera",
+        unique_id=str(uuid.uuid4()),
+        data={
+            CONF_HOST: "192.0.2.1",
+            CONF_PORT: 80,
+            CONF_USERNAME: "admin",
+            CONF_PASSWORD: "secret",
+            CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
+            CONF_RANDOM_ID: True,
+        },
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid5(uuid.NAMESPACE_OID, "serial")
+    await setup_integration(hass, entry)
+    assert CONF_STABLE_ID in entry.data
+
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert result["entry"]["data"][CONF_STABLE_ID] == "**REDACTED**"
 
 
 @pytest.mark.usefixtures("raw_documents", "mock_image_settings")

@@ -27,12 +27,15 @@ from .const import (
     CONF_CONFIRMED_ID,
     CONF_OWN_IDS,
     CONF_RECORDER_ID,
+    CONF_STABLE_ID,
 )
 from .coordinator import HikvisionImageCoordinator
 
 # How long a download reads the cameras, before describing the rest from the cache.
 DIAGNOSTICS_TIME = timedelta(seconds=30)
 # With the IDs other devices at its address gave, and the one the user confirmed.
+# The stable ID of an entry that keeps a made-up one comes from the device's serial
+# number or MAC address, as its unique ID can.
 TO_REDACT = {
     CONF_CAMERA_ENDPOINTS,
     CONF_CONFIRMED_ID,
@@ -40,6 +43,7 @@ TO_REDACT = {
     CONF_OWN_IDS,
     CONF_PASSWORD,
     CONF_RECORDER_ID,
+    CONF_STABLE_ID,
     CONF_USERNAME,
     "title",
     "unique_id",

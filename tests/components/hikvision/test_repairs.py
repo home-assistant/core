@@ -21,6 +21,7 @@ from homeassistant.components.hikvision.const import (
     CONF_CONFIRMED_ID,
     CONF_DECLINED,
     CONF_RANDOM_ID,
+    CONF_STABLE_ID,
     DOMAIN,
 )
 from homeassistant.components.hikvision.identity import declined_copy
@@ -953,6 +954,95 @@ async def test_copies_under_the_derived_id_settle_a_confirmation(
     )
 
 
+async def test_another_derived_id_than_the_recorded_one_is_confirmed_first(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an entry with a made-up ID waits when the device gives another stable ID.
+
+    Another device at its address would take its devices and entities. Confirmed,
+    the entry is set up, keeps them, and records the stable ID given now.
+    """
+    assert await async_setup_component(hass, "repairs", {})
+    own = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=own,
+        data={
+            **mock_config_entry.data,
+            CONF_RANDOM_ID: True,
+            CONF_STABLE_ID: str(uuid.uuid5(uuid.NAMESPACE_OID, "the-first-serial")),
+        },
+    )
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR, DOMAIN, f"{own}{MOTION}", config_entry=mock_config_entry
+    )
+    mock_hikcamera.return_value.get_id = DERIVED
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    issue_id = f"unconfirmed_id_{mock_config_entry.entry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue.translation_key == "changed_device"
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    data = await process_repair_fix_flow(client, data["flow_id"], json={})
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data[CONF_STABLE_ID] == str(DERIVED)
+    assert entity_registry.async_get(motion.entity_id).unique_id == motion.unique_id
+
+
+@pytest.mark.parametrize(
+    "camera_id",
+    [
+        pytest.param(uuid.uuid5(uuid.NAMESPACE_OID, "the-first-serial"), id="same"),
+        # A random one tells nothing.
+        pytest.param(uuid.uuid4(), id="random"),
+    ],
+)
+async def test_the_recorded_stable_id_or_a_random_one_needs_no_confirmation(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    camera_id: uuid.UUID,
+) -> None:
+    """Test an entry with a made-up ID is set up with the stable ID it recorded.
+
+    Or with a random one, from a device that gives neither a serial number nor a
+    MAC address.
+    """
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=str(uuid.uuid4()),
+        data={
+            **mock_config_entry.data,
+            CONF_RANDOM_ID: True,
+            CONF_STABLE_ID: str(uuid.uuid5(uuid.NAMESPACE_OID, "the-first-serial")),
+        },
+    )
+    mock_hikcamera.return_value.get_id = camera_id
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"unconfirmed_id_{mock_config_entry.entry_id}"
+    )
+
+
 async def test_a_random_answer_does_not_settle_a_confirmation(
     hass: HomeAssistant,
     mock_hikcamera: MagicMock,
@@ -1139,7 +1229,7 @@ async def test_a_device_with_another_derived_id_than_confirmed_is_confirmed_agai
     issue_id = f"unconfirmed_id_{mock_config_entry.entry_id}"
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert issue_registry.async_get_issue(DOMAIN, issue_id).translation_key == (
-        "changed_derived_id"
+        "changed_device"
     )
     client = await hass_client()
     data = await start_repair_fix_flow(client, DOMAIN, issue_id)
@@ -2891,10 +2981,17 @@ async def test_the_copies_of_every_derived_id_stay_offered(
         mock_hikcamera.return_value.get_id = derived
         await hass.config_entries.async_reload(mock_config_entry.entry_id)
         await hass.async_block_till_done()
+    # Another stable ID than the one the entry recorded: confirmed first.
+    client = await hass_client()
+    data = await start_repair_fix_flow(
+        client, DOMAIN, f"unconfirmed_id_{mock_config_entry.entry_id}"
+    )
+    data = await process_repair_fix_flow(client, data["flow_id"], json={})
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
 
     issue = issue_registry.async_get_issue(DOMAIN, _issue_id(mock_config_entry))
     assert json.loads(issue.data["stream_ids"]) == [str(other), str(DERIVED)]
-    client = await hass_client()
     data = await start_repair_fix_flow(client, DOMAIN, _issue_id(mock_config_entry))
     data = await process_repair_fix_flow(
         client,

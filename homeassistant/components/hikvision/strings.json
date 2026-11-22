@@ -2,13 +2,17 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "different_device": "The device at this address is not the one this entry was set up for.",
       "entry_removed": "The device was removed from Home Assistant while it was being checked.",
       "reauth_restart_required": "The new credentials are saved. Restart Home Assistant to use them: the integration could not be unloaded, so it cannot be reloaded until then.",
+      "reconfigure_restart_required": "The new settings are saved. Restart Home Assistant to use them: the integration could not be unloaded, so it cannot be reloaded until then.",
+      "settings_changed": "Nothing was saved: the settings of {name} were changed in another window, or this one was closed, while the device was checked.",
       "wrong_device": "The credentials belong to a different device than the one being reauthenticated."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "password_required": "Enter the password of the new username.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -26,6 +30,30 @@
       },
       "reauth_confirm_device": {
         "description": "Home Assistant cannot verify that the device at the address of {name} is still the same one: it gives no ID of its own, or another ID than the one confirmed before. If it is the same device, confirm to save the new credentials; it keeps its devices and entities. If it is another device, close this form, then delete {name} and add the device again.",
+        "title": "Confirm {name} is the same device"
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "ssl": "[%key:component::hikvision::config::step::user::data::ssl%]",
+          "username": "[%key:common::config_flow::data::username%]",
+          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+        },
+        "data_description": {
+          "host": "[%key:component::hikvision::config::step::user::data_description::host%]",
+          "password": "Leave empty to keep the current password, unless the username changes.",
+          "port": "[%key:component::hikvision::config::step::user::data_description::port%]",
+          "ssl": "[%key:component::hikvision::config::step::user::data_description::ssl%]",
+          "username": "[%key:component::hikvision::config::step::user::data_description::username%]",
+          "verify_ssl": "[%key:component::hikvision::config::step::user::data_description::verify_ssl%]"
+        },
+        "description": "Change how Home Assistant connects to {name}.",
+        "title": "Reconfigure Hikvision device"
+      },
+      "reconfigure_confirm_device": {
+        "description": "The device at the address set for {name} gives no ID of its own, and it is not known whether the ID {name} was set up with was its own or one made up for it, so Home Assistant cannot tell whether it is the same device or another one. If it is the same device, confirm to save the new settings: it keeps its devices and entities. If it is another device, close this form and add it as a new device instead.",
         "title": "Confirm {name} is the same device"
       },
       "user": {
@@ -985,7 +1013,7 @@
       },
       "title": "Choose the earlier devices and entities of {name} to keep"
     },
-    "changed_derived_id": {
+    "changed_device": {
       "fix_flow": {
         "abort": {
           "already_finished": "[%key:component::hikvision::issues::unconfirmed_id::fix_flow::abort::already_finished%]",
@@ -996,7 +1024,7 @@
         },
         "step": {
           "confirm": {
-            "description": "{name} now answers with another ID than the one made up for it from its serial number or MAC address when you confirmed it: it may be another device at its address. If this is the same device, confirm: it keeps its devices and entities, and is set up again. If it is another device, delete {name} instead, and add the device again.",
+            "description": "{name} now answers with an ID made from a serial number or MAC address other than the one it answered with before, so another device may now be at its address. If it is the same device, confirm: it keeps its devices and entities, and is set up again. If it is another device, delete {name} instead, and add the device again.",
             "title": "[%key:component::hikvision::issues::unconfirmed_id::fix_flow::step::confirm::title%]"
           }
         }

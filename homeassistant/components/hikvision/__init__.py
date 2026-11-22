@@ -50,6 +50,7 @@ from .const import (
     CONF_CAMERA_ENDPOINTS,
     CONF_RECORDER,
     CONF_RECORDER_ID,
+    CONF_STABLE_ID,
     DOMAIN,
     SOURCE_USERS_TIMEOUT,
 )
@@ -189,9 +190,24 @@ type HikvisionConfigEntry = ConfigEntry[HikvisionData]
 def _async_confirm_made_up_id(
     hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
 ) -> None:
-    """Stop the setup until the user confirms the device is the entry's."""
+    """Stop the setup until the user confirms the device is the entry's.
+
+    See needs_device_confirmation. A device that gives another derived ID than the
+    stable ID recorded for an entry with a made-up ID would take them too.
+    """
     issue_id = unconfirmed_id_issue_id(entry.entry_id)
-    if not needs_device_confirmation(entry, camera_id):
+    if needs_device_confirmation(entry, camera_id):
+        translation_key = (
+            "unconfirmed_id" if origin_unknown(entry) else "changed_device"
+        )
+    elif (
+        isinstance(camera_id, uuid.UUID)
+        and not is_random_id_made_up(camera_id)
+        and (stable_id := entry.data.get(CONF_STABLE_ID)) is not None
+        and str(camera_id) != stable_id
+    ):
+        translation_key = "changed_device"
+    else:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
         return
     ir.async_create_issue(
@@ -203,15 +219,35 @@ def _async_confirm_made_up_id(
         data={"entry_id": entry.entry_id, "confirmed_id": confirmed_id(camera_id)},
         is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
-        translation_key=(
-            "unconfirmed_id" if origin_unknown(entry) else "changed_derived_id"
-        ),
+        translation_key=translation_key,
         translation_placeholders={"name": entry.title},
     )
     raise ConfigEntryError(
         translation_domain=DOMAIN,
         translation_key="unconfirmed_id",
         translation_placeholders={"name": entry.title},
+    )
+
+
+@callback
+def _async_record_stable_id(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
+) -> None:
+    """Record the first stable ID a device gives for an entry with a made-up ID.
+
+    pyHik 0.5.1 derives it from the serial number or MAC address, or it is the
+    device's own: a reconfiguration or a reauthentication checks the device against
+    it, as the setup takes the device that answers. A random one, from a device
+    with neither, tells nothing.
+    """
+    if (
+        CONF_STABLE_ID in entry.data
+        or is_random_id_made_up(camera_id)
+        or not is_made_up_id(entry)
+    ):
+        return
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_STABLE_ID: str(camera_id)}
     )
 
 
@@ -242,6 +278,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     async_record_random_id(hass, entry, camera_id)
     async_record_own_id(hass, entry, camera_id)
     _async_confirm_made_up_id(hass, entry, camera_id)
+    _async_record_stable_id(hass, entry, camera_id)
     made_up = isinstance(camera_id, uuid.UUID) and is_made_up_id(entry)
     if made_up:
         # Kept for a camera that makes one up: a real or derived ID is not lent.

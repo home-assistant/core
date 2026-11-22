@@ -39,6 +39,7 @@ from homeassistant.components.hikvision import (
 from homeassistant.components.hikvision.const import (
     CONF_OWN_IDS,
     CONF_RANDOM_ID,
+    CONF_STABLE_ID,
     DOMAIN,
 )
 from homeassistant.components.hikvision.coordinator import STOP_RETRY_INTERVAL
@@ -4153,3 +4154,35 @@ async def test_no_retry_of_the_image_settings_once_the_unload_began(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_the_stable_id_recorded_first_is_kept(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a later setup does not replace the stable ID an entry recorded.
+
+    A device that now gives another one is not known to be the same: the checks of
+    a reconfiguration or a reauthentication must still find the first.
+    """
+    first = str(uuid.uuid5(uuid.NAMESPACE_OID, "first"))
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Front Camera",
+        unique_id=str(uuid.uuid4()),
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
+            CONF_RANDOM_ID: True,
+            CONF_STABLE_ID: first,
+        },
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid5(uuid.NAMESPACE_OID, "other")
+
+    await setup_integration(hass, entry)
+
+    assert entry.data[CONF_STABLE_ID] == first
