@@ -63,9 +63,9 @@ from .coordinator import (
     HikvisionImageClient,
     HikvisionImageCoordinator,
     async_close_client,
-    async_forget_rejected,
+    async_end_reauth_wait,
     async_mark_login_rejected,
-    async_note_rejected,
+    async_start_reauth,
     async_stop_later,
     async_stop_stream,
     entry_removed,
@@ -203,9 +203,15 @@ class HikvisionData:
     # Set once a flow saved settings and asked for a reload: an unload of that
     # reload that fails asks for a restart, also with the same settings.
     reload_wanted: bool = False
-    # Set when the stream was refused the credentials while the entry unloaded,
-    # without image settings to resume that: a failed unload asks for new ones.
-    stream_rejection_deferred: bool = False
+    # The refusals of the credentials heard, numbered, and the last one heard when
+    # a flow checked the entry's settings with the device and saved them, also
+    # unchanged: a refusal heard before that and still being dealt with asks for
+    # none. One heard after it does.
+    refusals: int = 0
+    refusals_checked: int = 0
+    # The refusal of the stream heard while the entry unloaded, without image
+    # settings to resume that: a failed unload asks for new ones. 0 for none.
+    stream_rejection_deferred: int = 0
     # Set once an unload of this setup has failed: Home Assistant only marks the
     # entry so a moment later, and a refusal dealt with in between asks at once.
     unload_failed: bool = False
@@ -286,8 +292,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     """Set up Hikvision from a config entry."""
     _check_no_platforms_left(hass, entry)
     await _async_stop_earlier_streams(hass, entry)
-    # Found again by this setup, if the device still rejects them.
-    async_forget_rejected(hass, entry)
     # Before the first await: a flow can save new settings while this setup still
     # connects with these, which are the ones it must be compared with.
     connection = _connection_settings(entry)
@@ -628,10 +632,7 @@ async def _async_connect(
             and late.auth_failed
             and _reauth_wanted(hass, entry, connection)
         ):
-            # Noted first: a form of the entry open now holds the prompt back,
-            # and asks for it as it closes.
-            async_note_rejected(hass, entry, connection)
-            entry.async_start_reauth(hass)
+            async_start_reauth(hass, entry, connection)
 
     def _connect() -> HikCamera:
         # Checked when the job runs: a busy executor can start it after new
@@ -652,7 +653,7 @@ async def _async_connect(
 
     if (camera_id := camera.get_id) is None:
         if camera.auth_failed:
-            raise _auth_failed_error(hass, entry, connection)
+            raise _connection_refused_error(hass, entry, connection)
         raise ConfigEntryNotReady(f"Unable to get device ID from {host}")
     # Nothing more is sent with settings replaced meanwhile.
     _check_still_wanted(hass, entry, connection)
@@ -833,11 +834,11 @@ def _async_watch_stream_credentials(
     camera = data.camera
     handled = False
 
-    async def _async_rejected() -> None:
+    async def _async_rejected(refusal: int) -> None:
         if coordinators := data.image_coordinators:
             # Stops the stream too, and asks for new credentials.
             await coordinators[0].async_stream_rejected(
-                after_failed_unload=data.unload_failed
+                after_failed_unload=data.unload_failed, refusal=refusal
             )
             return
         try:
@@ -862,18 +863,23 @@ def _async_watch_stream_credentials(
         ):
             # If the unload fails, the entry stays loaded with its stream stopped:
             # new credentials are asked for then.
-            data.stream_rejection_deferred = True
+            data.stream_rejection_deferred = refusal
             return
         # Still loaded after an unload that failed, unless new settings were saved
-        # for it.
-        if entry.state not in (
-            ConfigEntryState.LOADED,
-            ConfigEntryState.UNLOAD_IN_PROGRESS,
-            ConfigEntryState.FAILED_UNLOAD,
-        ) or not _reauth_wanted(hass, entry, data.connection):
+        # for it, or the same ones checked with the device meanwhile.
+        if (
+            entry.state
+            not in (
+                ConfigEntryState.LOADED,
+                ConfigEntryState.UNLOAD_IN_PROGRESS,
+                ConfigEntryState.FAILED_UNLOAD,
+            )
+            or not _reauth_wanted(hass, entry, data.connection)
+            or refusal <= data.refusals_checked
+        ):
             return
         log_credentials_rejected(entry)
-        entry.async_start_reauth(hass)
+        async_start_reauth(hass, entry)
 
     @callback
     def _async_check() -> None:
@@ -883,6 +889,7 @@ def _async_watch_stream_credentials(
         # the one of an unload that failed for it can, left the stream running.
         if handled or not camera.stream_auth_failed:
             return
+        refusal = data.refusals = data.refusals + 1
         if stream_stop_holds(data):
             if (
                 entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
@@ -890,14 +897,16 @@ def _async_watch_stream_credentials(
             ):
                 # The stop of an unload: if it fails, the entry stays loaded, and
                 # new credentials are asked for then.
-                data.stream_rejection_deferred = True
+                data.stream_rejection_deferred = refusal
             return
         handled = True
         # At once: a snapshot, or a request waiting for a worker, must not send
         # the password again meanwhile. The cameras stop their video.
         async_mark_login_rejected(hass, entry)
         entry.async_create_background_task(
-            hass, async_complete(_async_rejected()), f"{DOMAIN} stream credentials"
+            hass,
+            async_complete(_async_rejected(refusal)),
+            f"{DOMAIN} stream credentials",
         )
 
     def _changed(_sensor: str) -> None:
@@ -1113,7 +1122,7 @@ class _ImageDiscovery:
                 _LOGGER.exception("Error stopping the event stream of %s", self._host)
             await self._close()
             if _reauth_wanted(hass, entry, entry.runtime_data.connection):
-                entry.async_start_reauth(hass)
+                async_start_reauth(hass, entry)
 
         await async_complete(_async_recover())
         return _auth_failed_error(hass, entry, entry.runtime_data.connection)
@@ -1671,8 +1680,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -
     for kept in (_SLOW_CHANNELS, _CHANNEL_TURNS, _CAMERAS_READ, _IMAGE_RETRIES):
         hass.data.get(kept, {}).pop(entry.entry_id, None)
     hass.data.get(_RETRY_RELOADS, set()).discard(entry.entry_id)
-    # The settings of a rejection, which a form open meanwhile asks about.
-    async_forget_rejected(hass, entry)
+    # The wait to ask for new credentials, with the settings refused and their
+    # password: it would only end at its next check.
+    async_end_reauth_wait(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
@@ -1702,14 +1712,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -
         ):
             # The flow that asked for the reload said it worked.
             async_ask_for_a_restart(hass, entry)
-        if data.stream_rejection_deferred and _reauth_wanted(
+        if data.stream_rejection_deferred > data.refusals_checked and _reauth_wanted(
             hass, entry, data.connection
         ):
-            # Refused while unloading, with no image settings to resume it. Noted
-            # first: a reconfigure form open then asks for credentials as it closes.
-            async_note_rejected(hass, entry, data.connection)
+            # Refused while unloading, with no image settings to resume it. Not
+            # once the same settings were checked with the device meanwhile.
             log_credentials_rejected(entry)
-            entry.async_start_reauth(hass)
+            async_start_reauth(hass, entry)
         for coordinator in coordinators:
             # Without hiding why the unload failed.
             try:
@@ -1799,13 +1808,26 @@ def _auth_failed_error(
     when one is wanted: otherwise the setup is only not ready.
     """
     if _reauth_wanted(hass, entry, connection):
-        async_note_rejected(hass, entry, connection)
         return ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
         )
     return ConfigEntryNotReady(
         translation_domain=DOMAIN, translation_key="connection_replaced"
     )
+
+
+@callback
+def _connection_refused_error(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, connection: dict[str, object]
+) -> HomeAssistantError:
+    """Return the error of a setup whose first connection the device refused.
+
+    Its credentials are asked for also once a form that keeps Home Assistant from
+    asking is closed, as for a refusal later on.
+    """
+    if _reauth_wanted(hass, entry, connection):
+        async_start_reauth(hass, entry, connection)
+    return _auth_failed_error(hass, entry, connection)
 
 
 def _connection_settings(entry: HikvisionConfigEntry) -> dict[str, object]:
