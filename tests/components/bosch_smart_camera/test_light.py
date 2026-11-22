@@ -12,13 +12,23 @@ from bosch_shc_camera_client.cameras import (
     CameraModel,
 )
 from bosch_shc_camera_client.cloud import CameraLightSetResult
+from bosch_shc_camera_client.settings import (
+    LightGroup,
+    LightingSwitch,
+    LightSwitchGroup,
+    SettingWriteResult,
+)
 from bosch_shc_camera_client.states import LightState
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.bosch_smart_camera.coordinator import SCAN_INTERVAL
-from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    DOMAIN as LIGHT_DOMAIN,
+    LightService,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
@@ -91,8 +101,10 @@ async def test_no_light_for_other_models(
     mock_config_entry: MockConfigEntry,
     mock_list_cameras: AsyncMock,
 ) -> None:
-    """Test cameras without the Gen1 light get no light entity."""
-    mock_list_cameras.return_value = list(CAMERAS)
+    """Test cameras without a light get no light entity."""
+    mock_list_cameras.return_value = [
+        Camera(CAMERA_ID, "Hall", "HOME_Eyes_Indoor", CameraModel.EYES_INDOOR_II, None)
+    ]
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.async_entity_ids(LIGHT_DOMAIN) == []
@@ -411,3 +423,211 @@ async def test_removed_cameras_are_forgotten_by_the_light_tracking(
         await hass.async_block_till_done()
 
     assert caplog.text.count("The light of Yard is unreachable") == 2
+
+
+FRONT = "light.garden_front_light"
+TOP = "light.garden_top_led"
+BOTTOM = "light.garden_bottom_led"
+WRITTEN = SettingWriteResult(204, None, None)
+
+
+@pytest.fixture
+def mock_gen2(mock_list_cameras: AsyncMock) -> None:
+    """Make the account hold a Gen2 outdoor camera."""
+    mock_list_cameras.return_value = list(CAMERAS)
+
+
+@pytest.fixture
+def mock_set_group() -> Generator[AsyncMock]:
+    """Mock the light group write of the library."""
+    with patch(
+        "bosch_shc_camera_client.client.set_lighting_switch",
+        autospec=True,
+        return_value=WRITTEN,
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_enable() -> Generator[AsyncMock]:
+    """Mock the light group toggle of the library."""
+    with patch(
+        "bosch_shc_camera_client.client.set_light_switch_enabled",
+        autospec=True,
+        return_value=WRITTEN,
+    ) as mock:
+        yield mock
+
+
+async def _call(hass: HomeAssistant, service: str, entity_id: str, **data: Any) -> None:
+    """Call a light service and wait for it."""
+    await hass.services.async_call(
+        LIGHT_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id, **data}, blocking=True
+    )
+
+
+def _written(mock: AsyncMock) -> dict[str, LightGroup]:
+    """Return the groups passed to the last write."""
+    kwargs = mock.await_args.kwargs
+    return {k: v for k, v in kwargs.items() if k != "api_url" and v is not None}
+
+
+@pytest.mark.usefixtures("mock_gen2")
+async def test_gen2_light_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a Gen2 outdoor camera gets a light per group."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(FRONT).state == STATE_OFF
+    assert hass.states.get(TOP).state == STATE_OFF
+    bottom = hass.states.get(BOTTOM)
+    assert bottom.state == STATE_ON
+    assert bottom.attributes[ATTR_BRIGHTNESS] == 153
+    assert entity_registry.async_get(TOP).unique_id == f"{CAMERA_ID}_top_led"
+
+
+@pytest.mark.usefixtures("mock_gen2")
+async def test_gen2_front_light(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_set_group: AsyncMock,
+    mock_enable: AsyncMock,
+) -> None:
+    """Test the front light sets its brightness first, then switches on."""
+    await setup_integration(hass, mock_config_entry)
+
+    await _call(hass, LightService.TURN_ON, FRONT)
+    assert _written(mock_set_group) == {"front": LightGroup(100, white_balance=-1.0)}
+    assert mock_enable.await_args.args[3:] == (LightSwitchGroup.FRONT, True)
+    assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 255
+
+    await _call(hass, LightService.TURN_ON, FRONT, brightness=64)
+    assert _written(mock_set_group) == {"front": LightGroup(25, white_balance=-1.0)}
+
+    await _call(hass, LightService.TURN_OFF, FRONT)
+    assert _written(mock_set_group) == {"front": LightGroup(0, white_balance=-1.0)}
+    assert mock_enable.await_args.args[3:] == (LightSwitchGroup.FRONT, False)
+    assert hass.states.get(FRONT).state == STATE_OFF
+
+    await _call(hass, LightService.TURN_ON, FRONT)
+    assert _written(mock_set_group) == {"front": LightGroup(25, white_balance=-1.0)}
+
+
+@pytest.mark.usefixtures("mock_gen2")
+async def test_gen2_top_and_bottom_leds(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_set_group: AsyncMock,
+    mock_enable: AsyncMock,
+) -> None:
+    """Test the LEDs keep their color and share one toggle."""
+    await setup_integration(hass, mock_config_entry)
+
+    await _call(hass, LightService.TURN_ON, TOP, brightness=1)
+    assert _written(mock_set_group) == {"top_led": LightGroup(1, "#FF0000")}
+    assert mock_enable.await_args.args[3:] == (LightSwitchGroup.TOPDOWN, True)
+
+    await _call(hass, LightService.TURN_OFF, TOP)
+    assert mock_enable.await_args.args[3:] == (LightSwitchGroup.TOPDOWN, True)
+
+    await _call(hass, LightService.TURN_OFF, BOTTOM)
+    assert _written(mock_set_group) == {"bottom_led": LightGroup(0, white_balance=0.5)}
+    assert mock_enable.await_args.args[3:] == (LightSwitchGroup.TOPDOWN, False)
+    assert hass.states.get(BOTTOM).state == STATE_OFF
+
+    await _call(hass, LightService.TURN_ON, BOTTOM)
+    assert _written(mock_set_group) == {"bottom_led": LightGroup(60, white_balance=0.5)}
+    assert hass.states.get(BOTTOM).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_gen2", "mock_enable")
+@pytest.mark.parametrize(("white", "sent"), [(None, -1.0), (2.0, 1.0)])
+async def test_gen2_white_balance_is_sendable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_lighting_switch: AsyncMock,
+    mock_set_group: AsyncMock,
+    white: float | None,
+    sent: float,
+) -> None:
+    """Test a missing or out of range white balance is written as a valid one."""
+    group = LightGroup(0, white_balance=white)
+    mock_lighting_switch.return_value = LightingSwitch(group, group, group, {})
+    await setup_integration(hass, mock_config_entry)
+
+    await _call(hass, LightService.TURN_ON, FRONT)
+    assert _written(mock_set_group) == {"front": LightGroup(100, white_balance=sent)}
+
+
+@pytest.mark.usefixtures("mock_gen2", "mock_set_group")
+@pytest.mark.parametrize(
+    ("error", "key", "reauth"),
+    [
+        (BoschCameraConnectionError("offline"), "light_failed", False),
+        (BoschCameraAuthError("rejected"), "auth_failed", True),
+    ],
+)
+async def test_gen2_write_failure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_enable: AsyncMock,
+    error: Exception,
+    key: str,
+    reauth: bool,
+) -> None:
+    """Test a failed write raises and leaves the state untouched."""
+    await setup_integration(hass, mock_config_entry)
+    mock_enable.side_effect = error
+
+    with (
+        patch.object(
+            mock_config_entry, "async_start_reauth_if_available"
+        ) as start_reauth,
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await _call(hass, LightService.TURN_ON, FRONT)
+    assert err.value.translation_key == key
+    assert start_reauth.called is reauth
+    assert hass.states.get(FRONT).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("mock_gen2")
+async def test_gen2_read_error_only_affects_the_lights(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_lighting_switch: AsyncMock,
+) -> None:
+    """Test failing light groups leave the camera itself available."""
+    mock_lighting_switch.side_effect = BoschCameraConnectionError("offline")
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(FRONT).state == STATE_UNAVAILABLE
+    assert hass.states.get("camera.garden").state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("mock_gen2", "mock_set_group", "mock_enable")
+async def test_gen2_poll_started_before_a_write_does_not_overwrite_it(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_lighting_switch: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an older poll result is dropped after a successful write."""
+    await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    stale = mock_lighting_switch.return_value
+
+    async def stale_read(*args: Any, **kwargs: Any) -> LightingSwitch:
+        await coordinator.async_set_light_brightness(CAMERA_ID, "front", 40)
+        return stale
+
+    mock_lighting_switch.side_effect = stale_read
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 102
