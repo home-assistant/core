@@ -113,7 +113,6 @@ async def test_uac_setup_and_unload(
 ) -> None:
     """Test UAC config entry setup and unload."""
     assert await hass.config_entries.async_setup(mock_uac_config_entry.entry_id)
-    await hass.async_block_till_done()
 
     assert mock_uac_config_entry.state is ConfigEntryState.LOADED
 
@@ -152,7 +151,6 @@ async def test_uac_entries_are_isolated(
 
     # Setting up the component loads every entry of the domain.
     assert await hass.config_entries.async_setup(mock_uac_config_entry.entry_id)
-    await hass.async_block_till_done()
 
     assert mock_uac_config_entry.state is ConfigEntryState.LOADED
     assert second_entry.state is ConfigEntryState.LOADED
@@ -166,7 +164,6 @@ async def test_uac_entries_are_isolated(
     assert first_auth is not second_auth
 
     assert await hass.config_entries.async_unload(second_entry.entry_id)
-    await hass.async_block_till_done()
 
     assert second_entry.state is ConfigEntryState.NOT_LOADED
     second_home.async_unload.assert_awaited_once()
@@ -360,6 +357,5 @@ async def test_uac_setup_connection_failure(
     mock_yolink_home.return_value.async_setup.side_effect = side_effect
 
     await hass.config_entries.async_setup(mock_uac_config_entry.entry_id)
-    await hass.async_block_till_done()
 
     assert mock_uac_config_entry.state is ConfigEntryState.SETUP_RETRY

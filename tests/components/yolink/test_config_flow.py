@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 from yolink.const import OAUTH2_AUTHORIZE, OAUTH2_TOKEN
@@ -543,6 +543,9 @@ async def test_uac_flow_errors(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_UAID) == TEST_UAID
+    assert get_schema_suggested_value(schema, CONF_SECRET_KEY) == TEST_SECRET_KEY
 
     mock_get_home_info.side_effect = None
     result = await hass.config_entries.flow.async_configure(

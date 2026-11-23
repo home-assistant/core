@@ -50,7 +50,7 @@ class OAuth2FlowHandler(
     @override
     def logger(self) -> logging.Logger:
         """Return logger."""
-        return logging.getLogger(__name__)
+        return _LOGGER
 
     @property
     @override
@@ -124,7 +124,7 @@ class OAuth2FlowHandler(
 
         return self.async_show_form(
             step_id="uac",
-            data_schema=UAC_SCHEMA,
+            data_schema=self.add_suggested_values_to_schema(UAC_SCHEMA, user_input),
             errors=errors,
         )
 
