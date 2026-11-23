@@ -1150,3 +1150,39 @@ async def test_coordinator_interval_costs_with_uneven_history(
 
     assert _bill_fetch_starts(mock_opower_api) == []
     assert (await _get_stats(hass, "cost"))[-1] == (_ny(1, 1, 3), 0.5, 2.0)
+
+
+@pytest.mark.usefixtures("recorder_mock", "elec_account_only")
+async def test_coordinator_interval_cost_revisions(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test revised interval costs after the usage anchor replace stored ones."""
+    _seed_usage(hass, [(_ny(1, 1, hour), 1.0, 1.0 + hour) for hour in range(3)])
+    _seed(hass, "cost", [(_ny(1, 1, hour), 1.0, 1.0 + hour) for hour in range(3)])
+    _seed(hass, "compensation", [(_ny(1, 1, hour), 0.0, 0.0) for hour in range(3)])
+    await async_wait_recording_done(hass)
+
+    _mock_reads(
+        mock_opower_api,
+        [],
+        [
+            CostRead(
+                start_time=_ny(1, 1, hour),
+                end_time=_ny(1, 1, hour + 1),
+                consumption=consumption,
+                provided_cost=cost,
+            )
+            for hour, (consumption, cost) in enumerate(
+                [(1.0, 1.0), (5.0, 5.0), (2.0, -2.0), (1.0, 1.0)]
+            )
+        ],
+    )
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    assert (await _get_stats(hass, "cost"))[-1] == (_ny(1, 1, 3), 1.0, 7.0)
+    assert (await _get_stats(hass, "compensation"))[-1] == (_ny(1, 1, 3), 0.0, 2.0)
+    assert (await _get_stats(hass, "consumption"))[-1] == (_ny(1, 1, 3), 1.0, 9.0)

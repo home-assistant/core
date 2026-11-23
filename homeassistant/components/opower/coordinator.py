@@ -304,15 +304,28 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                         return float(records[0]["sum"])
                     return 0.0
 
-                # Bill costs aren't stored at usage timestamps, so money
-                # statistics continue from their own last rows.
+                consumption_sum = _safe_get_sum(stats.get(consumption_statistic_id, []))
+                return_sum = _safe_get_sum(stats.get(return_statistic_id, []))
+                last_stats_time = stats[consumption_statistic_id][0]["start"]
                 money_rows = {
                     cost_statistic_id: last_stats[cost_statistic_id],
                     compensation_statistic_id: last_stats[compensation_statistic_id],
                 }
-                consumption_sum = _safe_get_sum(stats.get(consumption_statistic_id, []))
-                return_sum = _safe_get_sum(stats.get(return_statistic_id, []))
-                last_stats_time = stats[consumption_statistic_id][0]["start"]
+                # Bill costs aren't stored at usage timestamps, so they continue
+                # from their own last rows. Interval costs are recomputed from the
+                # usage anchor when they're stored there, to pick up revisions.
+                if not bill_costs:
+                    anchor = dt_util.utc_from_timestamp(last_stats_time)
+                    money_rows |= await get_instance(self.hass).async_add_executor_job(
+                        statistics_during_period,
+                        self.hass,
+                        anchor,
+                        anchor + timedelta(seconds=1),
+                        set(money_rows),
+                        "hour",
+                        None,
+                        {"sum"},
+                    )
 
             if cost_reads:
                 last_changed_per_account[account.utility_account_id] = cost_reads[
