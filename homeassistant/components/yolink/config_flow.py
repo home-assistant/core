@@ -6,16 +6,14 @@ import logging
 from typing import Any, override
 
 import probatio
-from yolink.auth_mgr import YoLinkAuthMgr
-from yolink.client import YoLinkClient
-from yolink.endpoint import Endpoints
+from yolink.auth_mgr import YoLinkAccessTokenAuthMgr
 from yolink.exception import YoLinkAuthFailError, YoLinkClientError
+from yolink.home_manager import async_get_home_info
 from yolink.uac_auth_mgr import YoLinkUACAuthMgr
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlowResult
 from homeassistant.helpers import aiohttp_client, config_entry_oauth2_flow, selector
 
-from .api import StaticTokenAuth
 from .const import (
     AUTH_TYPE_UAC,
     CONF_AUTH_TYPE,
@@ -28,17 +26,6 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 AUTH_TYPE_OAUTH = "oauth"
-
-
-async def _async_fetch_home_info(auth_mgr: YoLinkAuthMgr) -> dict[str, Any]:
-    """Return the general information of the home, without loading its devices."""
-    async with asyncio.timeout(10):
-        response = await YoLinkClient(auth_mgr).execute(
-            url=Endpoints.US.value.url, bsdp={"method": "Home.getGeneralInfo"}
-        )
-    if not isinstance(response.data, dict) or not response.data.get("id"):
-        raise YoLinkClientError("invalid_response", "Response carries no home id")
-    return response.data
 
 
 UAC_SCHEMA = probatio.Schema(
@@ -92,13 +79,14 @@ class OAuth2FlowHandler(
 
         if user_input is not None:
             try:
-                home_info = await _async_fetch_home_info(
-                    YoLinkUACAuthMgr(
-                        aiohttp_client.async_get_clientsession(self.hass),
-                        user_input[CONF_UAID],
-                        user_input[CONF_SECRET_KEY],
+                async with asyncio.timeout(10):
+                    home_info = await async_get_home_info(
+                        YoLinkUACAuthMgr(
+                            aiohttp_client.async_get_clientsession(self.hass),
+                            user_input[CONF_UAID],
+                            user_input[CONF_SECRET_KEY],
+                        )
                     )
-                )
             except YoLinkAuthFailError:
                 errors["base"] = "invalid_auth"
             except YoLinkClientError, TimeoutError:
@@ -107,7 +95,7 @@ class OAuth2FlowHandler(
                 _LOGGER.exception("Unexpected exception during UAC validation")
                 errors["base"] = "unknown"
             else:
-                home_id = home_info["id"]
+                home_id = home_info.id
                 await self.async_set_unique_id(home_id)
 
                 if self.source == SOURCE_REAUTH:
@@ -124,7 +112,7 @@ class OAuth2FlowHandler(
                 self._async_abort_entries_match({CONF_HOME_ID: home_id})
 
                 return self.async_create_entry(
-                    title=home_info.get("name") or "YoLink Home",
+                    title=home_info.name or "YoLink Home",
                     data={
                         CONF_AUTH_TYPE: AUTH_TYPE_UAC,
                         CONF_UAID: user_input[CONF_UAID],
@@ -165,12 +153,13 @@ class OAuth2FlowHandler(
             self._abort_if_unique_id_configured()
 
         try:
-            home_info = await _async_fetch_home_info(
-                StaticTokenAuth(
-                    aiohttp_client.async_get_clientsession(self.hass),
-                    data["token"]["access_token"],
+            async with asyncio.timeout(10):
+                home_info = await async_get_home_info(
+                    YoLinkAccessTokenAuthMgr(
+                        aiohttp_client.async_get_clientsession(self.hass),
+                        data["token"]["access_token"],
+                    )
                 )
-            )
         except YoLinkAuthFailError:
             return self.async_abort(reason="oauth_unauthorized")
         except YoLinkClientError, TimeoutError:
@@ -179,7 +168,7 @@ class OAuth2FlowHandler(
             _LOGGER.exception("Unexpected exception during home lookup")
             return self.async_abort(reason="unknown")
 
-        home_id = home_info["id"]
+        home_id = home_info.id
         self._async_abort_entries_match({CONF_HOME_ID: home_id})
         data |= {CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: home_id}
 

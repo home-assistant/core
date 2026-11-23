@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
-from yolink.home_manager import YoLinkHome
+from yolink.home_manager import YoLinkHome, YoLinkHomeInfo
 from yolink.model import BRDP
 
 from homeassistant.components.application_credentials import (
@@ -108,14 +108,25 @@ def mock_yolink_home() -> Generator[AsyncMock]:
         yield mock_home
 
 
-@pytest.fixture(name="mock_yolink_client")
-def mock_yolink_client() -> Generator[AsyncMock]:
-    """Mock the YoLink API client used by the config flow."""
+@pytest.fixture(name="mock_access_token_auth_mgr")
+def mock_access_token_auth_mgr() -> Generator[MagicMock]:
+    """Mock the access token authentication manager."""
     with patch(
-        "homeassistant.components.yolink.config_flow.YoLinkClient", autospec=True
-    ) as mock_client:
-        mock_client.return_value.execute.return_value = home_info_response()
-        yield mock_client
+        "homeassistant.components.yolink.config_flow.YoLinkAccessTokenAuthMgr",
+        autospec=True,
+    ) as mock_auth:
+        yield mock_auth
+
+
+@pytest.fixture(name="mock_get_home_info")
+def mock_get_home_info() -> Generator[AsyncMock]:
+    """Mock the home information lookup of the config flow."""
+    with patch(
+        "homeassistant.components.yolink.config_flow.async_get_home_info",
+        autospec=True,
+        return_value=YoLinkHomeInfo(id=TEST_HOME_ID, name=TEST_HOME_NAME),
+    ) as mock_info:
+        yield mock_info
 
 
 @pytest.fixture

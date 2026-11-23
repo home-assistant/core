@@ -9,9 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 from yolink.const import OAUTH2_AUTHORIZE, OAUTH2_TOKEN
-from yolink.endpoint import Endpoints
 from yolink.exception import YoLinkAuthFailError, YoLinkClientError
-from yolink.model import BRDP
+from yolink.home_manager import YoLinkHomeInfo
 
 from homeassistant.components.yolink.config_flow import AUTH_TYPE_OAUTH
 from homeassistant.components.yolink.const import (
@@ -34,36 +33,21 @@ from .conftest import (
     TEST_HOME_NAME,
     TEST_SECRET_KEY,
     TEST_UAID,
-    home_info_response,
 )
 
 HOME_LOOKUP_FAILURES = [
     pytest.param(
-        {"side_effect": YoLinkAuthFailError("000103", "Client is not exist")},
+        YoLinkAuthFailError("000103", "Client is not exist"),
         "oauth_unauthorized",
         id="auth_failed",
     ),
     pytest.param(
-        {"side_effect": YoLinkClientError("-1003", "Request failed")},
+        YoLinkClientError("-1003", "Request failed"),
         "cannot_connect",
         id="client_error",
     ),
-    pytest.param({"side_effect": TimeoutError()}, "cannot_connect", id="timeout"),
-    pytest.param(
-        {"side_effect": RuntimeError("Boom")},
-        "unknown",
-        id="unexpected_error",
-    ),
-    pytest.param(
-        {"return_value": BRDP(code="000000")},
-        "cannot_connect",
-        id="response_without_data",
-    ),
-    pytest.param(
-        {"return_value": BRDP(code="000000", data={"name": TEST_HOME_NAME})},
-        "cannot_connect",
-        id="response_without_id",
-    ),
+    pytest.param(TimeoutError(), "cannot_connect", id="timeout"),
+    pytest.param(RuntimeError("Boom"), "unknown", id="unexpected_error"),
 ]
 
 
@@ -246,7 +230,8 @@ async def test_full_oauth_flow(
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
     mock_setup_entry: AsyncMock,
-    mock_yolink_client: AsyncMock,
+    mock_get_home_info: AsyncMock,
+    mock_access_token_auth_mgr: MagicMock,
 ) -> None:
     """Test the OAuth2 flow reached through the menu."""
     assert await async_setup_component(hass, DOMAIN, {})
@@ -300,14 +285,11 @@ async def test_full_oauth_flow(
     assert entries[0].state is ConfigEntryState.LOADED
     assert len(mock_setup_entry.mock_calls) == 1
 
-    auth_mgr = mock_yolink_client.call_args.args[0]
-    assert auth_mgr.access_token() == "mock-access-token"
-    mock_yolink_client.return_value.execute.assert_awaited_once_with(
-        url=Endpoints.US.value.url, bsdp={"method": "Home.getGeneralInfo"}
-    )
+    mock_access_token_auth_mgr.assert_called_once_with(ANY, OAUTH_TOKEN["access_token"])
+    mock_get_home_info.assert_awaited_once_with(mock_access_token_auth_mgr.return_value)
 
 
-@pytest.mark.parametrize(("home_lookup", "reason"), HOME_LOOKUP_FAILURES)
+@pytest.mark.parametrize(("home_lookup_error", "reason"), HOME_LOOKUP_FAILURES)
 @pytest.mark.usefixtures(
     "setup_credentials", "current_request_with_host", "mock_setup_entry"
 )
@@ -315,12 +297,12 @@ async def test_oauth_flow_aborts_when_home_lookup_fails(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
-    mock_yolink_client: AsyncMock,
-    home_lookup: dict[str, Any],
+    mock_get_home_info: AsyncMock,
+    home_lookup_error: Exception,
     reason: str,
 ) -> None:
     """Test an account whose home cannot be determined does not become an entry."""
-    mock_yolink_client.return_value.execute.configure_mock(**home_lookup)
+    mock_get_home_info.side_effect = home_lookup_error
 
     result = await _async_complete_oauth_flow(hass, hass_client_no_auth, aioclient_mock)
 
@@ -334,7 +316,7 @@ async def test_oauth_flow_aborts_when_oauth_entry_exists(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
-    mock_yolink_client: AsyncMock,
+    mock_get_home_info: AsyncMock,
 ) -> None:
     """Test OAuth2 is refused when an OAuth2 entry appeared during the flow."""
     flow_id = await _async_pick_oauth(hass)
@@ -346,14 +328,14 @@ async def test_oauth_flow_aborts_when_oauth_entry_exists(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    mock_yolink_client.return_value.execute.assert_not_awaited()
+    mock_get_home_info.assert_not_awaited()
 
 
 @pytest.mark.usefixtures(
     "setup_credentials",
     "current_request_with_host",
     "mock_setup_entry",
-    "mock_yolink_client",
+    "mock_get_home_info",
     "mock_uac_config_entry",
 )
 async def test_oauth_flow_aborts_when_home_configured_by_uac(
@@ -390,7 +372,8 @@ async def test_oauth_reauthentication(
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
     mock_setup_entry: AsyncMock,
-    mock_yolink_client: AsyncMock,
+    mock_get_home_info: AsyncMock,
+    mock_access_token_auth_mgr: MagicMock,
     entry_data: dict[str, str],
 ) -> None:
     """Test OAuth2 reauthentication updates the token and the home."""
@@ -407,15 +390,15 @@ async def test_oauth_reauthentication(
     assert old_entry.data["token"]["refresh_token"] == "mock-refresh-token"
     assert old_entry.data[CONF_HOME_ID] == TEST_HOME_ID
     assert len(mock_setup_entry.mock_calls) == 1
-    auth_mgr = mock_yolink_client.call_args.args[0]
-    assert auth_mgr.access_token() == "mock-access-token"
+    mock_access_token_auth_mgr.assert_called_once_with(ANY, OAUTH_TOKEN["access_token"])
+    mock_get_home_info.assert_awaited_once_with(mock_access_token_auth_mgr.return_value)
 
 
 @pytest.mark.usefixtures(
     "setup_credentials",
     "current_request_with_host",
     "mock_setup_entry",
-    "mock_yolink_client",
+    "mock_get_home_info",
     "mock_uac_config_entry",
 )
 async def test_oauth_reauthentication_aborts_when_home_configured(
@@ -438,7 +421,7 @@ async def test_oauth_reauthentication_aborts_when_home_configured(
     assert old_entry.data["token"]["access_token"] == "outdated-access-token"
 
 
-@pytest.mark.parametrize(("home_lookup", "reason"), HOME_LOOKUP_FAILURES)
+@pytest.mark.parametrize(("home_lookup_error", "reason"), HOME_LOOKUP_FAILURES)
 @pytest.mark.usefixtures(
     "setup_credentials", "current_request_with_host", "mock_setup_entry"
 )
@@ -446,8 +429,8 @@ async def test_oauth_reauthentication_aborts_when_home_lookup_fails(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
-    mock_yolink_client: AsyncMock,
-    home_lookup: dict[str, Any],
+    mock_get_home_info: AsyncMock,
+    home_lookup_error: Exception,
     reason: str,
 ) -> None:
     """Test an account whose home cannot be determined does not update the entry."""
@@ -455,7 +438,7 @@ async def test_oauth_reauthentication_aborts_when_home_lookup_fails(
         hass, {CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: "home_99999"}
     )
     data_before = dict(old_entry.data)
-    mock_yolink_client.return_value.execute.configure_mock(**home_lookup)
+    mock_get_home_info.side_effect = home_lookup_error
 
     result = await _async_complete_oauth_reauth_flow(
         hass, hass_client_no_auth, aioclient_mock, old_entry
@@ -469,34 +452,28 @@ async def test_oauth_reauthentication_aborts_when_home_lookup_fails(
 @pytest.mark.parametrize(
     ("home_info", "title"),
     [
-        pytest.param(home_info_response(), TEST_HOME_NAME, id="named_home"),
         pytest.param(
-            BRDP(code="000000", data={"id": TEST_HOME_ID}),
+            YoLinkHomeInfo(id=TEST_HOME_ID, name=TEST_HOME_NAME),
+            TEST_HOME_NAME,
+            id="named_home",
+        ),
+        pytest.param(
+            YoLinkHomeInfo(id=TEST_HOME_ID, name=None),
             "YoLink Home",
             id="unnamed_home",
-        ),
-        pytest.param(
-            BRDP(code="000000", data={"id": TEST_HOME_ID, "name": None}),
-            "YoLink Home",
-            id="null_name",
-        ),
-        pytest.param(
-            BRDP(code="000000", data={"id": TEST_HOME_ID, "name": ""}),
-            "YoLink Home",
-            id="empty_name",
         ),
     ],
 )
 async def test_uac_flow(
     hass: HomeAssistant,
-    mock_yolink_client: AsyncMock,
+    mock_get_home_info: AsyncMock,
     mock_uac_auth_mgr: MagicMock,
     mock_setup_entry: AsyncMock,
-    home_info: BRDP,
+    home_info: YoLinkHomeInfo,
     title: str,
 ) -> None:
     """Test the UAC flow creates an entry keyed by home id."""
-    mock_yolink_client.return_value.execute.return_value = home_info
+    mock_get_home_info.return_value = home_info
 
     flow_id = await _async_start_uac_flow(hass)
 
@@ -515,52 +492,35 @@ async def test_uac_flow(
     assert result["result"].unique_id == TEST_HOME_ID
     assert len(mock_setup_entry.mock_calls) == 1
     mock_uac_auth_mgr.assert_called_once_with(ANY, TEST_UAID, TEST_SECRET_KEY)
-    mock_yolink_client.assert_called_once_with(mock_uac_auth_mgr.return_value)
-    # Validating the credentials must not load the devices or open MQTT.
-    mock_yolink_client.return_value.execute.assert_awaited_once_with(
-        url=Endpoints.US.value.url, bsdp={"method": "Home.getGeneralInfo"}
-    )
+    mock_get_home_info.assert_awaited_once_with(mock_uac_auth_mgr.return_value)
 
 
 @pytest.mark.parametrize(
-    ("home_lookup", "error"),
+    ("home_lookup_error", "error"),
     [
         pytest.param(
-            {"side_effect": YoLinkAuthFailError("000103", "Invalid credentials")},
+            YoLinkAuthFailError("000103", "Invalid credentials"),
             "invalid_auth",
             id="invalid_auth",
         ),
         pytest.param(
-            {"side_effect": YoLinkClientError("000201", "Connection failed")},
+            YoLinkClientError("000201", "Connection failed"),
             "cannot_connect",
             id="client_error",
         ),
-        pytest.param({"side_effect": TimeoutError()}, "cannot_connect", id="timeout"),
-        pytest.param(
-            {"side_effect": RuntimeError("Boom")}, "unknown", id="unexpected_error"
-        ),
-        pytest.param(
-            {"return_value": BRDP(code="000000")},
-            "cannot_connect",
-            id="response_without_data",
-        ),
-        pytest.param(
-            {"return_value": BRDP(code="000000", data={"name": TEST_HOME_NAME})},
-            "cannot_connect",
-            id="response_without_id",
-        ),
+        pytest.param(TimeoutError(), "cannot_connect", id="timeout"),
+        pytest.param(RuntimeError("Boom"), "unknown", id="unexpected_error"),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_uac_flow_errors(
     hass: HomeAssistant,
-    mock_yolink_client: AsyncMock,
-    home_lookup: dict[str, Any],
+    mock_get_home_info: AsyncMock,
+    home_lookup_error: Exception,
     error: str,
 ) -> None:
     """Test the UAC flow reports errors and recovers."""
-    execute = mock_yolink_client.return_value.execute
-    execute.configure_mock(**home_lookup)
+    mock_get_home_info.side_effect = home_lookup_error
 
     flow_id = await _async_start_uac_flow(hass)
 
@@ -571,7 +531,7 @@ async def test_uac_flow_errors(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
 
-    execute.configure_mock(side_effect=None, return_value=home_info_response())
+    mock_get_home_info.side_effect = None
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_UAID: TEST_UAID, CONF_SECRET_KEY: TEST_SECRET_KEY}
     )
@@ -580,7 +540,7 @@ async def test_uac_flow_errors(
     assert result["result"].unique_id == TEST_HOME_ID
 
 
-@pytest.mark.usefixtures("mock_yolink_client", "mock_uac_config_entry")
+@pytest.mark.usefixtures("mock_get_home_info", "mock_uac_config_entry")
 async def test_uac_flow_duplicate_home(
     hass: HomeAssistant, mock_setup_entry: AsyncMock
 ) -> None:
@@ -596,7 +556,7 @@ async def test_uac_flow_duplicate_home(
     assert len(mock_setup_entry.mock_calls) == 0
 
 
-@pytest.mark.usefixtures("mock_yolink_client", "setup_credentials")
+@pytest.mark.usefixtures("mock_get_home_info", "setup_credentials")
 async def test_uac_flow_aborts_when_home_configured_by_oauth(
     hass: HomeAssistant, mock_setup_entry: AsyncMock
 ) -> None:
@@ -630,12 +590,12 @@ async def test_uac_flow_aborts_when_home_configured_by_oauth(
 @pytest.mark.usefixtures("mock_setup_entry", "mock_uac_config_entry")
 async def test_uac_flow_multiple_homes(
     hass: HomeAssistant,
-    mock_yolink_client: AsyncMock,
+    mock_get_home_info: AsyncMock,
     mock_uac_auth_mgr: MagicMock,
 ) -> None:
     """Test entries for different homes coexist."""
-    mock_yolink_client.return_value.execute.return_value = home_info_response(
-        "home_22222", "Second Home"
+    mock_get_home_info.return_value = YoLinkHomeInfo(
+        id="home_22222", name="Second Home"
     )
 
     flow_id = await _async_start_uac_flow(hass)
@@ -651,7 +611,7 @@ async def test_uac_flow_multiple_homes(
     mock_uac_auth_mgr.assert_called_once_with(ANY, "second-uaid", "second-secret")
 
 
-@pytest.mark.usefixtures("mock_yolink_client")
+@pytest.mark.usefixtures("mock_get_home_info")
 async def test_uac_reauthentication(
     hass: HomeAssistant,
     mock_uac_config_entry: MockConfigEntry,
@@ -687,13 +647,11 @@ async def test_uac_reauthentication(
 async def test_uac_reauthentication_wrong_home(
     hass: HomeAssistant,
     mock_uac_config_entry: MockConfigEntry,
-    mock_yolink_client: AsyncMock,
+    mock_get_home_info: AsyncMock,
     mock_uac_auth_mgr: MagicMock,
 ) -> None:
     """Test UAC reauthentication with credentials for another home."""
-    mock_yolink_client.return_value.execute.return_value = home_info_response(
-        "home_99999", "Other Home"
-    )
+    mock_get_home_info.return_value = YoLinkHomeInfo(id="home_99999", name="Other Home")
 
     result = await mock_uac_config_entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
