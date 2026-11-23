@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 from yolink.home_manager import YoLinkHome, YoLinkHomeInfo
-from yolink.model import BRDP
 
 from homeassistant.components.application_credentials import (
     DOMAIN as APPLICATION_CREDENTIALS_DOMAIN,
@@ -35,16 +34,9 @@ TEST_HOME_ID = "home_12345"
 TEST_HOME_NAME = "My Test Home"
 
 
-def home_info_response(home_id: str = TEST_HOME_ID, name: str = TEST_HOME_NAME) -> BRDP:
-    """Return a Home.getGeneralInfo response for a home."""
-    return BRDP(code="000000", data={"id": home_id, "name": name})
-
-
 def build_yolink_home() -> AsyncMock:
     """Return a mocked YoLink home instance."""
-    home_instance = AsyncMock(spec=YoLinkHome)
-    home_instance.async_get_home_info.return_value = home_info_response()
-    return home_instance
+    return AsyncMock(spec=YoLinkHome)
 
 
 @pytest.fixture
@@ -120,25 +112,33 @@ def mock_access_token_auth_mgr() -> Generator[MagicMock]:
 
 @pytest.fixture(name="mock_get_home_info")
 def mock_get_home_info() -> Generator[AsyncMock]:
-    """Mock the home information lookup of the config flow."""
-    with patch(
-        "homeassistant.components.yolink.config_flow.async_get_home_info",
-        autospec=True,
-        return_value=YoLinkHomeInfo(id=TEST_HOME_ID, name=TEST_HOME_NAME),
-    ) as mock_info:
+    """Mock the home information lookup."""
+    with (
+        patch(
+            "homeassistant.components.yolink.async_get_home_info",
+            autospec=True,
+            return_value=YoLinkHomeInfo(id=TEST_HOME_ID, name=TEST_HOME_NAME),
+        ) as mock_info,
+        patch(
+            "homeassistant.components.yolink.config_flow.async_get_home_info",
+            new=mock_info,
+        ),
+    ):
         yield mock_info
 
 
 @pytest.fixture
 def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
-    """Mock an OAuth2 config entry for YoLink.
+    """Mock a migrated OAuth2 config entry for YoLink.
 
-    Predates UAC support, so it carries no auth type.
+    Migrations do not add an auth type, so it carries none.
     """
     config_entry = MockConfigEntry(
         unique_id=DOMAIN,
         domain=DOMAIN,
         title="yolink",
+        version=1,
+        minor_version=2,
         data={
             "auth_implementation": DOMAIN,
             "token": {
@@ -148,6 +148,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
                 "expires_in": 60,
                 "scope": "create",
             },
+            CONF_HOME_ID: TEST_HOME_ID,
         },
         options={},
     )
@@ -162,6 +163,8 @@ def mock_uac_config_entry(hass: HomeAssistant) -> MockConfigEntry:
         unique_id=TEST_HOME_ID,
         domain=DOMAIN,
         title=TEST_HOME_NAME,
+        version=1,
+        minor_version=2,
         data={
             CONF_AUTH_TYPE: AUTH_TYPE_UAC,
             CONF_UAID: TEST_UAID,

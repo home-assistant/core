@@ -111,14 +111,18 @@ async def _async_pick_oauth(hass: HomeAssistant) -> str:
 
 
 def _mock_oauth_entry(
-    hass: HomeAssistant, data: dict[str, Any] | None = None
+    hass: HomeAssistant,
+    minor_version: int = 2,
+    extra_data: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
     """Add an OAuth2 entry holding an outdated token to hass."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=DOMAIN,
+        version=1,
+        minor_version=minor_version,
         data={
-            **(data or {}),
+            **(extra_data or {}),
             "auth_implementation": DOMAIN,
             "token": {
                 "refresh_token": "outdated-refresh-token",
@@ -272,6 +276,8 @@ async def test_full_oauth_flow(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "YoLink"
+    assert result["version"] == 1
+    assert result["minor_version"] == 2
     assert result["data"]["auth_implementation"] == DOMAIN
     assert result["data"][CONF_AUTH_TYPE] == AUTH_TYPE_OAUTH
     assert result["data"][CONF_HOME_ID] == TEST_HOME_ID
@@ -320,7 +326,9 @@ async def test_oauth_flow_aborts_when_oauth_entry_exists(
 ) -> None:
     """Test OAuth2 is refused when an OAuth2 entry appeared during the flow."""
     flow_id = await _async_pick_oauth(hass)
-    MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN).add_to_hass(hass)
+    _mock_oauth_entry(
+        hass, extra_data={CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: TEST_HOME_ID}
+    )
 
     result = await _async_finish_oauth_flow(
         hass, hass_client_no_auth, aioclient_mock, flow_id
@@ -352,17 +360,19 @@ async def test_oauth_flow_aborts_when_home_configured_by_uac(
 
 
 @pytest.mark.parametrize(
-    "entry_data",
+    ("minor_version", "extra_data"),
     [
-        pytest.param({CONF_AUTH_TYPE: AUTH_TYPE_OAUTH}, id="oauth_entry"),
-        pytest.param({}, id="entry_without_auth_type"),
+        pytest.param(1, {}, id="legacy_entry"),
+        pytest.param(2, {CONF_HOME_ID: TEST_HOME_ID}, id="migrated_entry"),
         pytest.param(
-            {CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: "home_99999"},
-            id="entry_of_other_home",
+            2,
+            {CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: TEST_HOME_ID},
+            id="current_entry",
         ),
         pytest.param(
-            {CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: TEST_HOME_ID},
-            id="entry_of_same_home",
+            2,
+            {CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: "home_99999"},
+            id="current_entry_of_other_home",
         ),
     ],
 )
@@ -374,10 +384,11 @@ async def test_oauth_reauthentication(
     mock_setup_entry: AsyncMock,
     mock_get_home_info: AsyncMock,
     mock_access_token_auth_mgr: MagicMock,
-    entry_data: dict[str, str],
+    minor_version: int,
+    extra_data: dict[str, str],
 ) -> None:
     """Test OAuth2 reauthentication updates the token and the home."""
-    old_entry = _mock_oauth_entry(hass, entry_data)
+    old_entry = _mock_oauth_entry(hass, minor_version, extra_data)
 
     result = await _async_complete_oauth_reauth_flow(
         hass, hass_client_no_auth, aioclient_mock, old_entry
@@ -408,7 +419,7 @@ async def test_oauth_reauthentication_aborts_when_home_configured(
 ) -> None:
     """Test reauthenticating into a home another entry manages is refused."""
     old_entry = _mock_oauth_entry(
-        hass, {CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: "home_99999"}
+        hass, extra_data={CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: "home_99999"}
     )
 
     result = await _async_complete_oauth_reauth_flow(
@@ -435,7 +446,7 @@ async def test_oauth_reauthentication_aborts_when_home_lookup_fails(
 ) -> None:
     """Test an account whose home cannot be determined does not update the entry."""
     old_entry = _mock_oauth_entry(
-        hass, {CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: "home_99999"}
+        hass, extra_data={CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: "home_99999"}
     )
     data_before = dict(old_entry.data)
     mock_get_home_info.side_effect = home_lookup_error
@@ -483,6 +494,8 @@ async def test_uac_flow(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == title
+    assert result["version"] == 1
+    assert result["minor_version"] == 2
     assert result["data"] == {
         CONF_AUTH_TYPE: AUTH_TYPE_UAC,
         CONF_UAID: TEST_UAID,
@@ -561,16 +574,9 @@ async def test_uac_flow_aborts_when_home_configured_by_oauth(
     hass: HomeAssistant, mock_setup_entry: AsyncMock
 ) -> None:
     """Test UAC is refused for a home already added through OAuth2."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=DOMAIN,
-        title="YoLink",
-        data={
-            CONF_AUTH_TYPE: AUTH_TYPE_OAUTH,
-            "auth_implementation": DOMAIN,
-            CONF_HOME_ID: TEST_HOME_ID,
-        },
-    ).add_to_hass(hass)
+    _mock_oauth_entry(
+        hass, extra_data={CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: TEST_HOME_ID}
+    )
 
     # An OAuth2 entry exists, so the user flow goes straight to UAC.
     result = await hass.config_entries.flow.async_init(

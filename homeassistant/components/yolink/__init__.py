@@ -2,13 +2,12 @@
 
 import asyncio
 from datetime import timedelta
-import logging
 from typing import Any
 
 from yolink.const import ATTR_DEVICE_SMART_REMOTER, ATTR_DEVICE_SWITCH
 from yolink.device import YoLinkDevice
 from yolink.exception import YoLinkAuthFailError, YoLinkClientError
-from yolink.home_manager import YoLinkHome
+from yolink.home_manager import YoLinkHome, async_get_home_info
 from yolink.message_listener import MessageListener
 from yolink.uac_auth_mgr import YoLinkUACAuthMgr
 
@@ -42,8 +41,6 @@ from .const import (
 from .coordinator import YoLinkConfigEntry, YoLinkCoordinator, YoLinkHomeStore
 from .device_trigger import CONF_LONG_PRESS, CONF_SHORT_PRESS
 from .services import async_setup_services
-
-_LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(minutes=5)
 
@@ -128,12 +125,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> No
             entry.data[CONF_SECRET_KEY],
         )
     else:
-        implementation = await async_get_config_entry_implementation(hass, entry)
-
-        session = OAuth2Session(hass, entry, implementation)
-        auth_mgr = api.ConfigEntryAuth(
-            hass, aiohttp_client.async_get_clientsession(hass), session
-        )
+        auth_mgr = await _async_get_oauth_auth_mgr(hass, entry)
 
     yolink_home = YoLinkHome()
     try:
@@ -145,20 +137,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> No
         raise ConfigEntryAuthFailed from yl_auth_err
     except (YoLinkClientError, TimeoutError) as err:
         raise ConfigEntryNotReady from err
-
-    if CONF_HOME_ID not in entry.data:
-        # Backfill the home id of older entries, best effort.
-        try:
-            async with asyncio.timeout(10):
-                home_info = await yolink_home.async_get_home_info()
-        except (YoLinkClientError, TimeoutError) as err:
-            # Includes YoLinkAuthFailError: a failed backfill must not start a reauth.
-            _LOGGER.debug("Could not determine the home of the entry: %r", err)
-        else:
-            if home_id := (home_info.data or {}).get("id"):
-                hass.config_entries.async_update_entry(
-                    entry, data={**entry.data, CONF_HOME_ID: home_id}
-                )
 
     device_coordinators = {}
 
@@ -214,3 +192,45 @@ async def async_unload_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> N
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     await entry.runtime_data.home_instance.async_unload()
+
+
+async def _async_get_oauth_auth_mgr(
+    hass: HomeAssistant, entry: YoLinkConfigEntry
+) -> api.ConfigEntryAuth:
+    """Return the authentication manager of an OAuth2 entry."""
+    implementation = await async_get_config_entry_implementation(hass, entry)
+    return api.ConfigEntryAuth(
+        hass,
+        aiohttp_client.async_get_clientsession(hass),
+        OAuth2Session(hass, entry, implementation),
+    )
+
+
+async def _async_get_home_id(hass: HomeAssistant, entry: YoLinkConfigEntry) -> str:
+    """Look up the id of the home of an OAuth2 entry."""
+    auth_mgr = await _async_get_oauth_auth_mgr(hass, entry)
+    try:
+        async with asyncio.timeout(10):
+            home_info = await async_get_home_info(auth_mgr)
+    except YoLinkAuthFailError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="home_lookup_auth_failed"
+        ) from err
+    except (YoLinkClientError, TimeoutError) as err:
+        # A refused refresh token starts a reauth in the OAuth session and arrives
+        # here as a client error. The retries end once the reauth records the home id.
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key="home_lookup_failed"
+        ) from err
+    return home_info.id
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> None:
+    """Migrate a config entry to the current version."""
+    if entry.version == 1 and entry.minor_version < 2:
+        # A reauthentication may already have recorded the home id.
+        home_id = entry.data.get(CONF_HOME_ID) or await _async_get_home_id(hass, entry)
+        # The lookup can refresh the token, so the data is read after it.
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_HOME_ID: home_id}, minor_version=2
+        )

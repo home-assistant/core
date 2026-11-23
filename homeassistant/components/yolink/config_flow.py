@@ -44,6 +44,7 @@ class OAuth2FlowHandler(
     """Config flow to handle yolink OAuth2 and UAC authentication."""
 
     DOMAIN = DOMAIN
+    MINOR_VERSION = 2
 
     @property
     @override

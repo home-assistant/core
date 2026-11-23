@@ -154,6 +154,12 @@
     "device_status_failed": {
       "message": "Failed to obtain the status of device {device_id}"
     },
+    "home_lookup_auth_failed": {
+      "message": "YoLink rejected the authentication while obtaining the home of this account"
+    },
+    "home_lookup_failed": {
+      "message": "Failed to obtain the home of this account from YoLink"
+    },
     "invalid_config_entry": {
       "message": "Config entry not found or not loaded!"
     },
