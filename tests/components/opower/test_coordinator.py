@@ -830,14 +830,14 @@ def _bill(month: int, cost: float, months: int = 1) -> CostRead:
     )
 
 
-def _hours(month: int, day: int, count: int) -> list[CostRead]:
-    """Return hourly reads with usage but no cost, as ConEd provides."""
+def _hours(month: int, day: int, count: int, cost: float = 0.0) -> list[CostRead]:
+    """Return hourly reads with usage and no cost by default, as ConEd provides."""
     return [
         CostRead(
             start_time=_ny(month, day, hour),
             end_time=_ny(month, day, hour + 1),
             consumption=1.0,
-            provided_cost=0.0,
+            provided_cost=cost,
         )
         for hour in range(count)
     ]
@@ -1079,12 +1079,27 @@ async def test_coordinator_bill_costs_backfill(
 
 
 @pytest.mark.usefixtures("recorder_mock", "elec_account_only")
+@pytest.mark.parametrize(
+    ("fine_cost", "expected_cost", "expected_compensation"),
+    [
+        pytest.param(0.0, (_ny(6), 90.0, 240.0), (_ny(6), 0.0, 0.0), id="bill"),
+        pytest.param(
+            0.5,
+            (_ny(5, 1, 2), 0.5, 150.5),
+            (_ny(5, 1, 2), 0.0, 0.0),
+            id="interval",
+        ),
+    ],
+)
 async def test_coordinator_bill_costs_without_usage_at_bill_start(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
+    fine_cost: float,
+    expected_cost: StatRow,
+    expected_compensation: StatRow,
 ) -> None:
-    """Test updating when the last bill starts at an hour without usage."""
+    """Test updating, in either cost mode, when the last bill starts without usage."""
     _seed_usage(hass, [(_ny(4, 30, 23), 1.0, 1.0), (_ny(5, 1, 1), 1.0, 2.0)])
     _seed(hass, "cost", [(_ny(4), 70.0, 70.0), (_ny(5), 80.0, 150.0)])
     _seed(hass, "compensation", [(_ny(4), 0.0, 0.0), (_ny(5), 0.0, 0.0)])
@@ -1093,13 +1108,14 @@ async def test_coordinator_bill_costs_without_usage_at_bill_start(
     _mock_reads(
         mock_opower_api,
         [_bill(4, 70.0), _bill(5, 80.0), _bill(6, 90.0)],
-        _hours(5, 1, 3),
+        _hours(5, 1, 3, fine_cost),
     )
     coordinator = OpowerCoordinator(hass, mock_config_entry)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
-    assert (await _get_stats(hass, "cost"))[-1] == (_ny(6), 90.0, 240.0)
+    assert (await _get_stats(hass, "cost"))[-1] == expected_cost
+    assert (await _get_stats(hass, "compensation"))[-1] == expected_compensation
     assert (await _get_stats(hass, "consumption"))[-1] == (_ny(5, 1, 2), 1.0, 3.0)
 
 
