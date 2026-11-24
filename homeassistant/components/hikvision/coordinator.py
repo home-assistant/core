@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, override
 from pyhik.image import PRIVILEGE_SUB_STATUSES, ImageSetting, ImageWriteResult
 from pyhik.isapi import (
     DETECTIONS,
+    Holiday,
     ISAPIAuthError,
     ISAPIClient,
     ISAPIConnectionError,
@@ -71,6 +72,9 @@ class _ReauthWait:
 
 # The wait of each entry: one at a time, whichever setup started it.
 _REAUTH_WAITS: HassKey[dict[str, _ReauthWait]] = HassKey(f"{DOMAIN}_reauth_waits")
+# The alarm inputs and outputs, and the holiday mode, of the device: one request
+# for each, so less often than the image settings.
+DEVICE_SCAN_INTERVAL = timedelta(minutes=1)
 # The cameras of an NVR share one client and one lock, so they are polled one after
 # the other. A slower poll keeps a write from waiting behind dozens of reads.
 NVR_SCAN_INTERVAL = timedelta(minutes=5)
@@ -602,7 +606,12 @@ def detection_path(detection: str) -> str:
 
 # The stored values that are not image settings: their write errors do not speak of
 # image settings.
-_CONTROL_PREFIXES: tuple[str, ...] = (_DETECTION_PREFIX,)
+_CONTROL_PREFIXES: tuple[str, ...] = (
+    _DETECTION_PREFIX,
+    "output:",
+    "input:",
+    "holiday:",
+)
 _CONTROL_ERRORS = {
     "image_settings_closed": "settings_closed",
     "image_setting_error": "setting_error",
@@ -636,6 +645,9 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
     """
 
     config_entry: HikvisionConfigEntry
+    # The messages of a poll that failed, or that came once the client was closed.
+    _update_failed_key = "image_settings_update_failed"
+    _closed_key = "image_settings_closed"
 
     def __init__(
         self,
@@ -755,8 +767,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 # that would start a reauthentication during the reload.
                 if self.closed or self._stopping:
                     raise UpdateFailed(
-                        translation_domain=DOMAIN,
-                        translation_key="image_settings_closed",
+                        translation_domain=DOMAIN, translation_key=self._closed_key
                     )
                 if self.credentials_rejected:
                     raise ConfigEntryAuthFailed(
@@ -777,8 +788,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                         translation_domain=DOMAIN, translation_key="invalid_auth"
                     ) from err
             raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="image_settings_update_failed",
+                translation_domain=DOMAIN, translation_key=self._update_failed_key
             ) from err
 
     async def _async_read(self) -> dict[str, str]:
@@ -952,7 +962,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 translation_key=(
                     "restart_required"
                     if data is not None and data.connection_retired
-                    else "image_settings_closed"
+                    else self._closed_key
                 ),
             ) from err
 
@@ -1490,4 +1500,330 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             key = "image_setting_error"
         return HomeAssistantError(
             translation_domain=DOMAIN, translation_key=_write_error_key(path, key)
+        )
+
+
+# The keys of the stored values of the device's own controls: "true" or "false".
+def output_path(output_id: str) -> str:
+    """Return the key of an alarm output: whether it is active."""
+    return f"output:{output_id}"
+
+
+def input_path(input_id: str) -> str:
+    """Return the key of an alarm input: whether it raises alarms."""
+    return f"input:{input_id}"
+
+
+def input_state_path(input_id: str) -> str:
+    """Return the key of an alarm input's signal: whether it is active now."""
+    return f"input_state:{input_id}"
+
+
+def holiday_path(holiday_id: str) -> str:
+    """Return the key of a holiday: whether it is enabled."""
+    return f"holiday:{holiday_id}"
+
+
+# The lists of a device's controls, as the retry of the setup reads them again.
+OUTPUT_LIST = "outputs"
+INPUT_LIST = "inputs"
+HOLIDAY_LIST = "holidays"
+
+
+@dataclass(frozen=True)
+class DevicePort:
+    """An alarm input or output of the device, or of a camera behind an NVR."""
+
+    id: str
+    # A port of a camera behind an NVR, read through the NVR's I/O proxy.
+    proxy: bool
+    # The NVR channel of the camera the port is on; None for the device's own.
+    channel: int | None
+    # The port's number on its camera, or on the device.
+    number: str
+
+
+def _device_port(port_id: str, proxy: bool) -> DevicePort:
+    """Return a port; a camera's on an NVR has an ID of channel x 100 + port."""
+    if proxy and port_id.isdigit() and int(port_id) >= 100:
+        channel, number = divmod(int(port_id), 100)
+        return DevicePort(port_id, True, channel, str(number))
+    return DevicePort(port_id, proxy, None, port_id)
+
+
+class HikvisionDeviceCoordinator(HikvisionImageCoordinator):
+    """Poll the alarm inputs and outputs, and the holidays, of the device.
+
+    The NVR's own and those of the cameras on its digital channels, or a standalone
+    camera's. It shares the client of the image settings, and writes and deals with
+    a rejected password as their coordinators do.
+    """
+
+    _update_failed_key = "device_controls_update_failed"
+    _closed_key = "settings_closed"
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: HikvisionConfigEntry,
+        client: HikvisionImageClient,
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(hass, config_entry, client, [])
+        self.name = f"{DOMAIN} device controls"
+        self.update_interval = DEVICE_SCAN_INTERVAL
+        # None of the detections: they belong to the cameras.
+        self.detections = []
+        # What the device has, found by the first poll.
+        self.outputs: list[DevicePort] | None = None
+        self.inputs: list[DevicePort] | None = None
+        # The inputs whose signal can be read: a device may allow their flag only.
+        self.input_states: list[DevicePort] | None = None
+        self.holidays: dict[str, Holiday] = {}
+        # The lists the first poll could not get now, the device busy or out of
+        # reach, by name and whether through the NVR's proxy: read again later by
+        # the retry of the setup, which sets the entry up again once they come.
+        self.unreached_lists: list[tuple[str, bool]] = []
+        # The NVR's cameras' ports too.
+        self._proxy = config_entry.runtime_data.is_nvr
+        # Whether the device gives every state in one request, local and proxied:
+        # None until asked.
+        self._status_list: dict[bool, bool | None] = {False: None, True: None}
+        # Of the poll that runs: whether the device answered any read, and the last
+        # read that could not be done now.
+        self._answered = False
+        self._unread: ISAPIError | None = None
+        # Of the poll that runs: whether a read did not reach the device. The next
+        # ones are not sent: each would wait for its timeout, holding the client.
+        # But the lists of controls while discovering: what the device answers is
+        # kept, and only what it did not is read again by the retry of the setup.
+        self._unreachable = False
+        self._discovering = False
+        # The paths of the port states read one by one with an answer: one the
+        # device refuses when first asked is not asked again, also if the status
+        # list went missing after the first poll.
+        self._states_read: set[str] = set()
+
+    @property
+    def found(self) -> bool:
+        """Return whether the device has any of these."""
+        return bool(self.outputs or self.inputs or self.holidays)
+
+    @override
+    async def _async_read(self) -> dict[str, str]:
+        """Read the controls the device has. The caller holds the lock.
+
+        The first poll keeps only what the device answers: a port it does not
+        support, or does not allow, gets no entity. One that cannot be read now has
+        no value: its entity is unavailable until it can. A rejected password stops
+        the poll.
+
+        Each poll reads the input lists, which give whether each raises alarms, the
+        state of every port in one request where the device can, and the holidays.
+        A poll after the first in which the device answered none of them fails, so
+        that it is reported, and the entities are unavailable until it answers.
+        """
+        discovering = self.outputs is None or self.inputs is None
+        self._discovering = discovering
+        self._answered = False
+        self._unread = None
+        self._unreachable = False
+        sides = (False, True) if self._proxy else (False,)
+        values: dict[str, str] = {}
+        unreached: list[tuple[str, bool]] = []
+        if discovering:
+            outputs: list[DevicePort] = []
+            for proxy in sides:
+                ports, absent = await self._async_try(
+                    partial(self.client.get_output_ports, proxy=proxy), listing=True
+                )
+                if ports is None and not absent:
+                    unreached.append((OUTPUT_LIST, proxy))
+                outputs.extend(_device_port(port.id, proxy) for port in ports or ())
+        inputs: list[DevicePort] = []
+        for proxy in sides:
+            if not discovering and not any(
+                port.proxy == proxy for port in self.inputs or ()
+            ):
+                # None was kept: refused, or none the device has.
+                continue
+            ports, absent = await self._async_try(
+                partial(self.client.get_input_ports, proxy=proxy), listing=True
+            )
+            if ports is None and not absent:
+                unreached.append((INPUT_LIST, proxy))
+            for port in ports or ():
+                device_port = _device_port(port.id, proxy)
+                if not discovering and device_port not in (self.inputs or ()):
+                    # Left out by the first poll, which the device refused its flag:
+                    # not asked again.
+                    continue
+                inputs.append(device_port)
+                if port.enabled is None:
+                    enabled, absent = await self._async_try(
+                        partial(self.client.get_input_enabled, port.id)
+                    )
+                    if absent and discovering:
+                        inputs.remove(device_port)
+                        continue
+                else:
+                    enabled = port.enabled
+                if enabled is not None:
+                    values[input_path(port.id)] = "true" if enabled else "false"
+        if discovering:
+            self.outputs = outputs
+            self.inputs = inputs
+            self.input_states = list(inputs)
+        values |= await self._async_read_states(sides)
+        holidays: list[Holiday] | None = None
+        # Not once none was kept: refused, or none the device has.
+        if discovering or self.holidays:
+            holidays, absent = await self._async_try(
+                self.client.get_holidays, listing=True
+            )
+            if holidays is None and not absent:
+                unreached.append((HOLIDAY_LIST, False))
+        if discovering:
+            self.unreached_lists = unreached
+        if holidays is not None:
+            listed = {holiday.id: holiday for holiday in holidays}
+            if discovering:
+                self.holidays = listed
+            else:
+                self.holidays |= {
+                    holiday_id: holiday
+                    for holiday_id, holiday in listed.items()
+                    if holiday_id in self.holidays
+                }
+            for holiday_id in self.holidays:
+                if (holiday := listed.get(holiday_id)) is not None:
+                    values[holiday_path(holiday_id)] = (
+                        "true" if holiday.enabled else "false"
+                    )
+        if not discovering and not self._answered and self._unread is not None:
+            # Out of reach, or busy: the first poll records what it could not get,
+            # for the retry of the setup, instead.
+            raise self._unread
+        return values
+
+    async def _async_read_states(self, sides: tuple[bool, ...]) -> dict[str, str]:
+        """Read whether each port is active: in one request where the device can."""
+        assert self.outputs is not None and self.input_states is not None
+        values: dict[str, str] = {}
+        for proxy in sides:
+            if self._status_list[proxy] is False or not any(
+                port.proxy == proxy for port in (*self.outputs, *self.input_states)
+            ):
+                # One by one, or none to read: an unused list that times out would
+                # stop the other reads of the poll.
+                continue
+            states, absent = await self._async_try(
+                partial(self.client.get_io_status, proxy=proxy)
+            )
+            if absent:
+                # Asked port by port from now on.
+                self._status_list[proxy] = False
+                continue
+            if states is None:
+                continue
+            self._status_list[proxy] = True
+            for state in states:
+                if state.type == "output":
+                    values[output_path(state.id)] = "true" if state.active else "false"
+                elif state.type == "input":
+                    values[input_state_path(state.id)] = (
+                        "true" if state.active else "false"
+                    )
+        for ports, read, path in (
+            (self.outputs, self.client.get_output_active, output_path),
+            (self.input_states, self.client.get_input_active, input_state_path),
+        ):
+            for port in list(ports):
+                # Only where the device has no status list: one that could not
+                # answer for now would lose the ports it refuses one by one.
+                if (
+                    self._status_list[port.proxy] is not False
+                    or path(port.id) in values
+                ):
+                    continue
+                active, absent = await self._async_try(partial(read, port.id))
+                if absent and path(port.id) not in self._states_read:
+                    # A state the device refuses when first asked has no entity,
+                    # and is not asked again. An input keeps its switch.
+                    ports.remove(port)
+                elif active is not None:
+                    values[path(port.id)] = "true" if active else "false"
+                if absent or active is not None:
+                    self._states_read.add(path(port.id))
+        return values
+
+    async def _async_try[_T](
+        self, job: Callable[[], _T], *, listing: bool = False
+    ) -> tuple[_T | None, bool]:
+        """Send a read; return its result, or None if it could not be done now.
+
+        And whether the device lacks it: it does not support it, or does not allow
+        it. A rejected password stops the poll. Once a read did not reach the
+        device, the next ones of the poll are not sent, and could not be done now.
+        While discovering, the lists of controls still are: each one got is kept,
+        and the retry of the setup reads again only the others.
+        """
+        if self._unreachable and not (listing and self._discovering):
+            return None, False
+        try:
+            result = await self._async_send(job)
+        except ISAPINotSupportedError:
+            self._answered = True
+            return None, True
+        except ISAPIAuthError as err:
+            if err.status_code == 401:
+                raise
+            _LOGGER.debug("%s: not allowed: %s", self._device_name, err)
+            self._answered = True
+            return None, True
+        except ISAPIError as err:
+            _LOGGER.debug("%s: unable to read: %s", self._device_name, err)
+            self._unread = err
+            self._unreachable |= isinstance(err, ISAPIConnectionError)
+            return None, False
+        self._answered = True
+        return result, False
+
+    async def async_set_output(
+        self, output_id: str, active: bool, context: Context | None = None
+    ) -> None:
+        """Make an alarm output active or inactive."""
+        path = output_path(output_id)
+        await self._async_write(
+            self.client.set_output_active,
+            (output_id, active),
+            path,
+            {path: "true" if active else "false"},
+            context,
+        )
+
+    async def async_set_input(
+        self, input_id: str, enabled: bool, context: Context | None = None
+    ) -> None:
+        """Enable or disable an alarm input."""
+        path = input_path(input_id)
+        await self._async_write(
+            self.client.set_input_enabled,
+            (input_id, enabled),
+            path,
+            {path: "true" if enabled else "false"},
+            context,
+        )
+
+    async def async_set_holiday(
+        self, holiday_id: str, enabled: bool, context: Context | None = None
+    ) -> None:
+        """Enable or disable a holiday."""
+        path = holiday_path(holiday_id)
+        await self._async_write(
+            self.client.set_holiday_enabled,
+            (holiday_id, enabled),
+            path,
+            {path: "true" if enabled else "false"},
+            context,
         )

@@ -1,5 +1,6 @@
 """Diagnostics support for Hikvision."""
 
+from dataclasses import asdict
 from datetime import timedelta
 import math
 from typing import Any
@@ -29,7 +30,11 @@ from .const import (
     CONF_RECORDER_ID,
     CONF_STABLE_ID,
 )
-from .coordinator import HikvisionImageCoordinator, detection_path
+from .coordinator import (
+    HikvisionDeviceCoordinator,
+    HikvisionImageCoordinator,
+    detection_path,
+)
 
 # How long a download reads the cameras, before describing the rest from the cache.
 DIAGNOSTICS_TIME = timedelta(seconds=30)
@@ -205,12 +210,30 @@ async def async_get_config_entry_diagnostics(
     # The cameras of an NVR that does not answer each wait for the timeout, holding
     # the client: past this time, the others are described from the cache.
     deadline = hass.loop.time() + DIAGNOSTICS_TIME.total_seconds()
-    for index, coordinator in enumerate(data.image_coordinators):
+    first = True
+    for coordinator in data.image_coordinators:
+        if isinstance(coordinator, HikvisionDeviceCoordinator):
+            # The device's own controls, as the last poll found them.
+            diagnostics["device_controls"] = {
+                "outputs": [asdict(port) for port in coordinator.outputs or ()],
+                "inputs": [asdict(port) for port in coordinator.inputs or ()],
+                "input_states": [
+                    asdict(port) for port in coordinator.input_states or ()
+                ],
+                "holidays": [
+                    # Their names are the user's own.
+                    async_redact_data(asdict(holiday), {"name"})
+                    for holiday in coordinator.holidays.values()
+                ],
+                "values": dict(coordinator.data or {}),
+            }
+            continue
         description = await _async_describe(
             coordinator,
             _known_paths(hass, entry, coordinator),
-            live=not index or hass.loop.time() < deadline,
+            live=first or hass.loop.time() < deadline,
         )
+        first = False
         if coordinator.channel is None:
             diagnostics["image_settings"] = description
         else:

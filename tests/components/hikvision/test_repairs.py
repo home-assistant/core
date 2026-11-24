@@ -24,7 +24,7 @@ from homeassistant.components.hikvision.const import (
     CONF_STABLE_ID,
     DOMAIN,
 )
-from homeassistant.components.hikvision.identity import declined_copy
+from homeassistant.components.hikvision.identity import _channel_in, declined_copy
 from homeassistant.config_entries import (
     ConfigEntryDisabler,
     ConfigEntryState,
@@ -3300,6 +3300,77 @@ async def test_a_channel_entity_of_a_replaced_nvr_stays_enabled_with_a_disabled_
     assert left.disabled_by is None
 
 
+@pytest.mark.parametrize(
+    ("domain", "rest"),
+    [
+        (Platform.SWITCH, "_alarm_output_201"),
+        (Platform.SWITCH, "_alarm_input_201"),
+        (Platform.BINARY_SENSOR, "_alarm_input_state_201"),
+    ],
+)
+@pytest.mark.usefixtures("own_id", "mock_hik_nvr")
+async def test_a_port_of_a_channel_of_a_replaced_nvr_stays_on_its_channel(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    domain: Platform,
+    rest: str,
+) -> None:
+    """Test an alarm port of a camera behind the NVR stays on its channel's device.
+
+    Its ID, channel x 100 + port, names the channel: moved to the kept NVR, no
+    setup that no longer finds the port would move it back.
+    """
+    earlier = await _set_up_with_ties(hass, freezer, mock_config_entry)
+    kept = earlier.devices[0]
+    device_registry.async_update_device(kept.id, model="NVR")
+    current = _current_device(hass, mock_config_entry)
+    device_registry.async_update_device(
+        current.id,
+        new_identifiers={
+            *current.identifiers,
+            (DOMAIN, f"{mock_config_entry.unique_id}_2"),
+        },
+    )
+    port = entity_registry.async_get_or_create(
+        domain,
+        DOMAIN,
+        f"{mock_config_entry.unique_id}{rest}",
+        config_entry=mock_config_entry,
+        device_id=current.id,
+    )
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, _issue_id(mock_config_entry))
+    flow_id = data["flow_id"]
+
+    data = await process_repair_fix_flow(client, flow_id, json={"keep": kept.id})
+    data = await process_repair_fix_flow(
+        client, flow_id, json={"keep": earlier.entities[MOTION][0].id}
+    )
+    await hass.async_block_till_done()
+
+    assert data["type"] == "create_entry"
+    assert entity_registry.async_get(port.entity_id).device_id == current.id
+
+
+@pytest.mark.parametrize(
+    ("rest", "channel"),
+    [
+        ("_alarm_output_201", "_2"),
+        ("_alarm_input_state_1203", "_12"),
+        # The NVR's own.
+        ("_alarm_output_1", None),
+        ("_alarm_input_16", None),
+    ],
+)
+def test_the_channel_an_alarm_port_names(rest: str, channel: str | None) -> None:
+    """Test a port of an attached camera names its channel, the NVR's own none."""
+    assert _channel_in(rest) == channel
+
+
 @pytest.mark.usefixtures("own_id", "mock_hik_nvr")
 async def test_an_entity_on_a_replaced_disabled_device_stays_disabled_on_an_enabled_one(
     hass: HomeAssistant,
@@ -3614,7 +3685,14 @@ async def test_a_replaced_channel_takes_only_its_own_entities_off_the_nvr(
             config_entry=mock_config_entry,
             device_id=current.id,
         )
-        for rest in ("_Line Crossing_2", "_Line Crossing_3", "_Disk Full")
+        for rest in (
+            "_Line Crossing_2",
+            "_Line Crossing_3",
+            "_Disk Full",
+            # An alarm input of the NVR, and one of the camera on channel 2.
+            "_alarm_input_state_1",
+            "_alarm_input_state_201",
+        )
     }
     client = await hass_client()
     data = await start_repair_fix_flow(client, DOMAIN, _issue_id(mock_config_entry))
@@ -3631,6 +3709,8 @@ async def test_a_replaced_channel_takes_only_its_own_entities_off_the_nvr(
         "_Line Crossing_2": channels[0].id,
         "_Line Crossing_3": current.id,
         "_Disk Full": current.id,
+        "_alarm_input_state_1": current.id,
+        "_alarm_input_state_201": channels[0].id,
     }
 
 

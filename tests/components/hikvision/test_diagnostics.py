@@ -1032,3 +1032,48 @@ async def test_detections_after_a_raw_document_refused_are_not_known(
     detections = result["image_settings"]["detections"]
     assert detections
     assert set(detections.values()) == {None}
+
+
+@pytest.mark.usefixtures(
+    "raw_documents", "mock_hikcamera", "mock_device_controls", "mock_image_settings"
+)
+async def test_device_controls_are_reported(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the device's own controls are reported apart from the image settings."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    local = {"proxy": False, "channel": None}
+    assert result["device_controls"] == {
+        "outputs": [
+            {"id": "1", **local, "number": "1"},
+            {"id": "2", **local, "number": "2"},
+        ],
+        "inputs": [{"id": "1", **local, "number": "1"}],
+        "input_states": [{"id": "1", **local, "number": "1"}],
+        "holidays": [
+            {
+                "id": "1",
+                "name": "**REDACTED**",
+                "enabled": False,
+                "mode": "date",
+                "start": "2026-12-24",
+                "end": "2026-12-26",
+            }
+        ],
+        "values": {
+            "output:1": "false",
+            "output:2": "true",
+            "input:1": "true",
+            "input_state:1": "false",
+            "holiday:1": "false",
+        },
+    }
+    # The image settings are still those of the camera.
+    assert result["image_settings"]["values_source"] == "camera"

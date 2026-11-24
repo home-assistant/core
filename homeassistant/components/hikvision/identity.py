@@ -450,11 +450,19 @@ def _channel_in(rest: str) -> str | None:
     After the device's ID, the unique ID of a camera is "_<channel>", with
     "_substream" after it for the substream, that of an image setting of an
     attached camera "_<channel>_image_<setting>", and that of an event
-    "_<event>_<channel>": a channel is "_<channel>". Anything else, such as a
-    setting of the device itself, names none.
+    "_<event>_<channel>": a channel is "_<channel>". An alarm input or output of
+    an attached camera, read through the NVR's proxy, has an ID of channel x 100
+    + port: "_alarm_input_<ID>", "_alarm_input_state_<ID>" or "_alarm_output_<ID>".
+    Anything else, such as a setting of the device itself, names none.
     """
     if (match := re.match(r"(_\d+)(?:_|$)", rest)) is not None:
         return match.group(1)
+    if (
+        port := re.fullmatch(r"_alarm_(?:input|input_state|output)_(\d+)", rest)
+    ) is not None:
+        # The NVR's own ports are numbered from 1.
+        camera = int(port.group(1)) // 100
+        return f"_{camera}" if camera else None
     event, separator, channel = rest[1:].rpartition("_")
     if separator and channel.isdigit() and event in EVENT_NAMES:
         return f"_{channel}"

@@ -43,6 +43,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
 )
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util.hass_dict import HassKey
@@ -53,10 +54,14 @@ from .const import (
     CONF_RECORDER_ID,
     CONF_STABLE_ID,
     DOMAIN,
+    SIGNAL_DEVICE_CONTROLS,
     SOURCE_USERS_TIMEOUT,
 )
 from .coordinator import (
+    INPUT_LIST,
+    OUTPUT_LIST,
     ConnectionReplacedError,
+    HikvisionDeviceCoordinator,
     HikvisionImageClient,
     HikvisionImageCoordinator,
     async_complete,
@@ -484,6 +489,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
             # Saved while it ran: its first read was refused, not failed, and the
             # event stream must not go on with the old ones.
             _check_connection_kept(entry, connection)
+        # The binary sensors were set up before the discovery, with the events:
+        # those of the device's controls are added now.
+        async_dispatcher_send(hass, SIGNAL_DEVICE_CONTROLS.format(entry.entry_id))
 
         await _async_forward(
             hass,
@@ -975,6 +983,8 @@ async def _async_setup_image_settings(
             coordinators = await discovery.async_nvr_cameras()
         else:
             coordinators = await discovery.async_camera()
+        if (device := await discovery.async_device_controls(coordinators)) is not None:
+            coordinators = [*coordinators, device]
     except BaseException:
         # Anything unexpected, or a cancelled setup, must not leave it open. Not
         # closed twice: a path that already closed it is not repeated.
@@ -1263,6 +1273,29 @@ class _ImageDiscovery:
         self._async_set_up_as_a_recorder()
         self._recorder = True
         return True
+
+    async def async_device_controls(
+        self, coordinators: list[HikvisionImageCoordinator]
+    ) -> HikvisionDeviceCoordinator | None:
+        """Find the alarm inputs and outputs, and the holiday mode, of the device.
+
+        Its own, not those of the cameras attached to an NVR. None if it has none.
+        """
+        coordinator = HikvisionDeviceCoordinator(self._hass, self._entry, self._shared)
+        data = self._entry.runtime_data
+        # During its first refresh: a 401 there stops the others too.
+        data.image_coordinators = [*coordinators, coordinator]
+        try:
+            if not await self._async_first_refresh(
+                coordinator, f"the controls of {self._host}", READ_DEVICE
+            ):
+                return None
+        finally:
+            data.image_coordinators = coordinators
+        # Also with nothing found: what the device did not give now may come later.
+        for probe in read_device_lists(coordinator.unreached_lists):
+            self._retry(probe)
+        return coordinator if coordinator.found else None
 
     @callback
     def _async_set_up_as_a_recorder(self) -> None:
@@ -1634,7 +1667,34 @@ def read_detections(detections: list[str], channel: int) -> _Probe:
     return (partial(_get_detections, detections=tuple(detections), channel=channel),)
 
 
+def _get_device_ports(client: ISAPIClient) -> None:
+    """Read the alarm inputs and outputs of the device."""
+    client.get_output_ports()
+    client.get_input_ports()
+
+
+def _get_device_list(client: ISAPIClient, name: str, proxy: bool) -> bool:
+    """Read one list of the device's controls: its outputs, inputs or holidays.
+
+    Return whether it has any: an empty one sets nothing up.
+    """
+    if name == OUTPUT_LIST:
+        return bool(client.get_output_ports(proxy=proxy))
+    if name == INPUT_LIST:
+        return bool(client.get_input_ports(proxy=proxy))
+    return bool(client.get_holidays())
+
+
+def read_device_lists(unreached: list[tuple[str, bool]]) -> list[_Probe]:
+    """Return a probe for each list of the device's controls not got at setup."""
+    return [
+        (partial(_get_device_list, name=name, proxy=proxy),)
+        for name, proxy in unreached
+    ]
+
+
 READ_CAMERA: _Probe = (_get_settings, _get_values)
+READ_DEVICE: _Probe = (_get_device_ports,)
 LIST_CHANNELS: _Probe = (_get_channels,)
 
 
@@ -1643,6 +1703,25 @@ def read_channel(channel: int) -> _Probe:
     return (
         partial(_get_channel_settings, channel=channel),
         partial(_get_channel_values, channel=channel),
+    )
+
+
+@callback
+def _nothing_found(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, probe: _Probe, found: object
+) -> bool:
+    """Return whether a probe that worked found nothing to set the entry up again for.
+
+    A list of controls the device gave empty. Nor channels listed by a device that
+    is not set up as an NVR, if it has none or its camera endpoints answered: not a
+    recorder, the camera's error stands.
+    """
+    if getattr(probe[0], "func", None) is _get_device_list:
+        return not found
+    return (
+        probe is LIST_CHANNELS
+        and not entry.runtime_data.is_nvr
+        and (not found or _async_had_camera_settings(hass, entry))
     )
 
 
@@ -1788,10 +1867,9 @@ def _async_retry_image_settings_later(
                         # ends the retry.
                         _async_record_camera_endpoints(hass, entry)
                 else:
+                    if _nothing_found(hass, entry, probe, found):
+                        continue
                     if probe is LIST_CHANNELS and not data.is_nvr:
-                        if not found or _async_had_camera_settings(hass, entry):
-                            # Not a recorder: the camera's error stands.
-                            continue
                         if _stale():
                             # It may not be the same device any more.
                             pending = []
