@@ -878,20 +878,44 @@
       "image_stabilization": {
         "name": "Image stabilization"
       },
+      "intrusion_detection": {
+        "name": "Intrusion detection"
+      },
       "lens_distortion_correction": {
         "name": "Lens distortion correction"
       },
       "lens_initialization": {
         "name": "Lens initialization"
       },
+      "line_crossing_detection": {
+        "name": "Line crossing detection"
+      },
+      "motion_detection": {
+        "name": "Motion detection"
+      },
       "proportional_pan": {
         "name": "Proportional pan"
+      },
+      "region_entrance_detection": {
+        "name": "Region entrance detection"
+      },
+      "region_exiting_detection": {
+        "name": "Region exiting detection"
       },
       "rotate": {
         "name": "Rotate"
       },
+      "scene_change_detection": {
+        "name": "Scene change detection"
+      },
       "smart_supplement_light": {
         "name": "Smart supplement light"
+      },
+      "video_loss_detection": {
+        "name": "Video loss detection"
+      },
+      "video_tampering_detection": {
+        "name": "Video tampering detection"
       }
     }
   },
@@ -937,6 +961,18 @@
     },
     "restart_required": {
       "message": "The connection settings of the device were changed while it could not be unloaded. Restart Home Assistant to use them."
+    },
+    "setting_error": {
+      "message": "The device did not accept the change."
+    },
+    "setting_not_allowed": {
+      "message": "This user is not allowed to change this setting of the device."
+    },
+    "setting_refused": {
+      "message": "The device did not accept the change ({code})."
+    },
+    "settings_closed": {
+      "message": "The settings of this device are being reloaded or removed."
     },
     "unconfirmed_id": {
       "message": "{name} is not set up until you confirm it is the same device: open its repair in Settings > System > Repairs to continue."

@@ -175,6 +175,25 @@ async def _async_check_device(
     return device_id
 
 
+def _with_stable_id(
+    entry: HikvisionConfigEntry, data_updates: dict[str, Any], device_id: object
+) -> dict[str, Any]:
+    """Add the stable ID the device gave to the data of an entry with a made-up ID.
+
+    As its setup records it, if none is yet: saved with the settings, the device is
+    known as the entry's before the reload sets it up, and the user step refuses
+    it meanwhile.
+    """
+    data = {**entry.data, **data_updates}
+    if (
+        CONF_STABLE_ID in data
+        or data.get(CONF_RANDOM_ID) is not True
+        or is_random_id_made_up(device_id)
+    ):
+        return data_updates
+    return {**data_updates, CONF_STABLE_ID: str(device_id)}
+
+
 class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Hikvision."""
 
@@ -560,6 +579,7 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             if device is not None:
                 await self._async_check_same_device(entry, *device)
                 verified = _is_stable_id(entry, device[0])
+                data_updates = _with_stable_id(entry, data_updates, device[0])
             settled = confirmed_device and not origin_unknown(entry)
             if not settled:
                 return await self._async_save_locked(

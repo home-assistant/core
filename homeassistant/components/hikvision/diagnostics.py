@@ -29,7 +29,7 @@ from .const import (
     CONF_RECORDER_ID,
     CONF_STABLE_ID,
 )
-from .coordinator import HikvisionImageCoordinator
+from .coordinator import HikvisionImageCoordinator, detection_path
 
 # How long a download reads the cameras, before describing the rest from the cache.
 DIAGNOSTICS_TIME = timedelta(seconds=30)
@@ -225,13 +225,20 @@ async def async_get_config_entry_diagnostics(
 async def _async_describe(
     coordinator: HikvisionImageCoordinator, known_paths: set[str], live: bool
 ) -> dict[str, Any]:
-    """Describe the image settings of one camera, from the cache if not live."""
-    if live:
+    """Describe the image settings of one camera, or only its detections.
+
+    A camera with no image settings found sends no image request for them. Not
+    live, the values come from the cache.
+    """
+    if coordinator.settings and live:
         values, values_source, answered = await _async_read_values(coordinator)
         not_read = "error: the camera did not answer"
-    else:
+    elif coordinator.settings:
         values, values_source, answered = coordinator.data or {}, "cached", False
         not_read = "error: not read, the download took too long"
+    else:
+        values, values_source, answered = {}, None, True
+        not_read = ""
     # The flag of a linked mode is part of its setting: pyHik folds it in.
     discovered = {
         path.lower()
@@ -240,6 +247,19 @@ async def _async_describe(
         if path is not None
     }
     values_by_path = {path.lower(): value for path, value in values.items()}
+    detections = {
+        detection_path(detection): detection
+        for detection in coordinator.detections or ()
+    }
+    # Before the detections are copied: a 401 for a document fails the coordinator,
+    # and makes its detection switches unavailable.
+    raw_documents: dict[str, str] = {}
+    if coordinator.settings and answered:
+        raw_documents = await _async_read_raw_documents(coordinator)
+    elif coordinator.settings:
+        # Not read from a camera that did not answer: each request would wait as
+        # long, holding the lock the writes of its settings wait for.
+        raw_documents = dict.fromkeys(_raw_endpoints(coordinator.channel), not_read)
     return {
         "values_source": values_source,
         "settings": {
@@ -254,11 +274,17 @@ async def _async_describe(
         "other_values": {
             path: value
             for path, value in values.items()
-            if path.lower() not in discovered
+            if path.lower() not in discovered and path not in detections
         },
-        # Not read from a camera that did not answer: each request would wait as
-        # long, holding the lock the writes of its settings wait for.
-        "raw_documents": await _async_read_raw_documents(coordinator)
-        if answered
-        else dict.fromkeys(_raw_endpoints(coordinator.channel), not_read),
+        # The detections the camera has, as the last poll found them: on, off, or
+        # None if it could not read them, also when the last poll failed.
+        "detections": {
+            detection: (
+                (coordinator.data or {}).get(path)
+                if coordinator.last_update_success
+                else None
+            )
+            for path, detection in detections.items()
+        },
+        "raw_documents": raw_documents,
     }

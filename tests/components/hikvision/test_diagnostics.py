@@ -13,7 +13,11 @@ import pyhik
 from pyhik.image import ImageSetting, ImageSettingType
 from pyhik.isapi import ISAPIConnectionError, RawResponse
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_fixture,
+)
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
@@ -28,6 +32,7 @@ from homeassistant.components.hikvision.const import (
     CONF_STABLE_ID,
     DOMAIN,
 )
+from homeassistant.components.hikvision.coordinator import SCAN_INTERVAL
 from homeassistant.components.hikvision.diagnostics import (
     async_get_config_entry_diagnostics,
 )
@@ -69,7 +74,9 @@ async def raw_documents(
     return documents
 
 
-@pytest.mark.usefixtures("raw_documents", "mock_hikcamera", "mock_image_settings")
+@pytest.mark.usefixtures(
+    "raw_documents", "mock_hikcamera", "mock_image_settings", "mock_detections"
+)
 async def test_entry_diagnostics(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -917,3 +924,111 @@ async def test_cached_values_are_reported_if_the_camera_cannot_be_read(
         "values": "error: the camera did not answer",
     }
     mock_image_settings.request_raw.assert_not_called()
+
+
+@pytest.mark.usefixtures("raw_documents", "mock_hikcamera", "mock_detections")
+async def test_cached_detections_are_not_other_values(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the stored detections are reported as detections, not unknown values."""
+    await setup_integration(hass, mock_config_entry)
+    mock_image_settings.get_image_values.side_effect = ISAPIConnectionError("Timeout")
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    image_settings = result["image_settings"]
+    assert image_settings["values_source"] == "cached"
+    assert not any(
+        path.startswith("detection:") for path in image_settings["other_values"]
+    )
+    assert image_settings["detections"]["fieldDetection"] == "true"
+
+
+@pytest.mark.usefixtures("raw_documents", "mock_hikcamera", "mock_detections")
+async def test_detections_after_a_failed_poll_are_not_known(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the detections are reported as unknown while the poll fails.
+
+    The values of the last poll that worked are kept, but the switches are
+    unavailable: they say nothing about the camera now.
+    """
+    await setup_integration(hass, mock_config_entry)
+    mock_image_settings.get_image_values.side_effect = ISAPIConnectionError("Timeout")
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    detections = result["image_settings"]["detections"]
+    assert detections
+    assert set(detections.values()) == {None}
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_camera_with_only_detections_sends_no_image_request(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test the diagnostics of a camera without image settings read none of them.
+
+    Its detections come from the last poll.
+    """
+    client = mock_isapi_client.return_value
+    client.get_detection_enabled.side_effect = lambda detection, channel=1: (
+        detection == "motionDetection"
+    )
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    assert coordinator.settings == []
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    image_settings = result["image_settings"]
+    assert image_settings["values_source"] is None
+    assert image_settings["raw_documents"] == {}
+    assert image_settings["detections"]["motionDetection"] == "true"
+    client.get_image_values.assert_not_called()
+    client.request_raw.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera", "mock_detections")
+async def test_detections_after_a_raw_document_refused_are_not_known(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the detections are unknown once a raw document gets a 401.
+
+    The 401 fails the coordinator, and its detection switches are unavailable: the
+    download must not show their old states.
+    """
+    await setup_integration(hass, mock_config_entry)
+    mock_image_settings.request_raw.side_effect = lambda method, endpoint: RawResponse(
+        401, b""
+    )
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    detections = result["image_settings"]["detections"]
+    assert detections
+    assert set(detections.values()) == {None}

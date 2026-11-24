@@ -11,7 +11,14 @@ import threading
 from typing import TYPE_CHECKING, Any, override
 
 from pyhik.image import PRIVILEGE_SUB_STATUSES, ImageSetting, ImageWriteResult
-from pyhik.isapi import ISAPIAuthError, ISAPIClient, ISAPIConnectionError, ISAPIError
+from pyhik.isapi import (
+    DETECTIONS,
+    ISAPIAuthError,
+    ISAPIClient,
+    ISAPIConnectionError,
+    ISAPIError,
+    ISAPINotSupportedError,
+)
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -583,6 +590,34 @@ def connection_replaced(entry: HikvisionConfigEntry) -> bool:
     return any(stored.get(key) != value for key, value in data.connection.items())
 
 
+# What the stored value of a detection is kept under, next to the image settings:
+# no image setting path has a colon.
+_DETECTION_PREFIX = "detection:"
+
+
+def detection_path(detection: str) -> str:
+    """Return the key of a detection's stored value: "true" or "false"."""
+    return f"{_DETECTION_PREFIX}{detection}"
+
+
+# The stored values that are not image settings: their write errors do not speak of
+# image settings.
+_CONTROL_PREFIXES: tuple[str, ...] = (_DETECTION_PREFIX,)
+_CONTROL_ERRORS = {
+    "image_settings_closed": "settings_closed",
+    "image_setting_error": "setting_error",
+    "image_setting_not_allowed": "setting_not_allowed",
+    "image_setting_refused": "setting_refused",
+}
+
+
+def _write_error_key(path: str, key: str) -> str:
+    """Return the translation key of a write error, for the value it was for."""
+    if path.startswith(_CONTROL_PREFIXES):
+        return _CONTROL_ERRORS.get(key, key)
+    return key
+
+
 def _describe(updates: dict[str, str]) -> str:
     """Return the settings of a write as the logs give them."""
     return ", ".join(f"{path} to {value}" for path, value in updates.items())
@@ -634,6 +669,18 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         self._target: dict[str, Any] = (
             {} if channel is None else {"channel": channel, "proxy": True}
         )
+        # The video channel of the detections: a camera's own, or the NVR's
+        # channel of an attached camera.
+        self.detection_channel = 1 if channel is None else channel
+        # The detections the camera has, found by the first poll: it answers the
+        # others with "not supported", and they are not asked again until the entry
+        # is set up again.
+        self.detections: list[str] | None = None
+        # The detections the first poll could not reach the camera for: read again
+        # later, by the retry of the setup.
+        self.unreached_detections: list[str] = []
+        # Set while the image values cannot be read but the detections can.
+        self._image_values_failed = False
         # The camera may spell a path in its values otherwise than in its
         # capabilities, which the entities and the writes use: the values are
         # stored under that spelling, so that each setting has one value.
@@ -687,11 +734,16 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
 
     @property
     def unique_id_prefix(self) -> str:
+        """Return what the unique IDs of this camera's image entities start with."""
+        return f"{self.device_unique_id_prefix}image_"
+
+    @property
+    def device_unique_id_prefix(self) -> str:
         """Return what the unique IDs of this camera's entities start with."""
         device_id = self.config_entry.runtime_data.device_id
         if self.channel is None:
-            return f"{device_id}_image_"
-        return f"{device_id}_{self.channel}_image_"
+            return f"{device_id}_"
+        return f"{device_id}_{self.channel}_"
 
     @override
     async def _async_update_data(self) -> dict[str, str]:
@@ -710,11 +762,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                     raise ConfigEntryAuthFailed(
                         translation_domain=DOMAIN, translation_key="invalid_auth"
                     )
-                return self._as_settings_spell(
-                    await self._async_send(
-                        partial(self.client.get_image_values, **self._target)
-                    )
-                )
+                return await self._async_read()
         except ISAPIError as err:
             if (
                 isinstance(err, ISAPIAuthError)
@@ -732,6 +780,104 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 translation_domain=DOMAIN,
                 translation_key="image_settings_update_failed",
             ) from err
+
+    async def _async_read(self) -> dict[str, str]:
+        """Read the current values. The caller holds the lock.
+
+        A camera whose image settings could not be found has only its detections.
+        """
+        values: dict[str, str] = {}
+        image_error: ISAPIError | None = None
+        if self.settings:
+            try:
+                values = self._as_settings_spell(
+                    await self._async_send(
+                        partial(self.client.get_image_values, **self._target)
+                    )
+                )
+            except ISAPIError as err:
+                # A camera out of reach, or that rejects the password, answers no
+                # detection either. Any other error is the image settings' own:
+                # the detections are still read, and only the image entities are
+                # unavailable.
+                if (
+                    not self.detections
+                    or isinstance(err, ISAPIConnectionError)
+                    or (isinstance(err, ISAPIAuthError) and err.status_code == 401)
+                ):
+                    raise
+                image_error = err
+        detections = await self._async_read_detections()
+        if image_error is not None:
+            if not detections:
+                raise image_error
+            if not self._image_values_failed:
+                self._image_values_failed = True
+                _LOGGER.info(
+                    "%s: unable to read the image settings, the detections still "
+                    "work: %s",
+                    self._device_name,
+                    image_error,
+                )
+        elif self._image_values_failed and values:
+            self._image_values_failed = False
+            _LOGGER.info("%s: the image settings can be read again", self._device_name)
+        return values | detections
+
+    async def _async_read_detections(self) -> dict[str, str]:
+        """Read which detections are on. The caller holds the lock.
+
+        A detection that cannot be read now has no value: its entity is unavailable
+        until it can. A rejected password stops the poll, as for the image settings.
+        """
+        discovering = self.detections is None
+        found: list[str] = []
+        unreached: list[str] = []
+        states: dict[str, str] = {}
+        detections = list(DETECTIONS if self.detections is None else self.detections)
+        for index, detection in enumerate(detections):
+            try:
+                enabled = await self._async_send(
+                    partial(
+                        self.client.get_detection_enabled,
+                        detection,
+                        self.detection_channel,
+                    )
+                )
+            except ISAPINotSupportedError:
+                continue
+            except ISAPIAuthError as err:
+                if err.status_code == 401:
+                    raise
+                # Not allowed for this user: as if the camera did not have it.
+                _LOGGER.debug(
+                    "%s: %s not allowed: %s", self._device_name, detection, err
+                )
+                continue
+            except ISAPIConnectionError as err:
+                # Out of reach: the next ones would each wait as long, holding the
+                # lock of the client. Not asked this time: unavailable until the
+                # next poll, or, while discovering, not known to be there and read
+                # again later by the retry of the setup, which sets the entry up
+                # again once the camera answers.
+                _LOGGER.debug(
+                    "%s: unable to reach for %s: %s", self._device_name, detection, err
+                )
+                (unreached if discovering else found).extend(detections[index:])
+                break
+            except ISAPIError as err:
+                # The camera has it, but did not answer now.
+                _LOGGER.debug(
+                    "%s: unable to read %s: %s", self._device_name, detection, err
+                )
+                found.append(detection)
+                continue
+            found.append(detection)
+            states[detection_path(detection)] = "true" if enabled else "false"
+        if discovering:
+            self.detections = found
+            self.unreached_detections = unreached
+        return states
 
     def _as_settings_spell(self, values: dict[str, str]) -> dict[str, str]:
         """Return the values with each path spelled as its setting spells it.
@@ -1051,6 +1197,19 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             context,
         )
 
+    async def async_set_detection(
+        self, detection: str, enabled: bool, context: Context | None = None
+    ) -> None:
+        """Turn a detection on or off, and update its stored value."""
+        path = detection_path(detection)
+        await self._async_write(
+            partial(self.client.set_detection_enabled, channel=self.detection_channel),
+            (detection, enabled),
+            path,
+            {path: "true" if enabled else "false"},
+            context,
+        )
+
     async def _async_write(
         self,
         method: Callable[..., ImageWriteResult],
@@ -1084,7 +1243,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 ):
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
-                        translation_key="image_settings_closed",
+                        translation_key=_write_error_key(path, "image_settings_closed"),
                     )
                 _LOGGER.debug("%s: setting %s", self._device_name, _describe(updates))
                 result = await self._async_send(
@@ -1097,7 +1256,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 )
         except ISAPIError as err:
             self._async_store_changed_before(path, err, context)
-            raise await self._async_write_error(err) from err
+            raise await self._async_write_error(path, err) from err
         if error := self._apply_write_result(path, updates, context, result):
             raise error
         if not self._stopping:
@@ -1211,7 +1370,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 key = "image_setting_refused"
             return HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key=key,
+                translation_key=_write_error_key(path, key),
                 translation_placeholders=placeholders,
             )
         self._async_store_known({**others, **updates})
@@ -1316,7 +1475,9 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             return name
         return self.config_entry.runtime_data.device_name
 
-    async def _async_write_error(self, err: ISAPIError) -> HomeAssistantError:
+    async def _async_write_error(
+        self, path: str, err: ISAPIError
+    ) -> HomeAssistantError:
         """Return the translated error for a write the device did not take."""
         if isinstance(err, ISAPIAuthError) and err.status_code == 401:
             await async_complete(self._async_reject_credentials())
@@ -1327,4 +1488,6 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             key = "cannot_connect"
         else:
             key = "image_setting_error"
-        return HomeAssistantError(translation_domain=DOMAIN, translation_key=key)
+        return HomeAssistantError(
+            translation_domain=DOMAIN, translation_key=_write_error_key(path, key)
+        )
