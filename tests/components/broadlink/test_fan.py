@@ -6,28 +6,23 @@ from unittest.mock import call
 import broadlink_async as blk
 from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant.common import async_fire_time_changed
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.broadlink.const import DOMAIN
 from homeassistant.components.broadlink.updater import BroadlinkLIFAAIRUpdateManager
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
-from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
     TargetKey,
-    UnitOfDensity,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -38,13 +33,10 @@ FAN_ENTITY_ID = "fan.nursery"
 PURIFIER_ONLINE_ENTITY_ID = "binary_sensor.nursery_purifier_online"
 TEMPERATURE_ENTITY_ID = "sensor.nursery_temperature"
 HUMIDITY_ENTITY_ID = "sensor.nursery_humidity"
-FORMALDEHYDE_ENTITY_ID = "sensor.nursery_formaldehyde"
-TVOC_ENTITY_ID = "sensor.nursery_volatile_organic_compounds"
-CO2_ENTITY_ID = "sensor.nursery_carbon_dioxide"
 
 
 async def test_lifaair_fan_setup(
-    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry, snapshot: SnapshotAssertion
 ) -> None:
     """Test setting up a LIFAair fan."""
     device = get_device("Nursery")
@@ -72,39 +64,10 @@ async def test_lifaair_fan_setup(
     assert device_entry.model == "LM05"
     assert device_entry.manufacturer == "LIFAair"
 
-    fan_state = hass.states.get(FAN_ENTITY_ID)
-    assert fan_state is not None
-    assert fan_state.state == STATE_ON
-    assert fan_state.attributes[ATTR_PRESET_MODE] == "auto"
-    assert fan_state.attributes[ATTR_PERCENTAGE] == 41
-    assert fan_state.attributes[ATTR_PRESET_MODES] == [
-        "auto",
-        "night",
-        "turbo",
-        "anti_allergy",
-    ]
-
-    formaldehyde_state = hass.states.get(FORMALDEHYDE_ENTITY_ID)
-    assert formaldehyde_state is not None
-    assert formaldehyde_state.state == "0.03"
-    assert ATTR_DEVICE_CLASS not in formaldehyde_state.attributes
-    assert (
-        formaldehyde_state.attributes[ATTR_UNIT_OF_MEASUREMENT]
-        == UnitOfDensity.MILLIGRAMS_PER_CUBIC_METER
-    )
-    tvoc_state = hass.states.get(TVOC_ENTITY_ID)
-    assert tvoc_state is not None
-    assert tvoc_state.state == "150"
-    assert (
-        tvoc_state.attributes[ATTR_DEVICE_CLASS]
-        == SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS
-    )
-    co2_state = hass.states.get(CO2_ENTITY_ID)
-    assert co2_state is not None
-    assert co2_state.state == "425"
-    online_state = hass.states.get(PURIFIER_ONLINE_ENTITY_ID)
-    assert online_state is not None
-    assert online_state.state == STATE_ON
+    assert snapshot == {
+        entity_id: hass.states.get(entity_id)
+        for entity_id in hass.states.async_entity_ids()
+    }
 
 
 async def test_lifaair_purifier_offline(hass: HomeAssistant) -> None:
@@ -198,8 +161,8 @@ async def test_lifaair_fan_unknown_mode(hass: HomeAssistant) -> None:
     fan_state = hass.states.get(FAN_ENTITY_ID)
     assert fan_state is not None
     assert fan_state.state == STATE_ON
-    assert fan_state.attributes[ATTR_PRESET_MODE] is None
-    assert fan_state.attributes[ATTR_PERCENTAGE] == 50
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 async def test_lifaair_fan_turn_on_off(hass: HomeAssistant) -> None:
@@ -222,8 +185,8 @@ async def test_lifaair_fan_turn_on_off(hass: HomeAssistant) -> None:
     fan_state = hass.states.get(FAN_ENTITY_ID)
     assert fan_state is not None
     assert fan_state.state == STATE_OFF
-    assert fan_state.attributes[ATTR_PRESET_MODE] is None
-    assert fan_state.attributes[ATTR_PERCENTAGE] == 0
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -249,8 +212,8 @@ async def test_lifaair_fan_turn_on_off(hass: HomeAssistant) -> None:
     fan_state = hass.states.get(FAN_ENTITY_ID)
     assert fan_state is not None
     assert fan_state.state == STATE_OFF
-    assert fan_state.attributes[ATTR_PRESET_MODE] is None
-    assert fan_state.attributes[ATTR_PERCENTAGE] == 0
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
 
 
 async def test_lifaair_fan_preset_from_off(hass: HomeAssistant) -> None:
@@ -274,8 +237,8 @@ async def test_lifaair_fan_preset_from_off(hass: HomeAssistant) -> None:
     fan_state = hass.states.get(FAN_ENTITY_ID)
     assert fan_state is not None
     assert fan_state.state == STATE_OFF
-    assert fan_state.attributes[ATTR_PRESET_MODE] is None
-    assert fan_state.attributes[ATTR_PERCENTAGE] == 0
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -326,8 +289,8 @@ async def test_lifaair_fan_set_percentage(hass: HomeAssistant) -> None:
     fan_state = hass.states.get(FAN_ENTITY_ID)
     assert fan_state is not None
     assert fan_state.state == STATE_ON
-    assert fan_state.attributes[ATTR_PRESET_MODE] is None
-    assert fan_state.attributes[ATTR_PERCENTAGE] == 50
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 async def test_lifaair_fan_preset_from_manual(hass: HomeAssistant) -> None:
@@ -362,7 +325,7 @@ async def test_lifaair_fan_preset_from_manual(hass: HomeAssistant) -> None:
     fan_state = hass.states.get(FAN_ENTITY_ID)
     assert fan_state is not None
     assert fan_state.state == STATE_ON
-    assert fan_state.attributes[ATTR_PRESET_MODE] == "night"
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] == "night"
 
 
 async def test_lifaair_fan_set_percentage_zero(hass: HomeAssistant) -> None:
@@ -395,5 +358,5 @@ async def test_lifaair_fan_set_percentage_zero(hass: HomeAssistant) -> None:
     fan_state = hass.states.get(FAN_ENTITY_ID)
     assert fan_state is not None
     assert fan_state.state == STATE_OFF
-    assert fan_state.attributes[ATTR_PRESET_MODE] is None
-    assert fan_state.attributes[ATTR_PERCENTAGE] == 0
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
