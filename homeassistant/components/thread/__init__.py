@@ -11,6 +11,7 @@ from .dataset_store import (
     DatasetEntry,
     async_add_dataset,
     async_get_dataset,
+    async_get_dataset_id,
     async_get_dataset_source,
     async_get_preferred_dataset,
     async_get_store,
@@ -21,6 +22,7 @@ from .network_change import (
     ManagedBorderRouter,
     async_list_managed_networks,
     async_merge_network,
+    async_move_network,
     async_register_border_router_manager,
 )
 from .pending_dataset import (
@@ -40,6 +42,7 @@ __all__ = [
     "PropagationWindows",
     "async_add_dataset",
     "async_get_dataset",
+    "async_get_dataset_id",
     "async_get_dataset_lock",
     "async_get_dataset_source",
     "async_get_preferred_dataset",
@@ -47,6 +50,7 @@ __all__ = [
     "async_get_store",
     "async_list_managed_networks",
     "async_merge_network",
+    "async_move_network",
     "async_register_border_router_manager",
     "async_run_dataset_change",
     "async_update_dataset",

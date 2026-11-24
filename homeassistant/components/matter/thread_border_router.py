@@ -6,13 +6,17 @@ the router's button; the stored dataset of a network imported that way is kept
 in step with its border routers.
 """
 
+import asyncio
 from base64 import b64decode
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
+import contextlib
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from chip.clusters import Objects as clusters
+from chip.clusters.Types import NullValue
 from matter_server.client.exceptions import MatterClientException
 from matter_server.common.errors import MatterError, NodeNotExists
 from matter_server.common.helpers.util import create_attribute_path
@@ -21,17 +25,26 @@ from python_otbr_api import tlv_parser
 
 from homeassistant.components.thread import (
     DOMAIN as THREAD_DOMAIN,
+    BorderRouterManager,
     DatasetAddResult,
+    ManagedBorderRouter,
     async_add_dataset,
+    async_get_dataset_lock,
     async_get_dataset_source,
+    async_get_propagation_windows,
+    async_get_store,
+    async_move_network,
     async_update_dataset,
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
+from homeassistant.util.hass_dict import HassKey
 
 from .const import BORDER_ROUTER_DEVICE_TYPES, DOMAIN, LOGGER
+from .helpers import get_node_device_identifier
 
 if TYPE_CHECKING:
     from matter_server.client import MatterClient
@@ -43,6 +56,19 @@ THREAD_DATASET_RETRY_DELAY = 30  # seconds
 THREAD_DATASET_READ_ATTEMPTS = 3
 # Once the quick attempts are used up
 THREAD_DATASET_SLOW_RETRY_DELAY = 900  # seconds
+# Fail-safe armed while an unprovisioned router is adopted
+ADOPTION_FAIL_SAFE_EXPIRY = 120  # seconds
+# Before a pending dataset replaces the active one; the otbr integration's
+# channel change waits as long
+PENDING_DATASET_DELAY = 300_000  # milliseconds
+
+# How long a pending dataset write may take to be answered.
+PENDING_DATASET_WRITE_TIMEOUT = 60  # seconds
+# How long listing waits for a router to name its network.
+ROUTER_READ_TIMEOUT = 10  # seconds
+
+# Nodes under a fail-safe transaction started here
+_RECONFIGURING: HassKey[set[int]] = HassKey(f"{DOMAIN}_reconfiguring")
 
 
 def get_dataset_attribute_paths(endpoint: MatterEndpoint) -> list[str]:
@@ -119,15 +145,546 @@ def _dataset_from_response(response: Any) -> bytes:
 
 
 async def async_read_dataset(
-    matter_client: MatterClient, endpoint: MatterEndpoint
+    matter_client: MatterClient, endpoint: MatterEndpoint, *, pending: bool = False
 ) -> bytes:
-    """Read the active dataset from a border router; empty when it has none."""
+    """Read the active or pending dataset from a border router; empty when it has none."""
+    commands = clusters.ThreadBorderRouterManagement.Commands
     response: Any = await matter_client.send_device_command(
         node_id=endpoint.node.node_id,
         endpoint_id=endpoint.endpoint_id,
-        command=clusters.ThreadBorderRouterManagement.Commands.GetActiveDatasetRequest(),
+        command=(
+            commands.GetPendingDatasetRequest()
+            if pending
+            else commands.GetActiveDatasetRequest()
+        ),
     )
     return _dataset_from_response(response)
+
+
+def check_commissioning_response(
+    response: Any, command: str, translation_key: str
+) -> None:
+    """Raise when ArmFailSafe or CommissioningComplete reports an error.
+
+    Both carry the error in the response, so a failed step reads as success
+    otherwise.
+    """
+    if isinstance(response, dict) and (code := response.get("errorCode")):
+        detail = f"{command} returned error {code} {response.get('debugText') or ''}"
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders={"error": detail.strip()},
+        )
+
+
+@asynccontextmanager
+async def async_reconfiguring(
+    hass: HomeAssistant, node_id: int
+) -> AsyncIterator[Callable[[float], None]]:
+    """Hold a node for one fail-safe transaction; refuse a second one meanwhile.
+
+    Two transactions on one node would share its single fail-safe, so one
+    could complete or roll back what the other staged. The context hands out
+    a function to keep the node held until a loop time: a transaction that
+    armed the fail-safe holds the node until it expires, unless completion
+    or a rollback has been confirmed.
+    """
+    nodes = hass.data.setdefault(_RECONFIGURING, set())
+    if node_id in nodes:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="node_reconfiguring"
+        )
+    nodes.add(node_id)
+    release_at = 0.0
+
+    def keep_until(loop_time: float) -> None:
+        nonlocal release_at
+        release_at = loop_time
+
+    @callback
+    def release(_: datetime | None = None) -> None:
+        nodes.discard(node_id)
+
+    try:
+        yield keep_until
+    finally:
+        if (delay := release_at - hass.loop.time()) > 0:
+            async_call_later(hass, delay, release)
+        else:
+            release()
+
+
+async def async_run_on_entry[_R](
+    hass: HomeAssistant,
+    entry: MatterConfigEntry,
+    target: Coroutine[Any, Any, _R],
+    name: str,
+) -> _R:
+    """Run a transaction as a task of the entry, which unloading it cancels.
+
+    A cancellation by the unload is reported as an error to the caller,
+    whose own cancellation still propagates.
+    """
+    task = entry.async_create_background_task(hass, target, name)
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if (current := asyncio.current_task()) is not None and current.cancelling():
+            raise
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="matter_unloaded"
+        ) from None
+
+
+async def async_read_dataset_timestamps(
+    matter_client: MatterClient, endpoint: MatterEndpoint
+) -> tuple[Any, Any]:
+    """Read a router's active and pending dataset timestamps from it.
+
+    Never from the cache: it lags a dataset just written, and another
+    controller may have scheduled a change the router has not reported yet.
+    """
+    attributes = clusters.ThreadBorderRouterManagement.Attributes
+    paths = [
+        create_attribute_path(
+            endpoint.endpoint_id,
+            clusters.ThreadBorderRouterManagement.id,
+            attribute.attribute_id,
+        )
+        for attribute in (
+            attributes.ActiveDatasetTimestamp,
+            attributes.PendingDatasetTimestamp,
+        )
+    ]
+    values = await matter_client.read_attribute(endpoint.node.node_id, paths)
+    return values.get(paths[0]), values.get(paths[1])
+
+
+def _supports_pan_change(endpoint: MatterEndpoint) -> bool:
+    """Return whether a router takes a pending dataset for its running network."""
+    feature_map = endpoint.get_attribute_value(
+        None, clusters.ThreadBorderRouterManagement.Attributes.FeatureMap
+    )
+    return isinstance(feature_map, int) and bool(
+        feature_map & clusters.ThreadBorderRouterManagement.Bitmaps.Feature.kPANChange
+    )
+
+
+async def _async_running_network(
+    matter_client: MatterClient, endpoint: MatterEndpoint
+) -> str | None:
+    """Return the extended PAN ID of the network a router runs, None for none.
+
+    Read from the active dataset when Thread Network Diagnostics reports
+    none: Network Infrastructure Manager requires it from revision 2 only.
+    """
+    if (extended_pan_id := get_extended_pan_id(endpoint)) is not None:
+        return extended_pan_id
+    try:
+        dataset = await async_read_dataset(matter_client, endpoint)
+        extended_pan_id_tlv = (
+            tlv_parser.parse_tlv(dataset.hex()).get(tlv_parser.MeshcopTLVType.EXTPANID)
+            if dataset
+            else None
+        )
+    except (
+        MatterError,
+        MatterClientException,
+        ValueError,
+        tlv_parser.TLVError,
+    ) as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="thread_dataset_read_failed",
+            translation_placeholders={"error": str(err) or type(err).__name__},
+        ) from err
+    return None if extended_pan_id_tlv is None else extended_pan_id_tlv.data.hex()
+
+
+def _push_failed(err: MatterError | MatterClientException) -> HomeAssistantError:
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="thread_dataset_push_failed",
+        translation_placeholders={"error": str(err) or err.__class__.__name__},
+    )
+
+
+async def _async_send(
+    matter_client: MatterClient,
+    endpoint: MatterEndpoint,
+    endpoint_id: int,
+    command: Any,
+) -> Any:
+    try:
+        return await matter_client.send_device_command(
+            node_id=endpoint.node.node_id,
+            endpoint_id=endpoint_id,
+            command=command,
+        )
+    except (MatterError, MatterClientException) as err:
+        raise _push_failed(err) from err
+
+
+async def _async_send_pending(
+    hass: HomeAssistant,
+    matter_client: MatterClient,
+    endpoint: MatterEndpoint,
+    dataset: bytes,
+    check: Callable[[], None],
+) -> None:
+    """Write a pending dataset to a router with a network.
+
+    check, called right before it is sent, raises to call it off.
+    """
+    if not _supports_pan_change(endpoint):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="thread_pan_change_unsupported",
+        )
+    check()
+    await _async_send(
+        matter_client,
+        endpoint,
+        endpoint.endpoint_id,
+        clusters.ThreadBorderRouterManagement.Commands.SetPendingDatasetRequest(
+            pendingDataset=dataset
+        ),
+    )
+
+
+async def async_set_pending_dataset(
+    hass: HomeAssistant,
+    matter_client: MatterClient,
+    endpoint: MatterEndpoint,
+    dataset: bytes,
+    check: Callable[[], None],
+) -> None:
+    """Write a pending dataset its caller stamped to a router with a network.
+
+    Refused, like a push, when the router holds a pending dataset already or
+    runs no network; check, called right before the dataset is sent, raises
+    to call it off.
+    """
+    async with async_reconfiguring(hass, endpoint.node.node_id):
+        try:
+            active, pending = await async_read_dataset_timestamps(
+                matter_client, endpoint
+            )
+        except (MatterError, MatterClientException) as err:
+            raise _push_failed(err) from err
+        if pending not in (None, NullValue):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="thread_dataset_pending"
+            )
+        if active in (None, NullValue):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="thread_network_missing"
+            )
+        await _async_send_pending(hass, matter_client, endpoint, dataset, check)
+
+
+async def async_push_dataset(
+    hass: HomeAssistant,
+    matter_client: MatterClient,
+    endpoint: MatterEndpoint,
+    dataset_id: str | None,
+    *,
+    adopt_only: bool = False,
+) -> None:
+    """Hand a stored Thread network, by default the preferred one, to a border router.
+
+    A router without a network is adopted under its fail-safe, disarmed again
+    if the write or the completion fails, so it ends provisioned or
+    untouched. A router with a network moves its whole network onto the
+    dataset, through thread like a merge, unless `adopt_only`; one with a
+    pending dataset already is left alone, since a second one would race the
+    first on the devices that hold it.
+    """
+    async with async_reconfiguring(hass, endpoint.node.node_id):
+        # A write goes by what the router says, never by the cache: another
+        # controller may have scheduled a change it has not reported yet.
+        active = await _async_read_running(matter_client, endpoint)
+    if active in (None, NullValue):
+        await _async_adopt(hass, matter_client, endpoint, dataset_id)
+        return
+    if adopt_only:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="thread_network_present"
+        )
+    if not _supports_pan_change(endpoint):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="thread_pan_change_unsupported"
+        )
+    if (
+        extended_pan_id := await _async_running_network(matter_client, endpoint)
+    ) is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="thread_network_missing"
+        )
+    if (
+        dataset_id is None
+        and (dataset_id := (await async_get_store(hass)).preferred_dataset) is None
+    ):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="no_preferred_dataset"
+        )
+    await async_move_network(
+        hass,
+        extended_pan_id,
+        dataset_id,
+        (DOMAIN, (endpoint.node.node_id, endpoint.endpoint_id)),
+    )
+
+
+async def _async_read_running(
+    matter_client: MatterClient, endpoint: MatterEndpoint
+) -> Any:
+    """Return the router's active timestamp; refuse one with a pending dataset."""
+    try:
+        active, pending = await async_read_dataset_timestamps(matter_client, endpoint)
+    except (MatterError, MatterClientException) as err:
+        raise _push_failed(err) from err
+    if pending not in (None, NullValue):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="thread_dataset_pending"
+        )
+    return active
+
+
+async def _async_adopt(
+    hass: HomeAssistant,
+    matter_client: MatterClient,
+    endpoint: MatterEndpoint,
+    dataset_id: str | None,
+) -> None:
+    """Adopt a router without a network into a stored network.
+
+    The dataset is read under the shared dataset lock, and a network a change
+    still spreads over is not handed out: a router adopted after it switched
+    would be left on the old one.
+    """
+    commissioning = clusters.GeneralCommissioning.Commands
+    management = clusters.ThreadBorderRouterManagement.Commands
+
+    async def send(endpoint_id: int, command: Any) -> Any:
+        return await _async_send(matter_client, endpoint, endpoint_id, command)
+
+    async with async_get_dataset_lock(hass):
+        store = await async_get_store(hass)
+        target_id = dataset_id if dataset_id is not None else store.preferred_dataset
+        if target_id is None or (target := store.async_get(target_id)) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_preferred_dataset"
+            )
+        windows = await async_get_propagation_windows(hass)
+        if windows.seconds_left(target.extended_pan_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="thread_network_change_pending",
+            )
+        dataset = bytes.fromhex(target.tlv)
+
+        async with async_reconfiguring(hass, endpoint.node.node_id) as keep_until:
+            if (await _async_read_running(matter_client, endpoint)) not in (
+                None,
+                NullValue,
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="thread_network_present",
+                )
+
+            # Held while the fail-safe may be armed, whatever ends this, from
+            # when the arm attempt ends: one whose answer got lost or came late
+            # may have taken until then.
+            try:
+                response = await send(
+                    0,
+                    commissioning.ArmFailSafe(
+                        expiryLengthSeconds=ADOPTION_FAIL_SAFE_EXPIRY
+                    ),
+                )
+            finally:
+                keep_until(hass.loop.time() + ADOPTION_FAIL_SAFE_EXPIRY)
+            try:
+                check_commissioning_response(
+                    response, "ArmFailSafe", "thread_dataset_push_failed"
+                )
+            except HomeAssistantError:
+                # Refused: nothing is armed.
+                keep_until(0)
+                raise
+            completing = False
+            try:
+                await send(
+                    endpoint.endpoint_id,
+                    management.SetActiveDatasetRequest(activeDataset=dataset),
+                )
+                completing = True
+                response = await send(0, commissioning.CommissioningComplete())
+                completing = False
+                check_commissioning_response(
+                    response, "CommissioningComplete", "thread_dataset_push_failed"
+                )
+            except HomeAssistantError as err:
+                # Reverts the router now rather than at expiry.
+                with contextlib.suppress(HomeAssistantError):
+                    response = await send(
+                        0, commissioning.ArmFailSafe(expiryLengthSeconds=0)
+                    )
+                    check_commissioning_response(
+                        response, "ArmFailSafe", "thread_dataset_push_failed"
+                    )
+                    keep_until(0)
+                if completing:
+                    # The answer may be lost with the completion taken, which no
+                    # rollback undoes.
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="thread_adoption_unconfirmed",
+                    ) from err
+                raise
+            keep_until(0)
+
+
+class MatterBorderRouterManager(BorderRouterManager):
+    """The border routers of a Matter server, for changing their Thread network.
+
+    Only routers that take a pending dataset for their running network.
+    """
+
+    integration = DOMAIN
+    write_timeout = PENDING_DATASET_WRITE_TIMEOUT
+
+    def __init__(
+        self, hass: HomeAssistant, entry_id: str, matter_client: MatterClient
+    ) -> None:
+        """Initialize for the server of a config entry."""
+        self._hass = hass
+        self._entry_id = entry_id
+        self._client = matter_client
+
+    def _endpoints(self) -> dict[tuple[int, int], MatterEndpoint]:
+        return {
+            (node.node_id, endpoint.endpoint_id): endpoint
+            for node in self._client.get_nodes()
+            if node.available
+            for endpoint in get_border_router_endpoints(node)
+            if _supports_pan_change(endpoint)
+            and get_active_dataset_timestamp(endpoint) not in (None, NullValue)
+        }
+
+    def _name(self, endpoint: MatterEndpoint) -> str:
+        if (server_info := self._client.server_info) is not None and (
+            device := dr.async_get(self._hass).async_get_device_by_identifier(
+                get_node_device_identifier(server_info, endpoint.node.node_id),
+                self._entry_id,
+            )
+        ):
+            return device.name_by_user or device.name or str(endpoint.node.node_id)
+        return f"Matter node {endpoint.node.node_id}"
+
+    def _endpoint(self, router: ManagedBorderRouter) -> MatterEndpoint:
+        key = router.key
+        if (
+            endpoint := self._endpoints().get(key) if isinstance(key, tuple) else None
+        ) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="thread_router_unavailable"
+            )
+        return endpoint
+
+    @override
+    async def async_get_routers(self) -> list[ManagedBorderRouter]:
+        """Return the routers, from what they reported last.
+
+        A router that reports no network is asked for its dataset, all of them
+        side by side; one that does not answer in time is left out.
+        """
+        endpoints = self._endpoints()
+        networks = await asyncio.gather(
+            *(self._async_network(endpoint) for endpoint in endpoints.values())
+        )
+        routers = []
+        for (key, endpoint), extended_pan_id in zip(
+            endpoints.items(), networks, strict=True
+        ):
+            if extended_pan_id is None:
+                continue
+            border_agent_id: bytes | None = endpoint.get_attribute_value(
+                None, clusters.ThreadBorderRouterManagement.Attributes.BorderAgentID
+            )
+            routers.append(
+                ManagedBorderRouter(
+                    key=key,
+                    extended_pan_id=extended_pan_id,
+                    name=self._name(endpoint),
+                    integration=DOMAIN,
+                    border_agent_id=border_agent_id.hex()
+                    if isinstance(border_agent_id, bytes)
+                    else None,
+                )
+            )
+        return routers
+
+    async def _async_network(self, endpoint: MatterEndpoint) -> str | None:
+        try:
+            async with asyncio.timeout(ROUTER_READ_TIMEOUT):
+                return await _async_running_network(self._client, endpoint)
+        except (HomeAssistantError, TimeoutError) as err:
+            LOGGER.debug("Skipping Matter node %s: %s", endpoint.node.node_id, err)
+            return None
+
+    @override
+    async def async_get_active_dataset(
+        self, router: ManagedBorderRouter
+    ) -> bytes | None:
+        """Read the active dataset from the router."""
+        try:
+            dataset = await async_read_dataset(self._client, self._endpoint(router))
+        except (MatterError, MatterClientException, ValueError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="thread_dataset_read_failed",
+                translation_placeholders={"error": str(err) or type(err).__name__},
+            ) from err
+        return dataset or None
+
+    @override
+    async def async_has_pending_dataset(self, router: ManagedBorderRouter) -> bool:
+        """Return whether the router says it holds a pending dataset."""
+        try:
+            _, pending = await async_read_dataset_timestamps(
+                self._client, self._endpoint(router)
+            )
+        except (MatterError, MatterClientException) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="thread_dataset_read_failed",
+                translation_placeholders={"error": str(err) or type(err).__name__},
+            ) from err
+        return pending not in (None, NullValue)
+
+    @override
+    async def async_set_pending_dataset(
+        self, router: ManagedBorderRouter, dataset: bytes, check: Callable[[], None]
+    ) -> None:
+        """Write the pending dataset."""
+        await async_set_pending_dataset(
+            self._hass, self._client, self._endpoint(router), dataset, check
+        )
+
+    @override
+    async def async_write_in_flight(
+        self, router: ManagedBorderRouter, err: HomeAssistantError
+    ) -> bool:
+        """Return whether a failed write got as far as the router.
+
+        Refusals here come before the write; a failed command may have been
+        taken with its answer lost.
+        """
+        return isinstance(err.__cause__, (MatterError, MatterClientException))
 
 
 async def async_ensure_thread_setup(hass: HomeAssistant) -> None:
