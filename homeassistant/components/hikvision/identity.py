@@ -28,6 +28,7 @@ from .const import (
     CONF_RANDOM_ID,
     CONF_RECORDER,
     CONF_STABLE_ID,
+    DETECTION_KEYS,
     DOMAIN,
     ISSUE_DEVICES,
     ISSUE_ENTITIES,
@@ -646,18 +647,28 @@ def async_move_device(
     )
 
 
+# The ends of the unique IDs of the detection switches, after the channel.
+_DETECTION_SUFFIXES = frozenset(DETECTION_KEYS.values())
+
+
 def _channel_in(rest: str) -> str | None:
     """Return the channel that an entity's unique ID names, if it names one.
 
     After the device's ID, the unique ID of a camera is "_<channel>", with
     "_substream" after it for the substream, that of an image setting of an
-    attached camera "_<channel>_image_<setting>", and that of an event
-    "_<event>_<channel>": a channel is "_<channel>". Anything else names none, such
-    as a setting of the device itself, or another camera's complete ID that starts
-    with "_<digits>_".
+    attached camera "_<channel>_image_<setting>", that of a detection switch
+    "_<channel>_<detection>", and that of an event "_<event>_<channel>": a channel
+    is "_<channel>". Anything else names none, such as a setting of the device
+    itself, or another camera's complete ID that starts with "_<digits>_".
     """
+    if not rest.startswith("_"):
+        # Another device's ID that only starts like it, as "CAMERA21" of "CAMERA".
+        return None
     if (match := re.fullmatch(r"(_\d+)(?:_substream|_image_.+)?", rest)) is not None:
         return match.group(1)
+    number, _, detection = rest[1:].partition("_")
+    if number.isdigit() and detection in _DETECTION_SUFFIXES:
+        return f"_{number}"
     event, separator, channel = rest[1:].rpartition("_")
     if separator and channel.isdigit() and event in EVENT_NAMES:
         return f"_{channel}"

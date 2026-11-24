@@ -811,7 +811,6 @@ async def test_image_settings_are_not_retried_after_an_unexpected_error(
 @pytest.mark.parametrize(
     "error",
     [
-        ISAPIAuthError("Forbidden", 403),
         ISAPINotSupportedError("Not found", 404),
         # A server error status, but one that says the feature is not there.
         ISAPINotSupportedError("Not implemented", 501),
@@ -836,6 +835,36 @@ async def test_image_values_are_not_retried_when_the_camera_will_not_give_them(
 
     mock_image_settings.get_image_values.assert_not_called()
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_image_settings_whose_values_are_forbidden_come_back_with_access(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    image_values: dict[str, str],
+) -> None:
+    """Test image settings found, whose values the user may not read, are kept.
+
+    Unavailable, without a detection to show either: the polls read them once
+    the user's access is given back.
+    """
+    mock_image_settings.get_detection_enabled.side_effect = ISAPINotSupportedError(
+        "not supported", 403, "notSupport"
+    )
+    mock_image_settings.get_image_values.side_effect = [
+        ISAPIAuthError("Forbidden", 403),
+        image_values,
+    ]
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(HLC_SWITCH).state == STATE_UNAVAILABLE
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(HLC_SWITCH).state == STATE_ON
 
 
 async def test_no_retry_of_the_image_settings_once_the_stream_was_refused(

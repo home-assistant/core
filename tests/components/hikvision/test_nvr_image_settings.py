@@ -946,31 +946,21 @@ async def test_a_camera_left_by_a_slow_one_is_read_first_by_the_retry(
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
-@pytest.mark.parametrize(
-    ("unsupported", "asked"),
-    [((), [1, 2, 1, 2]), ((1,), [1, 2, 2, 2])],
-    ids=["failing", "one_without_settings"],
-)
 async def test_the_cameras_that_fail_take_turns_at_the_setups(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_nvr_image_settings: MagicMock,
-    unsupported: tuple[int, ...],
-    asked: list[int],
 ) -> None:
     """Test each setup out of time tries the camera tried longest ago first.
 
     Once all failed, all are slow: tried in the same order, the first would take
-    the time of every setup. One without the settings goes after those that may
-    still answer.
+    the time of every setup.
     """
     tried: list[int] = []
 
     def _get_image_settings(channel: int = 1, proxy: bool = False) -> object:
         tried.append(channel)
-        if channel in unsupported:
-            raise ISAPINotSupportedError("not supported", 404)
         freezer.tick(timedelta(seconds=15))
         raise PROXY_ERROR
 
@@ -986,7 +976,45 @@ async def test_the_cameras_that_fail_take_turns_at_the_setups(
             await hass.async_block_till_done()
             firsts.append(tried[before])
 
-    assert firsts == asked
+    assert firsts == [1, 2, 1, 2]
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_a_camera_read_without_some_detections_is_read_again_first(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+) -> None:
+    """Test a camera whose detections were not all reached is not left for last.
+
+    Kept as it was read, it would come after the others: those out of reach would
+    take the time of every setup, and its detections would never be found.
+    """
+    asked: list[int] = []
+
+    def _get_detection_enabled(detection: str, channel: int = 1) -> bool:
+        raise {2: ISAPIConnectionError("timed out")}.get(
+            channel, ISAPINotSupportedError("not supported", 403, "notSupport")
+        )
+
+    def _get_image_settings(channel: int = 1, proxy: bool = False) -> object:
+        asked.append(channel)
+        freezer.tick(timedelta(seconds=15))
+        raise PROXY_ERROR
+
+    mock_nvr_image_settings.get_detection_enabled.side_effect = _get_detection_enabled
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(HLC_2) is not None
+
+    mock_nvr_image_settings.get_image_settings.side_effect = _get_image_settings
+    with patch(
+        "homeassistant.components.hikvision.NVR_DISCOVERY_TIME", timedelta(seconds=5)
+    ):
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert asked[0] == 2
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
@@ -1078,9 +1106,8 @@ async def test_the_cameras_a_setup_out_of_time_left_all_get_entities(
             ISAPINotSupportedError("not supported", 403, "notSupport"),
         ),
         ("get_image_settings", ISAPIAuthError("Forbidden", 403)),
-        ("get_image_values", ISAPIAuthError("Forbidden", 403)),
     ],
-    ids=["no_image_settings", "settings_forbidden", "values_forbidden"],
+    ids=["no_image_settings", "settings_forbidden"],
 )
 async def test_cameras_without_image_settings_are_not_tried_again_and_again(
     hass: HomeAssistant,
@@ -1243,6 +1270,16 @@ async def test_what_is_kept_for_the_next_setups_goes_with_the_entry(
     assert not any(mock_config_entry.entry_id in hass.data[key] for key in kept)
 
 
+INTRUSION_2 = "switch.front_camera_channel_2_intrusion_detection"
+
+
+def _only_intrusion(detection: str, channel: int | str = 1) -> bool:
+    """Have the intrusion detection only, turned on."""
+    if detection != "fieldDetection":
+        raise ISAPINotSupportedError("not supported", 403, "notSupport")
+    return True
+
+
 def _slow_channel_1(
     freezer: FrozenDateTimeFactory, read: Callable[[int], object]
 ) -> Callable[..., object]:
@@ -1278,6 +1315,125 @@ def _set_up_as_an_nvr(hass: HomeAssistant, entry: MockConfigEntry) -> bool:
     assert image is not None
     assert image.device_id in {channel.id for channel in channels}
     return True
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_a_camera_left_by_a_slow_one_gets_its_detections_by_the_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test a camera left without its image settings for good gets its detections.
+
+    The retry of its image settings alone would end, not supported, without its
+    detections ever read.
+    """
+
+    def _image_settings(channel: int) -> object:
+        if channel == 2:
+            raise ISAPINotSupportedError("not supported", 403, "notSupport")
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = _slow_channel_1(
+        freezer, _image_settings
+    )
+    mock_nvr_image_settings.get_detection_enabled.side_effect = _only_intrusion
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(INTRUSION_2) is None
+
+    for _ in range(2):
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(INTRUSION_2).state == STATE_ON
+
+
+def _not_supported() -> list[ImageSetting]:
+    """Answer that the camera has no image settings."""
+    raise ISAPINotSupportedError("not supported", 403, "notSupport")
+
+
+def _none_listed() -> list[ImageSetting]:
+    """Answer with no image setting."""
+    return []
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize(
+    "second_camera", [_not_supported, _none_listed], ids=["refused", "empty"]
+)
+async def test_a_camera_with_its_detections_only_is_kept_for_the_next_setups(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+    second_camera: Callable[[], list[ImageSetting]],
+) -> None:
+    """Test a camera the NVR cannot read the image settings of is kept.
+
+    Its detections only, read by a setup: one out of time later keeps them. Also
+    when the NVR answers that it has none.
+    """
+
+    def _image_settings(channel: int) -> object:
+        if channel == 2:
+            return second_camera()
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = (
+        lambda channel=1, proxy=False: _image_settings(channel)
+    )
+    mock_nvr_image_settings.get_detection_enabled.side_effect = _only_intrusion
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(INTRUSION_2).state == STATE_ON
+
+    # The second camera last: the setup gets no time left for it.
+    mock_nvr_image_settings.get_image_settings.side_effect = _slow_channel_1(
+        freezer, _image_settings
+    )
+    mock_nvr_image_settings.get_detection_enabled.side_effect = ISAPIConnectionError(
+        "Timeout"
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(INTRUSION_2).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize("amount_of_channels", [2])
+async def test_a_camera_kept_unlisted_is_read_once_the_nvr_lists_it(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test a camera kept with its detections only gets its image settings.
+
+    The NVR did not list it then: kept as it was, it would never be read for them.
+    """
+    mock_nvr_image_settings.get_image_channels.return_value = IMAGE_CHANNELS[:1]
+    mock_nvr_image_settings.get_detection_enabled.side_effect = _only_intrusion
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(INTRUSION_2).state == STATE_ON
+    assert hass.states.get(HLC_2) is None
+
+    mock_nvr_image_settings.get_image_channels.return_value = IMAGE_CHANNELS
+    mock_nvr_image_settings.get_image_settings.side_effect = _slow_channel_1(
+        freezer, lambda channel: settings
+    )
+    with patch(
+        "homeassistant.components.hikvision.NVR_DISCOVERY_TIME", timedelta(seconds=5)
+    ):
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get(HLC_2).state == STATE_ON
 
 
 def _no_answer() -> dict[str, str]:
@@ -1878,6 +2034,7 @@ async def test_recorder_that_reports_a_camera_type_is_set_up_as_an_nvr(
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
     caplog: pytest.LogCaptureFixture,
+    mock_nvr_image_settings: MagicMock,
 ) -> None:
     """Test an NVR that reports itself as a camera is found by its errors.
 
@@ -1902,6 +2059,10 @@ async def test_recorder_that_reports_a_camera_type_is_set_up_as_an_nvr(
     assert [c.channel for c in data.image_coordinators] == [1, 2]
     # The second setup reads the channels as for an NVR.
     mock_hik_get_channels.assert_called_once()
+    # The first, as a camera, did not look for the camera's detections: it is set
+    # up again at once. Only the channels' are asked for.
+    asked = mock_nvr_image_settings.get_detection_enabled.call_args_list
+    assert sorted(call.args[1] for call in asked) == [1] * 8 + [2] * 8
     entity = entity_registry.async_get(HLC_1)
     assert entity.unique_id == f"{TEST_DEVICE_ID}_1_image_highlight_compensation"
     device = device_registry.async_get(entity.device_id)
