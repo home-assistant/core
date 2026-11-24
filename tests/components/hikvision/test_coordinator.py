@@ -3730,6 +3730,8 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
     closes: list[int] = []
     client = MagicMock()
     client.get_image_settings.side_effect = ISAPINotSupportedError("Not supported")
+    # Nor any detection: nothing is set up for it.
+    client.get_detection_enabled.side_effect = ISAPINotSupportedError("Not supported")
 
     def _fail() -> None:
         started.set()
