@@ -55,7 +55,7 @@
         "state_attributes": {
           "preset_mode": {
             "state": {
-              "anti_allergy": "Anti-Allergy",
+              "anti_allergy": "Anti-allergy",
               "auto": "Auto",
               "night": "Night",
               "turbo": "Turbo"
