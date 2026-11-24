@@ -75,6 +75,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "alarm_input": {
+        "name": "Alarm input {port}"
+      },
       "attended_baggage": {
         "name": "Attended baggage"
       },
@@ -847,6 +850,12 @@
       }
     },
     "switch": {
+      "alarm_input": {
+        "name": "Alarm input {port} enabled"
+      },
+      "alarm_output": {
+        "name": "Alarm output {port}"
+      },
       "backlight_compensation": {
         "name": "Backlight compensation"
       },
@@ -855,6 +864,25 @@
       },
       "highlight_compensation": {
         "name": "Highlight compensation"
+      },
+      "holiday": {
+        "name": "{name}",
+        "state_attributes": {
+          "end": {
+            "name": "End"
+          },
+          "mode": {
+            "name": "Mode",
+            "state": {
+              "date": "By date",
+              "month": "By month",
+              "week": "By week"
+            }
+          },
+          "start": {
+            "name": "Start"
+          }
+        }
       },
       "image_flip": {
         "name": "Image flip"
@@ -915,6 +943,9 @@
     },
     "connection_replaced": {
       "message": "The connection settings were changed while the device was being set up, or Home Assistant is stopping."
+    },
+    "device_controls_update_failed": {
+      "message": "Unable to read the alarm inputs, alarm outputs and holidays."
     },
     "image_setting_conflict_hlc": {
       "message": "This setting cannot be turned on while highlight compensation is on. Turn highlight compensation off first."
