@@ -25,6 +25,7 @@ CONF_FILTER_TIME_CONSTANT = "time_constant"
 CONF_FILTER_LOWER_BOUND = "lower_bound"
 CONF_FILTER_UPPER_BOUND = "upper_bound"
 CONF_TIME_SMA_TYPE = "type"
+CONF_MAX_SUB_INTERVAL = "max_sub_interval"
 
 TIME_SMA_LAST = "last"
 

@@ -494,6 +494,7 @@ class Filter:
         window_size: int | timedelta,
         entity: str,
         precision: int | None,
+        max_sub_interval: timedelta | None = None,
     ) -> None:
         """Initialize common attributes.
 
@@ -514,6 +515,7 @@ class Filter:
         self._window_size = window_size
         self._store_raw = False
         self._only_numbers = True
+        self._max_sub_interval = max_sub_interval
 
     @property
     def window_size(self) -> int | timedelta:
@@ -677,10 +679,15 @@ class LowPassFilter(Filter, SensorEntity):
         entity: str,
         time_constant: int,
         precision: int = DEFAULT_PRECISION,
+        max_sub_interval: timedelta | None = None,
     ) -> None:
         """Initialize Filter."""
         super().__init__(
-            FILTER_NAME_LOWPASS, window_size, precision=precision, entity=entity
+            FILTER_NAME_LOWPASS,
+            window_size,
+            precision=precision,
+            entity=entity,
+            max_sub_interval=max_sub_interval,
         )
         self._time_constant = time_constant
 
@@ -715,13 +722,18 @@ class TimeSMAFilter(Filter, SensorEntity):
         entity: str,
         type: str,  # pylint: disable=redefined-builtin
         precision: int = DEFAULT_PRECISION,
+        max_sub_interval: timedelta | None = None,
     ) -> None:
         """Initialize Filter.
 
         :param type: type of algorithm used to connect discrete values
         """
         super().__init__(
-            FILTER_NAME_TIME_SMA, window_size, precision=precision, entity=entity
+            FILTER_NAME_TIME_SMA,
+            window_size,
+            precision=precision,
+            entity=entity,
+            max_sub_interval=max_sub_interval,
         )
         self._time_window = window_size
         self.last_leak: FilterState | None = None
@@ -809,11 +821,20 @@ class TimeThrottleFilter(Filter, SensorEntity):
     """
 
     def __init__(
-        self, *, window_size: timedelta, entity: str, precision: int | None = None
+        self,
+        *,
+        window_size: timedelta,
+        entity: str,
+        precision: int | None = None,
+        max_sub_interval: timedelta | None = None,
     ) -> None:
         """Initialize Filter."""
         super().__init__(
-            FILTER_NAME_TIME_THROTTLE, window_size, precision=precision, entity=entity
+            FILTER_NAME_TIME_THROTTLE,
+            window_size,
+            precision=precision,
+            entity=entity,
+            max_sub_interval=max_sub_interval,
         )
         self._time_window = window_size
         self._last_emitted_at: datetime | None = None
