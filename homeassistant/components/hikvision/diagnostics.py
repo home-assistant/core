@@ -20,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import HikvisionConfigEntry
-from .coordinator import HikvisionImageCoordinator
+from .coordinator import HikvisionImageCoordinator, detection_path
 
 TO_REDACT = {CONF_HOST, CONF_PASSWORD, CONF_USERNAME, "title", "unique_id"}
 # The download also holds the repair issues of the integration: their placeholders
@@ -193,8 +193,14 @@ async def async_get_config_entry_diagnostics(
 async def _async_describe(
     coordinator: HikvisionImageCoordinator, known_paths: set[str]
 ) -> dict[str, Any]:
-    """Describe the image settings of one camera."""
-    values, values_source = await _async_read_values(coordinator)
+    """Describe the image settings of one camera, or only its detections.
+
+    A camera with no image settings found sends no image request for them.
+    """
+    if coordinator.settings:
+        values, values_source = await _async_read_values(coordinator)
+    else:
+        values, values_source = {}, None
     # The flag of a linked mode is part of its setting: pyHik folds it in.
     discovered = {
         path.lower()
@@ -203,6 +209,15 @@ async def _async_describe(
         if path is not None
     }
     values_by_path = {path.lower(): value for path, value in values.items()}
+    detections = {
+        detection_path(detection): detection
+        for detection in coordinator.detections or ()
+    }
+    # Before the detections are copied: a 401 for a document fails the coordinator,
+    # and makes its detection switches unavailable.
+    raw_documents = (
+        await _async_read_raw_documents(coordinator) if coordinator.settings else {}
+    )
     return {
         "values_source": values_source,
         "settings": {
@@ -217,7 +232,17 @@ async def _async_describe(
         "other_values": {
             path: value
             for path, value in values.items()
-            if path.lower() not in discovered
+            if path.lower() not in discovered and path not in detections
         },
-        "raw_documents": await _async_read_raw_documents(coordinator),
+        # The detections the camera has, as the last poll found them: on, off, or
+        # None if it could not read them, also when the last poll failed.
+        "detections": {
+            detection: (
+                (coordinator.data or {}).get(path)
+                if coordinator.last_update_success
+                else None
+            )
+            for path, detection in detections.items()
+        },
+        "raw_documents": raw_documents,
     }
