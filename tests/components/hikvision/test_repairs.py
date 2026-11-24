@@ -4761,6 +4761,8 @@ async def test_a_replaced_channel_takes_only_its_own_entities_off_the_nvr(
             "_Line Crossing_3",
             "_Disk Full",
             "_2_camera_Motion_1",
+            # Of a device whose ID only starts like the NVR's.
+            "12_intrusion_detection",
         )
     }
     sibling = device_registry.async_get_or_create(
@@ -4784,6 +4786,7 @@ async def test_a_replaced_channel_takes_only_its_own_entities_off_the_nvr(
         "_Line Crossing_3": current.id,
         "_Disk Full": current.id,
         "_2_camera_Motion_1": current.id,
+        "12_intrusion_detection": current.id,
     }
     assert device_registry.async_get(sibling.id).via_device_id == current.id
 

@@ -58,7 +58,7 @@ def platforms() -> list[Platform]:
 
 
 @pytest.mark.usefixtures(
-    "entity_registry_enabled_by_default", "mock_hikcamera", "mock_image_settings"
+    "entity_registry_enabled_by_default", "mock_hikcamera", "mock_detections"
 )
 async def test_all_entities(
     hass: HomeAssistant,
@@ -66,7 +66,7 @@ async def test_all_entities(
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test all switch entities of a camera."""
+    """Test all switch entities of a camera: its image settings and detections."""
     await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
