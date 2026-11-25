@@ -613,12 +613,10 @@ class EnergySitePairingFlow[_ResultT: FlowResult[Any, Any]](
             for part_number in part_numbers
         )
 
+        networks = await async_get_local_networks(self.hass)
         try:
             self._discovered_host = (
-                await energy_site.find_gateway_address(
-                    await async_get_local_networks(self.hass)
-                )
-                or ""
+                await energy_site.find_gateway_address(networks) or ""
             )
         except (ClientError, TeslaFleetError) as err:
             LOGGER.warning("Gateway address discovery failed: %s", err)
