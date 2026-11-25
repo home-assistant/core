@@ -12,6 +12,7 @@ from boschshcpy import (
     SHCSmartPlug,
     SHCSmartPlugCompact,
     SHCSmokeDetector,
+    SHCWaterAlarmSystem,
 )
 from boschshcpy.device import SHCDevice
 from boschshcpy.services_impl import DetectionTestService, WalkTestService
@@ -217,16 +218,20 @@ async def async_setup_entry(
             PREVIEW_MIN_BRIGHTNESS_DESCRIPTION,
         )
     )
-    async_add_entities(
-        [
-            *entities,
-            SHCIntrusionAlarmMuteButton(
-                hass=hass,
-                device=session.intrusion_system,
-                entry_id=config_entry.entry_id,
-            ),
-        ]
-    )
+    mute_buttons: list[ButtonEntity] = [
+        SHCIntrusionAlarmMuteButton(
+            hass=hass,
+            device=session.intrusion_system,
+            entry_id=config_entry.entry_id,
+        )
+    ]
+    if (water_alarm := session.water_alarm_system) is not None:
+        mute_buttons.append(
+            SHCWaterAlarmMuteButton(
+                hass=hass, device=water_alarm, entry_id=config_entry.entry_id
+            )
+        )
+    async_add_entities([*entities, *mute_buttons])
 
 
 class SHCButton[_DeviceT: SHCDevice](SHCEntity, ButtonEntity):
@@ -309,4 +314,37 @@ class SHCIntrusionAlarmMuteButton(ButtonEntity):
     @override
     def press(self) -> None:
         """Mute the active alarm."""
+        self._device.mute()
+
+
+class SHCWaterAlarmMuteButton(ButtonEntity):
+    """Button that mutes a triggered water alarm."""
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_translation_key = "water_alarm_mute"
+
+    def __init__(
+        self, hass: HomeAssistant, device: SHCWaterAlarmSystem, entry_id: str
+    ) -> None:
+        """Initialize the mute button on the water alarm system's device."""
+        self._device = device
+        self._attr_unique_id = f"{device.root_device_id}_{device.id}_mute"
+        device_info = DeviceInfo(
+            identifiers={(DOMAIN, device.id)},
+            translation_key="water_alarm_system",
+            manufacturer=device.manufacturer,
+            model=device.device_model,
+        )
+        if device.root_device_id is not None and (
+            hub := dr.async_get(hass).async_get_device_by_identifier(
+                (DOMAIN, device.root_device_id), entry_id
+            )
+        ):
+            device_info.via_device_id = hub.id
+        self._attr_device_info = device_info
+
+    @override
+    def press(self) -> None:
+        """Mute the active water alarm."""
         self._device.mute()
