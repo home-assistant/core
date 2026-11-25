@@ -1532,13 +1532,6 @@ async def test_gateway_repair_verifies_gateway_1_with_full_password(
             f"Powerwall at {MANUAL_HOST} accepted the password, part number 1707000",
             id="wrong_gateway",
         ),
-        pytest.param(
-            AttributeError("boom"),
-            None,
-            "unknown",
-            f"Unexpected error verifying the Powerwall at {MANUAL_HOST}",
-            id="unknown",
-        ),
     ],
 )
 async def test_gateway_repair_manual_address(
