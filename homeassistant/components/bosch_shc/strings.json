@@ -87,6 +87,9 @@
       "function_test_stop": {
         "name": "Stop function test"
       },
+      "intrusion_alarm_mute": {
+        "name": "Mute alarm"
+      },
       "preview_max_brightness": {
         "name": "Preview max brightness"
       },
