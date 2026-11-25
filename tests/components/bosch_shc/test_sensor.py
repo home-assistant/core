@@ -10,7 +10,11 @@ from boschshcpy import (
     SHCRoomThermostat2,
     TerminalConfiguration,
 )
-from boschshcpy.services_impl import OutdoorSirenPowerSupplyService, ValveTappetService
+from boschshcpy.services_impl import (
+    OutdoorSirenPowerSupplyService,
+    RoomClimateControlService,
+    ValveTappetService,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -26,6 +30,7 @@ from homeassistant.util import dt as dt_util
 
 from .conftest import (
     battery_only_device,
+    climate_control_device,
     light_control_device,
     micromodule_blinds_device,
     micromodule_shutter_control_device,
@@ -573,3 +578,52 @@ async def test_plug_without_pv_has_no_yield_sensors(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get("sensor.smart_plug_energy_yield") is None
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "climate_controls": [
+                climate_control_device(
+                    next_setpoint_temperature=18.5,
+                    next_setpoint_temperature_change="2026-11-25T22:00:00Z",
+                    next_operation_mode=RoomClimateControlService.OperationMode.MANUAL,
+                )
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_next_setpoint_temperature(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The room climate reports its next scheduled setpoint and when it applies."""
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.room_climate_next_setpoint_temperature")
+    assert state is not None
+    assert state.state == "18.5"
+    assert state.attributes["next_change_at"] == "2026-11-25T22:00:00Z"
+    assert state.attributes["next_operation_mode"] == "MANUAL"
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"climate_controls": [climate_control_device()]}],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_next_setpoint_temperature_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Without a scheduled change the sensor is unknown."""
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.room_climate_next_setpoint_temperature")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["next_operation_mode"] is None
