@@ -792,6 +792,50 @@ async def test_sky_effect_speed_zero_needs_a_duration(
     device.set_effect.assert_not_awaited()
 
 
+async def test_sky_effect_named_on_firmware_3_is_rejected(
+    hass: HomeAssistant,
+) -> None:
+    """Test Sky named on a matrix light too old to run it reports that."""
+    device = create_mock_matrix_light()
+    await async_setup_lifx_entry(hass, device)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            LIFXService.EFFECT_SKY,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "no_sky_target"
+    device.set_power.assert_not_awaited()
+    device.set_effect.assert_not_awaited()
+
+
+async def test_sky_effect_skips_matrix_lights_on_firmware_3(
+    hass: HomeAssistant,
+) -> None:
+    """Test Sky only reaches the lights that run it when an older one is named."""
+    ceiling = create_mock_ceiling_light()
+    matrix = create_mock_matrix_light()
+    matrix.ip = OTHER_IP_ADDRESS
+    matrix.serial = matrix.state.serial = OTHER_SERIAL
+    matrix.state.mac_address = OTHER_MAC_ADDRESS
+    matrix.state.label = OTHER_LABEL
+    await async_setup_lifx_entries(hass, [ceiling, matrix])
+
+    await hass.services.async_call(
+        DOMAIN,
+        LIFXService.EFFECT_SKY,
+        {TargetKey.ENTITY_ID: [ENTITY_ID, OTHER_ENTITY_ID]},
+        blocking=True,
+    )
+
+    ceiling.set_effect.assert_awaited_once()
+    matrix.set_power.assert_not_awaited()
+    matrix.set_effect.assert_not_awaited()
+
+
 async def test_sky_effect_without_a_palette_omits_it(
     hass: HomeAssistant,
 ) -> None:
@@ -1980,6 +2024,11 @@ async def test_effect_without_a_lifx_target_is_rejected(hass: HomeAssistant) -> 
             LIFXService.EFFECT_MOVE,
             "no LIFX multizone light",
             id="move-needs-multizone",
+        ),
+        pytest.param(
+            LIFXService.EFFECT_SKY,
+            "no LIFX light that runs the Sky effect",
+            id="sky-needs-sky-firmware",
         ),
     ],
 )

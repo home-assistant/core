@@ -24,6 +24,7 @@ from lifx import (
     Theme,
     TileEffectSkyType,
 )
+from lifx.products import supports_sky_effect
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -70,6 +71,29 @@ EFFECT_SKY_TYPE = {
 }
 
 PAINT_THEME_DEFAULT_TRANSITION = 1
+
+
+def _is_matrix(device: Light) -> bool:
+    """Return whether a device is a matrix light."""
+    return isinstance(device, MatrixLight)
+
+
+def _is_mirror(device: Light) -> bool:
+    """Return whether a device is a Mirror."""
+    return isinstance(device, MirrorLight)
+
+
+def _is_multizone(device: Light) -> bool:
+    """Return whether a device is a multizone light."""
+    return isinstance(device, MultiZoneLight)
+
+
+def _runs_sky(device: Light) -> bool:
+    """Return whether a device is a matrix light whose firmware runs Sky."""
+    state = device.state
+    return isinstance(device, MatrixLight) and supports_sky_effect(
+        state.capabilities.has_matrix, state.host_firmware.version_major
+    )
 
 
 async def _async_stop_firmware_effect(device: Light) -> None:
@@ -462,14 +486,15 @@ class LIFXManager:
         LIFXService.SET_MOOD: _start_set_mood,
     }
 
-    # A firmware effect only runs on the devices that implement it, so a target
-    # set holding none of them can do nothing at all
-    _effect_requires: dict[str, tuple[type[Light], str]] = {
-        LIFXService.EFFECT_COLORSWEEP: (MirrorLight, "no_mirror_target"),
-        LIFXService.EFFECT_FLAME: (MatrixLight, "no_matrix_target"),
-        LIFXService.EFFECT_MORPH: (MatrixLight, "no_matrix_target"),
-        LIFXService.EFFECT_MOVE: (MultiZoneLight, "no_multizone_target"),
-        LIFXService.EFFECT_SKY: (MatrixLight, "no_matrix_target"),
+    # A firmware effect only runs on the devices that implement it, so the
+    # others are dropped from the targets, and a target set holding none of
+    # them can do nothing at all
+    _effect_requires: dict[str, tuple[Callable[[Light], bool], str]] = {
+        LIFXService.EFFECT_COLORSWEEP: (_is_mirror, "no_mirror_target"),
+        LIFXService.EFFECT_FLAME: (_is_matrix, "no_matrix_target"),
+        LIFXService.EFFECT_MORPH: (_is_matrix, "no_matrix_target"),
+        LIFXService.EFFECT_MOVE: (_is_multizone, "no_multizone_target"),
+        LIFXService.EFFECT_SKY: (_runs_sky, "no_sky_target"),
     }
 
     async def start_effect(
@@ -495,8 +520,9 @@ class LIFXManager:
                 translation_placeholders={"service": service.service},
             )
         if requirement := self._effect_requires.get(service.service):
-            device_type, translation_key = requirement
-            if not any(isinstance(device, device_type) for device in devices):
+            is_capable, translation_key = requirement
+            devices = [device for device in devices if is_capable(device)]
+            if not devices:
                 if not strict:
                     return
                 raise ServiceValidationError(

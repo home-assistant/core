@@ -891,6 +891,9 @@
     "no_multizone_target": {
       "message": "The targets of action lifx.{service} include no LIFX multizone light"
     },
+    "no_sky_target": {
+      "message": "The targets of action lifx.{service} include no LIFX light that runs the Sky effect. It needs a matrix light on firmware 4 or later."
+    },
     "not_loaded": {
       "message": "LIFX is not loaded, so this action cannot be performed."
     },
