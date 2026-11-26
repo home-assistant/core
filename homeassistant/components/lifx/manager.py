@@ -28,6 +28,7 @@ from lifx.products import supports_sky_effect
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN, LIFXService, LIFXServiceArgument
 from .coordinator import LIFXState, LIFXUpdateCoordinator
@@ -59,16 +60,27 @@ EFFECT_MOVE_DIRECTION = {
 
 EFFECT_PULSE_DEFAULT_MODE = "blink"
 
-EFFECT_SKY_DEFAULT_SPEED = 50
-EFFECT_SKY_DEFAULT_DURATION = 0
+EFFECT_CLOUDS_DEFAULT_SPEED = 50
+EFFECT_CLOUDS_DEFAULT_DURATION = 0
+EFFECT_CLOUDS_DEFAULT_SATURATION_MIN = 50
+EFFECT_CLOUDS_DEFAULT_SATURATION_MAX = 180
+
+# A sunrise or sunset at speed 0 plays once across its duration, as in the LIFX app
+EFFECT_SUN_SPEED = 0
+EFFECT_SUN_DEFAULT_DURATION = 1800
+
 EFFECT_SKY_DEFAULT_SKY_TYPE = "Clouds"
-EFFECT_SKY_DEFAULT_CLOUD_SATURATION_MIN = 50
-EFFECT_SKY_DEFAULT_CLOUD_SATURATION_MAX = 180
 EFFECT_SKY_TYPE = {
     "Sunrise": TileEffectSkyType.SUNRISE,
     "Sunset": TileEffectSkyType.SUNSET,
     "Clouds": TileEffectSkyType.CLOUDS,
 }
+EFFECT_SKY_REPLACEMENT = {
+    "Sunrise": LIFXService.EFFECT_SUNRISE,
+    "Sunset": LIFXService.EFFECT_SUNSET,
+    "Clouds": LIFXService.EFFECT_CLOUDS,
+}
+DEPRECATED_EFFECT_SKY = "deprecated_effect_sky"
 
 PAINT_THEME_DEFAULT_TRANSITION = 1
 
@@ -419,16 +431,16 @@ class LIFXManager:
         )
         await self.effects_conductor.start(effect, devices)
 
-    async def _start_effect_sky(
+    async def _start_sky(
         self,
         devices: list[Light],
         service: ServiceCall,
+        sky_type: TileEffectSkyType,
+        speed: int,
+        duration: int,
+        **kwargs: Any,
     ) -> None:
-        """Start the firmware-based Sky effect."""
-        speed = service.data.get(LIFXServiceArgument.SPEED, EFFECT_SKY_DEFAULT_SPEED)
-        duration = service.data.get(
-            LIFXServiceArgument.DURATION, EFFECT_SKY_DEFAULT_DURATION
-        )
+        """Start the firmware Sky effect with one of its sky types."""
         # Speed 0 plays the sky once across the duration, so it needs one: the
         # library would otherwise quietly run at its default speed instead
         if speed == 0 and duration == 0:
@@ -443,22 +455,112 @@ class LIFXManager:
             speed=speed,
             # The library takes the duration in nanoseconds
             duration=duration * 1_000_000_000,
-            sky_type=EFFECT_SKY_TYPE[
-                service.data.get(
-                    LIFXServiceArgument.SKY_TYPE, EFFECT_SKY_DEFAULT_SKY_TYPE
-                )
-            ],
-            cloud_saturation_min=service.data.get(
-                LIFXServiceArgument.CLOUD_SATURATION_MIN,
-                EFFECT_SKY_DEFAULT_CLOUD_SATURATION_MIN,
-            ),
-            cloud_saturation_max=service.data.get(
-                LIFXServiceArgument.CLOUD_SATURATION_MAX,
-                EFFECT_SKY_DEFAULT_CLOUD_SATURATION_MAX,
-            ),
+            sky_type=sky_type,
             # The library rejects an empty palette but accepts no palette at all
             palette=self._build_palette(service.data.get(LIFXServiceArgument.PALETTE))
             or None,
+            **kwargs,
+        )
+
+    async def _start_effect_clouds(
+        self,
+        devices: list[Light],
+        service: ServiceCall,
+    ) -> None:
+        """Start the firmware Sky effect with drifting clouds."""
+        await self._start_sky(
+            devices,
+            service,
+            TileEffectSkyType.CLOUDS,
+            speed=service.data.get(
+                LIFXServiceArgument.SPEED, EFFECT_CLOUDS_DEFAULT_SPEED
+            ),
+            duration=service.data.get(
+                LIFXServiceArgument.DURATION, EFFECT_CLOUDS_DEFAULT_DURATION
+            ),
+            cloud_saturation_min=service.data.get(
+                LIFXServiceArgument.CLOUD_SATURATION_MIN,
+                EFFECT_CLOUDS_DEFAULT_SATURATION_MIN,
+            ),
+            cloud_saturation_max=service.data.get(
+                LIFXServiceArgument.CLOUD_SATURATION_MAX,
+                EFFECT_CLOUDS_DEFAULT_SATURATION_MAX,
+            ),
+        )
+
+    async def _start_effect_sunrise(
+        self,
+        devices: list[Light],
+        service: ServiceCall,
+    ) -> None:
+        """Start the firmware Sky effect with a sunrise."""
+        await self._start_sky(
+            devices,
+            service,
+            TileEffectSkyType.SUNRISE,
+            speed=EFFECT_SUN_SPEED,
+            duration=service.data.get(
+                LIFXServiceArgument.DURATION, EFFECT_SUN_DEFAULT_DURATION
+            ),
+        )
+
+    async def _start_effect_sunset(
+        self,
+        devices: list[Light],
+        service: ServiceCall,
+    ) -> None:
+        """Start the firmware Sky effect with a sunset."""
+        await self._start_sky(
+            devices,
+            service,
+            TileEffectSkyType.SUNSET,
+            speed=EFFECT_SUN_SPEED,
+            duration=service.data.get(
+                LIFXServiceArgument.DURATION, EFFECT_SUN_DEFAULT_DURATION
+            ),
+            soft_off=service.data[LIFXServiceArgument.POWER_OFF],
+        )
+
+    async def _start_effect_sky(
+        self,
+        devices: list[Light],
+        service: ServiceCall,
+    ) -> None:
+        """Start the deprecated Sky effect, which takes its sky type as a field."""
+        sky_type = service.data.get(
+            LIFXServiceArgument.SKY_TYPE, EFFECT_SKY_DEFAULT_SKY_TYPE
+        )
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            DEPRECATED_EFFECT_SKY,
+            breaks_in_ha_version="2027.7.0",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=DEPRECATED_EFFECT_SKY,
+            translation_placeholders={
+                "sky_type": sky_type,
+                "replacement": f"{DOMAIN}.{EFFECT_SKY_REPLACEMENT[sky_type]}",
+            },
+        )
+        await self._start_sky(
+            devices,
+            service,
+            EFFECT_SKY_TYPE[sky_type],
+            speed=service.data.get(
+                LIFXServiceArgument.SPEED, EFFECT_CLOUDS_DEFAULT_SPEED
+            ),
+            duration=service.data.get(
+                LIFXServiceArgument.DURATION, EFFECT_CLOUDS_DEFAULT_DURATION
+            ),
+            cloud_saturation_min=service.data.get(
+                LIFXServiceArgument.CLOUD_SATURATION_MIN,
+                EFFECT_CLOUDS_DEFAULT_SATURATION_MIN,
+            ),
+            cloud_saturation_max=service.data.get(
+                LIFXServiceArgument.CLOUD_SATURATION_MAX,
+                EFFECT_CLOUDS_DEFAULT_SATURATION_MAX,
+            ),
         )
 
     async def _start_effect_stop(
@@ -474,6 +576,7 @@ class LIFXManager:
         str,
         Callable[[LIFXManager, list[Light], ServiceCall], Coroutine[Any, Any, None]],
     ] = {
+        LIFXService.EFFECT_CLOUDS: _start_effect_clouds,
         LIFXService.EFFECT_COLORSWEEP: _start_effect_colorsweep,
         LIFXService.EFFECT_COLORLOOP: _start_effect_colorloop,
         LIFXService.EFFECT_FLAME: _start_effect_flame,
@@ -482,6 +585,8 @@ class LIFXManager:
         LIFXService.EFFECT_PULSE: _start_effect_pulse,
         LIFXService.EFFECT_SKY: _start_effect_sky,
         LIFXService.EFFECT_STOP: _start_effect_stop,
+        LIFXService.EFFECT_SUNRISE: _start_effect_sunrise,
+        LIFXService.EFFECT_SUNSET: _start_effect_sunset,
         LIFXService.PAINT_THEME: _start_paint_theme,
         LIFXService.SET_MOOD: _start_set_mood,
     }
@@ -490,11 +595,14 @@ class LIFXManager:
     # others are dropped from the targets, and a target set holding none of
     # them can do nothing at all
     _effect_requires: dict[str, tuple[Callable[[Light], bool], str]] = {
+        LIFXService.EFFECT_CLOUDS: (_runs_sky, "no_sky_target"),
         LIFXService.EFFECT_COLORSWEEP: (_is_mirror, "no_mirror_target"),
         LIFXService.EFFECT_FLAME: (_is_matrix, "no_matrix_target"),
         LIFXService.EFFECT_MORPH: (_is_matrix, "no_matrix_target"),
         LIFXService.EFFECT_MOVE: (_is_multizone, "no_multizone_target"),
         LIFXService.EFFECT_SKY: (_runs_sky, "no_sky_target"),
+        LIFXService.EFFECT_SUNRISE: (_runs_sky, "no_sky_target"),
+        LIFXService.EFFECT_SUNSET: (_runs_sky, "no_sky_target"),
     }
 
     async def start_effect(
