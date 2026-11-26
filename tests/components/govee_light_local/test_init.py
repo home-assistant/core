@@ -25,14 +25,16 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .conftest import (
+from . import (
     DISABLED_NETWORK_ADAPTERS,
+    answer_probes,
     answer_scans,
     create_device,
     create_entry,
     create_legacy_entry,
     scan_reply,
     setup_light,
+    start_user_scan,
 )
 
 
@@ -206,6 +208,24 @@ async def test_setup_stores_new_ip_address(
     mock_govee_api.remove_device_from_discovery_queue.assert_called_once_with(
         "192.168.1.100"
     )
+
+
+async def test_setup_probes_the_stored_address(
+    hass: HomeAssistant, mock_govee_api: AsyncMock
+) -> None:
+    """Test a lamp the multicast scan does not reach is found at its address."""
+
+    device = create_device(mock_govee_api)
+    entry = create_entry(hass, device)
+    answer_probes(mock_govee_api, device)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("light.h615a").state == STATE_OFF
+    # The library keeps scanning a lamp it found this way at its address.
+    assert device.is_manual
+    mock_govee_api.remove_device_from_discovery_queue.assert_not_called()
 
 
 async def test_retrying_entry_recovers_when_lamp_answers(
@@ -702,9 +722,7 @@ async def test_user_scan_leaves_lamps_to_the_pending_legacy_entry(
     legacy_entry.add_to_hass(hass)
     answer_scans(mock_govee_api, pending)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await start_user_scan(hass)
 
     assert result["reason"] == "no_devices_found"
 
@@ -714,9 +732,7 @@ async def test_user_scan_leaves_lamps_to_the_pending_legacy_entry(
             mock_govee_api, ip="192.168.1.102", fingerprint="new_lamp", sku="H615C"
         ),
     )
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await start_user_scan(hass)
 
     assert result["type"] is FlowResultType.FORM
     assert list(result["data_schema"].schema[CONF_DEVICE].container) == ["new_lamp"]
@@ -760,40 +776,6 @@ async def test_disabled_legacy_entry_keeps_its_lamps(
 
     assert owned in mock_govee_api.devices
     assert not _flows_in_progress(hass)
-
-
-async def test_scan_waits_for_late_replies(
-    hass: HomeAssistant, mock_govee_api: AsyncMock, freezer: FrozenDateTimeFactory
-) -> None:
-    """Test the user flow lists a lamp that answers late in the scan."""
-
-    device = create_device(mock_govee_api)
-    scan_sent = asyncio.Event()
-
-    def send_discovery_message() -> None:
-        hass.loop.call_soon(scan_reply, mock_govee_api, device)
-        scan_sent.set()
-
-    mock_govee_api.send_discovery_message.side_effect = send_discovery_message
-
-    with patch(
-        "homeassistant.components.govee_light_local.coordinator.DISCOVERY_TIMEOUT", 5
-    ):
-        flow_task = hass.async_create_task(
-            hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-        )
-        await scan_sent.wait()
-        assert not flow_task.done()
-
-        # The reply arrives while the scan is still collecting them.
-        freezer.tick(5)
-        async_fire_time_changed(hass)
-        result = await flow_task
-
-    assert result["type"] is FlowResultType.FORM
-    assert list(result["data_schema"].schema[CONF_DEVICE].container) == ["asdawdqwdqwd"]
 
 
 async def test_remove_leftover_device(

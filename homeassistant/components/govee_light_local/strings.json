@@ -2,15 +2,45 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]"
+      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
+      "wrong_device": "The light at this IP address is a different light."
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_host": "[%key:common::config_flow::error::invalid_host%]"
+    },
+    "progress": {
+      "scan": "Searching the network for Govee lights"
     },
     "step": {
-      "user": {
+      "manual": {
+        "data": {
+          "ip_address": "[%key:common::config_flow::data::ip%]"
+        },
+        "data_description": {
+          "ip_address": "[%key:component::govee_light_local::config::step::reconfigure::data_description::ip_address%]"
+        }
+      },
+      "pick_device": {
         "data": {
           "device": "[%key:common::config_flow::data::device%]"
         },
         "data_description": {
           "device": "The Govee light to set up. Only lights with LAN control enabled in the Govee app that are not set up yet are listed."
+        }
+      },
+      "reconfigure": {
+        "data": {
+          "ip_address": "[%key:common::config_flow::data::ip%]"
+        },
+        "data_description": {
+          "ip_address": "The IP address of the light."
+        }
+      },
+      "user": {
+        "menu_options": {
+          "manual": "Enter the IP address",
+          "scan": "Search the network"
         }
       }
     }
