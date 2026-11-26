@@ -49,6 +49,11 @@ class PranaCoordinator(DataUpdateCoordinator[PranaState]):
 
         self.api_client = PranaLocalApiClient(host=entry.data[CONF_HOST], port=80)
 
+    @property
+    def is_neo(self) -> bool:
+        """Return True if the device is a Prana Neo."""
+        return self.device_info.is_neo
+
     @override
     async def _async_setup(self) -> None:
         try:
