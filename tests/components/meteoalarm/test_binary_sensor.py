@@ -59,7 +59,9 @@ async def test_active_alert(
     """Test the sensor is on and exposes the alert while it has not expired."""
     await _setup(hass, mock_config_entry)
 
-    mock_meteoalert.assert_called_once_with("netherlands", "Test province", "en-GB")
+    mock_meteoalert.assert_called_once_with(
+        "netherlands", "Test province", "en-GB", partial=True
+    )
     # The sensor starts from the alert fetched during setup, without a second fetch.
     mock_meteoalert.return_value.get_alert.assert_called_once()
     assert hass.states.get(ENTITY_ID) == snapshot
@@ -244,7 +246,9 @@ async def test_yaml_import_defaults(
     assert await async_setup_component(hass, BINARY_SENSOR_DOMAIN, config)
     await hass.async_block_till_done()
 
-    mock_meteoalert.assert_called_with("netherlands", "Test province", "en")
+    mock_meteoalert.assert_called_with(
+        "netherlands", "Test province", "en", partial=True
+    )
     assert hass.states.get("binary_sensor.meteoalarm") is not None
 
 
