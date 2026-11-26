@@ -48,6 +48,11 @@
         }
       }
     },
+    "cover": {
+      "door": {
+        "name": "[%key:component::cover::entity_component::door::name%]"
+      }
+    },
     "light": {
       "light": {
         "name": "[%key:component::light::title%]"
