@@ -114,7 +114,7 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise UpdateFailed(f"Tado API rate limit reached: {err}") from err
             raise UpdateFailed(f"Error during Tado setup: {err}") from err
 
-        if "homes" not in tado_home_call:
+        if "homes" not in tado_home_call or not tado_home_call["homes"]:
             # PyTado turns an empty response body into an empty dict. Tado sends
             # one once the daily API call limit is reached, so refresh the rate
             # limit and the update interval before giving up on this cycle.
@@ -223,7 +223,10 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # to the default interval keeps polling every five minutes, which
             # spends the next budget as soon as it is handed out, so wait for the
             # reset instead.
-            self._current_interval = max(min_interval, self._time_until_reset)
+            if today_reset <= reset_time < today_reset + timedelta(hours=1):
+                self._current_interval = min_interval
+            else:
+                self._current_interval = max(min_interval, self._time_until_reset)
             self.update_interval = timedelta(seconds=self._current_interval)
             self._next_update = reset_time + timedelta(seconds=self._current_interval)
             _LOGGER.debug(

@@ -90,6 +90,123 @@ async def test_refresh_token_threading_lock(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "me_response",
+    [
+        pytest.param({}, id="missing-homes"),
+        pytest.param({"homes": []}, id="empty-homes"),
+    ],
+)
+async def test_empty_response_is_retried(
+    hass: HomeAssistant,
+    mock_tado_api: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    me_response: dict[str, list[dict[str, int | str]]],
+) -> None:
+    """Test that an empty response from Tado is retried instead of raising."""
+    mock_tado_api.get_me.return_value = me_response
+    mock_tado_api.rate_limit_info.return_value = {
+        "per-day": "1000",
+        "window-seconds": "86400",
+        "remaining": "0",
+    }
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("now", "min_interval", "max_interval"),
+    [
+        pytest.param(
+            datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+            timedelta(hours=5),
+            timedelta(hours=5),
+            id="before-reset",
+        ),
+        pytest.param(
+            datetime(2025, 1, 1, 12, 30, tzinfo=ZoneInfo("Europe/Berlin")),
+            SCAN_INTERVAL,
+            timedelta(minutes=30),
+            id="during-reset-window",
+        ),
+    ],
+)
+async def test_empty_response_updates_backoff(
+    hass: HomeAssistant,
+    now: datetime,
+    min_interval: timedelta,
+    max_interval: timedelta,
+) -> None:
+    """Test that an empty response backs off on an existing coordinator."""
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+
+    with (
+        patch("PyTado.interface.Tado.get_me", return_value={}),
+        patch(
+            "PyTado.interface.Tado.rate_limit_info",
+            return_value={"per-day": 1000, "remaining": 0},
+        ),
+        patch(
+            "homeassistant.components.tado.coordinator.dt_util.now",
+            return_value=now,
+        ),
+    ):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    assert not coordinator.last_update_success
+    assert min_interval <= coordinator.update_interval <= max_interval
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_remaining_rate_limit_during_reset_window(hass: HomeAssistant) -> None:
+    """Test that the remaining budget is spread over the next reset window."""
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+
+    with (
+        patch(
+            "PyTado.interface.Tado.rate_limit_info",
+            return_value={"per-day": 1000, "remaining": 100},
+        ),
+        patch(
+            "homeassistant.components.tado.coordinator.dt_util.now",
+            return_value=datetime(2025, 1, 1, 12, 30, tzinfo=ZoneInfo("Europe/Berlin")),
+        ),
+    ):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    assert coordinator.last_update_success
+    assert coordinator.update_interval > timedelta(minutes=30)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_depleted_rate_limit_waits_for_reset(hass: HomeAssistant) -> None:
+    """Test that a depleted rate limit backs off until the limit resets."""
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+
+    with (
+        patch(
+            "PyTado.interface.Tado.rate_limit_info",
+            return_value={"per-day": 1000, "remaining": 0},
+        ),
+        patch(
+            "homeassistant.components.tado.coordinator.dt_util.now",
+            return_value=datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+        ),
+    ):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    # Tado resets the budget at 12:00 Berlin time, which is five hours away.
+    assert coordinator.update_interval == timedelta(hours=5)
+    assert coordinator.update_interval > SCAN_INTERVAL
+
+
 async def test_tado_x_home_is_rejected_error(
     hass: HomeAssistant,
     mock_tado_api: MagicMock,
