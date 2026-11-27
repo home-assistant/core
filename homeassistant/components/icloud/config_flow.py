@@ -34,9 +34,6 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers.storage import Store
 
-if TYPE_CHECKING:
-    from fido2.hid import CtapHidDevice
-
 from .account import (
     IcloudConfigEntry,
     code_can_be_delivered,
@@ -56,6 +53,9 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
+
+if TYPE_CHECKING:
+    from fido2.hid import CtapHidDevice
 
 CONF_TRUSTED_DEVICE = "trusted_device"
 CONF_VERIFICATION_CODE = "verification_code"
@@ -593,9 +593,23 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             if not keys:
                 errors["base"] = "no_security_key"
+            elif (index := int(user_input.get(CONF_SECURITY_KEY, 0))) >= len(keys):
+                # A key was unplugged after the form listing it was shown.
+                errors["base"] = "security_key_disconnected"
             else:
-                key = keys[int(user_input.get(CONF_SECURITY_KEY, 0))]
-                errors = await self._confirm_security_key(key)
+                try:
+                    errors = await self._confirm_security_key(keys[index])
+                except PyiCloudAcceptTermsException as error:
+                    return await self._async_terms_required(error)
+                except PyiCloudFailedLoginException as error:
+                    return self._security_key_login_failed(error)
+                except PyiCloudConnectionException as error:
+                    _LOGGER.error("Error connecting to iCloud service: %s", error)
+                    return self._show_setup_form(
+                        self._credentials_input(),
+                        {"base": "cannot_connect"},
+                        self._resume_step_id,
+                    )
 
             if not errors:
                 return await self.async_step_user(self._credentials_input())
@@ -633,15 +647,23 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 await self.hass.async_add_executor_job(
                     partial(self.api.authenticate, force_refresh=True)
                 )
+            except (
+                PyiCloudAcceptTermsException,
+                PyiCloudFailedLoginException,
+                PyiCloudConnectionException,
+            ):
+                raise
             except PyiCloudException as error:
                 _LOGGER.error("Failed to start a new iCloud sign-in: %s", error)
                 return {"base": "security_key_failed"}
-            self._refresh_security_key_challenge = False
             # The challenge it was forced for belonged to the old session.
             self._forced_2fa = False
             if not self.api.requires_2fa:
+                self._refresh_security_key_challenge = False
                 return {}
 
+        # Apple accepts only one answer per challenge.
+        self._refresh_security_key_challenge = True
         cancel = Event()
         timer = self.hass.loop.call_later(SECURITY_KEY_TIMEOUT, cancel.set)
         try:
@@ -650,6 +672,12 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             )
         except PyiCloudSecurityKeyTimeoutException:
             errors = {"base": "security_key_timeout"}
+        except (
+            PyiCloudAcceptTermsException,
+            PyiCloudFailedLoginException,
+            PyiCloudConnectionException,
+        ):
+            raise
         except PyiCloudException as error:
             _LOGGER.error("Failed to sign in with the security key: %s", error)
             errors = {"base": "security_key_failed"}
@@ -660,11 +688,27 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             _LOGGER.error("Apple did not accept the security key sign-in")
             errors = {"base": "security_key_failed"}
         finally:
+            # Also stops the executor job when this step is cancelled.
+            cancel.set()
             timer.cancel()
 
-        # Apple accepts only one answer per challenge.
-        self._refresh_security_key_challenge = True
         return errors
+
+    def _security_key_login_failed(
+        self, error: PyiCloudFailedLoginException
+    ) -> ConfigFlowResult:
+        """Send the flow back to the password when Apple refuses the login."""
+        self.api = None
+        self._forced_2fa = False
+        if isinstance(error, PyiCloudAccountLockedException):
+            _LOGGER.error("Apple Account is locked: %s", error)
+            errors = {CONF_PASSWORD: "account_locked"}
+        else:
+            _LOGGER.error("Error logging into iCloud service: %s", error)
+            errors = {CONF_PASSWORD: "invalid_auth"}
+        return self._show_setup_form(
+            self._credentials_input(), errors, self._resume_step_id
+        )
 
     async def async_step_trusted_device(
         self,

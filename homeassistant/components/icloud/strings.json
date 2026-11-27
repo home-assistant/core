@@ -11,6 +11,7 @@
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "no_security_key": "No security key is connected to Home Assistant. Plug it into a USB port on the Home Assistant machine and try again.",
+      "security_key_disconnected": "The selected security key is no longer connected. Choose a key from the updated list.",
       "security_key_failed": "Apple did not accept the security key. Submit again to retry.",
       "security_key_timeout": "The security key was not touched in time. Submit again and touch it when it blinks.",
       "send_verification_code": "Failed to send verification code",

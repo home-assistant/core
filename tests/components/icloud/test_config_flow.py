@@ -1717,6 +1717,131 @@ async def test_security_key_new_challenge_fails(
     assert result["result"].unique_id == USERNAME
 
 
+@pytest.mark.parametrize(
+    ("error", "step_id", "errors", "recovery_input", "logins"),
+    [
+        pytest.param(
+            PyiCloudFailedLoginException(msg="Password changed"),
+            "user",
+            {CONF_PASSWORD: "invalid_auth"},
+            {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+            2,
+            id="invalid_auth",
+        ),
+        pytest.param(
+            PyiCloudAccountLockedException(-20209, Mock(spec=Response)),
+            "user",
+            {CONF_PASSWORD: "account_locked"},
+            {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+            2,
+            id="locked",
+        ),
+        pytest.param(
+            PyiCloudConnectionException(reason="Offline"),
+            "user",
+            {"base": "cannot_connect"},
+            {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+            1,
+            id="cannot_connect",
+        ),
+        pytest.param(
+            PyiCloudAcceptTermsException("Terms not accepted"),
+            "accept_terms",
+            {},
+            {},
+            2,
+            id="terms",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "failing_call",
+    [
+        pytest.param("authenticate", id="new_challenge"),
+        pytest.param("confirm_security_key", id="answer"),
+    ],
+)
+async def test_security_key_login_error(
+    hass: HomeAssistant,
+    service_security_key: MagicMock,
+    error: Exception,
+    step_id: str,
+    errors: dict[str, str],
+    recovery_input: dict[str, str],
+    logins: int,
+    failing_call: str,
+) -> None:
+    """Test login errors during the security key step leave the key form."""
+    api = service_security_key.return_value
+    confirm = api.confirm_security_key.side_effect
+    api.confirm_security_key.side_effect = _refuse
+
+    result = await _start_security_key_flow(hass)
+    # The first answer fails so that the retry asks Apple for a new challenge.
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    getattr(api, failing_call).side_effect = error
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step_id
+    assert result["errors"] == errors
+
+    api.authenticate.side_effect = None
+    api.confirm_security_key.side_effect = confirm
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=recovery_input
+    )
+    assert result["step_id"] == CONF_SECURITY_KEY
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+    # A refused login starts over, while an outage keeps the session.
+    assert service_security_key.call_count == logins
+
+
+async def test_security_key_unplugged_before_submit(
+    hass: HomeAssistant, service_security_key: MagicMock
+) -> None:
+    """Test choosing a key that was unplugged after the form was shown."""
+    api = service_security_key.return_value
+    api.fido2_devices = [_security_key("YubiKey 5"), _security_key("YubiKey 5C")]
+
+    result = await _start_security_key_flow(hass)
+    api.fido2_devices = api.fido2_devices[:1]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_SECURITY_KEY: 1}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == CONF_SECURITY_KEY
+    assert result["errors"] == {"base": "security_key_disconnected"}
+    assert CONF_SECURITY_KEY not in result["data_schema"].schema
+    api.confirm_security_key.assert_not_called()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_security_key_wait_is_released(
+    hass: HomeAssistant, service_security_key: MagicMock
+) -> None:
+    """Test the key wait is released once the step is done with it."""
+    api = service_security_key.return_value
+
+    result = await _start_security_key_flow(hass)
+    await hass.config_entries.flow.async_configure(result["flow_id"], user_input={})
+
+    assert api.confirm_security_key.call_args.kwargs["event"].is_set()
+
+
 async def test_security_key_reauth(
     hass: HomeAssistant, service_security_key: MagicMock
 ) -> None:
