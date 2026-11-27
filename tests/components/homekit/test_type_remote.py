@@ -23,10 +23,13 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_STANDBY,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
     TargetKey,
 )
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 
 
 async def test_activity_remote(
@@ -244,4 +247,43 @@ async def test_activity_remote_activities_renamed_in_place(
 
     assert not mock_reload.called
     assert acc.sources == ["TV", "Movie"]
+    assert acc.char_input_source.value == 1
+
+
+@pytest.mark.parametrize("state", [STATE_UNAVAILABLE, STATE_UNKNOWN])
+async def test_activity_remote_failed_command_keeps_activities(
+    hass: HomeAssistant, hk_driver: HomeDriver, state: str
+) -> None:
+    """Test a failed command re-syncing a remote without activities keeps them."""
+    entity_id = "remote.harmony"
+    base_attrs = {
+        EntityStateAttribute.SUPPORTED_FEATURES: RemoteEntityFeature.ACTIVITY,
+        RemoteEntityStateAttribute.CURRENT_ACTIVITY: "Apple TV",
+        RemoteEntityStateAttribute.ACTIVITY_LIST: ["TV", "Apple TV"],
+    }
+    hass.states.async_set(entity_id, STATE_ON, base_attrs)
+    await hass.async_block_till_done()
+    acc = ActivityRemote(hass, hk_driver, "ActivityRemote", entity_id, 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+
+    async def _async_disconnect(call: ServiceCall) -> None:
+        # A remote that is no longer available stops writing its activity list
+        hass.states.async_set(
+            entity_id,
+            state,
+            {EntityStateAttribute.SUPPORTED_FEATURES: RemoteEntityFeature.ACTIVITY},
+        )
+        raise HomeAssistantError("Disconnected")
+
+    hass.services.async_register(REMOTE_DOMAIN, "turn_on", _async_disconnect)
+
+    with patch.object(acc, "async_reload") as mock_reload:
+        acc.char_input_source.client_update_value(0)
+        await hass.async_block_till_done()
+        hass.states.async_set(entity_id, STATE_ON, base_attrs)
+        await hass.async_block_till_done()
+
+    assert not mock_reload.called
+    assert acc.sources == ["TV", "Apple TV"]
     assert acc.char_input_source.value == 1

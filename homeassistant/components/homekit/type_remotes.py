@@ -14,7 +14,13 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.const import STATE_ON, EntityStateAttribute, TargetKey
+from homeassistant.const import (
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
+)
 from homeassistant.core import State, callback
 
 from .accessories import TYPES, HomeAccessory
@@ -237,6 +243,10 @@ class RemoteInputSelectAccessory(HomeAccessory, ABC):
         """Update input state after state changed."""
         # Set active input
         if not self.support_select_source or not self.sources:
+            return
+        # A failed command re-syncs without the availability filter, and an
+        # unavailable entity may no longer write its source list
+        if new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return
         if self._async_update_sources(new_state):
             return
