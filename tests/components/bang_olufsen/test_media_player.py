@@ -27,6 +27,7 @@ from homeassistant.components.bang_olufsen.const import (
     DOMAIN,
     BeoMediaType,
     BeoSource,
+    WebsocketSubNotification,
 )
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -184,7 +185,11 @@ async def test_async_update_sources_remote(
     assert mock_mozart_client.get_remote_menu.call_count == 1
 
     # Send the remote menu Websocket event
-    await notification_callback(WebsocketNotificationTag(value="remoteMenuChanged"))
+    await notification_callback(
+        WebsocketNotificationTag(
+            value=WebsocketSubNotification.REMOTE_MENU_CHANGED.value
+        )
+    )
 
     assert mock_mozart_client.get_available_sources.call_count == 2
     assert mock_mozart_client.get_remote_menu.call_count == 2
@@ -304,7 +309,7 @@ async def test_async_update_playback_error(
     assert (
         "Exception in _async_update_playback_error when"
         " dispatching"
-        " 'bang_olufsen_11111111_playback_error':"
+        " 'bang_olufsen_11111111_WebSocketEventPlaybackError':"
         " (PlaybackError(error='Test error', item=None),)" in caplog.text
     )
 
@@ -574,7 +579,9 @@ async def test_async_update_beolink_line_in(
 
     # Set source
     source_change_callback(BeoSource.LINE_IN)
-    await beolink_callback(WebsocketNotificationTag(value="beolinkListeners"))
+    await beolink_callback(
+        WebsocketNotificationTag(value=WebsocketSubNotification.BEOLINK_LISTENERS.value)
+    )
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
     assert states.attributes["group_members"] == []
@@ -719,7 +726,9 @@ async def test_async_update_name_and_beolink(
         mock_mozart_client.get_notification_notifications.call_args[0][0]
     )
     # Trigger callback
-    await configuration_callback(WebsocketNotificationTag(value="configuration"))
+    await configuration_callback(
+        WebsocketNotificationTag(value=WebsocketSubNotification.CONFIGURATION.value)
+    )
 
     await hass.async_block_till_done()
 
