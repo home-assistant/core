@@ -75,16 +75,17 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensor platform."""
     runtime_data = entry.runtime_data
-    known_unique_ids: set[str] = set()
+    known_price_sensors: dict[str, set[tuple[str, str, str, bool, bool]]] = {}
 
     @callback
     def _async_add_new_entities() -> None:
         """Add price sensors for any household/EAN/slot combination not yet known."""
         new_entities: list[EngieBePriceSensor] = []
-        for household in runtime_data.households.values():
+        for ban, household in runtime_data.households.items():
             prices_data: EngieBePricesData | None = household.prices.data
             if prices_data is None:
                 continue
+            household_sensors = known_price_sensors[ban]
             duplicate_eans = _duplicate_type_eans(
                 prices_data.eans, household.prices.ean_energy_types
             )
@@ -100,29 +101,47 @@ async def async_setup_entry(
                 for per_cubic_meter, excl_vat in product(
                     per_cubic_meter_options, (False, True)
                 ):
-                    entity = EngieBePriceSensor(
-                        household.prices,
-                        ean=ean,
-                        direction=direction,
-                        slot_code=slot_code,
-                        excl_vat=excl_vat,
-                        per_cubic_meter=per_cubic_meter,
-                        type_key=type_key,
-                        ean_suffix=ean_suffix,
+                    key = (ean, direction, slot_code, per_cubic_meter, excl_vat)
+                    if key in household_sensors:
+                        continue
+                    household_sensors.add(key)
+                    new_entities.append(
+                        EngieBePriceSensor(
+                            household.prices,
+                            ean=ean,
+                            direction=direction,
+                            slot_code=slot_code,
+                            excl_vat=excl_vat,
+                            per_cubic_meter=per_cubic_meter,
+                            type_key=type_key,
+                            ean_suffix=ean_suffix,
+                        )
                     )
-                    if entity.unique_id not in known_unique_ids:
-                        new_entities.append(entity)
         if new_entities:
-            known_unique_ids.update(
-                unique_id for entity in new_entities if (unique_id := entity.unique_id)
-            )
             async_add_entities(new_entities)
 
-    for household in runtime_data.households.values():
-        entry.async_on_unload(
-            household.prices.async_add_listener(_async_add_new_entities)
+    @callback
+    def _async_add_households(bans: list[str]) -> None:
+        """Follow the prices of new households and add their sensors."""
+        for ban in bans:
+            known_price_sensors[ban] = set()
+            entry.async_on_unload(
+                runtime_data.households[ban].prices.async_add_listener(
+                    _async_add_new_entities
+                )
+            )
+        _async_add_new_entities()
+        async_add_entities(
+            EngieBePeaksSensor(
+                runtime_data.households[ban].peaks,
+                device_info=runtime_data.households[ban].prices.device_info,
+                description=description,
+            )
+            for ban in bans
+            for description in _CAPACITY_TARIFF_SENSORS
         )
-    _async_add_new_entities()
+
+    runtime_data.async_add_household_entities(_async_add_households)
 
     @callback
     def _async_add_epex_sensors(epex: EngieBeEpexCoordinator, bans: list[str]) -> None:
@@ -139,16 +158,6 @@ async def async_setup_entry(
         )
 
     runtime_data.async_add_epex_entities(_async_add_epex_sensors)
-
-    async_add_entities(
-        EngieBePeaksSensor(
-            household.peaks,
-            device_info=household.prices.device_info,
-            description=description,
-        )
-        for household in runtime_data.households.values()
-        for description in _CAPACITY_TARIFF_SENSORS
-    )
 
 
 class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEntity):
