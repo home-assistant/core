@@ -1,6 +1,7 @@
 """Test the ENGIE Belgium integration setup."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 import logging
 from unittest.mock import AsyncMock, MagicMock
@@ -1307,20 +1308,29 @@ async def test_returning_agreement_gets_entities_again(
     )
 
 
-async def test_empty_agreement_list_keeps_households(
+@pytest.mark.parametrize(
+    "relations_side_effect",
+    [
+        pytest.param(build_relations, id="no_agreements"),
+        pytest.param(EngieBeCommunicationError("boom"), id="poll_failed"),
+    ],
+)
+async def test_poll_without_agreements_keeps_households(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    relations_side_effect: Callable[[], CustomerAccountRelations] | Exception,
 ) -> None:
-    """Test a poll that lists no agreements keeps the households."""
+    """Test a poll that lists no agreements or fails keeps the households."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
     unique_ids = _unique_ids(entity_registry, mock_config_entry, BAN)
 
-    await _change_agreements(hass, freezer, client, build_relations())
+    client.async_get_customer_account_relations.side_effect = relations_side_effect
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
 
     assert device_registry.async_get_device_by_identifier(
         (DOMAIN, BAN), mock_config_entry.entry_id

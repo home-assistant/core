@@ -405,12 +405,12 @@ async def async_remove_config_entry_device(
         )
     runtime_data = entry.runtime_data
     bans = {ban for domain, ban in device_entry.identifiers if domain == DOMAIN}
-    if not bans.isdisjoint(runtime_data.relations.data):
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="remove_device_active_agreement",
-        )
     async with runtime_data.household_lock:
+        if not bans.isdisjoint(runtime_data.relations.data):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="remove_device_active_agreement",
+            )
         if tracked_bans := bans & runtime_data.households.keys():
             await _async_remove_households(hass, entry, tracked_bans)
     return True
