@@ -51,6 +51,9 @@ def mock_growatt_v1_api():
     - sph_write_ac_discharge_times: Called by write_ac_discharge_times service
     - sph_read_ac_charge_times: Called by read_ac_charge_times service
     - sph_read_ac_discharge_times: Called by read_ac_discharge_times service
+
+    Methods mocked for classic inverter (type 1) coordinator refresh:
+    - inverter_energy: Provides the latest inverter data
     """
     with patch(
         "homeassistant.components.growatt_server.config_flow.growattServer.OpenApiV1",
@@ -287,6 +290,32 @@ def mock_growatt_v1_api():
         # Called by write_ac_charge_times / write_ac_discharge_times services
         mock_v1_api.sph_write_ac_charge_times = Mock(return_value=None)
         mock_v1_api.sph_write_ac_discharge_times = Mock(return_value=None)
+
+        # Called by classic inverter (type 1) coordinator during refresh
+        mock_v1_api.inverter_energy.return_value = {
+            "serialNum": "INV123456",
+            "time": "2024-01-15 12:30:00",
+            "status": 1,
+            "powerToday": 12.5,
+            "powerTotal": 50832.8,
+            "vpv1": 441.7,
+            "ipv1": 1.5,
+            "ppv1": 662.5,
+            "vpv2": 303.6,
+            "ipv2": 1.5,
+            "ppv2": 455.4,
+            "vpv3": 0.0,
+            "ipv3": 0.0,
+            "ppv3": 0.0,
+            "ppv": 1117.9,
+            "vacr": 395.5,
+            "iacr": 1.5,
+            "fac": 49.98,
+            "pac": 1044.3,
+            "pacr": 348.1,
+            "ipmTemperature": 34.6,
+            "temperature": 30.3,
+        }
 
         yield mock_v1_api
 

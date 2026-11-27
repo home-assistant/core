@@ -279,7 +279,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Total info for plant %s: %r", self.plant_id, total_info)
             self.data = total_info
         elif self.device_type == "inverter":
-            self.data = self.api.inverter_detail(self.device_id)
+            self.data = self._sync_fetch_inverter_data()
         elif self.device_type == "min":
             # Open API V1: min device
             try:
@@ -392,6 +392,28 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
         return self.data
+
+    def _sync_fetch_inverter_data(self) -> dict[str, Any]:
+        """Fetch classic inverter data from the Classic or Open API V1."""
+        if self.api_version == "classic":
+            return self.api.inverter_detail(self.device_id)
+        # The latest-data endpoint uses the same field names as the classic API
+        try:
+            inverter_info = self.api.inverter_energy(self.device_id)
+        except growattServer.GrowattV1ApiError as err:
+            if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="auth_failed",
+                    translation_placeholders={"error": err.error_msg or str(err)},
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="fetch_data_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        _LOGGER.debug("inverter_info for device %s: %r", self.device_id, inverter_info)
+        return inverter_info
 
     @override
     async def _async_update_data(self) -> dict[str, Any]:
