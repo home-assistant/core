@@ -1,0 +1,20 @@
+{
+  "domain": "anova_ble",
+  "name": "Anova Precision Cooker (Bluetooth)",
+  "bluetooth": [
+    {
+      "connectable": true,
+      "local_name": "Anova*"
+    }
+  ],
+  "categories": ["appliances_cleaning.cooking"],
+  "codeowners": ["@lanrat"],
+  "config_flow": true,
+  "connectivity": ["bluetooth"],
+  "dependencies": ["bluetooth_adapters"],
+  "documentation": "https://www.home-assistant.io/integrations/anova_ble",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "quality_scale": "bronze",
+  "requirements": []
+}

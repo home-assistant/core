@@ -753,15 +753,32 @@
     },
     "anova": {
       "name": "Anova",
-      "integration_type": "hub",
-      "categories": [
-        "appliances_cleaning.cooking"
-      ],
-      "connectivity": [
-        "cloud"
-      ],
-      "config_flow": true,
-      "iot_class": "cloud_push"
+      "integrations": {
+        "anova": {
+          "integration_type": "hub",
+          "config_flow": true,
+          "iot_class": "cloud_push",
+          "categories": [
+            "appliances_cleaning.cooking"
+          ],
+          "connectivity": [
+            "cloud"
+          ],
+          "name": "Anova"
+        },
+        "anova_ble": {
+          "integration_type": "device",
+          "config_flow": true,
+          "iot_class": "local_polling",
+          "categories": [
+            "appliances_cleaning.cooking"
+          ],
+          "connectivity": [
+            "bluetooth"
+          ],
+          "name": "Anova Precision Cooker (Bluetooth)"
+        }
+      }
     },
     "anthemav": {
       "name": "Anthem A/V Receivers",

@@ -1,0 +1,242 @@
+"""Test the Anova Bluetooth protocol client."""
+
+import asyncio
+from collections.abc import Callable, Generator
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from bleak.exc import BleakError
+import pytest
+
+from homeassistant.components.anova_ble import client as client_module
+from homeassistant.components.anova_ble.client import (
+    CHARACTERISTIC_UUID,
+    AnovaBLE,
+    AnovaBLEError,
+    AnovaState,
+    TemperatureUnit,
+)
+
+from . import ANOVA_DISCOVERY_INFO
+
+
+class FakeCooker:
+    """Answer commands the way the cooker does, one notification per reply."""
+
+    def __init__(self) -> None:
+        """Initialize the fake cooker."""
+        self.replies: dict[str, str | None] = {
+            "status": "running",
+            "read unit": "c",
+            "read set temp": "56.5",
+            "read temp": "55.9",
+            "start": "start",
+            "stop": "stop",
+        }
+        self.written: list[str] = []
+        self.notify: Callable[[object, bytearray], None] | None = None
+        self.disconnected: Callable[[object], None] | None = None
+        self.connect = MagicMock()
+        self.client = MagicMock()
+        self.client.is_connected = True
+        self.client.start_notify = AsyncMock(side_effect=self._start_notify)
+        self.client.write_gatt_char = AsyncMock(side_effect=self._write)
+        self.client.disconnect = AsyncMock(side_effect=self._disconnect)
+
+    async def _start_notify(
+        self, uuid: str, callback: Callable[[object, bytearray], None]
+    ) -> None:
+        assert uuid == CHARACTERISTIC_UUID
+        self.notify = callback
+
+    async def _write(self, uuid: str, data: bytes, response: bool) -> None:
+        assert uuid == CHARACTERISTIC_UUID
+        assert response is False
+        command = data.decode()
+        assert command.endswith("\r")
+        command = command[:-1]
+        self.written.append(command)
+        if command.startswith("set temp "):
+            reply: str | None = command.removeprefix("set temp ")
+        else:
+            reply = self.replies[command]
+        if reply is not None:
+            assert self.notify is not None
+            asyncio.get_running_loop().call_soon(
+                self.notify, None, bytearray(f"{reply}\r".encode())
+            )
+
+    async def _disconnect(self) -> None:
+        self.client.is_connected = False
+
+
+@pytest.fixture
+def cooker() -> Generator[FakeCooker]:
+    """Patch connecting to return a fake cooker."""
+    fake = FakeCooker()
+
+    async def _connect(
+        _client_class: type,
+        _device: object,
+        _name: str,
+        disconnected_callback: Callable[[object], None],
+        **kwargs: object,
+    ) -> MagicMock:
+        fake.disconnected = disconnected_callback
+        fake.client.is_connected = True
+        return fake.client
+
+    with patch.object(
+        client_module, "establish_connection", side_effect=_connect
+    ) as connect:
+        fake.connect = connect
+        yield fake
+
+
+@pytest.fixture
+def anova() -> AnovaBLE:
+    """Return a client for the discovered cooker."""
+    return AnovaBLE(ANOVA_DISCOVERY_INFO.device)
+
+
+async def test_get_state(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test reading the state, reusing one connection."""
+    assert await anova.async_get_state() == AnovaState(
+        running=True,
+        unit=TemperatureUnit.CELSIUS,
+        target_temperature=56.5,
+        current_temperature=55.9,
+    )
+    cooker.replies["status"] = "stopped"
+    cooker.replies["read unit"] = "F"
+    state = await anova.async_get_state()
+    assert state.running is False
+    assert state.unit is TemperatureUnit.FAHRENHEIT
+    assert cooker.connect.call_count == 1
+    assert anova.is_connected
+    assert anova.address == ANOVA_DISCOVERY_INFO.address
+
+
+async def test_start_stop(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test starting and stopping."""
+    await anova.async_start()
+    await anova.async_stop()
+    assert cooker.written == ["start", "stop"]
+
+
+@pytest.mark.parametrize(
+    ("device_unit", "temperature", "unit", "command"),
+    [
+        pytest.param("c", 60.0, TemperatureUnit.CELSIUS, "set temp 60.0", id="c"),
+        pytest.param("f", 60.0, TemperatureUnit.CELSIUS, "set temp 140.0", id="c_to_f"),
+        pytest.param(
+            "c", 140.0, TemperatureUnit.FAHRENHEIT, "set temp 60.0", id="f_to_c"
+        ),
+    ],
+)
+async def test_set_target_temperature(
+    cooker: FakeCooker,
+    anova: AnovaBLE,
+    device_unit: str,
+    temperature: float,
+    unit: TemperatureUnit,
+    command: str,
+) -> None:
+    """Test the target is converted to the unit the cooker is set to."""
+    cooker.replies["read unit"] = device_unit
+    await anova.async_set_target_temperature(temperature, unit)
+    assert cooker.written == ["read unit", command]
+
+
+@pytest.mark.parametrize(
+    ("command", "reply"),
+    [
+        pytest.param("read unit", "x", id="unit"),
+        pytest.param("read temp", "low water", id="temperature"),
+    ],
+)
+async def test_unexpected_reply(
+    cooker: FakeCooker, anova: AnovaBLE, command: str, reply: str
+) -> None:
+    """Test a reply that is not from an Anova raises."""
+    cooker.replies[command] = reply
+    with pytest.raises(AnovaBLEError, match="Unexpected"):
+        await anova.async_get_state()
+
+
+async def test_no_reply_disconnects(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test a missing reply closes the connection so a late one is not misread."""
+    cooker.replies["status"] = None
+    with (
+        patch.object(client_module, "COMMAND_TIMEOUT", 0),
+        pytest.raises(AnovaBLEError, match="No reply"),
+    ):
+        await anova.async_get_state()
+    cooker.client.disconnect.assert_awaited_once()
+    assert not anova.is_connected
+
+
+async def test_disconnect_while_waiting(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test losing the connection while waiting for a reply raises."""
+    cooker.replies["status"] = None
+    task = asyncio.create_task(anova.async_get_state())
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert cooker.disconnected is not None
+    cooker.client.is_connected = False
+    cooker.disconnected(None)
+    with pytest.raises(AnovaBLEError, match="Disconnected"):
+        await task
+
+
+async def test_unexpected_notification_ignored(
+    cooker: FakeCooker, anova: AnovaBLE
+) -> None:
+    """Test a notification with no command waiting is ignored."""
+    await anova.async_start()
+    assert cooker.notify is not None
+    cooker.notify(None, bytearray(b"stray\r"))
+    assert cooker.disconnected is not None
+    cooker.disconnected(None)
+
+
+@pytest.mark.parametrize(
+    "error", [BleakError("boom"), TimeoutError()], ids=["bleak", "timeout"]
+)
+async def test_connect_error(
+    cooker: FakeCooker, anova: AnovaBLE, error: Exception
+) -> None:
+    """Test a failed connection raises."""
+    cooker.connect.side_effect = error
+    with pytest.raises(AnovaBLEError, match="Could not connect"):
+        await anova.async_start()
+
+
+async def test_subscribe_error(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test a device without the Anova characteristic raises and is released."""
+    cooker.client.start_notify.side_effect = BleakError("no characteristic")
+    with pytest.raises(AnovaBLEError, match="not an Anova"):
+        await anova.async_start()
+    cooker.client.disconnect.assert_awaited_once()
+
+
+async def test_disconnect(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test disconnecting, including errors and when never connected."""
+    await anova.async_disconnect()
+    cooker.client.disconnect.assert_not_called()
+
+    await anova.async_start()
+    cooker.client.disconnect.side_effect = BleakError("boom")
+    await anova.async_disconnect()
+    assert not anova.is_connected
+
+
+async def test_set_ble_device_used_for_next_connection(
+    cooker: FakeCooker, anova: AnovaBLE
+) -> None:
+    """Test a newer device, e.g. via a closer proxy, is used to reconnect."""
+    new_device = MagicMock(address=ANOVA_DISCOVERY_INFO.address)
+    new_device.name = "Anova"
+    anova.set_ble_device(new_device)
+    await anova.async_start()
+    assert cooker.connect.call_args.args[1] is new_device
+    assert cooker.connect.call_args.kwargs["ble_device_callback"]() is new_device

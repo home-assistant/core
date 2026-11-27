@@ -145,6 +145,7 @@ AGENTS.md @home-assistant/core
 /tests/components/anglian_water/ @pantherale0
 /homeassistant/components/anova/ @Lash-L
 /tests/components/anova/ @Lash-L
+/homeassistant/components/anova_ble/ @lanrat
 /homeassistant/components/anthemav/ @hyralex
 /tests/components/anthemav/ @hyralex
 /homeassistant/components/anthropic/ @Shulyaka

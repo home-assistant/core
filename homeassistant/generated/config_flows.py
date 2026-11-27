@@ -70,6 +70,7 @@ FLOWS = {
         "androidtv_remote",
         "anglian_water",
         "anova",
+        "anova_ble",
         "anthemav",
         "anthropic",
         "any_list",

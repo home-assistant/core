@@ -1,0 +1,5 @@
+{
+  "domain": "anova",
+  "name": "Anova",
+  "integrations": ["anova", "anova_ble"]
+}
