@@ -6,20 +6,25 @@ from bring_api import BringAuthException, BringParseException, BringRequestExcep
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.bring.const import DOMAIN
+from homeassistant.components.bring.const import CONF_INSTALLATION_ID, DOMAIN
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from .conftest import EMAIL, PASSWORD, UUID
+from .conftest import EMAIL, INSTALLATION_ID, PASSWORD, UUID
 
 MOCK_DATA_STEP = {
     CONF_EMAIL: EMAIL,
     CONF_PASSWORD: PASSWORD,
 }
+MOCK_ENTRY_DATA = {
+    **MOCK_DATA_STEP,
+    CONF_INSTALLATION_ID: "b669ad23-606a-4652-b302-995d34b1cb1c",
+}
 
 
+@pytest.mark.usefixtures("mock_uuid")
 async def test_form(
     hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_bring_client: AsyncMock
 ) -> None:
@@ -41,7 +46,7 @@ async def test_form(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Bring"
-    assert result["data"] == MOCK_DATA_STEP
+    assert result["data"] == MOCK_ENTRY_DATA
     assert result["result"].unique_id == UUID
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -55,7 +60,7 @@ async def test_form(
         (IndexError(), "unknown"),
     ],
 )
-@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.usefixtures("mock_setup_entry", "mock_uuid")
 async def test_flow_user_init_data_unknown_error_and_recover(
     hass: HomeAssistant, mock_bring_client: AsyncMock, raise_error, text_error
 ) -> None:
@@ -83,7 +88,7 @@ async def test_flow_user_init_data_unknown_error_and_recover(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].title == "Bring"
 
-    assert result["data"] == MOCK_DATA_STEP
+    assert result["data"] == MOCK_ENTRY_DATA
 
 
 async def test_flow_user_init_data_already_configured(
@@ -133,6 +138,7 @@ async def test_flow_reauth(
     assert bring_config_entry.data == {
         CONF_EMAIL: "new-email",
         CONF_PASSWORD: "new-password",
+        CONF_INSTALLATION_ID: INSTALLATION_ID,
     }
     assert len(hass.config_entries.async_entries()) == 1
 

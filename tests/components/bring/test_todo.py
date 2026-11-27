@@ -24,6 +24,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
+from .conftest import INSTALLATION_ID
+
 
 @pytest.fixture(autouse=True)
 def todo_only() -> Generator[None]:
@@ -76,6 +78,8 @@ async def test_add_item(
     await hass.async_block_till_done()
 
     assert bring_config_entry.state is ConfigEntryState.LOADED
+    mock_bring_client.load_lists.reset_mock()
+    mock_bring_client.get_list.reset_mock()
 
     await hass.services.async_call(
         TODO_DOMAIN,
@@ -88,11 +92,17 @@ async def test_add_item(
         blocking=True,
     )
 
+    # only the changed list is reloaded
+    mock_bring_client.load_lists.assert_not_awaited()
+    mock_bring_client.get_list.assert_awaited_once_with(
+        "e542eef6-dba7-4c31-a52c-29e6ab9d83a5"
+    )
     mock_bring_client.save_item.assert_called_once_with(
         "e542eef6-dba7-4c31-a52c-29e6ab9d83a5",
         "Äpfel",
         "rot",
         "b669ad23-606a-4652-b302-995d34b1cb1c",
+        sender=INSTALLATION_ID,
     )
 
 
@@ -159,6 +169,7 @@ async def test_update_item(
             "uuid": "b5d0790b-5f32-4d5c-91da-e29066f167de",
         },
         BringItemOperation.ADD,
+        sender=INSTALLATION_ID,
     )
 
 
@@ -234,6 +245,7 @@ async def test_rename_item(
                 "operation": BringItemOperation.ADD,
             },
         ],
+        sender=INSTALLATION_ID,
     )
 
 
@@ -299,6 +311,7 @@ async def test_delete_items(
             },
         ],
         BringItemOperation.REMOVE,
+        sender=INSTALLATION_ID,
     )
 
 

@@ -15,13 +15,14 @@ from bring_api import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_fixture
 
-from homeassistant.components.bring.const import DOMAIN
+from homeassistant.components.bring.const import CONF_INSTALLATION_ID, DOMAIN
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 
 EMAIL = "test-email"
 PASSWORD = "test-password"
 
 UUID = "00000000-00000000-00000000-00000000"
+INSTALLATION_ID = "2d6c2b0e-4b2a-4c43-9d7e-58c3f6a3b1f0"
 
 
 @pytest.fixture
@@ -71,6 +72,15 @@ def mock_bring_client() -> Generator[AsyncMock]:
         yield client
 
 
+@pytest.fixture(autouse=True)
+def mock_push_listener() -> Generator[AsyncMock]:
+    """Mock the push listener, push stays disconnected unless a test says otherwise."""
+    with patch(
+        "homeassistant.components.bring.push.BringPushListener", autospec=True
+    ) as mock_listener:
+        yield mock_listener
+
+
 @pytest.fixture
 def mock_uuid() -> Generator[AsyncMock]:
     """Mock uuid."""
@@ -87,5 +97,12 @@ def mock_uuid() -> Generator[AsyncMock]:
 def mock_bring_config_entry() -> MockConfigEntry:
     """Mock bring configuration entry."""
     return MockConfigEntry(
-        domain=DOMAIN, data={CONF_EMAIL: EMAIL, CONF_PASSWORD: PASSWORD}, unique_id=UUID
+        domain=DOMAIN,
+        data={
+            CONF_EMAIL: EMAIL,
+            CONF_PASSWORD: PASSWORD,
+            CONF_INSTALLATION_ID: INSTALLATION_ID,
+        },
+        unique_id=UUID,
+        minor_version=2,
     )
