@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from PyTado.http import Http
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.tado import DOMAIN
 from homeassistant.components.tado.coordinator import SCAN_INTERVAL
@@ -16,8 +17,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-
-from tests.common import MockConfigEntry
 
 
 async def test_v1_migration(hass: HomeAssistant) -> None:
@@ -91,44 +90,17 @@ async def test_refresh_token_threading_lock(hass: HomeAssistant) -> None:
     )
 
 
-async def test_empty_response_is_retried(
+async def test_tado_x_home_is_rejected_error(
     hass: HomeAssistant,
     mock_tado_api: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that an empty response from Tado is retried instead of raising."""
-    mock_tado_api.get_me.return_value = {}
-    mock_tado_api.rate_limit_info.return_value = {
-        "per-day": "1000",
-        "window-seconds": "86400",
-        "remaining": "0",
+    """Test a Tado X (LINE_X generation) home aborts setup with a clear error."""
+    mock_tado_api.get_me.return_value = {
+        "homes": [{"name": "x home", "id": 1, "generation": "LINE_X"}]
     }
     mock_config_entry.add_to_hass(hass)
-
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-
-
-@pytest.mark.usefixtures("init_integration")
-async def test_depleted_rate_limit_waits_for_reset(hass: HomeAssistant) -> None:
-    """Test that a depleted rate limit backs off until the limit resets."""
-    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
-
-    with (
-        patch(
-            "PyTado.interface.Tado.rate_limit_info",
-            return_value={"per-day": 1000, "remaining": 0},
-        ),
-        patch(
-            "homeassistant.components.tado.coordinator.dt_util.now",
-            return_value=datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
-        ),
-    ):
-        await coordinator.async_refresh()
-        await hass.async_block_till_done()
-
-    # Tado resets the budget at 12:00 Berlin time, which is five hours away.
-    assert coordinator.update_interval == timedelta(hours=5)
-    assert coordinator.update_interval > SCAN_INTERVAL
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR

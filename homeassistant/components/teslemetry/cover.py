@@ -1,16 +1,11 @@
 """Cover platform for Teslemetry integration."""
 
+from dataclasses import asdict, dataclass
 from itertools import chain
-from typing import Any, override
+from typing import Any, Self, override
 
 from tesla_fleet_api import firmware_at_least
-from tesla_fleet_api.const import (
-    ClosureState,
-    Scope,
-    SunRoofCommand,
-    Trunk,
-    WindowCommand,
-)
+from tesla_fleet_api.const import Scope, SunRoofCommand, Trunk, WindowCommand
 from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.teslemetry import Vehicle
 from teslemetry_stream import Signal
@@ -22,17 +17,18 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from . import TeslemetryConfigEntry
+from .const import DOMAIN
 from .entity import (
     TeslemetryRootEntity,
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
 )
 from .helpers import handle_vehicle_command
-from .models import TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryVehicleData
 
 OPEN = 1
 CLOSED = 0
@@ -97,8 +93,7 @@ async def async_setup_entry(
                 for vehicle in entry.runtime_data.vehicles
                 if not vehicle.poll
                 and firmware_at_least(vehicle.firmware, "2024.44.25")
-                and vehicle.coordinator.data.get("vehicle_config_car_type")
-                == "cybertruck"
+                and vehicle.api.model == "Cybertruck"
             ),
         )
     )
@@ -176,6 +171,26 @@ class TeslemetryVehiclePollingWindowEntity(
             self._attr_is_closed = True
 
 
+@dataclass
+class TeslemetryWindowsExtraStoredData(ExtraStoredData):
+    """Per-window closed flags stored with the windows cover state."""
+
+    fd: bool | None
+    fp: bool | None
+    rd: bool | None
+    rp: bool | None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the window flags."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, restored: dict[str, Any]) -> Self:
+        """Initialize the window flags from a dict."""
+        return cls(restored["fd"], restored["fp"], restored["rd"], restored["rp"])
+
+
 class TeslemetryStreamingWindowEntity(
     TeslemetryVehicleStreamEntity, TeslemetryWindowEntity, CoverRestoreEntity
 ):
@@ -201,6 +216,15 @@ class TeslemetryStreamingWindowEntity(
     async def async_added_to_hass(self) -> None:
         """When entity is added to hass."""
         await super().async_added_to_hass()
+        if (extra_data := await self.async_get_last_extra_data()) is not None:
+            windows = TeslemetryWindowsExtraStoredData.from_dict(extra_data.as_dict())
+            self.fd = windows.fd
+            self.fp = windows.fp
+            self.rd = windows.rd
+            self.rp = windows.rp
+        elif self._attr_is_closed:
+            # Without stored flags, closed still means every window was closed
+            self.fd = self.fp = self.rd = self.rp = True
         self.async_on_remove(
             self.stream.async_add_listener(
                 self._handle_stream_update,
@@ -218,6 +242,12 @@ class TeslemetryStreamingWindowEntity(
                 self.add_field(signal),
                 f"Adding field {signal} to {self.vehicle.vin}",
             )
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> TeslemetryWindowsExtraStoredData:
+        """Return the per-window flags to restore."""
+        return TeslemetryWindowsExtraStoredData(self.fd, self.fp, self.rd, self.rp)
 
     def _handle_stream_update(self, data: dict[str, Any]) -> None:
         """Update the entity attributes."""
@@ -409,28 +439,47 @@ class TeslemetryRearTrunkEntity(TeslemetryRootEntity, CoverEntity):
     """Cover entity for the rear trunk."""
 
     api: Vehicle | VehicleRouter
+    vehicle: TeslemetryVehicleData
     _attr_device_class = CoverDeviceClass.DOOR
     _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
+
+    async def _async_move(self, closed: bool) -> None:
+        """Move the rear trunk to the requested position."""
+        self.raise_for_scope(Scope.VEHICLE_CMDS)
+        # Vehicles without the command protocol report False, and None means unknown.
+        # A Bluetooth paired vehicle always has it.
+        directional = isinstance(self.api, VehicleRouter) or (
+            self.vehicle.config_entry.runtime_data.metadata_coordinator.data["vehicles"]
+            .get(self.vehicle.vin, {})
+            .get("proxy")
+            is True
+        )
+        if directional:
+            await handle_vehicle_command(
+                self.api.close_rear_trunk() if closed else self.api.open_rear_trunk()
+            )
+        elif self.is_closed is None:
+            # actuate_trunk is a toggle, so it cannot reach a set position from an unknown one.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="rear_trunk_state_unknown",
+            )
+        elif self.is_closed is not closed:
+            await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
+        else:
+            return
+        self._attr_is_closed = closed
+        self.async_write_ha_state()
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open rear trunk."""
-        if self.is_closed is not False:
-            self.raise_for_scope(Scope.VEHICLE_CMDS)
-
-            await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
-            self._attr_is_closed = False
-            self.async_write_ha_state()
+        await self._async_move(False)
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close rear trunk."""
-        if self.is_closed is not True:
-            self.raise_for_scope(Scope.VEHICLE_CMDS)
-
-            await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
-            self._attr_is_closed = True
-            self.async_write_ha_state()
+        await self._async_move(True)
 
 
 class TeslemetryVehiclePollingRearTrunkEntity(
@@ -549,7 +598,7 @@ class TeslemetryTonneauEntity(TeslemetryRootEntity, CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open tonneau."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.closure(tonneau=ClosureState.OPEN))
+        await handle_vehicle_command(self.api.open_tonneau())
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -557,7 +606,7 @@ class TeslemetryTonneauEntity(TeslemetryRootEntity, CoverEntity):
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close tonneau."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.closure(tonneau=ClosureState.CLOSE))
+        await handle_vehicle_command(self.api.close_tonneau())
         self._attr_is_closed = True
         self.async_write_ha_state()
 
@@ -565,7 +614,7 @@ class TeslemetryTonneauEntity(TeslemetryRootEntity, CoverEntity):
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop tonneau."""
         self.raise_for_scope(Scope.VEHICLE_CMDS)
-        await handle_vehicle_command(self.api.closure(tonneau=ClosureState.STOP))
+        await handle_vehicle_command(self.api.stop_tonneau())
         self._attr_is_closed = False
         self.async_write_ha_state()
 
