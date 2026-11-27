@@ -1328,6 +1328,29 @@ async def test_empty_agreement_list_keeps_households(
     assert _unique_ids(entity_registry, mock_config_entry, BAN) == unique_ids
 
 
+async def test_inactive_agreement_after_empty_poll_removes_household(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a household is removed once the account lists its agreement as inactive."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    await _change_agreements(hass, freezer, client, build_relations())
+
+    await _change_agreements(
+        hass, freezer, client, build_relations(inactive_bans=(BAN,))
+    )
+
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN), mock_config_entry.entry_id
+    )
+    assert not _unique_ids(entity_registry, mock_config_entry, BAN)
+
+
 async def test_remove_device_of_tracked_household(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

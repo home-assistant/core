@@ -269,9 +269,9 @@ async def _async_sync_households(
     """Add and remove households to match the business agreements of the account."""
     runtime_data = entry.runtime_data
     async with runtime_data.household_lock:
-        agreements = dict(runtime_data.relations.data)
-        if not agreements:
+        if not runtime_data.relations.any_agreements:
             return
+        agreements = dict(runtime_data.relations.data)
         if removed_bans := runtime_data.households.keys() - agreements.keys():
             await _async_remove_households(hass, entry, removed_bans)
         if new_agreements := {
