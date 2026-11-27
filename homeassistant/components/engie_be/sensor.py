@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import product
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, NamedTuple, override
 
 from aioengiebelgium import EpexGranularity, EpexSlot, Peak, bare_ean
 
@@ -53,6 +53,16 @@ _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
 
+class _PriceSensorKey(NamedTuple):
+    """Identify one price sensor within a household."""
+
+    ean: str
+    direction: str
+    slot_code: str
+    per_cubic_meter: bool
+    excl_vat: bool
+
+
 def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
     """Resolve the translation-key type dimension for an EAN."""
     energy_type = (ean_energy_types.get(bare_ean(ean)) or "").upper()
@@ -75,7 +85,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensor platform."""
     runtime_data = entry.runtime_data
-    known_price_sensors: dict[str, set[tuple[str, str, str, bool, bool]]] = {}
+    known_price_sensors: dict[str, set[_PriceSensorKey]] = {}
 
     @callback
     def _async_add_new_entities() -> None:
@@ -101,7 +111,9 @@ async def async_setup_entry(
                 for per_cubic_meter, excl_vat in product(
                     per_cubic_meter_options, (False, True)
                 ):
-                    key = (ean, direction, slot_code, per_cubic_meter, excl_vat)
+                    key = _PriceSensorKey(
+                        ean, direction, slot_code, per_cubic_meter, excl_vat
+                    )
                     if key in household_sensors:
                         continue
                     household_sensors.add(key)
@@ -121,7 +133,7 @@ async def async_setup_entry(
             async_add_entities(new_entities)
 
     @callback
-    def _async_add_households(bans: list[str]) -> None:
+    def _async_add_household_sensors(bans: list[str]) -> None:
         """Follow the prices of new households and add their sensors."""
         for ban in bans:
             known_price_sensors[ban] = set()
@@ -141,7 +153,7 @@ async def async_setup_entry(
             for description in _CAPACITY_TARIFF_SENSORS
         )
 
-    runtime_data.async_add_household_entities(_async_add_households)
+    runtime_data.async_add_household_entities(_async_add_household_sensors)
 
     @callback
     def _async_add_epex_sensors(epex: EngieBeEpexCoordinator, bans: list[str]) -> None:
