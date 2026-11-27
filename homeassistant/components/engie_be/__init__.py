@@ -82,9 +82,7 @@ class EngieBeRuntimeData:
         """Add EPEX entities for the dynamic households now and whenever more are found."""
 
         def _dynamic_bans() -> list[str]:
-            """Return the households with a dynamic tariff while EPEX prices are fetched."""
-            if self.epex is None:
-                return []
+            """Return the households with a dynamic tariff."""
             return [
                 ban
                 for ban, household in self.households.items()
@@ -245,6 +243,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> N
         epex=epex,
         households=households,
     )
+    entry.async_on_unload(partial(_async_stop_tariff_retry, entry.runtime_data))
 
     if epex is not None and any(
         household.is_dynamic is None for household in households.values()
@@ -394,7 +393,6 @@ def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) ->
     runtime_data.cancel_tariff_retry = async_track_time_interval(
         hass, _start_retry_classification, CONTRACTS_RETRY_INTERVAL
     )
-    entry.async_on_unload(partial(_async_stop_tariff_retry, runtime_data))
 
 
 async def async_remove_config_entry_device(

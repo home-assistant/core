@@ -129,6 +129,7 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
             config_entry=config_entry,
             name=f"{DOMAIN}_relations",
             update_interval=RELATIONS_SCAN_INTERVAL,
+            always_update=False,
         )
         self.client = client
         self.any_agreements = False
