@@ -14,6 +14,7 @@ from pytest_homeassistant.common import async_mock_service
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
     CONF_LINKED_HUMIDITY_SENSOR,
+    CONF_LINKED_WATER_LEVEL_SENSOR,
     PROP_MAX_VALUE,
     PROP_MIN_STEP,
     PROP_MIN_VALUE,
@@ -42,6 +43,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import Event, HomeAssistant
 
@@ -458,6 +460,132 @@ async def test_humidifier_with_a_missing_linked_humidity_sensor(
     await hass.async_block_till_done()
 
     assert acc.char_current_humidity.value == 0
+
+
+WATER_LEVEL_SENSOR = "sensor.humidifier_water_level"
+
+
+async def test_humidifier_with_linked_water_level_sensor(
+    hass: HomeAssistant, hk_driver: AccessoryDriver
+) -> None:
+    """Test a humidifier with a linked water level sensor can update."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(
+        WATER_LEVEL_SENSOR, "40", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+    )
+    hass.states.async_set(entity_id, STATE_ON)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {CONF_LINKED_WATER_LEVEL_SENSOR: WATER_LEVEL_SENSOR},
+    )
+    hk_driver.add_accessory(acc)
+
+    acc.run()
+    await hass.async_block_till_done()
+
+    assert acc.char_water_level is not None
+    assert acc.char_water_level.value == 40.0
+
+    hass.states.async_set(WATER_LEVEL_SENSOR, "12.5")
+    await hass.async_block_till_done()
+
+    assert acc.char_water_level.value == 12.5
+
+    hass.states.async_remove(WATER_LEVEL_SENSOR)
+    await hass.async_block_till_done()
+
+    assert acc.char_water_level.value == 12.5
+
+
+@pytest.mark.parametrize(
+    ("sensor_state", "expected"),
+    [
+        pytest.param("150", 100.0, id="above_range"),
+        pytest.param("-5", 0.0, id="below_range"),
+        pytest.param(STATE_UNKNOWN, 30.0, id="unknown"),
+        pytest.param(STATE_UNAVAILABLE, 30.0, id="unavailable"),
+        pytest.param("low", 30.0, id="not_numeric"),
+    ],
+)
+async def test_humidifier_linked_water_level_sensor_edge_values(
+    hass: HomeAssistant,
+    hk_driver: AccessoryDriver,
+    sensor_state: str,
+    expected: float,
+) -> None:
+    """Test out of range values are clamped and invalid states are ignored."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(WATER_LEVEL_SENSOR, "30")
+    hass.states.async_set(entity_id, STATE_ON)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {CONF_LINKED_WATER_LEVEL_SENSOR: WATER_LEVEL_SENSOR},
+    )
+    hk_driver.add_accessory(acc)
+
+    acc.run()
+    await hass.async_block_till_done()
+
+    hass.states.async_set(WATER_LEVEL_SENSOR, sensor_state)
+    await hass.async_block_till_done()
+
+    assert acc.char_water_level is not None
+    assert acc.char_water_level.value == expected
+
+
+async def test_humidifier_with_a_missing_linked_water_level_sensor(
+    hass: HomeAssistant, hk_driver: AccessoryDriver
+) -> None:
+    """Test a humidifier with a configured linked water level sensor that is missing."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(entity_id, STATE_OFF)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {CONF_LINKED_WATER_LEVEL_SENSOR: WATER_LEVEL_SENSOR},
+    )
+    hk_driver.add_accessory(acc)
+
+    acc.run()
+    await hass.async_block_till_done()
+
+    assert acc.char_water_level is not None
+    assert acc.char_water_level.value == 0
+
+
+async def test_humidifier_without_linked_water_level_sensor(
+    hass: HomeAssistant, hk_driver: AccessoryDriver
+) -> None:
+    """Test the water level characteristic is not exposed without a linked sensor."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(entity_id, STATE_OFF)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass, hk_driver, "HumidifierDehumidifier", entity_id, 1, None
+    )
+    hk_driver.add_accessory(acc)
+
+    assert acc.char_water_level is None
+    serv = acc.get_service("HumidifierDehumidifier")
+    assert "WaterLevel" not in {char.display_name for char in serv.characteristics}
 
 
 async def test_humidifier_as_dehumidifier(

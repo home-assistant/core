@@ -62,6 +62,7 @@ CONF_LINKED_PM25_SENSOR = "linked_pm25_sensor"
 CONF_LINKED_TEMPERATURE_SENSOR = "linked_temperature_sensor"
 CONF_LINKED_VALVE_DURATION = "linked_valve_duration"
 CONF_LINKED_VALVE_END_TIME = "linked_valve_end_time"
+CONF_LINKED_WATER_LEVEL_SENSOR = "linked_water_level_sensor"
 CONF_LOW_BATTERY_THRESHOLD = "low_battery_threshold"
 CONF_MAX_FPS = "max_fps"
 CONF_MAX_HEIGHT = "max_height"
@@ -282,6 +283,7 @@ CHAR_VOC_DENSITY = "VOCDensity"
 CHAR_VOLUME = "Volume"
 CHAR_VOLUME_SELECTOR = "VolumeSelector"
 CHAR_VOLUME_CONTROL_TYPE = "VolumeControlType"
+CHAR_WATER_LEVEL = "WaterLevel"
 
 
 # #### Properties ####

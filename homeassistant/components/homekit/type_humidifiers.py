@@ -1,8 +1,9 @@
 """Class to hold all thermostat accessories."""
 
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
+from pyhap.characteristic import Characteristic
 from pyhap.const import CATEGORY_HUMIDIFIER
 from pyhap.util import callback as pyhap_callback
 
@@ -16,7 +17,14 @@ from homeassistant.components.humidifier import (
     HumidifierService,
     HumidifierServiceArgument,
 )
-from homeassistant.const import PERCENTAGE, STATE_ON, EntityStateAttribute, TargetKey
+from homeassistant.const import (
+    PERCENTAGE,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
+)
 from homeassistant.core import (
     Event,
     EventStateChangedData,
@@ -34,14 +42,19 @@ from .const import (
     CHAR_DEHUMIDIFIER_THRESHOLD_HUMIDITY,
     CHAR_HUMIDIFIER_THRESHOLD_HUMIDITY,
     CHAR_TARGET_HUMIDIFIER_DEHUMIDIFIER,
+    CHAR_WATER_LEVEL,
     CONF_LINKED_HUMIDITY_SENSOR,
+    CONF_LINKED_WATER_LEVEL_SENSOR,
     PROP_MAX_VALUE,
     PROP_MIN_STEP,
     PROP_MIN_VALUE,
     SERV_HUMIDIFIER_DEHUMIDIFIER,
 )
+from .util import convert_to_float
 
 _LOGGER = logging.getLogger(__name__)
+
+IGNORED_STATES = {STATE_UNAVAILABLE, STATE_UNKNOWN}
 
 HC_HUMIDIFIER = 1
 HC_DEHUMIDIFIER = 2
@@ -112,6 +125,12 @@ class HumidifierDehumidifier(HomeAccessory):
         ]
         self.chars.append(self._target_humidity_char_name)
 
+        self.linked_water_level_sensor: str | None = self.config.get(
+            CONF_LINKED_WATER_LEVEL_SENSOR
+        )
+        if self.linked_water_level_sensor:
+            self.chars.append(CHAR_WATER_LEVEL)
+
         serv_humidifier_dehumidifier = self.add_preload_service(
             SERV_HUMIDIFIER_DEHUMIDIFIER, self.chars
         )
@@ -160,6 +179,14 @@ class HumidifierDehumidifier(HomeAccessory):
             CHAR_ACTIVE, value=False
         )
 
+        self.char_water_level: Characteristic | None = None
+        if self.linked_water_level_sensor:
+            self.char_water_level = serv_humidifier_dehumidifier.configure_char(
+                CHAR_WATER_LEVEL, value=0
+            )
+            if water_level_state := states.get(self.linked_water_level_sensor):
+                self._async_update_water_level(water_level_state)
+
         self.async_update_state(state)
 
         serv_humidifier_dehumidifier.setter_callback = self._set_chars
@@ -183,6 +210,16 @@ class HumidifierDehumidifier(HomeAccessory):
                     self.hass,
                     [self.linked_humidity_sensor],
                     self.async_update_current_humidity_event,
+                    job_type=HassJobType.Callback,
+                )
+            )
+
+        if self.linked_water_level_sensor:
+            self._subscriptions.append(
+                async_track_state_change_event(
+                    self.hass,
+                    [self.linked_water_level_sensor],
+                    self._async_update_water_level_event,
                     job_type=HassJobType.Callback,
                 )
             )
@@ -232,6 +269,38 @@ class HumidifierDehumidifier(HomeAccessory):
                 current_humidity,
             )
             self.char_current_humidity.set_value(current_humidity)
+
+    @callback
+    def _async_update_water_level_event(
+        self, event: Event[EventStateChangedData]
+    ) -> None:
+        """Handle linked water level sensor state change event."""
+        self._async_update_water_level(event.data["new_state"])
+
+    @callback
+    def _async_update_water_level(self, new_state: State | None) -> None:
+        """Handle linked water level sensor state change to update HomeKit value."""
+        if new_state is None or new_state.state in IGNORED_STATES:
+            return
+        if (water_level := convert_to_float(new_state.state)) is None:
+            _LOGGER.debug(
+                "%s: Unable to update from linked water level sensor %s: %s",
+                self.entity_id,
+                self.linked_water_level_sensor,
+                new_state.state,
+            )
+            return
+        water_level = min(100.0, max(0.0, water_level))
+        if TYPE_CHECKING:
+            assert self.char_water_level
+        if self.char_water_level.value != water_level:
+            _LOGGER.debug(
+                "%s: Linked water level sensor %s changed to %d",
+                self.entity_id,
+                self.linked_water_level_sensor,
+                water_level,
+            )
+            self.char_water_level.set_value(water_level)
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         """Set characteristics based on the data coming from HomeKit."""

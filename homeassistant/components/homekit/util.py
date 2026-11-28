@@ -80,6 +80,7 @@ from .const import (
     CONF_LINKED_TEMPERATURE_SENSOR,
     CONF_LINKED_VALVE_DURATION,
     CONF_LINKED_VALVE_END_TIME,
+    CONF_LINKED_WATER_LEVEL_SENSOR,
     CONF_LOW_BATTERY_THRESHOLD,
     CONF_MAX_FPS,
     CONF_MAX_HEIGHT,
@@ -233,7 +234,12 @@ CAMERA_SCHEMA = BASIC_INFO_SCHEMA.extend(
 )
 
 HUMIDIFIER_SCHEMA = BASIC_INFO_SCHEMA.extend(
-    {probatio.Optional(CONF_LINKED_HUMIDITY_SENSOR): cv.entity_domain(SENSOR_DOMAIN)}
+    {
+        probatio.Optional(CONF_LINKED_HUMIDITY_SENSOR): cv.entity_domain(SENSOR_DOMAIN),
+        probatio.Optional(CONF_LINKED_WATER_LEVEL_SENSOR): cv.entity_domain(
+            SENSOR_DOMAIN
+        ),
+    }
 )
 
 FAN_SCHEMA = BASIC_INFO_SCHEMA.extend(

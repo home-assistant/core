@@ -18,6 +18,7 @@ from homeassistant.components.homekit.const import (
     CONF_LINKED_MOTION_SENSOR,
     CONF_LINKED_VALVE_DURATION,
     CONF_LINKED_VALVE_END_TIME,
+    CONF_LINKED_WATER_LEVEL_SENSOR,
     CONF_LOW_BATTERY_THRESHOLD,
     CONF_MAX_FPS,
     CONF_MAX_HEIGHT,
@@ -165,6 +166,8 @@ def test_validate_entity_config() -> None:
             }
         },
         {"valve.test": {CONF_TYPE: "invalid_type"}},
+        # Must be sensor entity
+        {"humidifier.test": {CONF_LINKED_WATER_LEVEL_SENSOR: "switch.demo"}},
     ]
 
     for conf in configs:
@@ -193,6 +196,15 @@ def test_validate_entity_config() -> None:
     }
     assert vec({"alarm_control_panel.demo": {ATTR_CODE: "1234"}}) == {
         "alarm_control_panel.demo": {ATTR_CODE: "1234", CONF_LOW_BATTERY_THRESHOLD: 20}
+    }
+
+    assert vec(
+        {"humidifier.demo": {CONF_LINKED_WATER_LEVEL_SENSOR: "sensor.water_level"}}
+    ) == {
+        "humidifier.demo": {
+            CONF_LINKED_WATER_LEVEL_SENSOR: "sensor.water_level",
+            CONF_LOW_BATTERY_THRESHOLD: 20,
+        }
     }
 
     assert vec({"lock.demo": {}}) == {
