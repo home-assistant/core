@@ -17,14 +17,12 @@ from aiopnsense import (
     OPNsenseUnknownFirmware,
 )
 
-from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import SCAN_INTERVAL, get_firmware_privilege_issue_id
+from .const import SCAN_INTERVAL
 from .types import DeviceDetails, DeviceDetailsByMAC, OPNsenseConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -115,7 +113,6 @@ class OPNsenseFirmwareCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     f"Error communicating with OPNsense router: {err}"
                 ) from err
             self.entry.runtime_data.firmware_privilege_missing = True
-            self._create_firmware_privilege_issue()
             return {}
         except (OPNsenseConnectionError, OPNsenseTimeoutError) as err:
             raise UpdateFailed(
@@ -125,26 +122,7 @@ class OPNsenseFirmwareCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed("No firmware information returned by OPNsense")
         if not firmware_info:
             if self.entry.runtime_data.firmware_privilege_missing:
-                self._create_firmware_privilege_issue()
                 return {}
             raise UpdateFailed("No firmware information returned by OPNsense")
         self.entry.runtime_data.firmware_privilege_missing = False
-        ir.async_delete_issue(
-            self.hass,
-            self.entry.domain,
-            get_firmware_privilege_issue_id(self.entry.entry_id),
-        )
         return dict(firmware_info)
-
-    def _create_firmware_privilege_issue(self) -> None:
-        """Create a repair when the API user lacks firmware privileges."""
-        ir.async_create_issue(
-            self.hass,
-            self.entry.domain,
-            get_firmware_privilege_issue_id(self.entry.entry_id),
-            is_fixable=False,
-            is_persistent=True,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key="firmware_privilege_missing",
-            translation_placeholders={"url": self.entry.data[CONF_URL]},
-        )

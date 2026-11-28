@@ -857,13 +857,16 @@ async def test_firmware_privilege_missing_issue_cleared_when_update_disabled(
     mock_opnsense_client.get_firmware_update_info.assert_awaited_once()
 
 
-async def test_disabled_update_does_not_fetch_firmware_status(
+async def test_disabled_update_refreshes_once_without_privilege_issue(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opnsense_client: AsyncMock,
     entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A disabled firmware update entity does not poll firmware status."""
+    """A disabled entity refreshes once but does not poll or create repairs."""
+    issue_id = get_firmware_privilege_issue_id(mock_config_entry.entry_id)
     entity_registry.async_get_or_create(
         "update",
         DOMAIN,
@@ -871,12 +874,23 @@ async def test_disabled_update_does_not_fetch_firmware_status(
         config_entry=mock_config_entry,
         disabled_by=er.RegistryEntryDisabler.USER,
     )
+    mock_opnsense_client.get_firmware_update_info.side_effect = (
+        OPNsensePrivilegeMissing("missing System: Firmware privilege")
+    )
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    mock_opnsense_client.get_firmware_update_info.assert_not_awaited()
-    mock_opnsense_client.get_arp_table.assert_awaited_once()
+    mock_opnsense_client.get_firmware_update_info.assert_awaited_once()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_opnsense_client.get_firmware_update_info.assert_awaited_once()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert mock_opnsense_client.get_arp_table.await_count == 2
 
 
 @pytest.mark.parametrize(

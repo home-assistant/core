@@ -15,10 +15,10 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityFeature,
 )
-from homeassistant.const import CONF_URL, Platform
+from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
@@ -41,24 +41,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the router firmware update entity."""
-    assert entry.unique_id is not None
-    entity_registry = er.async_get(hass)
-    if (
-        (
-            entity_id := entity_registry.async_get_entity_id(
-                Platform.UPDATE, DOMAIN, entry.unique_id
-            )
-        )
-        and (registry_entry := entity_registry.async_get(entity_id))
-        and (registry_entry.disabled)
-    ):
-        return
-
-    coordinator = OPNsenseFirmwareCoordinator(hass, entry, entry.runtime_data.client)
-    entry.runtime_data.update_coordinator = coordinator
-    await coordinator.async_refresh()
-    if not coordinator.last_update_success:
-        coordinator.data = {}
+    coordinator = entry.runtime_data.update_coordinator
+    assert coordinator is not None
     async_add_entities([OPNsenseFirmwareUpdate(coordinator, entry)])
 
 
@@ -101,12 +85,44 @@ class OPNsenseFirmwareUpdate(
         self._post_upgrade_refresh_retried = False
         self._upgrade_status_generation = 0
         self._upgrade_status_polling = False
+        self._firmware_privilege_missing: bool | None = None
 
     @override
     async def async_added_to_hass(self) -> None:
         """Cancel firmware polling when the entity is removed."""
         await super().async_added_to_hass()
+        self._update_firmware_privilege_issue()
         self.async_on_remove(self._stop_upgrade_tracking)
+
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Update the firmware privilege repair."""
+        self._update_firmware_privilege_issue()
+        super()._handle_coordinator_update()
+
+    def _update_firmware_privilege_issue(self) -> None:
+        """Create or clear the firmware privilege repair."""
+        privilege_missing = (
+            self.coordinator.entry.runtime_data.firmware_privilege_missing
+        )
+        if privilege_missing == self._firmware_privilege_missing:
+            return
+        self._firmware_privilege_missing = privilege_missing
+        issue_id = get_firmware_privilege_issue_id(self.coordinator.entry.entry_id)
+        if not privilege_missing:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="firmware_privilege_missing",
+            translation_placeholders={"url": self.coordinator.entry.data[CONF_URL]},
+        )
 
     def _stop_upgrade_tracking(self) -> None:
         """Stop polling firmware upgrade status."""

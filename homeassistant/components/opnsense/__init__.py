@@ -27,6 +27,7 @@ from .const import (
     DOMAIN,
     get_firmware_privilege_issue_id,
 )
+from .coordinator import OPNsenseFirmwareCoordinator
 from .types import OPNsenseConfigEntry, OPNsenseRuntimeData
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -135,6 +136,12 @@ async def async_setup_entry(
         tracker_interfaces=tracker_interfaces,
         firmware_privilege_missing=firmware_privilege_missing,
     )
+
+    coordinator = OPNsenseFirmwareCoordinator(hass, config_entry, client)
+    config_entry.runtime_data.update_coordinator = coordinator
+    await coordinator.async_refresh()
+    if not coordinator.last_update_success:
+        coordinator.data = {}
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
