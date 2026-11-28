@@ -256,6 +256,11 @@ class RoombaConnection:
         self._opening = True
         try:
             await self._connect(self.hass, self.roomba)
+        except HomeAssistantError:
+            # Keep retrying an interrupted mission when nothing else will.
+            if self._interrupted and not self.polling:
+                self._schedule_recovery()
+            raise
         finally:
             self._opening = False
         self._session_start = time.monotonic()

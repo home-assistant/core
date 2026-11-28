@@ -1083,3 +1083,42 @@ async def test_interrupted_mission_recovery_is_bounded(
 
     # One connect at setup plus one per recovery attempt.
     assert periodic_roomba.connect.await_count == 1 + RECOVERY_ATTEMPTS
+
+
+async def test_failed_reconnect_keeps_recovering_interrupted_mission(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test a failed manual reconnect during an outage keeps the mission recovery."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    _set_phase(periodic_roomba, "run")
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_CONTINUOUS: False}, pref_disable_polling=True
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    on_state = periodic_roomba.register_on_connection_state_callback.call_args.args[0]
+    # Wi-Fi drops while the setup telemetry is still settling.
+    periodic_roomba.connected = False
+    on_state("disconnected", "Wi-Fi outage")
+    connect = periodic_roomba.connect.side_effect
+    periodic_roomba.connect.side_effect = RoombaConnectionError
+    await _call_while_ticking(
+        hass, freezer, HA_DOMAIN, HomeAssistantService.UPDATE_ENTITY
+    )
+    connects = periodic_roomba.connect.await_count
+
+    async def _connect_during_mission() -> None:
+        await connect()
+        status = periodic_roomba.master_state["state"]["reported"]["cleanMissionStatus"]
+        _publish(periodic_roomba, {"cleanMissionStatus": status})
+
+    periodic_roomba.connect.side_effect = _connect_during_mission
+    await _advance(hass, freezer, timedelta(seconds=MISSION_CHECK_SECONDS))
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+
+    assert periodic_roomba.connect.await_count > connects
+    assert periodic_roomba.connected
