@@ -8,6 +8,7 @@ import threading
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from pyhik.constants import NVR_DEVICE
 from pyhik.image import (
     ImageChannelInfo,
     ImageSetting,
@@ -32,7 +33,11 @@ from pytest_homeassistant.components.diagnostics import get_diagnostics_for_conf
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.hikvision import IMAGE_SETTINGS_RETRY_INTERVAL
-from homeassistant.components.hikvision.const import DOMAIN, EVENT_IMAGE_SETTING_CHANGED
+from homeassistant.components.hikvision.const import (
+    CONF_RECORDER,
+    DOMAIN,
+    EVENT_IMAGE_SETTING_CHANGED,
+)
 from homeassistant.components.hikvision.coordinator import (
     NVR_SCAN_INTERVAL,
     SCAN_INTERVAL,
@@ -870,6 +875,100 @@ async def test_the_client_is_shared_and_closed_once_on_unload(
     mock_nvr_image_settings.close.assert_called_once()
 
 
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.BINARY_SENSOR]])
+async def test_recorder_that_reports_a_camera_type_is_set_up_as_an_nvr(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_hik_get_channels: MagicMock,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an NVR that reports itself as a camera is found by its errors.
+
+    It is recorded as a recorder, and set up again as an NVR: its events and its
+    video go on the device of each camera, as its image settings do.
+    """
+    camera = mock_hikcamera.return_value
+    assert camera.get_type == "Camera"
+    camera.current_event_states = {"Motion": [(False, 1), (False, 2)]}
+
+    def get_image_settings(channel: int = 1, proxy: bool = False):
+        if not proxy:
+            raise ISAPIError(
+                "Request failed with status 503", 503, "serviceUnavailable"
+            )
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = get_image_settings
+
+    with caplog.at_level(logging.INFO):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    assert "reports the type of a camera but is a recorder" in caplog.text
+    data = mock_config_entry.runtime_data
+    assert data.is_nvr
+    # The video of each camera is asked for by its channel.
+    assert camera.device_type == NVR_DEVICE
+    assert [c.channel for c in data.image_coordinators] == [1, 2]
+    # The second setup reads the channels as for an NVR.
+    mock_hik_get_channels.assert_called_once()
+    entity = entity_registry.async_get(HLC_1)
+    assert entity.unique_id == f"{TEST_DEVICE_ID}_1_image_highlight_compensation"
+    device = device_registry.async_get(entity.device_id)
+    assert device.identifiers == {(DOMAIN, f"{TEST_DEVICE_ID}_1")}
+    # The events of the camera are on its device too.
+    motion = [
+        entry
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entry.domain == "binary_sensor" and entry.unique_id.endswith("_1")
+    ]
+    assert motion
+    assert {entry.device_id for entry in motion} == {device.id}
+    assert not warnings(caplog)
+
+
+async def test_a_recorded_recorder_is_set_up_as_an_nvr_at_once(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_hik_get_channels: MagicMock,
+    mock_nvr_image_settings: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a device known to be a recorder is not read as a camera first."""
+    assert mock_hikcamera.return_value.get_type == "Camera"
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_RECORDER: True}
+    )
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    mock_schedule_reload.assert_not_called()
+    assert mock_config_entry.runtime_data.is_nvr
+    assert mock_hikcamera.return_value.device_type == NVR_DEVICE
+    # Its events are read as for an NVR, though it reports some as a camera.
+    mock_hikcamera.return_value.get_event_triggers.assert_called_once()
+    mock_hik_get_channels.assert_called_once()
+    for call in mock_nvr_image_settings.get_image_settings.call_args_list:
+        assert call.kwargs["proxy"] is True
+    assert [c.channel for c in mock_config_entry.runtime_data.image_coordinators] == [
+        1,
+        2,
+    ]
+
+
 @pytest.mark.usefixtures("mock_hikcamera")
 async def test_camera_is_read_directly_before_the_nvr_endpoints_are_tried(
     hass: HomeAssistant,
@@ -904,6 +1003,32 @@ async def test_nvr_endpoints_are_not_tried_after_an_auth_or_connection_error(
     await setup_integration(hass, mock_config_entry)
 
     mock_isapi_client.return_value.get_image_channels.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ISAPINotSupportedError("not supported", 404), id="not_found"),
+        pytest.param(PROXY_ERROR, id="error"),
+    ],
+)
+async def test_camera_without_image_settings_tries_the_nvr_endpoints_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    error: ISAPIError,
+) -> None:
+    """Test a failing camera is probed once, and still loads without entities."""
+    mock_isapi_client.return_value.get_image_settings.side_effect = error
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not mock_config_entry.runtime_data.image_coordinators
+    mock_isapi_client.return_value.get_image_channels.assert_called_once_with(
+        proxy=True
+    )
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")

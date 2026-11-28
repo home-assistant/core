@@ -986,6 +986,52 @@ async def test_image_settings_client_closed_on_unload(
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
+async def test_recorder_listing_is_tried_again_after_a_timeout(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test a recorder that reports itself as a camera is read again after a timeout."""
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPINotSupportedError("Not found", 404)
+    client.get_image_channels.side_effect = ISAPIConnectionError("timeout")
+    await setup_integration(hass, mock_config_entry)
+    assert client.get_image_channels.call_count == 1
+
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_image_channels.call_count == 2
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_camera_error_is_logged_once_when_it_is_no_recorder_either(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the recorder endpoints a camera fails on too only log for debugging.
+
+    The device may simply not be a recorder: its own error is the one that matters.
+    """
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIError("bad request", 400)
+    client.get_image_channels.side_effect = ISAPIError("busy", 503)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "homeassistant.components.hikvision"
+        and record.levelno >= logging.WARNING
+    ] == [f"Unable to read the image settings of {TEST_HOST}: bad request"]
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
 async def test_the_event_platforms_do_not_wait_for_the_image_settings(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
