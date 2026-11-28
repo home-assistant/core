@@ -54,7 +54,8 @@ type OpowerConfigEntry = ConfigEntry[OpowerCoordinator]
 class _StatisticPair:
     """Rows for a pair of statistics and the last start of each, if stored."""
 
-    rows: list[tuple[datetime, float, float]]
+    # (start, state, opposite state); a None state is not written
+    rows: list[tuple[datetime, float | None, float | None]]
     last_start: float | None
     opposite_last_start: float | None
     metadata: StatisticMetaData
@@ -88,7 +89,9 @@ class _Baseline:
     opposite_total: float
     after: float | None
     opposite_after: float | None
-    kept: list[tuple[datetime, float, float]] = field(default_factory=list)
+    kept: list[tuple[datetime, float | None, float | None]] = field(
+        default_factory=list
+    )
 
 
 def _should_update(pair: _StatisticPair) -> bool:
@@ -307,9 +310,15 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             else:
                 migrated = await self._async_maybe_migrate_statistics(
                     account.utility_account_id,
+                    # Only a source with statistics and a target without needs it
                     {
-                        cost_statistic_id: compensation_statistic_id,
-                        consumption_statistic_id: return_statistic_id,
+                        source_id: target_id
+                        for source_id, target_id in (
+                            (cost_statistic_id, compensation_statistic_id),
+                            (consumption_statistic_id, return_statistic_id),
+                        )
+                        if last_starts[source_id] is not None
+                        and last_starts[target_id] is None
                     },
                     {
                         cost_statistic_id: cost_metadata,
@@ -353,7 +362,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             # Usage for every read; cost only for the reads the utility has priced.
             # Each pair resumes from its own statistics, so cost fills in once it's
             # published.
-            consumption_rows = []
+            consumption_rows: list[tuple[datetime, float | None, float | None]] = []
             for cost_read in cost_reads:
                 # Prefer the meter's own import and export registers when the
                 # utility publishes them. Splitting the net consumption on its
@@ -372,7 +381,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                             max(0, -cost_read.consumption),
                         )
                     )
-            cost_rows = [
+            cost_rows: list[tuple[datetime, float | None, float | None]] = [
                 (
                     cost_read.start_time,
                     max(0, cost_read.provided_cost),
@@ -381,23 +390,39 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 for cost_read in cost_reads
                 if cost_read.provided_cost is not None
             ]
-            if last_consumption_start is None and (
-                last_cost_start is not None
-                or last_starts[compensation_statistic_id] is not None
-            ):
+            last_return_start = last_starts[return_statistic_id]
+            if last_consumption_start is None:
                 # A consumption-only backfill fetches the full history at coarse
-                # resolution (bill, then day, then hour). Writing that as cost would
-                # overwrite finer cost statistics already stored, so leave cost to
-                # the next incremental update, which reads it at native resolution.
-                _LOGGER.debug(
-                    "Backfilling consumption only; leaving %s as is", cost_statistic_id
-                )
-                cost_rows = []
+                # resolution (bill, then day, then hour): leave statistics already
+                # stored to the next incremental update, which reads them at native
+                # resolution, instead of overwriting their finer rows.
+                if last_return_start is not None:
+                    # Return after its last statistic is written, so the pair
+                    # lines up again from the next update on
+                    consumption_rows = [
+                        (
+                            start,
+                            state,
+                            None
+                            if start.timestamp() <= last_return_start
+                            else opposite_state,
+                        )
+                        for start, state, opposite_state in consumption_rows
+                    ]
+                if (
+                    last_cost_start is not None
+                    or last_starts[compensation_statistic_id] is not None
+                ):
+                    _LOGGER.debug(
+                        "Backfilling consumption only; leaving %s as is",
+                        cost_statistic_id,
+                    )
+                    cost_rows = []
             pairs = [
                 _StatisticPair(
                     consumption_rows,
                     last_consumption_start,
-                    last_starts[return_statistic_id],
+                    last_return_start,
                     consumption_metadata,
                     return_metadata,
                 ),
@@ -494,44 +519,58 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         )
 
     def _get_kept_rows(
-        self, pair: _StatisticPair, after: float
-    ) -> list[tuple[datetime, float, float]]:
+        self, pair: _StatisticPair, baseline: _Baseline
+    ) -> list[tuple[datetime, float | None, float | None]]:
         """Return stored rows for reads in the window that came without a value.
 
         Without them the rows after such a read would be rewritten around a
-        stored row that isn't, breaking the sums that follow.
+        stored row that isn't, breaking the sums that follow. A side with no
+        stored row there (never stored, or cleared) gets None and isn't written.
         """
-        gaps = [gap for gap in pair.gaps if gap.timestamp() > after]
-        if not gaps or pair.last_stat_start is None:
+        afters = [
+            after
+            for after in (baseline.after, baseline.opposite_after)
+            if after is not None
+        ]
+        if not afters or pair.last_stat_start is None:
             return []
-        gaps = [gap for gap in gaps if gap.timestamp() <= pair.last_stat_start]
+        gaps = [
+            gap
+            for gap in pair.gaps
+            if min(afters) < gap.timestamp() <= pair.last_stat_start
+        ]
         if not gaps:
             return []
-        statistic_id = pair.metadata["statistic_id"]
-        opposite_statistic_id = pair.opposite_metadata["statistic_id"]
         stats = statistics_during_period(
             self.hass,
             gaps[0],
             gaps[-1] + timedelta(seconds=1),
-            {statistic_id, opposite_statistic_id},
+            {pair.metadata["statistic_id"], pair.opposite_metadata["statistic_id"]},
             "hour",
             None,
             {"state"},
         )
-        opposite_states = {
-            record["start"]: float(record.get("state") or 0.0)
-            for record in stats.get(opposite_statistic_id, [])
-        }
-        gap_starts = {gap.timestamp(): gap for gap in gaps}
-        return [
-            (
-                gap_starts[record["start"]],
-                float(record.get("state") or 0.0),
-                opposite_states.get(record["start"], 0.0),
-            )
-            for record in stats.get(statistic_id, [])
-            if record["start"] in gap_starts
-        ]
+
+        def stored(statistic_id: str, after: float | None) -> dict[float, float]:
+            if after is None:
+                return {}
+            return {
+                record["start"]: float(record.get("state") or 0.0)
+                for record in stats.get(statistic_id, [])
+                if record["start"] > after
+            }
+
+        states = stored(pair.metadata["statistic_id"], baseline.after)
+        opposite_states = stored(
+            pair.opposite_metadata["statistic_id"], baseline.opposite_after
+        )
+        kept: list[tuple[datetime, float | None, float | None]] = []
+        for gap in gaps:
+            state = states.get(gap.timestamp())
+            opposite_state = opposite_states.get(gap.timestamp())
+            if state is not None or opposite_state is not None:
+                kept.append((gap, state, opposite_state))
+        return kept
 
     def _get_baselines(self, pairs: list[_StatisticPair]) -> list[_Baseline | None]:
         """Return where each pair resumes from.
@@ -547,7 +586,13 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             if last_stat_start is None:
                 starts.append(None)
                 continue
-            start = min(pair.rows[0][0], dt_util.utc_from_timestamp(last_stat_start))
+            if pair.last_start is None:
+                # Only the opposite statistic has rows: resume it from its last one
+                start = dt_util.utc_from_timestamp(last_stat_start)
+            else:
+                start = min(
+                    pair.rows[0][0], dt_util.utc_from_timestamp(last_stat_start)
+                )
             starts.append(start)
             statistic_ids, required_ids = by_start.setdefault(start, (set(), set()))
             statistic_ids.update(
@@ -571,8 +616,8 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 baselines.append(_Baseline(0.0, 0.0, None, None))
                 continue
             baseline = self._get_baseline(pair, stats_by_start[pair_start])
-            if baseline is not None and baseline.after is not None:
-                baseline.kept = self._get_kept_rows(pair, baseline.after)
+            if baseline is not None:
+                baseline.kept = self._get_kept_rows(pair, baseline)
             baselines.append(baseline)
         return baselines
 
@@ -599,14 +644,18 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             opposite_total = baseline.opposite_total
             statistics = []
             opposite_statistics = []
-            for start, state, opposite_state in sorted(pair.rows + baseline.kept):
+            for start, state, opposite_state in sorted(
+                pair.rows + baseline.kept, key=lambda row: row[0]
+            ):
                 timestamp = start.timestamp()
-                if baseline.after is None or timestamp > baseline.after:
+                if state is not None and (
+                    baseline.after is None or timestamp > baseline.after
+                ):
                     total += state
                     statistics.append(
                         StatisticData(start=start, state=state, sum=total)
                     )
-                if (
+                if opposite_state is not None and (
                     baseline.opposite_after is None
                     or timestamp > baseline.opposite_after
                 ):
@@ -745,13 +794,9 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         return True
 
     def _get_need_migration_source_ids(self, migration_map: dict[str, str]) -> set[str]:
-        """Return the source IDs that exist and whose target statistic does not yet."""
+        """Return the source IDs whose target statistic does not exist yet."""
         need_migration_source_ids = set()
         for source_id, target_id in migration_map.items():
-            # A source with no statistics (e.g. cost, when usage was imported before
-            # the utility priced any of it) has nothing to migrate.
-            if not get_last_statistics(self.hass, 1, source_id, True, set()):
-                continue
             last_target_stat = get_last_statistics(
                 self.hass,
                 1,
