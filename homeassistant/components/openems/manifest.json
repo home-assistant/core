@@ -1,0 +1,17 @@
+{
+  "domain": "openems",
+  "name": "OpenEMS",
+  "categories": [
+    "energy.ev_charging",
+    "energy.meters_monitoring",
+    "energy.solar_batteries"
+  ],
+  "codeowners": ["@Lamarqe"],
+  "config_flow": true,
+  "documentation": "https://www.home-assistant.io/integrations/openems",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "loggers": ["openems_client"],
+  "quality_scale": "bronze",
+  "requirements": ["openems-client==0.19.1"]
+}

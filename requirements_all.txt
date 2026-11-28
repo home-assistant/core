@@ -1906,6 +1906,9 @@ open-meteo==1.0.1
 # homeassistant.components.ovhcloud_ai_endpoints
 openai==3.60.0
 
+# homeassistant.components.openems
+openems-client==0.19.1
+
 # homeassistant.components.openerz
 openerz-api==0.3.0
 
