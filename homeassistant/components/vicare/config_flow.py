@@ -111,12 +111,6 @@ class ViCareFlowHandler(
             self.logger.exception("Invalid user data received from Viessmann")
             return self.async_abort(reason="unknown")
 
-        if (
-            self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE)
-            and self._has_legacy_entries()
-        ):
-            return self.async_abort(reason="legacy_reconfigure_required")
-
         await self.async_set_unique_id(account_id)
         if self.source == SOURCE_REAUTH:
             reauth_entry = self._get_reauth_entry()
