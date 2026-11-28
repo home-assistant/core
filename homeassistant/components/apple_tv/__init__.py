@@ -193,9 +193,7 @@ class AppleTVManager(DeviceListener):
 
     def _handle_disconnect(self) -> None:
         """Handle that the device disconnected and restart connect loop."""
-        if self.atv:
-            self.atv.close()
-            self.atv = None
+        self._close_connection()
         self._saw_standby = False
         self._async_cancel_scheduled_reconnect()
         # Entities must clear the lost transport before they are told about a
@@ -313,6 +311,17 @@ class AppleTVManager(DeviceListener):
             self._reconnect_unsub = None
         self._pending_reconnect_reason = None
         self._pending_reconnect_wake = False
+
+    def _close_connection(self) -> None:
+        """Close the connection, after detaching this manager from it."""
+        atv = self.atv
+        self.atv = None
+        if atv is None:
+            return
+
+        # Detach first: a late connection_closed carries no session identity.
+        atv.listener = cast(DeviceListener, None)  # pyatv accepts None to detach
+        atv.close()
 
     @callback
     def async_playback_recovered(self) -> None:

@@ -119,6 +119,14 @@ def _catch_command_errors[_T: AppleTvMediaPlayer, **_P](
 
     @wraps(func)
     async def wrapper(self: _T, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        if self.atv is None and self.manager.is_connecting:
+            # A (re)connect is in progress and the entity transport has already
+            # been cleared, so the command would be dropped without reaching
+            # the device. Fail the service call instead of reporting success.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_connected",
+            )
         try:
             await func(self, *args, **kwargs)
         except (
@@ -397,6 +405,13 @@ class AppleTvMediaPlayer(
         # If input (file) has a file format supported by pyatv, then stream it with
         # RAOP. Otherwise try to play it with regular AirPlay.
         if not self.atv:
+            if self.manager.is_connecting:
+                # The transport was cleared for a reconnect, so streaming would
+                # silently do nothing. Report it as a failed command instead.
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="not_connected",
+                )
             return
         if media_type in {MediaType.APP, MediaType.URL}:
             await self.atv.apps.launch_app(media_id)
