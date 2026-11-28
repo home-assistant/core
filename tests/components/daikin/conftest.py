@@ -6,7 +6,13 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 import urllib.parse
 
+from pydaikin.daikin_brp069 import DaikinBRP069
 import pytest
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
+from yarl import URL
 
 type ZoneDefinition = list[str | int]
 type ZoneDevice = MagicMock
@@ -52,6 +58,7 @@ def zone_device() -> Generator[ZoneDevice]:
     """Return a mocked zone-capable Daikin device and patch its factory."""
     device = MagicMock(name="DaikinZoneDevice")
     device.mac = "001122334455"
+    device.target_temperature_step = 1.0
     device.fan_rate = []
     device.swing_modes = []
     device.support_away_mode = False
@@ -107,3 +114,100 @@ def zone_device() -> Generator[ZoneDevice]:
         new=AsyncMock(return_value=device),
     ):
         yield device
+
+
+BRP069_HOST = "192.0.2.20"
+BRP069_MAC = "aabbccddeeff"
+
+_BRP069_CONTROL = (
+    "ret=OK,pow=1,mode={mode},adv=,stemp={stemp},shum=0,dt1=25.0,dt2=M,"
+    "dt3=25.0,dt4={stemp},dt5={stemp},dt7=25.0,dh1=0,dh2=50,dh3=0,dh4=0,dh5=0,"
+    "dh7=0,dhh=50,b_mode={mode},b_stemp={stemp},b_shum=0,alert=255,f_rate=A,"
+    "b_f_rate=A,dfr1=A,dfr2=A,dfr3=A,dfr4=A,dfr5=A,dfr6=A,dfr7=A,dfrh=A,"
+    "f_dir=0,b_f_dir=0,dfd1=0,dfd2=0,dfd3=0,dfd4=0,dfd5=0,dfd6=0,dfd7=0,dfdh=0"
+)
+
+
+class FakeBRP069:
+    """A stateful BRP069 adapter behind the aiohttp client mock.
+
+    It answers like a real adapter: a unit without half-degree support
+    rejects a half degree with PARAM NG, and an optional range is clamped
+    silently, as BRP069 adapters do.
+    """
+
+    def __init__(
+        self,
+        *,
+        half_degree: bool,
+        ver: str | None = "1_14_88",
+        clamp: tuple[int, int] | None = None,
+    ) -> None:
+        """Initialize the fake adapter."""
+        self.half_degree = half_degree
+        self.ver = ver
+        self.clamp = clamp
+        self.mode = "4"
+        self.stemp = "22.0"
+        self.writes: list[str] = []
+        self.fail_writes: Exception | None = None
+
+    async def handle(
+        self, method: str, url: URL, data: Any
+    ) -> AiohttpClientMockResponse:
+        """Answer one request like the adapter."""
+        return AiohttpClientMockResponse(method, url, text=self._reply(url))
+
+    def _reply(self, url: URL) -> str:
+        path = url.path
+        if path == "/common/basic_info":
+            ver = f"ver={self.ver}," if self.ver is not None else ""
+            return (
+                f"ret=OK,type=aircon,reg=eu,{ver}pow=1,err=0,name=%44%61%69%6b%69%6e,"
+                f"method=home only,adp_kind=3,mac={BRP069_MAC},adp_mode=run,en_hol=0"
+            )
+        if path == "/aircon/get_model_info":
+            return (
+                "ret=OK,model=0FC1,type=N,humd=0,s_humd=0,en_frate=1,en_fdir=1,s_fdir=3"
+            )
+        if path == "/aircon/get_sensor_info":
+            return "ret=OK,htemp=22.0,hhum=-,otemp=8.0,err=0,cmpfreq=20"
+        if path == "/common/get_datetime":
+            return "ret=OK,sta=1,cur=2026/11/5 10:00:00,reg=eu,dst=1,zone=0"
+        if path == "/aircon/get_control_info":
+            return _BRP069_CONTROL.format(mode=self.mode, stemp=self.stemp)
+        if path == "/aircon/set_control_info":
+            if self.fail_writes is not None:
+                raise self.fail_writes
+            stemp = url.query["stemp"]
+            self.writes.append(stemp)
+            if stemp.endswith(".5") and not self.half_degree:
+                return "ret=PARAM NG"
+            if self.clamp is not None:
+                low, high = self.clamp
+                stemp = f"{min(max(float(stemp), low), high):.1f}"
+            self.mode = url.query["mode"]
+            self.stemp = stemp
+            return "ret=OK"
+        return "ret=OK"
+
+
+@pytest.fixture
+def brp069_factory() -> Generator[None]:
+    """Create a real pydaikin BRP069 for every config entry setup."""
+
+    async def _factory(host: str, session: Any, **kwargs: Any) -> DaikinBRP069:
+        device = DaikinBRP069(host, session=session)
+        await device.init()
+        return device
+
+    with patch("homeassistant.components.daikin.DaikinFactory", side_effect=_factory):
+        yield
+
+
+def register_brp069(aioclient_mock: AiohttpClientMocker, fake: FakeBRP069) -> None:
+    """Route all requests to the adapter's address to the fake adapter."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        re.compile(rf"http://{re.escape(BRP069_HOST)}/.*"), side_effect=fake.handle
+    )

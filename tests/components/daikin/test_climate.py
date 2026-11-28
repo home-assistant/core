@@ -1,23 +1,42 @@
-"""Tests for Daikin climate commands that fail."""
+"""Tests for Daikin climate commands and the target temperature step."""
+
+import asyncio
+from unittest.mock import MagicMock
 
 from aiohttp import ServerDisconnectedError
-from pydaikin.exceptions import DaikinException
+from pydaikin.daikin_airbase import DaikinAirBase
+from pydaikin.daikin_brp084 import DaikinBRP084
+from pydaikin.daikin_skyfi import DaikinSkyFi
+from pydaikin.exceptions import (
+    DaikinCommandRejected,
+    DaikinException,
+    DaikinVerificationError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
+    ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
     SERVICE_SET_HVAC_MODE,
+    SERVICE_SET_TEMPERATURE,
     HVACMode,
 )
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, CONF_HOST, SERVICE_TURN_OFF
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_TEMPERATURE,
+    CONF_HOST,
+    SERVICE_TURN_OFF,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import ZoneDevice
+from .conftest import BRP069_HOST, BRP069_MAC, FakeBRP069, ZoneDevice, register_brp069
 
 
 async def _async_setup(hass: HomeAssistant, zone_device: ZoneDevice) -> None:
@@ -89,3 +108,290 @@ async def test_switch_command_raises_a_clear_error(
         )
 
     assert err.value.translation_key == "error_communicating"
+
+
+async def _setup_brp069(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, fake: FakeBRP069
+) -> MockConfigEntry:
+    register_brp069(aioclient_mock, fake)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=BRP069_MAC,
+        data={CONF_HOST: BRP069_HOST, KEY_MAC: BRP069_MAC},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def _climate(hass: HomeAssistant) -> str:
+    return hass.states.async_entity_ids(CLIMATE_DOMAIN)[0]
+
+
+def _step(hass: HomeAssistant) -> float:
+    return hass.states.get(_climate(hass)).attributes[ATTR_TARGET_TEMP_STEP]
+
+
+async def _set_temperature(hass: HomeAssistant, temperature: float) -> None:
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {ATTR_ENTITY_ID: _climate(hass), ATTR_TEMPERATURE: temperature},
+        blocking=True,
+    )
+
+
+async def _set_hvac_mode(hass: HomeAssistant, hvac_mode: HVACMode) -> None:
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_HVAC_MODE,
+        {ATTR_ENTITY_ID: _climate(hass), ATTR_HVAC_MODE: hvac_mode},
+        blocking=True,
+    )
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_half_degree_is_offered_and_confirmed(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A BRP069 offers 0.5 °C and keeps it once a half degree reads back."""
+    fake = FakeBRP069(half_degree=True)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+    assert _step(hass) == 0.5
+
+    await _set_temperature(hass, 22.5)
+
+    assert fake.writes == ["22.5"]
+    assert hass.states.get(_climate(hass)).attributes[ATTR_TEMPERATURE] == 22.5
+    assert _step(hass) == 0.5
+    assert entry.runtime_data.device.target_temperature_step_status == "confirmed"
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_rejected_half_degree_falls_back_to_whole_degrees(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A rejected half degree is set as the next whole degree; the step is 1 °C."""
+    fake = FakeBRP069(half_degree=False)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+
+    await _set_temperature(hass, 22.5)
+
+    assert fake.writes == ["22.5", "23"]
+    assert hass.states.get(_climate(hass)).attributes[ATTR_TEMPERATURE] == 23
+    assert _step(hass) == 1.0
+    assert entry.runtime_data.device.target_temperature_step_status == "inferred"
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_inferred_step_is_confirmed_by_an_accepted_half_degree(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """An accepted half degree after a fallback switches back to 0.5 °C."""
+    fake = FakeBRP069(half_degree=False)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+    await _set_temperature(hass, 22.5)
+    assert _step(hass) == 1.0
+
+    fake.half_degree = True
+    await _set_temperature(hass, 21.5)
+
+    assert fake.writes == ["22.5", "23", "21.5"]
+    assert _step(hass) == 0.5
+    assert entry.runtime_data.device.target_temperature_step_status == "confirmed"
+
+
+@pytest.mark.usefixtures("brp069_factory")
+@pytest.mark.parametrize("half_degree", [True, False])
+async def test_whole_degree_commands_learn_nothing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, half_degree: bool
+) -> None:
+    """Whole degrees are sent once, unchanged, and prove no step."""
+    fake = FakeBRP069(half_degree=half_degree)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+
+    await _set_temperature(hass, 23)
+
+    assert fake.writes == ["23"]
+    assert _step(hass) == 0.5
+    assert entry.runtime_data.device.target_temperature_step_status == "unknown"
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_rejection_outside_fallback_range_raises(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Outside 18-30 °C a rejected half degree fails instead of guessing."""
+    fake = FakeBRP069(half_degree=False)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _set_temperature(hass, 17.5)
+
+    assert err.value.translation_key == "error_communicating"
+    assert isinstance(err.value.__cause__, DaikinCommandRejected)
+    assert fake.writes == ["17.5"]
+    assert entry.runtime_data.device.target_temperature_step_status == "unknown"
+    assert _step(hass) == 0.5
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_confirmed_step_survives_a_failed_verification(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """After 0.5 °C is confirmed, a clamped half degree fails but keeps 0.5 °C."""
+    fake = FakeBRP069(half_degree=True, clamp=(10, 30))
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+    await _set_temperature(hass, 22.5)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _set_temperature(hass, 30.5)
+
+    assert isinstance(err.value.__cause__, DaikinVerificationError)
+    assert fake.stemp == "30.0"
+    assert entry.runtime_data.device.target_temperature_step_status == "confirmed"
+    assert _step(hass) == 0.5
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_confirmed_step_never_falls_back(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A later rejection does not turn a confirmed 0.5 °C into 1 °C."""
+    fake = FakeBRP069(half_degree=True)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+    await _set_temperature(hass, 22.5)
+
+    fake.half_degree = False
+    with pytest.raises(HomeAssistantError) as err:
+        await _set_temperature(hass, 23.5)
+
+    assert isinstance(err.value.__cause__, DaikinCommandRejected)
+    assert fake.writes == ["22.5", "23.5"]
+    assert entry.runtime_data.device.target_temperature_step_status == "confirmed"
+    assert _step(hass) == 0.5
+
+
+@pytest.mark.usefixtures("brp069_factory")
+@pytest.mark.parametrize(
+    ("mode", "hvac_mode"),
+    [("6", HVACMode.FAN_ONLY), ("2", HVACMode.DRY)],
+)
+async def test_half_degree_in_mode_without_setpoint_learns_nothing(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mode: str,
+    hvac_mode: HVACMode,
+) -> None:
+    """Fan and dry mode accept any setpoint, so they prove no resolution."""
+    fake = FakeBRP069(half_degree=True)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+    await _set_hvac_mode(hass, hvac_mode)
+    assert fake.mode == mode
+
+    await _set_temperature(hass, 22.5)
+
+    assert entry.runtime_data.device.target_temperature_step_status == "unknown"
+    assert _step(hass) == 0.5
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_half_degree_with_mode_change_never_falls_back(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A rejected half degree sent together with a mode is not retried."""
+    fake = FakeBRP069(half_degree=False)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_TEMPERATURE,
+            {
+                ATTR_ENTITY_ID: _climate(hass),
+                ATTR_TEMPERATURE: 22.5,
+                ATTR_HVAC_MODE: HVACMode.COOL,
+            },
+            blocking=True,
+        )
+
+    assert fake.writes == ["22.5"]
+    assert entry.runtime_data.device.target_temperature_step_status == "unknown"
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_concurrent_half_degree_requests(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Two half degrees at once are both sent; the first one already learns."""
+    fake = FakeBRP069(half_degree=False)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+
+    await asyncio.gather(_set_temperature(hass, 22.5), _set_temperature(hass, 24.5))
+
+    assert sorted(fake.writes) == ["22.5", "23", "24.5", "25"]
+    assert fake.stemp in ("23", "25")
+    assert entry.runtime_data.device.target_temperature_step_status == "inferred"
+    assert _step(hass) == 1.0
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_concurrent_temperature_and_mode_change(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A mode change next to a half degree neither fails nor mislearns."""
+    fake = FakeBRP069(half_degree=True)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+
+    await asyncio.gather(
+        _set_temperature(hass, 22.5), _set_hvac_mode(hass, HVACMode.COOL)
+    )
+
+    # The mode change sends the cool setpoint the adapter remembers (dt3)
+    assert fake.mode == "3"
+    assert "22.5" in fake.writes
+    assert entry.runtime_data.device.target_temperature_step_status == "confirmed"
+
+
+@pytest.mark.usefixtures("brp069_factory")
+async def test_communication_error_while_learning(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A lost write learns nothing; the next half degree learns normally."""
+    fake = FakeBRP069(half_degree=True)
+    entry = await _setup_brp069(hass, aioclient_mock, fake)
+
+    fake.fail_writes = ServerDisconnectedError()
+    with pytest.raises(HomeAssistantError) as err:
+        await _set_temperature(hass, 22.5)
+    assert err.value.translation_key == "error_communicating"
+    assert entry.runtime_data.device.target_temperature_step_status == "unknown"
+    assert _step(hass) == 0.5
+
+    fake.fail_writes = None
+    await _set_temperature(hass, 22.5)
+    assert entry.runtime_data.device.target_temperature_step_status == "confirmed"
+
+
+async def test_fixed_step_entities(
+    hass: HomeAssistant, zone_device: ZoneDevice
+) -> None:
+    """Adapters with a fixed step and zone entities keep whole degrees."""
+    await _async_setup(hass, zone_device)
+
+    entity_ids = hass.states.async_entity_ids(CLIMATE_DOMAIN)
+    assert len(entity_ids) == 2
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id).attributes[ATTR_TARGET_TEMP_STEP] == 1
+
+
+def test_fixed_step_adapters_report_whole_degrees() -> None:
+    """Adapters without step learning report 1 °C."""
+    session = MagicMock()
+    for appliance in (
+        DaikinAirBase("192.0.2.30", session),
+        DaikinBRP084("192.0.2.31", session),
+        DaikinSkyFi("192.0.2.32", session, "password"),
+    ):
+        assert appliance.target_temperature_step == 1.0
