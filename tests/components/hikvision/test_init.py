@@ -1305,6 +1305,52 @@ async def test_image_settings_client_closed_on_unload(
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
+async def test_recorder_listing_is_tried_again_after_a_timeout(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test a recorder that reports itself as a camera is read again after a timeout."""
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPINotSupportedError("Not found", 404)
+    client.get_image_channels.side_effect = ISAPIConnectionError("timeout")
+    await setup_integration(hass, mock_config_entry)
+    assert client.get_image_channels.call_count == 1
+
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_image_channels.call_count == 2
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_camera_error_is_logged_once_when_it_is_no_recorder_either(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the recorder endpoints a camera fails on too only log for debugging.
+
+    The device may simply not be a recorder: its own error is the one that matters.
+    """
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIError("bad request", 400)
+    client.get_image_channels.side_effect = ISAPIError("busy", 503)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "homeassistant.components.hikvision"
+        and record.levelno >= logging.WARNING
+    ] == [f"Unable to read the image settings of {TEST_HOST}: bad request"]
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
 async def test_the_event_platforms_do_not_wait_for_the_image_settings(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1919,6 +1965,36 @@ async def test_entries_for_the_same_device_set_up_together_do_not_share_it(
         for entity in entity_registry.entities.values()
         if entity.platform == DOMAIN
     } == {loaded.entry_id}
+
+
+async def test_an_entry_without_an_id_keeps_the_first_one_made_up_for_it(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an entry without an ID keeps its entities over a new made-up ID.
+
+    pyHik makes up another one at each connection: the next setup, as the reload
+    of a recorder found, would register replacements.
+    """
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=None)
+    camera = mock_hikcamera.return_value
+    first = uuid.uuid4()
+    camera.get_id = first
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    before, _ = _identities(hass, mock_config_entry)
+
+    camera.get_id = uuid.uuid4()
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.unique_id == str(first)
+    assert mock_config_entry.data[CONF_RANDOM_ID] is True
+    assert before
+    assert _identities(hass, mock_config_entry)[0] == before
 
 
 async def test_a_device_whose_entities_another_entry_has_is_not_set_up(
@@ -3141,23 +3217,6 @@ async def test_earlier_made_up_copies_show_the_entrys_id_was_made_up(
     )
 
 
-async def test_an_entry_without_an_id_is_not_taken_for_a_made_up_one(
-    hass: HomeAssistant,
-    mock_hikcamera: MagicMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test an entry that has no unique ID records nothing about one."""
-    mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(mock_config_entry, unique_id=None)
-    mock_hikcamera.return_value.get_id = uuid.uuid4()
-
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert CONF_RANDOM_ID not in mock_config_entry.data
-
-
 async def test_an_id_in_another_form_than_pyhik_writes_is_not_taken_for_one(
     hass: HomeAssistant,
     mock_hikcamera: MagicMock,
@@ -3410,8 +3469,9 @@ async def test_a_device_that_is_both_the_nvr_and_a_channel_is_not_linked_to_itse
 @pytest.mark.parametrize(
     ("failing", "closes", "stops"),
     [
-        # A close that failed is tried again by the clean-up of the setup...
-        ("client_close", 2, 1),
+        # A close that failed is tried again by the clean-up of the setup, and
+        # as the setup ends...
+        ("client_close", 3, 1),
         # ...and so is a stream stop that failed.
         ("stream_stop", 1, 2),
     ],
@@ -3444,8 +3504,8 @@ async def test_a_failed_close_after_a_rejected_discovery_still_starts_reauth(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert "close failed" in caplog.text
-    # The failed one is tried by the 401's teardown, then once more by the clean-up
-    # of the setup; the one that worked is not tried again.
+    # The failed one is tried by the 401's teardown, then again by the clean-up of
+    # the setup; the one that worked is not tried again.
     assert client.close.call_count == closes
     assert mock_hikcamera.return_value.disconnect.call_count == stops
 

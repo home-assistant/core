@@ -1,7 +1,7 @@
 """Test the Hikvision config flow."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 import uuid
 
 import probatio
@@ -12,6 +12,7 @@ import requests
 from homeassistant.components.hikvision.const import (
     CONF_CONFIRMED_ID,
     CONF_RANDOM_ID,
+    CONF_RECORDER,
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_USER
@@ -567,6 +568,58 @@ async def test_reauth_flow_errors(
 
 
 _DERIVED_ID = uuid.uuid5(uuid.NAMESPACE_URL, "serialNumber:sn1")
+
+
+@pytest.mark.parametrize(
+    ("random_id", "no_id", "kept"),
+    [(True, False, False), (False, True, False), (False, False, True)],
+    ids=["made_up", "no_id", "own"],
+)
+async def test_a_reauthentication_that_cannot_check_the_device_finds_its_kind_again(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    random_id: bool,
+    no_id: bool,
+    kept: bool,
+) -> None:
+    """Test a device set up as a recorder is found out to be one again.
+
+    Nothing shows the device a made-up ID answers with is the one set up before, nor
+    any device for an entry without an ID: a camera at the recorder's address would
+    be set up as an NVR.
+    """
+    own_id = mock_hikcamera.return_value.get_id
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Front Camera",
+        unique_id=None if no_id else str(uuid.uuid4()) if random_id else own_id,
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
+            CONF_RANDOM_ID: random_id,
+            CONF_RECORDER: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    if random_id:
+        mock_hikcamera.return_value.get_id = uuid.uuid4()
+    result = await entry.start_reauth_flow(hass)
+
+    with patch(
+        "homeassistant.components.hikvision.async_setup_entry", return_value=True
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"},
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert (CONF_RECORDER in entry.data) is kept
 
 
 @pytest.mark.parametrize(

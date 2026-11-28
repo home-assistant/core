@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import threading
+from typing import Any
 from unittest.mock import MagicMock, patch
 import uuid
 
@@ -21,6 +22,8 @@ from syrupy.filters import props
 from homeassistant.components.hikvision.const import (
     CONF_CONFIRMED_ID,
     CONF_OWN_IDS,
+    CONF_RECORDER,
+    CONF_RECORDER_ID,
     DOMAIN,
 )
 from homeassistant.components.hikvision.diagnostics import (
@@ -76,14 +79,22 @@ async def test_entry_diagnostics(
 
 
 @pytest.mark.usefixtures("raw_documents", "mock_hikcamera", "mock_image_settings")
+@pytest.mark.parametrize(
+    "recorded",
+    [{}, {CONF_RECORDER: True, CONF_RECORDER_ID: TEST_DEVICE_ID}],
+    ids=["camera", "recorder"],
+)
 async def test_credentials_are_redacted(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     mock_config_entry: MockConfigEntry,
+    recorded: dict[str, Any],
 ) -> None:
     """Test nothing that identifies the camera is reported.
 
     Nor the IDs other devices at its address gave, or the one the user confirmed.
+    Neither the ID its camera endpoints answered with, nor the one it gave as a
+    recorder.
     """
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
@@ -92,6 +103,7 @@ async def test_credentials_are_redacted(
             **mock_config_entry.data,
             CONF_OWN_IDS: ["own-id-of-another-device"],
             CONF_CONFIRMED_ID: "confirmed-derived-id",
+            **recorded,
         },
     )
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -100,6 +112,8 @@ async def test_credentials_are_redacted(
     result = await get_diagnostics_for_config_entry(
         hass, hass_client, mock_config_entry
     )
+
+    assert TEST_DEVICE_ID not in json.dumps(result["entry"])
 
     data = result["entry"]["data"]
     assert data["host"] == "**REDACTED**"
@@ -468,9 +482,15 @@ async def test_raw_documents_are_not_read_with_a_rejected_password(
     mock_config_entry: MockConfigEntry,
     mock_image_settings: MagicMock,
 ) -> None:
-    """Test the diagnostics do not send a password the camera already rejected."""
+    """Test the diagnostics do not send a password the camera already rejected.
+
+    Rejected when an earlier download asked for a document.
+    """
     await setup_integration(hass, mock_config_entry)
-    mock_config_entry.runtime_data.image_coordinators[0].credentials_rejected = True
+    mock_image_settings.request_raw.side_effect = [RawResponse(401, b"")]
+    await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_image_settings.request_raw.reset_mock()
 
     result = await get_diagnostics_for_config_entry(
         hass, hass_client, mock_config_entry
@@ -508,7 +528,6 @@ async def test_a_rejected_password_stops_reading_raw_documents(
     }
     # The rejection is dealt with as for any other request.
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert mock_config_entry.runtime_data.image_coordinators[0].credentials_rejected
     mock_hikcamera.return_value.disconnect.assert_called_once()
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
@@ -579,36 +598,47 @@ async def test_a_cancelled_download_keeps_the_client_until_the_request_ends(
     mock_config_entry: MockConfigEntry,
     mock_image_settings: MagicMock,
 ) -> None:
-    """Test the lock stays held until the raw read ends, though the download stops.
+    """Test a raw read runs to its end before the next one, though its download stops.
 
     Another request would otherwise overlap it on the same client.
     """
     await setup_integration(hass, mock_config_entry)
-    [coordinator] = mock_config_entry.runtime_data.image_coordinators
-    started = threading.Event()
+    first_started = threading.Event()
     finish = threading.Event()
+    running: list[str] = []
+    overlapped: list[str] = []
 
     def _slow_read(method: str, endpoint: str) -> RawResponse:
-        started.set()
-        finish.wait(5)
+        if running:
+            overlapped.append(endpoint)
+        running.append(endpoint)
+        if not first_started.is_set():
+            first_started.set()
+            finish.wait(5)
+        running.remove(endpoint)
         return RawResponse(200, b"<ImageChannel/>")
 
     mock_image_settings.request_raw.side_effect = _slow_read
     download = hass.async_create_task(
         async_get_config_entry_diagnostics(hass, mock_config_entry)
     )
-    await hass.async_add_executor_job(started.wait, 5)
+    await hass.async_add_executor_job(first_started.wait, 5)
 
     download.cancel()
-    for _ in range(10):
+    another = hass.async_create_task(
+        async_get_config_entry_diagnostics(hass, mock_config_entry)
+    )
+    for _ in range(100):
         await asyncio.sleep(0)
-    assert coordinator.lock.locked()
-    assert not download.done()
+    # Not sent while the first one runs.
+    assert mock_image_settings.request_raw.call_count == 1
 
     finish.set()
     with pytest.raises(asyncio.CancelledError):
         await download
-    assert not coordinator.lock.locked()
+    await another
+    assert mock_image_settings.request_raw.call_count > 1
+    assert overlapped == []
 
 
 @pytest.mark.usefixtures("raw_documents", "mock_hikcamera")
@@ -780,8 +810,7 @@ async def test_current_values_are_read_from_the_camera(
     assert result["image_settings"]["settings"]["Gain/GainLevel"]["value"] == "70"
     assert result["image_settings"]["other_values"] == {}
     # Only the diagnostics got the new values.
-    [coordinator] = mock_config_entry.runtime_data.image_coordinators
-    assert coordinator.data == {"Gain/GainLevel": "50"}
+    assert hass.states.get("number.front_camera_gain").state == "50.0"
 
 
 @pytest.mark.usefixtures("raw_documents", "mock_hikcamera")

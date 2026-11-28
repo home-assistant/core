@@ -18,6 +18,15 @@ CONF_CONFIRMED_ID = "confirmed_id"
 # them are not those of made-up IDs, even with the form of one.
 CONF_OWN_IDS = "own_ids"
 
+# Set once a device that reports the type of a camera is found to be a recorder:
+# it is then set up as an NVR, its cameras each on a device of their own.
+CONF_RECORDER = "recorder"
+# The ID the recorder gave then, unless a made-up one: a device that gives another
+# is found out again.
+CONF_RECORDER_ID = "recorder_id"
+# The ID the device gave when its camera endpoints answered, True if a made-up one:
+# a device that worked as a camera is not taken for a recorder.
+CONF_CAMERA_ENDPOINTS = "camera_endpoints"
 
 # Default values
 DEFAULT_PORT = 80

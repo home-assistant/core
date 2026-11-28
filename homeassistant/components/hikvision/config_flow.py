@@ -27,7 +27,15 @@ from . import (
     async_needs_a_restart,
     async_retire_replaced_connection,
 )
-from .const import CONF_CONFIRMED_ID, CONF_RANDOM_ID, DEFAULT_PORT, DOMAIN
+from .const import (
+    CONF_CAMERA_ENDPOINTS,
+    CONF_CONFIRMED_ID,
+    CONF_RANDOM_ID,
+    CONF_RECORDER,
+    CONF_RECORDER_ID,
+    DEFAULT_PORT,
+    DOMAIN,
+)
 from .identity import (
     async_record_random_id,
     confirmed_id,
@@ -269,9 +277,14 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
         self, entry: HikvisionConfigEntry, data_updates: dict[str, Any]
     ) -> ConfigFlowResult:
         """Save the new credentials; the caller holds the entry's setup lock."""
-        self.hass.config_entries.async_update_entry(
-            entry, data={**entry.data, **data_updates}
-        )
+        data = {**entry.data, **data_updates}
+        if data.get(CONF_RANDOM_ID) or entry.unique_id is None:
+            # Nothing shows the device that answers is the one set up before:
+            # whether it is a recorder is found out again.
+            data.pop(CONF_RECORDER, None)
+            data.pop(CONF_RECORDER_ID, None)
+            data.pop(CONF_CAMERA_ENDPOINTS, None)
+        self.hass.config_entries.async_update_entry(entry, data=data)
         if async_needs_a_restart(self.hass, entry):
             # Only a restart sets up an entry whose unload failed: a repair issue
             # asks for it, and nothing connects with the old credentials meanwhile.

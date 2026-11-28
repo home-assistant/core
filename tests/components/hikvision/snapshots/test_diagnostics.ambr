@@ -6,6 +6,7 @@
     'device_type': 'Camera',
     'entry': dict({
       'data': dict({
+        'camera_endpoints': '**REDACTED**',
         'host': '**REDACTED**',
         'password': '**REDACTED**',
         'port': 80,

@@ -2079,11 +2079,12 @@ async def test_a_close_cancelled_before_it_ran_is_still_owed(
 
 
 @pytest.mark.parametrize(
-    ("failing_step", "state"),
+    ("failing_step", "state", "closes"),
     [
         # The platforms may still be set up: not retried.
-        ("unload_platforms", ConfigEntryState.SETUP_ERROR),
-        ("close", ConfigEntryState.SETUP_RETRY),
+        ("unload_platforms", ConfigEntryState.SETUP_ERROR, 1),
+        # Tried again as the setup ends.
+        ("close", ConfigEntryState.SETUP_RETRY, 2),
     ],
 )
 async def test_a_failed_clean_up_step_does_not_skip_the_others(
@@ -2094,6 +2095,7 @@ async def test_a_failed_clean_up_step_does_not_skip_the_others(
     caplog: pytest.LogCaptureFixture,
     failing_step: str,
     state: ConfigEntryState,
+    closes: int,
 ) -> None:
     """Test every clean-up step of a failed setup runs.
 
@@ -2131,7 +2133,7 @@ async def test_a_failed_clean_up_step_does_not_skip_the_others(
 
     assert mock_config_entry.state is state
     assert "Error while cleaning up after a failed setup" in caplog.text
-    mock_image_settings.close.assert_called_once()
+    assert mock_image_settings.close.call_count == closes
     mock_hikcamera.return_value.disconnect.assert_called_once()
 
 

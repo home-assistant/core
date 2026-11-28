@@ -24,6 +24,7 @@ from .const import (
     CONF_DECLINED,
     CONF_OWN_IDS,
     CONF_RANDOM_ID,
+    CONF_RECORDER,
     DOMAIN,
 )
 
@@ -291,6 +292,23 @@ def async_earlier_entities(
 
 
 @callback
+def async_keep_a_made_up_id(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
+) -> None:
+    """Give an entry without an ID the first one made up for it, as it was.
+
+    pyHik makes up another one at each connection: the next setup, as the reload of
+    a recorder found, would register replacements under it.
+    """
+    if entry.unique_id is None and is_random_id_made_up(camera_id):
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id=str(camera_id),
+            data={**entry.data, CONF_RANDOM_ID: True},
+        )
+
+
+@callback
 def async_record_random_id(
     hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
 ) -> None:
@@ -443,6 +461,103 @@ def _channel_in(rest: str) -> str | None:
     return None
 
 
+@callback
+def _async_channel_entities_on_the_recorder(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, device_id: str
+) -> tuple[dr.DeviceEntry | None, list[tuple[er.RegistryEntry, str]]]:
+    """Return the recorder's device, and the entities of channels on it.
+
+    Only those on the recorder's device: one on a channel device already stays
+    there, as it is.
+    """
+    recorder = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, device_id), entry.entry_id
+    )
+    if recorder is None:
+        return None, []
+    return recorder, [
+        (entity, channel)
+        for entity in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+        if entity.device_id == recorder.id
+        and entity.unique_id.startswith(device_id)
+        and (channel := _channel_in(entity.unique_id.removeprefix(device_id)))
+        is not None
+    ]
+
+
+@callback
+def async_keep_disabled_on_the_recorder(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, device_id: str
+) -> None:
+    """Keep disabled the entities of channels the disabled recorder disabled.
+
+    Before the platforms of a recorder set up as an NVR: they move the entities
+    of each camera to its device, which they register enabled. Given back to the
+    recorder's device if they stay on it, as when it is the channel's too (see
+    async_restore_device_disabled).
+    """
+    for entity, _ in _async_channel_entities_on_the_recorder(hass, entry, device_id)[1]:
+        if entity.disabled_by is er.RegistryEntryDisabler.DEVICE:
+            async_keep_disabled_through_a_move(hass, entry, entity)
+
+
+@callback
+def async_channels_to_place_as_the_recorder(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, device_id: str
+) -> set[str]:
+    """Return the channels whose entities are on the recorder's device.
+
+    Before the platforms of a recorder set up as an NVR, which move them to a device
+    for each camera it reports, registered then or before (see
+    async_keep_channels_as_on_the_recorder).
+    """
+    return {
+        channel
+        for _, channel in _async_channel_entities_on_the_recorder(
+            hass, entry, device_id
+        )[1]
+    }
+
+
+@callback
+def async_keep_channels_as_on_the_recorder(
+    hass: HomeAssistant,
+    entry: HikvisionConfigEntry,
+    device_id: str,
+    channels: Collection[str],
+) -> None:
+    """Keep the cameras of a recorder in its area, and with its labels.
+
+    Set up as an NVR, its platforms move the entities of each of its cameras to a
+    device of their own, registered in no area and with no label: one in
+    the recorder's area, or with its labels, would leave them. Once they are set up,
+    the devices they registered for these channels get the recorder's; a channel
+    no camera is reported for gets no device. An area or labels the user gave one
+    while the setup ran are kept.
+    """
+    dev_reg = dr.async_get(hass)
+    recorder = dev_reg.async_get_device_by_identifier(
+        (DOMAIN, device_id), entry.entry_id
+    )
+    if recorder is None or (recorder.area_id is None and not recorder.labels):
+        return
+    for channel in channels:
+        if (
+            device := dev_reg.async_get_device_by_identifier(
+                (DOMAIN, device_id + channel), entry.entry_id
+            )
+        ) is not None:
+            # Area and label targets do not follow via_device_id: without the
+            # recorder's, they would no longer reach the camera's entities.
+            dev_reg.async_update_device(
+                device.id,
+                area_id=device.area_id or recorder.area_id,
+                labels=set(device.labels or recorder.labels),
+            )
+
+
 def _channel_named(rest: str, channels: Collection[str]) -> str | None:
     """Return the channel an entity's unique ID names, if it is one of these."""
     if (channel := _channel_in(rest)) is not None and channel in channels:
@@ -544,7 +659,10 @@ def async_link_to_kept_devices(
     main_device = dev_reg.async_get(main) if main is not None else None
     # Only an NVR has channels: those kept from when the device was one are not
     # the cameras of a standalone camera, whose entities are all on its device.
-    is_nvr = isinstance(main_device, dr.DeviceEntry) and main_device.model == "NVR"
+    # A recorder that reports a camera type is one, as its entry records.
+    is_nvr = bool(entry.data.get(CONF_RECORDER)) or (
+        isinstance(main_device, dr.DeviceEntry) and main_device.model == "NVR"
+    )
     for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
         if (
             made_up_prefix(entity.unique_id, device_id, stream_ids, own_ids_of(entry))

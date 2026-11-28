@@ -11,9 +11,9 @@ from typing import Any
 import uuid
 from xml.etree.ElementTree import ParseError
 
-from pyhik.constants import SENSOR_MAP
+from pyhik.constants import NVR_DEVICE, SENSOR_MAP
 from pyhik.hikvision import HikCamera, VideoChannel, get_video_channels
-from pyhik.image import ImageChannelInfo
+from pyhik.image import ImageChannelInfo, ImageSetting
 from pyhik.isapi import (
     ISAPIAuthError,
     ISAPIClient,
@@ -46,8 +46,15 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DOMAIN, SOURCE_USERS_TIMEOUT
+from .const import (
+    CONF_CAMERA_ENDPOINTS,
+    CONF_RECORDER,
+    CONF_RECORDER_ID,
+    DOMAIN,
+    SOURCE_USERS_TIMEOUT,
+)
 from .coordinator import (
+    ConnectionReplacedError,
     HikvisionImageClient,
     HikvisionImageCoordinator,
     async_complete,
@@ -55,10 +62,13 @@ from .coordinator import (
     async_run_to_end,
     async_stop_later,
     async_stop_stream,
-    run_marking_rejection,
 )
 from .identity import (
+    async_channels_to_place_as_the_recorder,
     async_check_identity_owner,
+    async_keep_a_made_up_id,
+    async_keep_channels_as_on_the_recorder,
+    async_keep_disabled_on_the_recorder,
     async_link_to_kept_devices,
     async_record_own_id,
     async_record_random_id,
@@ -66,6 +76,7 @@ from .identity import (
     async_settle_identities,
     confirmed_id,
     is_made_up_id,
+    is_random_id_made_up,
     needs_device_confirmation,
     origin_unknown,
     unconfirmed_id_issue_id,
@@ -88,9 +99,20 @@ _STREAMS_LEFT: HassKey[dict[str, list[HikvisionData]]] = HassKey(
 # twice as long after each failed reload in a row, up to the limit: each reload
 # restarts the event stream and the video.
 IMAGE_SETTINGS_RETRY_INTERVAL = timedelta(minutes=5)
+# How long the setup reads the cameras of an NVR, before leaving the rest for later.
+NVR_DISCOVERY_TIME = timedelta(minutes=1)
 IMAGE_SETTINGS_RETRY_MAX = timedelta(hours=6)
 # The failed reads in a row, by entry, across its setups.
 _IMAGE_RETRIES: HassKey[dict[str, int]] = HassKey(f"{DOMAIN}_image_retries")
+# The cameras of each NVR that took long to read, or did not answer: read after
+# the others by the next setup, which would otherwise spend its time on them again.
+_SLOW_CHANNELS: HassKey[dict[str, set[int]]] = HassKey(f"{DOMAIN}_slow_channels")
+SLOW_CHANNEL_TIME = timedelta(seconds=10)
+# What a setup read of each camera of an NVR, by entry, with the settings it read
+# them with: a setup that runs out of time keeps those it does not get to.
+_CAMERAS_READ: HassKey[
+    dict[str, tuple[dict[str, object], dict[int, tuple[list[ImageSetting], Any]]]]
+] = HassKey(f"{DOMAIN}_cameras_read")
 # Enough to reach the limit.
 _IMAGE_RETRY_DOUBLINGS = math.ceil(
     math.log2(IMAGE_SETTINGS_RETRY_MAX / IMAGE_SETTINGS_RETRY_INTERVAL)
@@ -123,8 +145,8 @@ class HikvisionData:
     stream_id: str
     device_name: str
     device_type: str
-    # An NVR: its attached cameras are read through it, each on a device of its
-    # own.
+    # An NVR, or a recorder that reports the type of a camera: its attached
+    # cameras are read through it, each on a device of its own.
     is_nvr: bool
     host: str
     username: str
@@ -137,6 +159,8 @@ class HikvisionData:
     stream_stop: asyncio.Task[None] | None = None
     # Whether a reload is scheduled to read the image settings again
     image_retry_scheduled: bool = False
+    # Whether pyHik made up the ID the device gives, a random one
+    random_stream_id: bool = False
     # The settings of the entry this setup connected with
     connection: dict[str, object] = field(default_factory=dict)
     # Set once the device rejected the credentials of this setup: nothing more is
@@ -214,6 +238,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     )
     stream_id = str(camera_id)
     device_id = stream_id
+    async_keep_a_made_up_id(hass, entry, camera_id)
     async_record_random_id(hass, entry, camera_id)
     async_record_own_id(hass, entry, camera_id)
     _async_confirm_made_up_id(hass, entry, camera_id)
@@ -226,7 +251,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     device_name = camera.get_name or host
     device_type = camera.get_type or "Camera"
-    is_nvr = device_type == "NVR"
+    _async_forget_another_recorder(
+        hass, entry, stream_id, is_random_id_made_up(camera_id)
+    )
+    is_nvr = device_type == "NVR" or entry.data.get(CONF_RECORDER, False)
+    if is_nvr:
+        # Also a recorder that reports a camera type: pyHik only asks for the video
+        # of each of its cameras by channel once it knows the device is a recorder.
+        camera.device_type = NVR_DEVICE
 
     # For NVRs, fetch video channel information
     channels: dict[int, VideoChannel] = {}
@@ -258,6 +290,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         password=password,
         channels=channels,
         connection=connection,
+        random_stream_id=is_random_id_made_up(camera_id),
     )
 
     _LOGGER.debug(
@@ -343,6 +376,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     forwarded: list[Platform] = []
     # Also if the setup fails before the platforms moved them.
     entry.async_on_unload(lambda: async_restore_device_disabled(hass, entry))
+    # Those of a recorder set up as an NVR whose devices its platforms register.
+    recorder_channels: set[str] = set()
 
     try:
         # Again, with no await until the device is registered: another entry for
@@ -360,6 +395,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         if made_up:
             async_link_to_kept_devices(
                 hass, entry, device_id, given_ids, before_platforms=True
+            )
+        if entry.data.get(CONF_RECORDER):
+            # Set up as a camera before, it has the entities of its cameras on
+            # its own device, which the platforms move.
+            async_keep_disabled_on_the_recorder(hass, entry, device_id)
+            recorder_channels = async_channels_to_place_as_the_recorder(
+                hass, entry, device_id
             )
 
         # Not with settings saved, or once Home Assistant began to stop, before
@@ -406,11 +448,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         if made_up:
             # The platforms registered the devices of channels none was kept for.
             async_link_to_kept_devices(hass, entry, device_id, given_ids)
+        async_keep_channels_as_on_the_recorder(
+            hass, entry, device_id, recorder_channels
+        )
         async_restore_device_disabled(hass, entry)
         if not entry.runtime_data.image_retry_scheduled:
             # Read, or not to be tried again: the next failure waits the least.
             hass.data.get(_IMAGE_RETRIES, {}).pop(entry.entry_id, None)
     except BaseException as err:
+        # The devices the platforms registered stay: the next setup no longer
+        # counts them as the recorder's.
+        async_keep_channels_as_on_the_recorder(
+            hass, entry, device_id, recorder_channels
+        )
         # Unless the unload says it worked: one that raises leaves them too.
         platforms_left = True
 
@@ -759,6 +809,9 @@ async def _async_setup_image_settings(
             # marked closed, so a later path can try again.
             _LOGGER.exception("Error closing the image settings client of %s", host)
 
+    # Also at the unload, or a failed setup's clean-up: a close that failed here is
+    # tried again then.
+    entry.async_on_unload(_async_close)
     discovery = _ImageDiscovery(hass, entry, host, shared, _async_close)
     try:
         if is_nvr:
@@ -777,6 +830,32 @@ async def _async_setup_image_settings(
 
 class _SettingsReplacedError(Exception):
     """New settings were saved for the entry before a request was sent."""
+
+
+@callback
+def _async_had_camera_settings(
+    hass: HomeAssistant, entry: HikvisionConfigEntry
+) -> bool:
+    """Return whether the camera endpoints of the device worked before.
+
+    It is a camera: an error from them now is not one of a recorder that reports
+    the type of a camera.
+    """
+    read = entry.data.get(CONF_CAMERA_ENDPOINTS)
+    return read is True or read == entry.runtime_data.stream_id
+
+
+@callback
+def _async_record_camera_endpoints(
+    hass: HomeAssistant, entry: HikvisionConfigEntry
+) -> None:
+    """Record that the camera endpoints of the device answered, with its ID."""
+    data = entry.runtime_data
+    read = True if data.random_stream_id else data.stream_id
+    if entry.data.get(CONF_CAMERA_ENDPOINTS) != read:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_CAMERA_ENDPOINTS: read}
+        )
 
 
 class _ImageDiscovery:
@@ -820,25 +899,10 @@ class _ImageDiscovery:
         shared = self._shared
         rejected = False
 
-        def _rejected() -> None:
-            nonlocal rejected
-            rejected = True
-            shared.credentials_rejected = True
-            async_mark_login_rejected(self._hass, self._entry)
-
         async def _async_request_failed(err: BaseException) -> None:
-            if isinstance(err, ISAPIAuthError) and err.status_code == 401:
-                _rejected()
-
-        entry = self._entry
-        connection = entry.runtime_data.connection
-
-        def _send() -> _T:
-            # Checked again when the job runs: a busy executor can start it after
-            # new settings were saved, or once Home Assistant began to stop.
-            if self._hass.is_stopping or _connection_settings(entry) != connection:
-                raise _SettingsReplacedError
-            return run_marking_rejection(entry.runtime_data, job)
+            nonlocal rejected
+            # Recorded by the client; asked for once the lock is released.
+            rejected = isinstance(err, ISAPIAuthError) and err.status_code == 401
 
         try:
             async with shared.lock:
@@ -848,14 +912,10 @@ class _ImageDiscovery:
                 if shared.closed:
                     raise ConfigEntryNotReady("The image settings client is closed")
                 try:
-                    return await async_run_to_end(
-                        self._hass, _send, on_error=_async_request_failed
+                    return await shared.async_send(
+                        self._hass, self._entry, job, on_error=_async_request_failed
                     )
-                except ISAPIAuthError as err:
-                    if err.status_code == 401:
-                        _rejected()
-                    raise
-                except _SettingsReplacedError as err:
+                except ConnectionReplacedError as err:
                     # Only the reload that follows applies them: this setup ends,
                     # without asking for credentials the entry already has.
                     raise ConfigEntryNotReady(
@@ -926,6 +986,8 @@ class _ImageDiscovery:
         except ISAPIAuthError as err:
             if err.status_code == 401:
                 raise await self._async_rejected() from err
+            if await self._async_found_a_recorder():
+                return []
             _LOGGER.warning(
                 "Not allowed to read the image settings of %s: %s", host, err
             )
@@ -935,6 +997,8 @@ class _ImageDiscovery:
             _async_retry_image_settings_later(self._hass, self._entry)
             return []
         except ISAPIError as err:
+            if await self._async_found_a_recorder():
+                return []
             if isinstance(err, ISAPINotSupportedError):
                 _LOGGER.debug("%s does not support image settings", host)
             else:
@@ -944,6 +1008,8 @@ class _ImageDiscovery:
                 if _may_work_later(err):
                     _async_retry_image_settings_later(self._hass, self._entry)
             return []
+        # Also if it lists none: a setting that fails later is not a recorder's.
+        _async_record_camera_endpoints(self._hass, self._entry)
         coordinator = HikvisionImageCoordinator(
             self._hass, self._entry, self._shared, settings
         )
@@ -951,8 +1017,46 @@ class _ImageDiscovery:
             return []
         return [coordinator]
 
-    async def _async_list_image_channels(self) -> list[ImageChannelInfo]:
-        """Return the enabled cameras an NVR lists, or none if it cannot list them."""
+    async def _async_found_a_recorder(self) -> bool:
+        """Return whether the device is a recorder, set up again as one if it is.
+
+        Some recorders report the type of a camera, so the device type cannot tell
+        them apart. They answer the camera's endpoints with an error, or refuse
+        them, but list the cameras attached to them on the NVR's. Not one whose
+        camera endpoints worked before: it is a camera, only failing for now.
+        """
+        if _async_had_camera_settings(
+            self._hass, self._entry
+        ) or not await self._async_list_image_channels(quiet=True):
+            return False
+        self._async_set_up_as_a_recorder()
+        return True
+
+    @callback
+    def _async_set_up_as_a_recorder(self) -> None:
+        """Record that the device is a recorder, and set it up again as one.
+
+        Everything else was set up as for a camera: its events and its video on
+        the device of the recorder. Set up as an NVR, each attached camera gets a
+        device of its own, with its events, its video and its image settings.
+        """
+        _LOGGER.info(
+            "%s reports the type of a camera but is a recorder: setting it up as an "
+            "NVR",
+            self._host,
+        )
+        _async_record_recorder(self._hass, self._entry)
+        # Once this setup ends: a reload waits for it.
+        self._hass.config_entries.async_schedule_reload(self._entry.entry_id)
+
+    async def _async_list_image_channels(
+        self, *, quiet: bool
+    ) -> list[ImageChannelInfo]:
+        """Return the enabled cameras an NVR lists, or none if it cannot list them.
+
+        With ``quiet`` a failure to list them is only logged for debugging, as the
+        device may simply not be an NVR.
+        """
         host = self._host
         try:
             image_channels = await self._async_send(
@@ -964,7 +1068,7 @@ class _ImageDiscovery:
             if _may_work_later(err):
                 # Whether it is logged or not: the device may only have been busy.
                 _async_retry_image_settings_later(self._hass, self._entry)
-            if isinstance(err, ISAPINotSupportedError):
+            if quiet or isinstance(err, ISAPINotSupportedError):
                 _LOGGER.debug("%s does not list image channels: %s", host, err)
             elif isinstance(err, ISAPIAuthError):
                 _LOGGER.warning(
@@ -982,12 +1086,55 @@ class _ImageDiscovery:
         ]
 
     async def async_nvr_cameras(self) -> list[HikvisionImageCoordinator]:
-        """Discover the image settings of the cameras attached to an NVR."""
+        """Discover the image settings of the cameras attached to an NVR.
+
+        One after the other, each taking up to the client's timeout if it does not
+        answer: once past NVR_DISCOVERY_TIME, those left are tried again later. The
+        slow ones last, so that the next setup gets further.
+        """
         host = self._host
         client = self._shared.client
         coordinators: list[HikvisionImageCoordinator] = []
-        for image_channel in await self._async_list_image_channels():
+        slow = self._hass.data.setdefault(_SLOW_CHANNELS, {}).setdefault(
+            self._entry.entry_id, set()
+        )
+        read = self._cameras_read()
+        # Those no setup read yet first, then the slow ones last.
+        image_channels = sorted(
+            await self._async_list_image_channels(quiet=False),
+            key=lambda image_channel: (
+                image_channel.id in read,
+                image_channel.id in slow,
+            ),
+        )
+        deadline = self._hass.loop.time() + NVR_DISCOVERY_TIME.total_seconds()
+        timed: tuple[int, float] | None = None
+        for index, image_channel in enumerate(image_channels):
+            _note_slow(slow, timed, self._hass.loop.time())
+            timed = None
+            if index and self._hass.loop.time() >= deadline:
+                left = [
+                    image_channel.id
+                    for image_channel in image_channels[index:]
+                    if image_channel.id not in read
+                ]
+                # As an earlier setup read them: the polling reads them again.
+                coordinators.extend(
+                    self._coordinator_read_before(channel, *read[channel])
+                    for image_channel in image_channels[index:]
+                    if (channel := image_channel.id) in read
+                )
+                if left:
+                    _LOGGER.warning(
+                        "Reading the image settings of the cameras of %s took too"
+                        " long: the %d left are tried again later",
+                        host,
+                        len(left),
+                    )
+                    _async_retry_image_settings_later(self._hass, self._entry)
+                break
             channel = image_channel.id
+            timed = (channel, self._hass.loop.time())
             what = f"channel {channel} of {host}"
             try:
                 settings = await self._async_send(
@@ -996,6 +1143,7 @@ class _ImageDiscovery:
             except ISAPINotSupportedError:
                 # The NVR may list a camera that it cannot proxy.
                 _LOGGER.debug("%s has no image settings", what)
+                read.pop(channel, None)
                 continue
             except ISAPIError as err:
                 if isinstance(err, ISAPIAuthError) and err.status_code == 401:
@@ -1013,8 +1161,40 @@ class _ImageDiscovery:
             self._entry.runtime_data.image_coordinators = [*coordinators, coordinator]
             if await self._async_first_refresh(coordinator, what):
                 coordinators.append(coordinator)
+                read[channel] = (settings, coordinator.data)
+        _note_slow(slow, timed, self._hass.loop.time())
         self._entry.runtime_data.image_coordinators = coordinators
         return coordinators
+
+    def _cameras_read(self) -> dict[int, tuple[list[ImageSetting], Any]]:
+        """Return what earlier setups read of the cameras, with these settings."""
+        connection = self._entry.runtime_data.connection
+        cameras_read = self._hass.data.setdefault(_CAMERAS_READ, {})
+        kept = cameras_read.get(self._entry.entry_id)
+        if kept is None or kept[0] != connection:
+            # Another device, maybe: nothing read is kept.
+            kept = cameras_read[self._entry.entry_id] = (connection, {})
+        return kept[1]
+
+    def _coordinator_read_before(
+        self, channel: int, settings: list[ImageSetting], values: Any
+    ) -> HikvisionImageCoordinator:
+        """Return the coordinator of a camera an earlier setup read."""
+        coordinator = HikvisionImageCoordinator(
+            self._hass, self._entry, self._shared, settings, channel
+        )
+        coordinator.async_set_updated_data(values)
+        return coordinator
+
+
+def _note_slow(slow: set[int], timed: tuple[int, float] | None, now: float) -> None:
+    """Note whether the camera read last took long: those are read last next time."""
+    if timed is not None:
+        channel, started = timed
+        if now - started >= SLOW_CHANNEL_TIME.total_seconds():
+            slow.add(channel)
+        else:
+            slow.discard(channel)
 
 
 async def _async_close_image_settings(data: HikvisionData) -> None:
@@ -1052,6 +1232,40 @@ def _may_work_later(err: BaseException) -> bool:
             )
         cause = cause.__cause__
     return False
+
+
+@callback
+def _async_forget_another_recorder(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, stream_id: str, random_id: bool
+) -> None:
+    """Find out again whether a device at the entry's address is a recorder.
+
+    Not the one recorded as one: it gives another ID than the recorder did. One
+    pyHik made up tells nothing.
+    """
+    if entry.data.get(CONF_RECORDER_ID, stream_id) != stream_id and not random_id:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                key: value
+                for key, value in entry.data.items()
+                if key not in (CONF_RECORDER, CONF_RECORDER_ID)
+            },
+        )
+
+
+@callback
+def _async_record_recorder(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
+    """Record that the device is a recorder, with the ID it gives unless made up."""
+    data = entry.runtime_data
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            CONF_RECORDER: True,
+            **({} if data.random_stream_id else {CONF_RECORDER_ID: data.stream_id}),
+        },
+    )
 
 
 def _async_retry_image_settings_later(

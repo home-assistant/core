@@ -1,5 +1,6 @@
 """Diagnostics support for Hikvision."""
 
+from datetime import timedelta
 import math
 from typing import Any
 
@@ -21,15 +22,24 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import HikvisionConfigEntry
-from .const import CONF_CONFIRMED_ID, CONF_OWN_IDS
+from .const import (
+    CONF_CAMERA_ENDPOINTS,
+    CONF_CONFIRMED_ID,
+    CONF_OWN_IDS,
+    CONF_RECORDER_ID,
+)
 from .coordinator import HikvisionImageCoordinator
 
+# How long a download reads the cameras, before describing the rest from the cache.
+DIAGNOSTICS_TIME = timedelta(seconds=30)
 # With the IDs other devices at its address gave, and the one the user confirmed.
 TO_REDACT = {
+    CONF_CAMERA_ENDPOINTS,
     CONF_CONFIRMED_ID,
     CONF_HOST,
     CONF_OWN_IDS,
     CONF_PASSWORD,
+    CONF_RECORDER_ID,
     CONF_USERNAME,
     "title",
     "unique_id",
@@ -187,9 +197,14 @@ async def async_get_config_entry_diagnostics(
     diagnostics["device_type"] = data.device_type
     diagnostics["channels"] = sorted(data.channels)
 
-    for coordinator in data.image_coordinators:
+    # The cameras of an NVR that does not answer each wait for the timeout, holding
+    # the client: past this time, the others are described from the cache.
+    deadline = hass.loop.time() + DIAGNOSTICS_TIME.total_seconds()
+    for index, coordinator in enumerate(data.image_coordinators):
         description = await _async_describe(
-            coordinator, _known_paths(hass, entry, coordinator)
+            coordinator,
+            _known_paths(hass, entry, coordinator),
+            live=not index or hass.loop.time() < deadline,
         )
         if coordinator.channel is None:
             diagnostics["image_settings"] = description
@@ -203,10 +218,15 @@ async def async_get_config_entry_diagnostics(
 
 
 async def _async_describe(
-    coordinator: HikvisionImageCoordinator, known_paths: set[str]
+    coordinator: HikvisionImageCoordinator, known_paths: set[str], live: bool
 ) -> dict[str, Any]:
-    """Describe the image settings of one camera."""
-    values, values_source, answered = await _async_read_values(coordinator)
+    """Describe the image settings of one camera, from the cache if not live."""
+    if live:
+        values, values_source, answered = await _async_read_values(coordinator)
+        not_read = "error: the camera did not answer"
+    else:
+        values, values_source, answered = coordinator.data or {}, "cached", False
+        not_read = "error: not read, the download took too long"
     # The flag of a linked mode is part of its setting: pyHik folds it in.
     discovered = {
         path.lower()
@@ -235,7 +255,5 @@ async def _async_describe(
         # long, holding the lock the writes of its settings wait for.
         "raw_documents": await _async_read_raw_documents(coordinator)
         if answered
-        else dict.fromkeys(
-            _raw_endpoints(coordinator.channel), "error: the camera did not answer"
-        ),
+        else dict.fromkeys(_raw_endpoints(coordinator.channel), not_read),
     }
