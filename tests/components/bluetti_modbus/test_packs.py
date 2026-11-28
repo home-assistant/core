@@ -16,7 +16,8 @@ from pytest_homeassistant.common import (
     async_load_json_object_fixture,
     load_json_object_fixture,
 )
-from pytest_homeassistant.typing import WebSocketGenerator
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetti_modbus.const import DOMAIN, SCAN_INTERVAL
@@ -370,3 +371,20 @@ async def test_silent_pack_gets_its_model_once_it_reports(
     state = hass.states.get(PACK_1_SOC_ENTITY)
     assert state is not None
     assert state.state == "85"
+
+
+@pytest.mark.usefixtures("three_packs")
+async def test_pack_values_in_diagnostics(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Each pack read in the last poll is in the diagnostics, without its serial."""
+    await setup_integration(hass, mock_config_entry)
+
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
+
+    assert sorted(diag["packs"]) == ["41", "42", "43"]
+    for values in diag["packs"].values():
+        assert values["b_serial"] == "**REDACTED**"
+    assert diag["packs"]["42"]["b_soc"] == 85
