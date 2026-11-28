@@ -48,8 +48,7 @@ def _make_device(
     # No shared session: the Wi-Fi adapters have room for very few
     # connections, and the library can only close a connection after each
     # poll or command when it owns the session. A pooled keep-alive socket
-    # in the shared session would hold one of those slots, and the
-    # connect/response timeouts only apply to a session the library owns.
+    # in the shared session would hold one of those slots.
     return cls(
         name=info.label,
         address=address,

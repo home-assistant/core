@@ -189,7 +189,7 @@ async def test_setup_entry_device_owns_session(
     """Test LAN devices get no shared session.
 
     The adapters have room for very few connections; only a session the
-    library owns is closed after each poll and honours the device timeouts.
+    library owns is closed after each poll.
     """
     mock_config_entry.add_to_hass(hass)
     with patch(
