@@ -9,7 +9,7 @@ from typing import Any, NamedTuple, cast, override
 
 from caldav.calendarobjectresource import CalendarObjectResource, Todo
 from caldav.collection import Calendar, SynchronizableCalendarObjectCollection
-from caldav.elements import dav
+from caldav.lib import vcal
 from caldav.lib.error import (
     ConsistencyError,
     DAVError,
@@ -18,6 +18,7 @@ from caldav.lib.error import (
     ScheduleTagMismatchError,
 )
 from caldav.lib.http_sync import requests as caldav_requests
+import icalendar
 
 from homeassistant.components.todo import (
     TodoItem,
@@ -54,6 +55,14 @@ TODO_STATUS_MAP_INV: dict[TodoItemStatus, str] = {
     TodoItemStatus.NEEDS_ACTION: "NEEDS-ACTION",
     TodoItemStatus.COMPLETED: "COMPLETED",
 }
+WRITTEN_PROPERTIES = (
+    "SUMMARY",
+    "STATUS",
+    "COMPLETED",
+    "DUE",
+    "DURATION",
+    "DESCRIPTION",
+)
 
 
 async def async_setup_entry(
@@ -126,22 +135,25 @@ def _strong_etag(todo: CalendarObjectResource) -> str | None:
     return None
 
 
-def _get_etags(todos: list[_SortedTodo]) -> dict[str, str]:
-    """Return the ETag of each todo by its URL."""
+def _written_values(data: str) -> dict[Any, list[Any]]:
+    """Return the values of the properties an update writes, by occurrence."""
     return {
-        str(todo.resource.url): etag
-        for todo in todos
-        if (etag := _strong_etag(todo.resource)) is not None
+        todo.get("RECURRENCE-ID"): [todo.get(name) for name in WRITTEN_PROPERTIES]
+        for todo in icalendar.Calendar.from_ical(data).walk("VTODO")
     }
 
 
-def _expect_listed(todo: CalendarObjectResource, etags: dict[str, str]) -> None:
-    """Raise if a todo is not the version listed, and make its save expect that version."""
-    if (etag := etags.get(str(todo.url))) is None:
-        return
-    if todo.etag not in (None, etag):
-        raise ETagMismatchError
-    todo.props[dav.GetEtag.tag] = etag
+def _written_values_changed(shown: list[str], todos: list[Todo]) -> bool:
+    """Return whether a property an update writes changed in any of the todos."""
+    return any(
+        _written_values(data) != _written_values(todo.data)
+        for data, todo in zip(shown, todos, strict=True)
+    )
+
+
+def _changed_elsewhere_error() -> HomeAssistantError:
+    """Return the error for an item changed elsewhere."""
+    return HomeAssistantError(translation_domain=DOMAIN, translation_key="item_changed")
 
 
 def _sort_position(todo: Any) -> int:
@@ -278,7 +290,7 @@ class WebDavTodoListEntity(TodoListEntity):
         self._attr_name = (calendar_name or "Unknown").capitalize()
         self._attr_unique_id = f"{config_entry_id}-{calendar.id}"
         self._sync_token: str | None = None
-        self._etags: dict[str, str] = {}
+        self._shown: dict[str | None, str] = {}
         self._skips_left = 0
         self._writes = 0
         self._writes_seen = 0
@@ -288,8 +300,8 @@ class WebDavTodoListEntity(TodoListEntity):
         """Update To-do list entity state.
 
         A write during the full read had its refresh dropped while this update
-        ran, so another refresh follows once it is done. The items and ETags of
-        that read may be from before the write and are not kept.
+        ran, so another refresh follows once it is done. The items of that read
+        may be from before the write and are not kept.
         """
         changed, sync_token = await self.hass.async_add_executor_job(
             _get_changes, self._calendar, self._sync_token
@@ -305,7 +317,7 @@ class WebDavTodoListEntity(TodoListEntity):
             sync_token = None
         if self._writes == writes:
             self._attr_todo_items = todo_items
-            self._etags = _get_etags(todos)
+            self._shown = {todo.item.uid: todo.data for todo in todos}
         self._sync_token = sync_token
         self._skips_left = MAX_SKIPPED_UPDATES
         self._writes_seen = writes
@@ -314,30 +326,23 @@ class WebDavTodoListEntity(TodoListEntity):
                 self.async_update_ha_state(force_refresh=True), eager_start=False
             )
 
-    def _expect_saved(self, todo: CalendarObjectResource) -> None:
-        """Expect the saved version in later writes, if the server named it."""
-        # A strong ETag is only allowed for data stored as sent (RFC 4791 section 5.3.4)
-        if (etag := _strong_etag(todo)) is None:
-            self._etags.pop(str(todo.url), None)
-        else:
-            self._etags[str(todo.url)] = etag
-
     def _replace_listed(self, todo: CalendarObjectResource) -> None:
         """Show a todo as saved until the list is read again."""
-        self._expect_saved(todo)
-        if (saved := _todo_item(todo)) is not None and self._attr_todo_items:
+        # caldav passes the data of every lookup through vcal.fix()
+        data = vcal.fix(todo.data)
+        if (
+            saved := _todo_item(todo)
+        ) is not None and self._attr_todo_items is not None:
+            self._shown[saved.uid] = data
             self._attr_todo_items = [
                 saved if item.uid == saved.uid else item
                 for item in self._attr_todo_items
             ]
 
-    def _item_changed(self) -> HomeAssistantError:
-        """Read the list again, and return the error for an item changed elsewhere."""
+    def _read_again(self) -> None:
+        """Read the list again, and drop the result of a read already running."""
         self._writes += 1
         self.hass.async_create_task(self.async_update_ha_state(force_refresh=True))
-        return HomeAssistantError(
-            translation_domain=DOMAIN, translation_key="item_changed"
-        )
 
     @override
     async def async_create_todo_item(self, item: TodoItem) -> None:
@@ -368,9 +373,9 @@ class WebDavTodoListEntity(TodoListEntity):
     @override
     async def async_update_todo_item(self, item: TodoItem) -> None:
         """Update a To-do item."""
-        etags = dict(self._etags)
+        uid: str = cast(str, item.uid)
+        shown = self._shown[uid]
         async with self._write_lock:
-            uid: str = cast(str, item.uid)
             try:
                 todo = cast(
                     Todo,
@@ -379,13 +384,19 @@ class WebDavTodoListEntity(TodoListEntity):
                     ),
                 )
             except NotFoundError as err:
-                raise self._item_changed() from err
+                self._read_again()
+                raise _changed_elsewhere_error() from err
             except (
                 caldav_requests.exceptions.ConnectionError,
                 caldav_requests.exceptions.Timeout,
                 DAVError,
             ) as err:
                 raise HomeAssistantError(f"CalDAV lookup error: {err}") from err
+            if await self.hass.async_add_executor_job(
+                _written_values_changed, [shown], [todo]
+            ):
+                self._read_again()
+                raise _changed_elsewhere_error()
             vtodo = todo.icalendar_component
             vtodo["SUMMARY"] = item.summary or ""
             if status := item.status:
@@ -407,7 +418,6 @@ class WebDavTodoListEntity(TodoListEntity):
             else:
                 vtodo.pop("DESCRIPTION", None)
             try:
-                _expect_listed(todo, etags)
                 await self.hass.async_add_executor_job(
                     partial(
                         todo.save,
@@ -417,35 +427,33 @@ class WebDavTodoListEntity(TodoListEntity):
                         precondition="etag",
                     ),
                 )
-                self._writes += 1
-                self._replace_listed(todo)
-                # refreshing async otherwise it would take too much time
-                self.hass.async_create_task(
-                    self.async_update_ha_state(force_refresh=True)
-                )
             # caldav raises ConsistencyError for a todo that is gone by then
             except (
                 ConsistencyError,
                 ETagMismatchError,
                 ScheduleTagMismatchError,
             ) as err:
-                raise self._item_changed() from err
+                self._read_again()
+                raise _changed_elsewhere_error() from err
             except (
                 caldav_requests.exceptions.ConnectionError,
                 caldav_requests.exceptions.Timeout,
                 DAVError,
             ) as err:
                 # A save that failed may still have been applied
-                self._writes += 1
-                self.hass.async_create_task(
-                    self.async_update_ha_state(force_refresh=True)
-                )
+                self._read_again()
                 raise HomeAssistantError(f"CalDAV save error: {err}") from err
+            self._writes += 1
+            self._replace_listed(todo)
+            self.async_write_ha_state()
+            # refreshing async otherwise it would take too much time
+            self.hass.async_create_task(self.async_update_ha_state(force_refresh=True))
 
     @override
     async def async_delete_todo_items(self, uids: list[str]) -> None:
         """Delete To-do items."""
-        etags = dict(self._etags)
+        uids = list(dict.fromkeys(uids))
+        shown = [self._shown[uid] for uid in uids]
         async with self._write_lock:
             tasks = (
                 self.hass.async_add_executor_job(self._calendar.get_todo_by_uid, uid)
@@ -455,13 +463,19 @@ class WebDavTodoListEntity(TodoListEntity):
             try:
                 items = cast(list[Todo], await asyncio.gather(*tasks))
             except NotFoundError as err:
-                raise self._item_changed() from err
+                self._read_again()
+                raise _changed_elsewhere_error() from err
             except (
                 caldav_requests.exceptions.ConnectionError,
                 caldav_requests.exceptions.Timeout,
                 DAVError,
             ) as err:
                 raise HomeAssistantError(f"CalDAV lookup error: {err}") from err
+            if await self.hass.async_add_executor_job(
+                _written_values_changed, shown, items
+            ):
+                self._read_again()
+                raise _changed_elsewhere_error()
 
             deleted = 0
 
@@ -470,17 +484,15 @@ class WebDavTodoListEntity(TodoListEntity):
                 nonlocal deleted
                 # Run serially as some CalDAV servers do not support concurrent changes
                 for item in items:
-                    item.delete(if_match=etags.get(str(item.url)))
+                    item.delete(if_match=_strong_etag(item))
                     deleted += 1
 
             try:
-                # SOGo deletes an item whatever If-Match says
-                for item in items:
-                    _expect_listed(item, etags)
                 await self.hass.async_add_executor_job(delete_items)
             # caldav raises on a 404 only if the delete is conditional
             except (ETagMismatchError, NotFoundError) as err:
-                raise self._item_changed() from err
+                self._read_again()
+                raise _changed_elsewhere_error() from err
             except (
                 caldav_requests.exceptions.ConnectionError,
                 caldav_requests.exceptions.Timeout,
@@ -525,12 +537,6 @@ class WebDavTodoListEntity(TodoListEntity):
                 raise
             if items != self._attr_todo_items:
                 self._writes += 1
-            shown = {
-                str(todo.url)
-                for todo in todos
-                if (etag := _strong_etag(todo)) is not None
-                and self._etags.get(str(todo.url)) == etag
-            }
             try:
                 await self.hass.async_add_executor_job(_save_todos, todos)
                 if todos:
@@ -544,9 +550,6 @@ class WebDavTodoListEntity(TodoListEntity):
                 self._writes += 1
                 raise HomeAssistantError(f"CalDAV save error: {err}") from err
             finally:
-                for todo in todos:
-                    if str(todo.url) in shown:
-                        self._expect_saved(todo)
                 self.hass.async_create_task(
                     self.async_update_ha_state(force_refresh=True)
                 )

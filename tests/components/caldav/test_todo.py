@@ -1,6 +1,7 @@
 """The tests for the webdav todo component."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
 import threading
 import time
@@ -26,10 +27,12 @@ from homeassistant.components.todo import (
     ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
     TodoServices,
+    intent as todo_intent,
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import intent
 from homeassistant.helpers.entity_component import async_update_entity
 
 CALENDAR_NAME = "My Tasks"
@@ -742,7 +745,10 @@ async def test_update_item_failure(
 
 @pytest.mark.parametrize(
     ("side_effect", "match"),
-    [(DAVError, "CalDAV lookup error"), (NotFoundError, "changed on the server")],
+    [
+        (DAVError, "CalDAV lookup error"),
+        (NotFoundError, "changed or deleted on the server"),
+    ],
 )
 async def test_update_item_lookup_failure(
     hass: HomeAssistant,
@@ -831,7 +837,7 @@ async def test_remove_item(
     ("todos", "side_effect", "match"),
     [
         ([TODO_NEEDS_ACTION], DAVError, "CalDAV lookup error"),
-        ([TODO_NEEDS_ACTION], NotFoundError, "changed on the server"),
+        ([TODO_NEEDS_ACTION], NotFoundError, "changed or deleted on the server"),
     ],
 )
 async def test_remove_item_lookup_failure(
@@ -904,7 +910,7 @@ async def test_remove_item_not_found(
 
     calendar.get_todo_by_uid.side_effect = NotFoundError()
 
-    with pytest.raises(HomeAssistantError, match="changed on the server"):
+    with pytest.raises(HomeAssistantError, match="changed or deleted on the server"):
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
@@ -2133,7 +2139,6 @@ class FakeServer:
         self.etags: dict[str, str] = {}
         self.schedule_tags = False
         self.fixed_schedule_tag: str | None = None
-        self.put_etag: Literal["strong", "weak"] | None = "strong"
         self._dav_client = dav_client
         self._calendar = calendar
         self._versions = 0
@@ -2157,14 +2162,19 @@ class FakeServer:
         return str(self._dav_client.url.join(f"{uid}.ics"))
 
     def schedule_tag(self, uid: str) -> str:
-        """Return the Schedule-Tag of a todo, unless fixed one for each version."""
+        """Return the Schedule-Tag of a todo, new for each version unless fixed."""
         return self.fixed_schedule_tag or f'"s{self.etags[uid].strip('"')}"'
 
-    def lookup(self, uid: str, with_etag: bool = True) -> Todo:
+    def lookup(
+        self, uid: str, etag_kind: Literal["strong", "weak"] | None = "strong"
+    ) -> Todo:
         """Return a todo, with its ETag as a report has it."""
         if uid not in self.todos:
             raise NotFoundError
-        props = {dav.GetEtag.tag: self.etags[uid]} if with_etag else {}
+        props = {}
+        if etag_kind is not None:
+            weak = "W/" if etag_kind == "weak" else ""
+            props[dav.GetEtag.tag] = weak + self.etags[uid]
         if self.schedule_tags:
             props[cdav.ScheduleTag.tag] = self.schedule_tag(uid)
         return Todo(
@@ -2176,32 +2186,65 @@ class FakeServer:
         return [self.lookup(uid) for uid in self.todos]
 
     def _refuses(self, uid: str, headers: dict[str, str]) -> bool:
-        return headers.get("if-match") not in (None, "*", self.etags[uid]) or (
-            headers.get("if-schedule-tag-match") not in (None, self.schedule_tag(uid))
-        )
+        """Return whether a precondition is false (RFC 9110 section 13.1.1)."""
+        if_match = headers.get("if-match")
+        schedule_tag = headers.get("if-schedule-tag-match")
+        if uid not in self.todos:
+            return if_match is not None or schedule_tag is not None
+        etag = self.etags[uid]
+        return (
+            if_match not in (None, "*") and (if_match != etag or etag.startswith("W/"))
+        ) or schedule_tag not in (None, self.schedule_tag(uid))
 
     def put(self, url: str, data: str, headers: dict[str, str]) -> MagicMock:
         """Store a todo unless another version than the stored one is expected."""
         uid = url.rsplit("/", 1)[-1].removesuffix(".ics")
         if self._refuses(uid, headers):
             return MagicMock(status=412)
-        self._versions += 1
-        self.todos[uid] = data
-        self.etags[uid] = f'"{self._versions}"'
-        headers = {}
-        if self.put_etag is not None:
-            weak = "W/" if self.put_etag == "weak" else ""
-            headers["Etag"] = weak + self.etags[uid]
-        return MagicMock(status=204, headers=headers)
+        self.store_ics(uid, data)
+        return MagicMock(status=204, headers={"Etag": self.etags[uid]})
+
+    def hold_next_put(self) -> tuple[threading.Event, threading.Event]:
+        """Hold the next save until released, and return the events for both."""
+        saving, release = threading.Event(), threading.Event()
+
+        def put_on_release(url: str, data: str, headers: dict[str, str]) -> MagicMock:
+            self._dav_client.put.side_effect = self.put
+            saving.set()
+            release.wait(5)
+            return self.put(url, data, headers)
+
+        self._dav_client.put.side_effect = put_on_release
+        return saving, release
+
+    def time_out_next_put(self) -> None:
+        """Store the next save, but let it time out."""
+
+        def put_then_time_out(url: str, data: str, headers: dict[str, str]) -> None:
+            self._dav_client.put.side_effect = self.put
+            self.put(url, data, headers)
+            raise caldav_requests.exceptions.Timeout
+
+        self._dav_client.put.side_effect = put_then_time_out
+
+    def drop_next_put(self) -> None:
+        """Let the next save time out without storing it."""
+
+        def time_out(url: str, data: str, headers: dict[str, str]) -> None:
+            self._dav_client.put.side_effect = self.put
+            raise caldav_requests.exceptions.Timeout
+
+        self._dav_client.put.side_effect = time_out
 
     def delete(self, url: str, headers: dict[str, str] | None = None) -> MagicMock:
         """Delete a todo unless another version than the stored one is expected."""
         uid = url.rsplit("/", 1)[-1].removesuffix(".ics")
-        if uid not in self.todos:
-            return MagicMock(status=404)
         if self._refuses(uid, headers or {}):
             return MagicMock(status=412)
+        if uid not in self.todos:
+            return MagicMock(status=404)
         del self.todos[uid]
+        del self.etags[uid]
         return MagicMock(status=204)
 
 
@@ -2224,8 +2267,19 @@ async def get_items(hass: HomeAssistant) -> list[dict[str, Any]]:
     return result[TEST_ENTITY]["items"]
 
 
+async def update_item(hass: HomeAssistant, item: str, **data: Any) -> None:
+    """Update an item of the list."""
+    await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoServices.UPDATE_ITEM,
+        {ATTR_ITEM: item, **data},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
+        blocking=True,
+    )
+
+
 ITEM_CHANGED = (
-    "The to-do item was changed on the server in the meantime. "
+    "The to-do item was changed or deleted on the server in the meantime. "
     "Check the list and try again"
 )
 CHANGED_ELSEWHERE = {
@@ -2237,101 +2291,213 @@ CHANGED_ELSEWHERE = {
 
 
 @pytest.mark.parametrize(
-    ("data", "lookup_with_etag"),
+    ("listed", "changed"),
     [
-        ({ATTR_RENAME: "b"}, True),
-        ({ATTR_STATUS: "completed"}, True),
-        ({ATTR_STATUS: "completed"}, False),
+        pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a").replace("SUMMARY:a", "SUMMARY:Changed elsewhere"),
+            id="summary",
+        ),
+        pytest.param(
+            sorted_todo("a", "STATUS:NEEDS-ACTION"),
+            sorted_todo("a", "STATUS:IN-PROCESS"),
+            id="status_in_process",
+        ),
+        pytest.param(
+            sorted_todo("a", "STATUS:COMPLETED"),
+            sorted_todo("a", "STATUS:CANCELLED"),
+            id="status_cancelled",
+        ),
+        pytest.param(
+            sorted_todo("a", "STATUS:NEEDS-ACTION"),
+            sorted_todo("a", "STATUS:NEEDS-ACTION", "COMPLETED:20010101T000000Z"),
+            id="completed",
+        ),
+        pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a", "DUE;VALUE=DATE:20010101"),
+            id="due",
+        ),
+        pytest.param(
+            sorted_todo("a", "DTSTART:20010101T000000Z"),
+            sorted_todo("a", "DTSTART:20010101T000000Z", "DURATION:PT1H"),
+            id="duration",
+        ),
+        pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a", "DESCRIPTION:Added elsewhere"),
+            id="description",
+        ),
+        pytest.param(
+            sorted_todo("a", "DTSTART:20010101T090000Z", "RRULE:FREQ=WEEKLY"),
+            TODO_OVERRIDE_FIRST.replace("UID:b", "UID:a").replace(
+                "SUMMARY:b", "SUMMARY:a"
+            ),
+            id="occurrence_added_first",
+        ),
+        pytest.param(
+            TODO_OVERRIDE_FIRST.replace("UID:b", "UID:a").replace(
+                "SUMMARY:b", "SUMMARY:a"
+            ),
+            TODO_OVERRIDE_FIRST.replace("UID:b", "UID:a"),
+            id="summary_with_occurrence_first",
+        ),
     ],
-    ids=["rename", "complete", "complete_found_without_etag"],
 )
-async def test_update_item_changed_elsewhere(
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        pytest.param(
+            TodoServices.UPDATE_ITEM,
+            {ATTR_ITEM: "a", ATTR_DUE_DATE: "2001-02-01"},
+            id="update",
+        ),
+        pytest.param(
+            TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["b", "a", "c"]}, id="remove"
+        ),
+    ],
+)
+async def test_write_item_changed_elsewhere(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    calendar: Mock,
     server: FakeServer,
+    listed: str,
+    changed: str,
+    service: TodoServices,
     data: dict[str, Any],
-    lookup_with_etag: bool,
 ) -> None:
-    """Test an update doesn't overwrite an item changed since the list was read."""
-    server.store("a")
-    calendar.get_todo_by_uid.side_effect = lambda uid: server.lookup(
-        uid, lookup_with_etag
-    )
-    calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
+    """Test a write is refused if what it writes was changed since the list was read."""
+    server.store("b")
+    server.store_ics("a", listed)
+    server.store("c")
     await hass.config_entries.async_setup(config_entry.entry_id)
-    server.store("a", "DESCRIPTION:Added elsewhere")
+    server.store_ics("a", changed)
+    stored = dict(server.todos)
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "a", **data},
+            service,
+            data,
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
-    await hass.async_block_till_done()
 
     assert err.value.translation_key == "item_changed"
     assert str(err.value) == ITEM_CHANGED
-    assert "DESCRIPTION:Added elsewhere" in server.todos["a"]
-    assert await get_items(hass) == [CHANGED_ELSEWHERE]
+    assert server.todos == stored
 
 
-async def test_update_item_found_without_etag_expects_listed_version(
+@pytest.mark.parametrize(
+    "other_change", ["CATEGORIES:Errands", "PRIORITY:1", "X-APPLE-SORT-ORDER:5"]
+)
+async def test_update_item_changed_elsewhere_in_other_properties(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    dav_client: Mock,
-    calendar: Mock,
     server: FakeServer,
+    other_change: str,
 ) -> None:
-    """Test an item caldav finds without its ETag is saved as the version listed."""
+    """Test an update goes through and keeps a change to properties it doesn't write."""
     server.store("a")
-    calendar.get_todo_by_uid.side_effect = lambda uid: server.lookup(uid, False)
     await hass.config_entries.async_setup(config_entry.entry_id)
+    server.store("a", other_change)
+
+    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+
+    lines = server.todos["a"].splitlines()
+    assert "STATUS:COMPLETED" in lines
+    assert other_change in lines
+
+
+@pytest.mark.parametrize(
+    "other_change", ["CATEGORIES:Errands", "PRIORITY:1", "X-APPLE-SORT-ORDER:5"]
+)
+async def test_remove_item_changed_elsewhere_in_other_properties(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    server: FakeServer,
+    other_change: str,
+) -> None:
+    """Test a delete goes through after a change to properties an update doesn't write."""
+    server.store("a")
+    server.store("b")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    server.store("a", other_change)
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "a", ATTR_STATUS: "completed"},
+        TodoServices.REMOVE_ITEM,
+        {ATTR_ITEM: ["a"]},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
-    assert dav_client.put.call_args.args[2]["if-match"] == '"1"'
+    assert list(server.todos) == ["b"]
+
+
+@pytest.mark.parametrize("etag_kind", ["weak", None], ids=["weak_etag", "no_etag"])
+async def test_update_item_found_without_strong_etag(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+    etag_kind: Literal["weak"] | None,
+) -> None:
+    """Test an unchanged item caldav finds without a strong ETag is updated."""
+    server.store("a")
+    calendar.get_todo_by_uid.side_effect = lambda uid: server.lookup(uid, etag_kind)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+
     assert "STATUS:COMPLETED" in server.todos["a"].splitlines()
 
 
-async def test_update_item_changed_elsewhere_with_changed_occurrence_first(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    server: FakeServer,
-) -> None:
-    """Test a todo that caldav reads again to save it is not overwritten either."""
-    server.store_ics("b", TODO_OVERRIDE_FIRST)
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    changed = TODO_OVERRIDE_FIRST.replace("SUMMARY:b", "SUMMARY:Changed elsewhere")
-    server.store_ics("b", changed)
-
-    with pytest.raises(HomeAssistantError, match=ITEM_CHANGED):
-        await hass.services.async_call(
-            TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "b", ATTR_STATUS: "completed"},
-            target={TargetKey.ENTITY_ID: TEST_ENTITY},
-            blocking=True,
-        )
-
-    assert server.todos["b"] == changed
-
-
-async def test_update_skips_unchanged_list_again_after_item_changed_elsewhere(
+async def test_update_item_found_with_occurrences_in_another_order(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     calendar: Mock,
     server: FakeServer,
 ) -> None:
-    """Test a refused write is followed by one full read and a new sync token."""
+    """Test a recurring item found with its occurrences in another order is updated."""
+    occurrence = (
+        "BEGIN:VTODO\nUID:b\nRECURRENCE-ID:20010108T090000Z\nSUMMARY:Once\nEND:VTODO"
+    )
+    series = "BEGIN:VTODO\nUID:b\nDTSTART:20010101T090000Z\nRRULE:FREQ=WEEKLY\nSUMMARY:b\nEND:VTODO"
+    server.store_ics("b", f"BEGIN:VCALENDAR\n{occurrence}\n{series}\nEND:VCALENDAR")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    def reordered(uid: str) -> Todo:
+        todo = server.lookup(uid)
+        todo.data = f"BEGIN:VCALENDAR\n{series}\n{occurrence}\nEND:VCALENDAR"
+        return todo
+
+    calendar.get_todo_by_uid.side_effect = reordered
+    await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+
+    assert "STATUS:COMPLETED" in server.todos["b"].splitlines()
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        pytest.param(
+            TodoServices.UPDATE_ITEM,
+            {ATTR_ITEM: "a", ATTR_STATUS: "completed"},
+            id="update",
+        ),
+        pytest.param(TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}, id="remove"),
+    ],
+)
+async def test_poll_skips_unchanged_list_again_after_item_changed_elsewhere(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+    service: TodoServices,
+    data: dict[str, Any],
+) -> None:
+    """Test a refused write is followed by full reads until a new sync token."""
     server.store("a")
     calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
     await hass.config_entries.async_setup(config_entry.entry_id)
@@ -2341,8 +2507,8 @@ async def test_update_skips_unchanged_list_again_after_item_changed_elsewhere(
     with pytest.raises(HomeAssistantError, match=ITEM_CHANGED):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "a", ATTR_STATUS: "completed"},
+            service,
+            data,
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -2354,47 +2520,7 @@ async def test_update_skips_unchanged_list_again_after_item_changed_elsewhere(
     assert calendar.search.call_count == reads + 2
     await async_update_entity(hass, TEST_ENTITY)
     assert calendar.search.call_count == reads + 2
-
-
-@pytest.mark.parametrize(
-    ("lookup_with_etag", "expected_left"),
-    [(True, ["b", "a", "c"]), (False, ["a", "c"])],
-    ids=["found_with_etag", "found_without_etag"],
-)
-async def test_remove_items_changed_elsewhere(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    calendar: Mock,
-    server: FakeServer,
-    lookup_with_etag: bool,
-    expected_left: list[str],
-) -> None:
-    """Test a delete doesn't remove an item changed since the list was read."""
-    server.store("b")
-    server.store("a")
-    server.store("c")
-    calendar.get_todo_by_uid.side_effect = lambda uid: server.lookup(
-        uid, lookup_with_etag
-    )
-    calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    server.store("a", "DESCRIPTION:Added elsewhere")
-
-    with pytest.raises(HomeAssistantError) as err:
-        await hass.services.async_call(
-            TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["b", "a", "c"]},
-            target={TargetKey.ENTITY_ID: TEST_ENTITY},
-            blocking=True,
-        )
-    await hass.async_block_till_done()
-
-    assert err.value.translation_key == "item_changed"
-    assert list(server.todos) == expected_left
-    assert "DESCRIPTION:Added elsewhere" in server.todos["a"]
-    assert [item["uid"] for item in await get_items(hass)] == expected_left
-    assert CHANGED_ELSEWHERE in await get_items(hass)
+    assert await get_items(hass) == [CHANGED_ELSEWHERE]
 
 
 async def test_remove_item_expects_only_a_strong_etag(
@@ -2403,7 +2529,7 @@ async def test_remove_item_expects_only_a_strong_etag(
     dav_client: Mock,
     server: FakeServer,
 ) -> None:
-    """Test a delete expects the listed version unless its ETag is a weak one."""
+    """Test a delete expects the looked-up version unless its ETag is weak."""
     server.store("a")
     server.store("b", etag='W/"2"')
     await hass.config_entries.async_setup(config_entry.entry_id)
@@ -2422,13 +2548,20 @@ async def test_remove_item_expects_only_a_strong_etag(
     ]
 
 
+@pytest.mark.parametrize(
+    "status",
+    [pytest.param(412, id="precondition_failed"), pytest.param(404, id="not_found")],
+)
 async def test_remove_item_removed_elsewhere_during_delete(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    dav_client: Mock,
     calendar: Mock,
     server: FakeServer,
+    status: int,
 ) -> None:
     """Test a delete of an item that is gone by then shows the list without it."""
+    dav_client.delete.side_effect = lambda url, headers: MagicMock(status=status)
     server.store("a")
     calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
     await hass.config_entries.async_setup(config_entry.entry_id)
@@ -2454,10 +2587,30 @@ async def test_remove_item_removed_elsewhere_during_delete(
     assert await get_items(hass) == []
 
 
+async def test_remove_items_with_the_same_uid(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    server: FakeServer,
+) -> None:
+    """Test an item named twice in one delete is deleted once."""
+    server.store("a")
+    server.store("b")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoServices.REMOVE_ITEM,
+        {ATTR_ITEM: ["a", "a"]},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
+        blocking=True,
+    )
+
+    assert list(server.todos) == ["b"]
+
+
 async def test_move_item_changed_elsewhere_keeps_that_change(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    calendar: Mock,
     server: FakeServer,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
@@ -2490,105 +2643,188 @@ async def test_move_item_changed_elsewhere_keeps_that_change(
     ]
 
 
-async def update_description(hass: HomeAssistant, description: str) -> None:
-    """Change the description of the item b."""
-    await hass.services.async_call(
-        TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "b", ATTR_DESCRIPTION: description},
-        target={TargetKey.ENTITY_ID: TEST_ENTITY},
-        blocking=True,
+type OwnWrite = Callable[
+    [HomeAssistant, WebSocketGenerator, Mock, FakeServer], Awaitable[None]
+]
+
+
+async def update_before_refresh(
+    hass: HomeAssistant,
+    _hass_ws_client: WebSocketGenerator,
+    calendar: Mock,
+    _server: FakeServer,
+) -> None:
+    """Rename the item b, and fail the read of the list after it."""
+    calendar.search.side_effect = DAVError
+    await update_item(hass, "b", **{ATTR_RENAME: "renamed"})
+
+
+async def update_timed_out(
+    hass: HomeAssistant,
+    _hass_ws_client: WebSocketGenerator,
+    _calendar: Mock,
+    server: FakeServer,
+) -> None:
+    """Rename the item b with a save that is stored but times out."""
+    server.time_out_next_put()
+    with pytest.raises(HomeAssistantError, match="CalDAV save error"):
+        await update_item(hass, "b", **{ATTR_RENAME: "renamed"})
+
+
+async def update_during_read(
+    hass: HomeAssistant,
+    _hass_ws_client: WebSocketGenerator,
+    calendar: Mock,
+    server: FakeServer,
+) -> None:
+    """Rename the item b while the list is read, and fail the reads after it."""
+
+    def rename_during_search(**kwargs: Any) -> list[Todo]:
+        todos = server.search()
+        calendar.search.side_effect = DAVError
+        asyncio.run_coroutine_threadsafe(
+            update_item(hass, "b", **{ATTR_RENAME: "renamed"}), hass.loop
+        ).result()
+        return todos
+
+    calendar.search.side_effect = rename_during_search
+    await async_update_entity(hass, TEST_ENTITY)
+
+
+async def update_timed_out_during_read(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    calendar: Mock,
+    server: FakeServer,
+) -> None:
+    """Rename the item b while the list is read, with a save that times out."""
+
+    def rename_during_search(**kwargs: Any) -> list[Todo]:
+        todos = server.search()
+        calendar.search.side_effect = server.search
+        asyncio.run_coroutine_threadsafe(
+            update_timed_out(hass, hass_ws_client, calendar, server), hass.loop
+        ).result()
+        return todos
+
+    calendar.search.side_effect = rename_during_search
+    await async_update_entity(hass, TEST_ENTITY)
+
+
+async def move_before_refresh(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    calendar: Mock,
+    server: FakeServer,
+) -> None:
+    """Move the item b to the top, and fail the read of the list after it."""
+    calendar.search.side_effect = [server.search(), DAVError()]
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
     )
+    assert (await client.receive_json())["success"]
+
+
+OWN_WRITES_BEFORE_REFRESH = [
+    pytest.param(update_before_refresh, id="update_before_refresh"),
+    pytest.param(move_before_refresh, id="move_before_refresh"),
+]
 
 
 @pytest.mark.parametrize(
-    "put_etag",
-    ["strong", "weak", None],
-    ids=["etag_returned", "weak_etag_returned", "no_etag_returned"],
+    "own_write",
+    [
+        pytest.param(update_before_refresh, id="update_before_refresh"),
+        pytest.param(update_timed_out, id="update_timed_out"),
+        pytest.param(update_during_read, id="update_during_read"),
+        pytest.param(update_timed_out_during_read, id="update_timed_out_during_read"),
+    ],
 )
-@pytest.mark.parametrize("first_write", ["update", "move"])
+async def test_update_item_after_own_update(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+    hass_ws_client: WebSocketGenerator,
+    own_write: OwnWrite,
+) -> None:
+    """Test an update after an own update keeps that update."""
+    server.store("b")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    await own_write(hass, hass_ws_client, calendar, server)
+    await hass.async_block_till_done()
+    await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+
+    lines = server.todos["b"].splitlines()
+    assert "SUMMARY:renamed" in lines
+    assert "STATUS:COMPLETED" in lines
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        pytest.param(
+            {ATTR_DESCRIPTION: "Two liters "}, id="description_trailing_space"
+        ),
+        pytest.param(
+            {ATTR_DESCRIPTION: 'Say \\"hi\\"'}, id="description_backslash_quote"
+        ),
+        pytest.param({ATTR_RENAME: 'Say \\"hi\\"'}, id="summary_backslash_quote"),
+    ],
+)
+async def test_update_item_after_own_update_read_back_cleaned_up(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+    first: dict[str, Any],
+) -> None:
+    """Test an update after an own update that caldav reads back cleaned up."""
+    server.store("a")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    calendar.search.side_effect = DAVError
+
+    await update_item(hass, "a", **first)
+    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+
+    assert "STATUS:COMPLETED" in server.todos["a"].splitlines()
+
+
+@pytest.mark.parametrize(
+    "own_write",
+    [
+        *OWN_WRITES_BEFORE_REFRESH,
+        pytest.param(update_during_read, id="update_during_read"),
+    ],
+)
 async def test_update_item_changed_elsewhere_after_own_writes(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     calendar: Mock,
     server: FakeServer,
     hass_ws_client: WebSocketGenerator,
-    first_write: str,
-    put_etag: Literal["strong", "weak"] | None,
+    own_write: OwnWrite,
 ) -> None:
-    """Test an item counts as changed by another client only, also before a refresh."""
-    server.put_etag = put_etag
+    """Test only a change by another client refuses an update, also after own writes."""
     server.store("a", "X-APPLE-SORT-ORDER:100")
     server.store("b", "X-APPLE-SORT-ORDER:200")
     await hass.config_entries.async_setup(config_entry.entry_id)
 
-    if first_write == "update":
-        calendar.search.side_effect = DAVError
-        await update_description(hass, "First")
-    else:
-        calendar.search.side_effect = [server.search(), DAVError()]
-        client = await hass_ws_client(hass)
-        await client.send_json_auto_id(
-            {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
-        )
-        assert (await client.receive_json())["success"]
+    await own_write(hass, hass_ws_client, calendar, server)
     await hass.async_block_till_done()
     calendar.search.side_effect = server.search
 
-    await update_description(hass, "Second")
+    await update_item(hass, "b", **{ATTR_DESCRIPTION: "Second"})
     await hass.async_block_till_done()
     assert "DESCRIPTION:Second" in server.todos["b"].splitlines()
 
     server.store("b", "DESCRIPTION:Added elsewhere")
     with pytest.raises(HomeAssistantError) as err:
-        await update_description(hass, "Third")
+        await update_item(hass, "b", **{ATTR_DESCRIPTION: "Third"})
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos["b"]
-
-
-async def test_update_item_changed_elsewhere_after_own_write_during_read(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    calendar: Mock,
-    server: FakeServer,
-) -> None:
-    """Test a read that an own write overtook doesn't make the item count as changed."""
-    server.store("b")
-    await hass.config_entries.async_setup(config_entry.entry_id)
-
-    def write_during_search(**kwargs: Any) -> list[Todo]:
-        todos = server.search()
-        calendar.search.side_effect = DAVError
-        asyncio.run_coroutine_threadsafe(
-            update_description(hass, "First"), hass.loop
-        ).result()
-        return todos
-
-    calendar.search.side_effect = write_during_search
-    await async_update_entity(hass, TEST_ENTITY)
-    await hass.async_block_till_done()
-    calendar.search.side_effect = server.search
-
-    await update_description(hass, "Second")
-    await hass.async_block_till_done()
-    assert "DESCRIPTION:Second" in server.todos["b"].splitlines()
-
-    server.store("b", "DESCRIPTION:Added elsewhere")
-    with pytest.raises(HomeAssistantError) as err:
-        await update_description(hass, "Third")
-    assert err.value.translation_key == "item_changed"
-    assert "DESCRIPTION:Added elsewhere" in server.todos["b"]
-
-
-async def update_item(hass: HomeAssistant, item: str, **data: Any) -> None:
-    """Update an item of the list."""
-    await hass.services.async_call(
-        TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: item, **data},
-        target={TargetKey.ENTITY_ID: TEST_ENTITY},
-        blocking=True,
-    )
 
 
 async def test_update_item_changed_elsewhere_and_read_during_lookup(
@@ -2626,7 +2862,7 @@ async def test_update_item_changed_elsewhere_after_lookup_with_occurrence_first(
     calendar: Mock,
     server: FakeServer,
 ) -> None:
-    """Test a todo with an occurrence first is saved as the version looked up."""
+    """Test a todo with an occurrence first isn't saved over a later change."""
     server.store_ics("b", TODO_OVERRIDE_FIRST)
     await hass.config_entries.async_setup(config_entry.entry_id)
     changed = TODO_OVERRIDE_FIRST.replace("SUMMARY:b", "SUMMARY:Changed elsewhere")
@@ -2645,153 +2881,34 @@ async def test_update_item_changed_elsewhere_after_lookup_with_occurrence_first(
     assert server.todos["b"] == changed
 
 
-async def test_update_item_after_own_save_timed_out(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    dav_client: Mock,
-    server: FakeServer,
-) -> None:
-    """Test a save that timed out but was stored doesn't refuse the next one."""
-    server.store("a")
-    await hass.config_entries.async_setup(config_entry.entry_id)
-
-    def store_then_time_out(url: str, data: str, headers: dict[str, str]) -> None:
-        server.put(url, data, headers)
-        raise caldav_requests.exceptions.Timeout
-
-    dav_client.put.side_effect = store_then_time_out
-    with pytest.raises(HomeAssistantError, match="CalDAV save error"):
-        await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
-    await hass.async_block_till_done()
-    dav_client.put.side_effect = server.put
-
-    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
-    lines = server.todos["a"].splitlines()
-    assert "SUMMARY:renamed" in lines
-    assert "STATUS:COMPLETED" in lines
-
-
 @pytest.mark.parametrize(
-    "put_etag",
-    ["strong", "weak", None],
-    ids=["etag_returned", "weak_etag_returned", "no_etag_returned"],
+    "uid",
+    [pytest.param("a", id="other_item"), pytest.param("b", id="written_item")],
 )
-async def test_update_item_twice_before_refresh(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    calendar: Mock,
-    server: FakeServer,
-    put_etag: Literal["strong", "weak"] | None,
-) -> None:
-    """Test a second update before the list is read again keeps the first one."""
-    server.put_etag = put_etag
-    server.store("a")
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    calendar.search.side_effect = DAVError
-
-    await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
-    await hass.async_block_till_done()
-    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
-
-    lines = server.todos["a"].splitlines()
-    assert "SUMMARY:renamed" in lines
-    assert "STATUS:COMPLETED" in lines
-
-
-async def test_update_item_after_own_write_during_read(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    calendar: Mock,
-    server: FakeServer,
-) -> None:
-    """Test a read that an own write overtook doesn't undo that write."""
-    server.store("a")
-    await hass.config_entries.async_setup(config_entry.entry_id)
-
-    def rename_during_search(**kwargs: Any) -> list[Todo]:
-        todos = server.search()
-        calendar.search.side_effect = DAVError
-        asyncio.run_coroutine_threadsafe(
-            update_item(hass, "a", **{ATTR_RENAME: "renamed"}), hass.loop
-        ).result()
-        return todos
-
-    calendar.search.side_effect = rename_during_search
-    await async_update_entity(hass, TEST_ENTITY)
-    await hass.async_block_till_done()
-    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
-
-    lines = server.todos["a"].splitlines()
-    assert "SUMMARY:renamed" in lines
-    assert "STATUS:COMPLETED" in lines
-
-
-@pytest.mark.parametrize("first_write", ["update", "move"])
-async def test_update_other_item_changed_elsewhere_after_own_write(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    calendar: Mock,
-    server: FakeServer,
-    hass_ws_client: WebSocketGenerator,
-    first_write: str,
-) -> None:
-    """Test an own write keeps the check of the other items until the next read."""
-    server.store("a", "X-APPLE-SORT-ORDER:100")
-    server.store("b", "X-APPLE-SORT-ORDER:200")
-    await hass.config_entries.async_setup(config_entry.entry_id)
-
-    if first_write == "update":
-        calendar.search.side_effect = DAVError
-        await update_description(hass, "Own")
-    else:
-        calendar.search.side_effect = [server.search(), DAVError()]
-        client = await hass_ws_client(hass)
-        await client.send_json_auto_id(
-            {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
-        )
-        assert (await client.receive_json())["success"]
-    await hass.async_block_till_done()
-    calendar.search.side_effect = server.search
-    server.store("a", "X-APPLE-SORT-ORDER:100", "DESCRIPTION:Added elsewhere")
-
-    with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "a", **{ATTR_STATUS: "completed"})
-    assert err.value.translation_key == "item_changed"
-    assert "DESCRIPTION:Added elsewhere" in server.todos["a"]
-
-
-@pytest.mark.parametrize("first_write", ["update", "move"])
+@pytest.mark.parametrize("own_write", OWN_WRITES_BEFORE_REFRESH)
 async def test_update_item_changed_elsewhere_after_own_write_before_refresh(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     calendar: Mock,
     server: FakeServer,
     hass_ws_client: WebSocketGenerator,
-    first_write: str,
+    own_write: OwnWrite,
+    uid: str,
 ) -> None:
     """Test an item changed after an own write is refused before the list is read."""
     server.store("a", "X-APPLE-SORT-ORDER:100")
     server.store("b", "X-APPLE-SORT-ORDER:200")
     await hass.config_entries.async_setup(config_entry.entry_id)
 
-    if first_write == "update":
-        calendar.search.side_effect = DAVError
-        await update_description(hass, "Own")
-    else:
-        calendar.search.side_effect = [server.search(), DAVError()]
-        client = await hass_ws_client(hass)
-        await client.send_json_auto_id(
-            {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
-        )
-        assert (await client.receive_json())["success"]
+    await own_write(hass, hass_ws_client, calendar, server)
     await hass.async_block_till_done()
     calendar.search.side_effect = DAVError
-    server.store("b", "DESCRIPTION:Added elsewhere")
+    server.store(uid, "DESCRIPTION:Added elsewhere")
 
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+        await update_item(hass, uid, **{ATTR_STATUS: "completed"})
     assert err.value.translation_key == "item_changed"
-    assert "DESCRIPTION:Added elsewhere" in server.todos["b"]
+    assert "DESCRIPTION:Added elsewhere" in server.todos[uid]
 
 
 async def test_update_item_moved_after_it_changed_elsewhere(
@@ -2807,12 +2924,7 @@ async def test_update_item_moved_after_it_changed_elsewhere(
     await hass.config_entries.async_setup(config_entry.entry_id)
     server.store("b", "X-APPLE-SORT-ORDER:200", "DESCRIPTION:Added elsewhere")
 
-    calendar.search.side_effect = [server.search(), DAVError()]
-    client = await hass_ws_client(hass)
-    await client.send_json_auto_id(
-        {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
-    )
-    assert (await client.receive_json())["success"]
+    await move_before_refresh(hass, hass_ws_client, calendar, server)
     await hass.async_block_till_done()
     calendar.search.side_effect = DAVError
 
@@ -2822,18 +2934,14 @@ async def test_update_item_moved_after_it_changed_elsewhere(
     assert "DESCRIPTION:Added elsewhere" in server.todos["b"]
 
 
-@pytest.mark.parametrize(
-    "changed_elsewhere", [False, True], ids=["unchanged", "changed_elsewhere"]
-)
 async def test_update_item_spread_out_by_move(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     calendar: Mock,
     server: FakeServer,
     hass_ws_client: WebSocketGenerator,
-    changed_elsewhere: bool,
 ) -> None:
-    """Test an item spread out by a move is checked like the moved one."""
+    """Test an item spread out by a move can be updated before the list is read."""
     server.store("a", "X-APPLE-SORT-ORDER:100")
     server.store("b", "X-APPLE-SORT-ORDER:101")
     server.store("c", "X-APPLE-SORT-ORDER:102")
@@ -2853,20 +2961,9 @@ async def test_update_item_spread_out_by_move(
     await hass.async_block_till_done()
     assert "X-APPLE-SORT-ORDER:101" not in server.todos["b"]
     calendar.search.side_effect = DAVError
-    if changed_elsewhere:
-        server.store_ics(
-            "b",
-            server.todos["b"].replace(
-                "END:VTODO", "DESCRIPTION:Added elsewhere\nEND:VTODO"
-            ),
-        )
-        with pytest.raises(HomeAssistantError) as err:
-            await update_item(hass, "b", **{ATTR_STATUS: "completed"})
-        assert err.value.translation_key == "item_changed"
-        assert "DESCRIPTION:Added elsewhere" in server.todos["b"]
-    else:
-        await update_item(hass, "b", **{ATTR_STATUS: "completed"})
-        assert "STATUS:COMPLETED" in server.todos["b"].splitlines()
+
+    await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+    assert "STATUS:COMPLETED" in server.todos["b"].splitlines()
 
 
 @pytest.mark.parametrize(
@@ -2882,7 +2979,7 @@ async def test_update_item_changed_elsewhere_after_lookup_with_schedule_tag(
     etag: str | None,
     fixed_schedule_tag: str | None,
 ) -> None:
-    """Test an item with a Schedule-Tag, as Xandikos gives every item, is saved as listed."""
+    """Test a todo with a Schedule-Tag isn't saved over a later change."""
     server.schedule_tags = True
     server.fixed_schedule_tag = fixed_schedule_tag
     server.store("a", etag=etag)
@@ -2906,77 +3003,35 @@ async def test_update_item_changed_elsewhere_after_lookup_with_schedule_tag(
     assert "DESCRIPTION:Added elsewhere" in lines
 
 
-@pytest.mark.parametrize("stored", [False, True], ids=["not_stored", "stored"])
+@pytest.mark.parametrize(
+    "fail_next_put",
+    [
+        pytest.param(FakeServer.drop_next_put, id="not_stored"),
+        pytest.param(FakeServer.time_out_next_put, id="stored"),
+    ],
+)
 async def test_update_item_changed_elsewhere_after_own_save_failed(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     calendar: Mock,
-    dav_client: Mock,
     server: FakeServer,
-    stored: bool,
+    fail_next_put: Callable[[FakeServer], None],
 ) -> None:
     """Test an item is still checked after a failed save, also if no read follows."""
     server.store("a")
     await hass.config_entries.async_setup(config_entry.entry_id)
     calendar.search.side_effect = DAVError
 
-    def time_out(url: str, data: str, headers: dict[str, str]) -> None:
-        if stored:
-            server.put(url, data, headers)
-        raise caldav_requests.exceptions.Timeout
-
-    dav_client.put.side_effect = time_out
+    fail_next_put(server)
     with pytest.raises(HomeAssistantError, match="CalDAV save error"):
         await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
     await hass.async_block_till_done()
-    dav_client.put.side_effect = server.put
     server.store("a", "DESCRIPTION:Added elsewhere")
 
     with pytest.raises(HomeAssistantError) as err:
         await update_item(hass, "a", **{ATTR_STATUS: "completed"})
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos["a"]
-
-
-async def test_update_item_after_own_save_timed_out_during_read(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    calendar: Mock,
-    dav_client: Mock,
-    server: FakeServer,
-) -> None:
-    """Test a read that a stored but timed out save overtook doesn't refuse the next one."""
-    server.store("a")
-    await hass.config_entries.async_setup(config_entry.entry_id)
-
-    def store_then_time_out(url: str, data: str, headers: dict[str, str]) -> None:
-        server.put(url, data, headers)
-        raise caldav_requests.exceptions.Timeout
-
-    errors: list[HomeAssistantError] = []
-
-    def save_during_search(**kwargs: Any) -> list[Todo]:
-        todos = server.search()
-        calendar.search.side_effect = server.search
-        dav_client.put.side_effect = store_then_time_out
-        try:
-            asyncio.run_coroutine_threadsafe(
-                update_item(hass, "a", **{ATTR_RENAME: "renamed"}), hass.loop
-            ).result()
-        except HomeAssistantError as err:
-            errors.append(err)
-        dav_client.put.side_effect = server.put
-        return todos
-
-    calendar.search.side_effect = save_during_search
-    await async_update_entity(hass, TEST_ENTITY)
-    await hass.async_block_till_done()
-    assert str(errors[0]).startswith("CalDAV save error")
-
-    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
-    lines = server.todos["a"].splitlines()
-    assert "SUMMARY:renamed" in lines
-    assert "STATUS:COMPLETED" in lines
 
 
 @pytest.mark.parametrize(
@@ -3045,27 +3100,17 @@ async def test_update_item_removed_elsewhere_after_lookup(
 async def test_update_item_again_while_it_is_saved(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    dav_client: Mock,
     server: FakeServer,
 ) -> None:
     """Test an update sent while the item is saved doesn't undo that save."""
     server.store("a")
     await hass.config_entries.async_setup(config_entry.entry_id)
-    saving, release = threading.Event(), threading.Event()
-
-    def save_on_release(url: str, data: str, headers: dict[str, str]) -> MagicMock:
-        dav_client.put.side_effect = server.put
-        saving.set()
-        release.wait(5)
-        return server.put(url, data, headers)
-
-    dav_client.put.side_effect = save_on_release
+    saving, release = server.hold_next_put()
     rename = hass.async_create_task(update_item(hass, "a", **{ATTR_RENAME: "renamed"}))
     await hass.async_add_executor_job(saving.wait, 5)
     complete = hass.async_create_task(
         update_item(hass, "a", **{ATTR_STATUS: "completed"})
     )
-    await asyncio.sleep(0)
     release.set()
     await rename
 
@@ -3086,7 +3131,6 @@ async def test_update_item_again_while_it_is_saved(
 async def test_write_item_changed_elsewhere_and_read_while_waiting(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    dav_client: Mock,
     server: FakeServer,
     service: TodoServices,
     data: dict[str, Any],
@@ -3095,15 +3139,7 @@ async def test_write_item_changed_elsewhere_and_read_while_waiting(
     server.store("a")
     server.store("b")
     await hass.config_entries.async_setup(config_entry.entry_id)
-    saving, release = threading.Event(), threading.Event()
-
-    def save_on_release(url: str, data: str, headers: dict[str, str]) -> MagicMock:
-        dav_client.put.side_effect = server.put
-        saving.set()
-        release.wait(5)
-        return server.put(url, data, headers)
-
-    dav_client.put.side_effect = save_on_release
+    saving, release = server.hold_next_put()
     rename = hass.async_create_task(update_item(hass, "b", **{ATTR_RENAME: "renamed"}))
     await hass.async_add_executor_job(saving.wait, 5)
     waiting = hass.async_create_task(
@@ -3115,7 +3151,6 @@ async def test_write_item_changed_elsewhere_and_read_while_waiting(
             blocking=True,
         )
     )
-    await asyncio.sleep(0)
     server.store("a", "DESCRIPTION:Added elsewhere")
     await async_update_entity(hass, TEST_ENTITY)
     release.set()
@@ -3125,3 +3160,137 @@ async def test_write_item_changed_elsewhere_and_read_while_waiting(
         await waiting
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos["a"]
+
+
+async def test_remove_item_changed_elsewhere_after_lookup(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+) -> None:
+    """Test a delete of an item changed after its lookup is refused."""
+    server.store("a")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    def change_after_lookup(uid: str) -> Todo:
+        todo = server.lookup(uid)
+        server.store("a", "DESCRIPTION:Added elsewhere")
+        return todo
+
+    calendar.get_todo_by_uid.side_effect = change_after_lookup
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            TODO_DOMAIN,
+            TodoServices.REMOVE_ITEM,
+            {ATTR_ITEM: ["a"]},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "item_changed"
+    assert "DESCRIPTION:Added elsewhere" in server.todos["a"].splitlines()
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "expected_items"),
+    [
+        pytest.param(
+            TodoServices.UPDATE_ITEM,
+            {ATTR_ITEM: "b", ATTR_RENAME: "renamed"},
+            [
+                {"uid": "b", "summary": "renamed", "status": "needs_action"},
+                {"uid": "a", "summary": "a", "status": "needs_action"},
+            ],
+            id="update",
+        ),
+        pytest.param(
+            TodoServices.REMOVE_ITEM,
+            {ATTR_ITEM: ["b"]},
+            [{"uid": "a", "summary": "a", "status": "needs_action"}],
+            id="remove",
+        ),
+    ],
+)
+async def test_write_item_waiting_for_own_move(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    server: FakeServer,
+    hass_ws_client: WebSocketGenerator,
+    service: TodoServices,
+    data: dict[str, Any],
+    expected_items: list[dict[str, Any]],
+) -> None:
+    """Test a write sent while the item is moved goes through after the move."""
+    server.store("a", "X-APPLE-SORT-ORDER:100")
+    server.store("b", "X-APPLE-SORT-ORDER:200")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    saving, release = server.hold_next_put()
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
+    )
+    await hass.async_add_executor_job(saving.wait, 5)
+    waiting = hass.async_create_task(
+        hass.services.async_call(
+            TODO_DOMAIN,
+            service,
+            data,
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
+            blocking=True,
+        )
+    )
+    release.set()
+    assert (await client.receive_json())["success"]
+    await waiting
+    await hass.async_block_till_done()
+
+    assert await get_items(hass) == expected_items
+
+
+async def test_update_item_shown_as_saved_when_read_fails(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test subscribers get the saved item even if the list can't be read after it."""
+    server.store("a")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "todo/item/subscribe", "entity_id": TEST_ENTITY}
+    )
+    assert (await client.receive_json())["success"]
+    assert (await client.receive_json())["event"]["items"][0]["summary"] == "a"
+    calendar.get_objects_by_sync_token.side_effect = DAVError
+    calendar.search.side_effect = DAVError
+
+    await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
+    await hass.async_block_till_done()
+
+    assert (await client.receive_json())["event"]["items"][0]["summary"] == "renamed"
+
+
+async def test_complete_item_by_intent_reads_the_list_again(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+) -> None:
+    """Test an item completed by an intent is followed by a read of the list."""
+    server.store("a")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await todo_intent.async_setup_intents(hass)
+    reads = calendar.search.call_count
+
+    await intent.async_handle(
+        hass,
+        "test",
+        todo_intent.INTENT_LIST_COMPLETE_ITEM,
+        {"item": {"value": "a"}, "name": {"value": ENTITY_NAME}},
+    )
+    await hass.async_block_till_done()
+
+    assert "STATUS:COMPLETED" in server.todos["a"].splitlines()
+    assert calendar.search.call_count == reads + 1
