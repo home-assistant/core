@@ -9,7 +9,7 @@ import logging
 import uuid
 from xml.etree.ElementTree import ParseError
 
-from pyhik.constants import SENSOR_MAP
+from pyhik.constants import NVR_DEVICE, SENSOR_MAP
 from pyhik.hikvision import HikCamera, VideoChannel, get_video_channels
 from pyhik.image import ImageChannelInfo
 from pyhik.isapi import (
@@ -46,7 +46,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .const import CONF_RANDOM_ID, DOMAIN
+from .const import CONF_RANDOM_ID, CONF_RECORDER, DOMAIN
 from .coordinator import (
     HikvisionImageClient,
     HikvisionImageCoordinator,
@@ -100,8 +100,8 @@ class HikvisionData:
     stream_id: str
     device_name: str
     device_type: str
-    # An NVR: its attached cameras are read through it, each on a device of its
-    # own.
+    # An NVR, or a recorder that reports the type of a camera: its attached
+    # cameras are read through it, each on a device of its own.
     is_nvr: bool
     host: str
     username: str
@@ -294,7 +294,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     device_name = camera.get_name or host
     device_type = camera.get_type or "Camera"
-    is_nvr = device_type == "NVR"
+    is_nvr = device_type == "NVR" or entry.data.get(CONF_RECORDER, False)
+    if is_nvr:
+        # Also a recorder that reports a camera type: pyHik only asks for the video
+        # of each of its cameras by channel once it knows the device is a recorder.
+        camera.device_type = NVR_DEVICE
 
     # For NVRs, fetch video channel information
     channels: dict[int, VideoChannel] = {}
@@ -689,6 +693,12 @@ class _ImageDiscovery:
             _async_retry_image_settings_later(self._hass, self._entry)
             return []
         except ISAPIError as err:
+            # Some recorders report the type of a camera, so the device type cannot
+            # tell them apart. They answer the camera's endpoints with an error, but
+            # list the cameras attached to them on the NVR's.
+            if await self._async_list_image_channels(quiet=True):
+                self._async_set_up_as_a_recorder()
+                return []
             if isinstance(err, ISAPINotSupportedError):
                 _LOGGER.debug("%s does not support image settings", host)
             else:
@@ -705,8 +715,33 @@ class _ImageDiscovery:
             return []
         return [coordinator]
 
-    async def _async_list_image_channels(self) -> list[ImageChannelInfo]:
-        """Return the enabled cameras an NVR lists, or none if it cannot list them."""
+    @callback
+    def _async_set_up_as_a_recorder(self) -> None:
+        """Record that the device is a recorder, and set it up again as one.
+
+        Everything else was set up as for a camera: its events and its video on
+        the device of the recorder. Set up as an NVR, each attached camera gets a
+        device of its own, with its events, its video and its image settings.
+        """
+        _LOGGER.info(
+            "%s reports the type of a camera but is a recorder: setting it up as an "
+            "NVR",
+            self._host,
+        )
+        self._hass.config_entries.async_update_entry(
+            self._entry, data={**self._entry.data, CONF_RECORDER: True}
+        )
+        # Once this setup ends: a reload waits for it.
+        self._hass.config_entries.async_schedule_reload(self._entry.entry_id)
+
+    async def _async_list_image_channels(
+        self, *, quiet: bool
+    ) -> list[ImageChannelInfo]:
+        """Return the enabled cameras an NVR lists, or none if it cannot list them.
+
+        With ``quiet`` a failure to list them is only logged for debugging, as the
+        device may simply not be an NVR.
+        """
         host = self._host
         try:
             image_channels = await self._async_send(
@@ -718,7 +753,7 @@ class _ImageDiscovery:
             if _may_work_later(err):
                 # Whether it is logged or not: the device may only have been busy.
                 _async_retry_image_settings_later(self._hass, self._entry)
-            if isinstance(err, ISAPINotSupportedError):
+            if quiet or isinstance(err, ISAPINotSupportedError):
                 _LOGGER.debug("%s does not list image channels: %s", host, err)
             elif isinstance(err, ISAPIAuthError):
                 _LOGGER.warning(
@@ -740,7 +775,7 @@ class _ImageDiscovery:
         host = self._host
         client = self._shared.client
         coordinators: list[HikvisionImageCoordinator] = []
-        for image_channel in await self._async_list_image_channels():
+        for image_channel in await self._async_list_image_channels(quiet=False):
             channel = image_channel.id
             what = f"channel {channel} of {host}"
             try:
