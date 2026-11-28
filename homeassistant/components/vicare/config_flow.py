@@ -5,14 +5,19 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
+    ConfigEntry,
     ConfigFlowResult,
 )
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_TOKEN
+from homeassistant.exceptions import (
+    ImplementationUnavailableError,
+    OAuth2TokenRequestBaseError,
+)
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
@@ -47,19 +52,38 @@ class ViCareFlowHandler(
         """Return logger."""
         return logging.getLogger(__name__)
 
+    async def _async_get_user_data(self, access_token: str) -> dict[str, Any]:
+        """Return user data for an access token."""
+        session = async_get_clientsession(self.hass)
+        async with asyncio.timeout(10):
+            async with session.get(
+                USER_DATA_URL,
+                headers={"Authorization": f"Bearer {access_token}"},
+            ) as response:
+                response.raise_for_status()
+                user_data: dict[str, Any] = await response.json()
+                return user_data
+
+    async def _async_get_legacy_account_id(self, entry: ConfigEntry) -> str:
+        """Return the account ID of an entry created before account IDs."""
+        implementation = (
+            await config_entry_oauth2_flow.async_get_config_entry_implementation(
+                self.hass, entry
+            )
+        )
+        session = config_entry_oauth2_flow.OAuth2Session(
+            self.hass, entry, implementation
+        )
+        await session.async_ensure_token_valid()
+        user_data = await self._async_get_user_data(session.token[CONF_ACCESS_TOKEN])
+        return str(user_data["id"])
+
     @override
     async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
         """Create an entry after OAuth or update existing for reauth."""
-        session = async_get_clientsession(self.hass)
         access_token = data[CONF_TOKEN][CONF_ACCESS_TOKEN]
         try:
-            async with asyncio.timeout(10):
-                async with session.get(
-                    USER_DATA_URL,
-                    headers={"Authorization": f"Bearer {access_token}"},
-                ) as response:
-                    response.raise_for_status()
-                    user_data = await response.json()
+            user_data = await self._async_get_user_data(access_token)
         except TimeoutError, ClientError:
             return self.async_abort(reason="cannot_connect")
         except ValueError:
@@ -73,10 +97,36 @@ class ViCareFlowHandler(
             self.logger.exception("Invalid user data received from Viessmann")
             return self.async_abort(reason="unknown")
 
+        if self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE):
+            for entry in self._async_current_entries():
+                if not _is_legacy_unique_id(entry.unique_id):
+                    continue
+                try:
+                    legacy_account_id = await self._async_get_legacy_account_id(entry)
+                except (
+                    TimeoutError,
+                    ClientError,
+                    ImplementationUnavailableError,
+                    OAuth2TokenRequestBaseError,
+                ) as err:
+                    if (
+                        isinstance(err, ClientResponseError)
+                        and 400 <= err.status <= 499
+                    ):
+                        return self.async_abort(reason="legacy_reconfigure_required")
+                    return self.async_abort(reason="cannot_connect")
+                except KeyError, TypeError, ValueError:
+                    self.logger.exception("Invalid user data received from Viessmann")
+                    return self.async_abort(reason="unknown")
+                if legacy_account_id == account_id:
+                    return self.async_abort(reason="already_configured_account")
+
         await self.async_set_unique_id(account_id)
         if self.source == SOURCE_REAUTH:
             reauth_entry = self._get_reauth_entry()
-            if not _is_legacy_unique_id(reauth_entry.unique_id):
+            if _is_legacy_unique_id(reauth_entry.unique_id):
+                self._abort_if_unique_id_configured(error="already_configured_account")
+            else:
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
             return self.async_update_reload_and_abort(
                 reauth_entry,
@@ -85,7 +135,9 @@ class ViCareFlowHandler(
             )
         if self.source == SOURCE_RECONFIGURE:
             reconfigure_entry = self._get_reconfigure_entry()
-            if not _is_legacy_unique_id(reconfigure_entry.unique_id):
+            if _is_legacy_unique_id(reconfigure_entry.unique_id):
+                self._abort_if_unique_id_configured(error="already_configured_account")
+            else:
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
             return self.async_update_reload_and_abort(
                 reconfigure_entry,
@@ -125,6 +177,12 @@ class ViCareFlowHandler(
         self, discovery_info: DhcpServiceInfo
     ) -> ConfigFlowResult:
         """Invoke when a Viessmann MAC address is discovered on the network."""
+        if (discovery_key := self.context.get("discovery_key")) and any(
+            discovery_key in entry.discovery_keys.get(discovery_key.domain, ())
+            for entry in self._async_current_entries()
+        ):
+            return self.async_abort(reason="already_configured")
+
         formatted_mac = format_mac(discovery_info.macaddress)
         _LOGGER.debug("Found device with mac %s", formatted_mac)
 

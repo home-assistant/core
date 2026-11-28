@@ -1,18 +1,23 @@
 """Test the ViCare config flow."""
 
 from http import HTTPStatus
+from typing import Any
 
 from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator
+from yarl import URL
 
 from homeassistant.components.vicare.const import DOMAIN
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers import config_entry_oauth2_flow, discovery_flow
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
@@ -32,6 +37,22 @@ DHCP_INFO = DhcpServiceInfo(
     hostname="mock_hostname",
     macaddress=MOCK_MAC.lower().replace(":", ""),
 )
+DHCP_DISCOVERY_KEY = discovery_flow.DiscoveryKey(
+    domain="dhcp", key=DHCP_INFO.macaddress, version=1
+)
+
+
+def _make_legacy_entry(
+    mock_config_entry: MockConfigEntry, unique_id: str | None
+) -> MockConfigEntry:
+    """Return a config entry created before account IDs."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=unique_id,
+        version=2,
+        minor_version=1,
+        data=dict(mock_config_entry.data),
+    )
 
 
 def _mock_user_response(
@@ -146,6 +167,128 @@ async def test_duplicate_account_flow(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured_account"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+@pytest.mark.parametrize(
+    "legacy_unique_id",
+    [None, format_mac(MOCK_MAC)],
+    ids=["no_unique_id", "mac_unique_id"],
+)
+async def test_duplicate_legacy_account_flow(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    legacy_unique_id: str | None,
+) -> None:
+    """Test that a legacy entry is detected as a duplicate account."""
+    _make_legacy_entry(mock_config_entry, legacy_unique_id).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    _mock_user_response(aioclient_mock)
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured_account"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_second_account_with_legacy_entry_flow(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that another account can be added next to a legacy entry."""
+    _make_legacy_entry(mock_config_entry, None).add_to_hass(hass)
+    responses = [
+        {"id": "second-user-id", "loginId": "second@example.com"},
+        {"id": USER_ID, "loginId": USER_LOGIN_ID},
+    ]
+
+    async def _user_data_response(
+        method: str, url: URL, data: dict[str, Any] | None
+    ) -> AiohttpClientMockResponse:
+        return AiohttpClientMockResponse(method, url, json=responses.pop(0))
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    aioclient_mock.get(USER_DATA_URL, side_effect=_user_data_response)
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "second@example.com"
+    assert result["result"].unique_id == "second-user-id"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+@pytest.mark.parametrize(
+    ("error_response", "expected_reason"),
+    [
+        pytest.param(
+            {"status": 403, "json": {}},
+            "legacy_reconfigure_required",
+            id="legacy_reconfigure_required",
+        ),
+        pytest.param(
+            {"status": 500, "json": {}},
+            "cannot_connect",
+            id="cannot_connect",
+        ),
+        pytest.param(
+            {"status": 200, "json": {}},
+            "unknown",
+            id="invalid_user_data",
+        ),
+    ],
+)
+async def test_legacy_account_verification_error(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    error_response: dict[str, Any],
+    expected_reason: str,
+) -> None:
+    """Test that setup stops when a legacy account cannot be verified."""
+    _make_legacy_entry(mock_config_entry, None).add_to_hass(hass)
+    responses = [
+        {
+            "status": 200,
+            "json": {"id": "second-user-id", "loginId": "second@example.com"},
+        },
+        error_response,
+    ]
+
+    async def _user_data_response(
+        method: str, url: URL, data: dict[str, Any] | None
+    ) -> AiohttpClientMockResponse:
+        response = responses.pop(0)
+        return AiohttpClientMockResponse(
+            method,
+            url,
+            status=response["status"],
+            json=response["json"],
+        )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    aioclient_mock.get(USER_DATA_URL, side_effect=_user_data_response)
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == expected_reason
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
@@ -296,13 +439,7 @@ async def test_reauth_updates_legacy_unique_id(
     legacy_unique_id: str | None,
 ) -> None:
     """Test reauth adds the account unique ID to legacy entries."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=legacy_unique_id,
-        version=2,
-        minor_version=1,
-        data=dict(mock_config_entry.data),
-    )
+    entry = _make_legacy_entry(mock_config_entry, legacy_unique_id)
     entry.add_to_hass(hass)
 
     result = await entry.start_reauth_flow(hass)
@@ -314,6 +451,50 @@ async def test_reauth_updates_legacy_unique_id(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
+    assert entry.unique_id == USER_ID
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_reauth_legacy_account_already_configured(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that legacy migration cannot duplicate an existing account entry."""
+    mock_config_entry.add_to_hass(hass)
+    entry = _make_legacy_entry(mock_config_entry, None)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    _mock_user_response(aioclient_mock)
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured_account"
+    assert entry.unique_id is None
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_reconfigure_updates_legacy_unique_id(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfigure adds the account unique ID to legacy entries."""
+    entry = _make_legacy_entry(mock_config_entry, None)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    _mock_user_response(aioclient_mock)
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
     assert entry.unique_id == USER_ID
 
 
@@ -355,7 +536,7 @@ async def test_dhcp_flow(
     """Test we can setup from DHCP discovery."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
-        context={"source": SOURCE_DHCP},
+        context={"source": SOURCE_DHCP, "discovery_key": DHCP_DISCOVERY_KEY},
         data=DHCP_INFO,
     )
 
@@ -365,6 +546,34 @@ async def test_dhcp_flow(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == USER_LOGIN_ID
     assert result["result"].unique_id == USER_ID
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_dhcp_rediscovery_after_account_setup(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test that rediscovering a configured gateway does not restart OAuth."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP, "discovery_key": DHCP_DISCOVERY_KEY},
+        data=DHCP_INFO,
+    )
+
+    _mock_user_response(aioclient_mock)
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USER_ID
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP, "discovery_key": DHCP_DISCOVERY_KEY},
+        data=DHCP_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 async def test_dhcp_already_configured(hass: HomeAssistant) -> None:
@@ -378,7 +587,7 @@ async def test_dhcp_already_configured(hass: HomeAssistant) -> None:
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
-        context={"source": SOURCE_DHCP},
+        context={"source": SOURCE_DHCP, "discovery_key": DHCP_DISCOVERY_KEY},
         data=DHCP_INFO,
     )
     assert result["type"] is FlowResultType.ABORT
@@ -394,7 +603,7 @@ async def test_dhcp_additional_account(
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
-        context={"source": SOURCE_DHCP},
+        context={"source": SOURCE_DHCP, "discovery_key": DHCP_DISCOVERY_KEY},
         data=DHCP_INFO,
     )
 
