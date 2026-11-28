@@ -44,8 +44,9 @@ class ViCareErrorEvent(ViCareCoordinatorEntity, EventEntity):
     """Fires when a device error is raised or cleared.
 
     An error that comes and goes between two history fetches fires both. The
-    coordinator saves the history, so the errors raised or cleared while Home
-    Assistant was stopped fire after it starts again.
+    coordinator saves the history and the events not fired yet, so the errors
+    raised or cleared while Home Assistant was stopped fire after it starts
+    again, and none twice.
     """
 
     _attr_translation_key = "error"
@@ -65,10 +66,8 @@ class ViCareErrorEvent(ViCareCoordinatorEntity, EventEntity):
 
     @override
     def _read_value(self) -> None:
-        """Take the new error events of this device."""
-        self._pending.extend(
-            self.coordinator.take_new_error_events(self._vicare_device_id)
-        )
+        """Read the new error events of this device that are still to fire."""
+        self._pending = self.coordinator.pending_error_events(self._vicare_device_id)
 
     @callback
     @override
@@ -80,6 +79,8 @@ class ViCareErrorEvent(ViCareCoordinatorEntity, EventEntity):
         if not self.available:
             return
         pending, self._pending = self._pending, []
+        if not pending:
+            return
         for event in pending:
             error_time = event.event_timestamp or event.created_at
             self._trigger_event(
@@ -91,3 +92,5 @@ class ViCareErrorEvent(ViCareCoordinatorEntity, EventEntity):
                 },
             )
             self.async_write_ha_state()
+        # Fired, so a restart from here on does not fire them again.
+        self.coordinator.async_acknowledge_error_events(pending)

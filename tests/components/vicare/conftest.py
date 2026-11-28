@@ -150,16 +150,23 @@ class MockViCareService:
         event_type: str | None = None,
         *,
         limit: int | None = None,
+        cursor: str | None = None,
         **kwargs: Any,
     ) -> ViCareEventPage:
-        """Return the gateway's events, filtered by type, newest first."""
+        """Return a page of the gateway's events, filtered by type, newest first.
+
+        The cursor is the offset of the next page, like an opaque one would be.
+        """
         events = [
             event
             for event in self.events
             if event_type is None or event["eventType"] == event_type
         ]
+        start = int(cursor or 0)
+        end = len(events) if limit is None else start + limit
+        next_cursor = str(end) if end < len(events) else ""
         return ViCareEventPage.from_payload(
-            {"cursor": {"next": ""}, "data": events[:limit]}
+            {"cursor": {"next": next_cursor}, "data": events[start:end]}
         )
 
     def _fetch_all_features(self, accessor: ViCareDeviceAccessor):

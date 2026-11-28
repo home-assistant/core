@@ -1,9 +1,9 @@
 """DataUpdateCoordinator for the ViCare integration."""
 
-from collections import defaultdict
 from collections.abc import Callable
 from datetime import timedelta
 import logging
+from threading import Lock
 from typing import Any, override
 
 from PyViCare.PyViCareDevice import Device as PyViCareDevice
@@ -22,7 +22,11 @@ from PyViCare.PyViCareUtils import (
 import requests
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    OAuth2TokenRequestBaseError,
+    OAuth2TokenRequestReauthError,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -40,6 +44,9 @@ BACKOFF_STEPS = (300, 600, 900)  # 5min, 10min, 15min
 ERROR_EVENTS_EVERY = 10
 # Newest error events of the gateway per fetch.
 ERROR_EVENTS_LIMIT = 100
+# Further pages the first fetch reads, for errors raised before the newest
+# page that still stand. Later fetches start from the saved history.
+ERROR_EVENTS_BACKFILL_PAGES = 4
 
 ERROR_HISTORY_STORAGE_VERSION = 1
 ERROR_HISTORY_SAVE_DELAY = 10
@@ -64,6 +71,12 @@ def error_history_store_key(entry_id: str) -> str:
     return f"{DOMAIN}.{entry_id}.error_history"
 
 
+def _error_history_store(
+    hass: HomeAssistant, entry_id: str
+) -> Store[dict[str, dict[str, Any]]]:
+    return Store(hass, ERROR_HISTORY_STORAGE_VERSION, error_history_store_key(entry_id))
+
+
 class ViCareErrorHistoryStore:
     """The saved error history of each gateway of a config entry.
 
@@ -73,10 +86,14 @@ class ViCareErrorHistoryStore:
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Initialize the store."""
-        self._store: Store[dict[str, dict[str, Any]]] = Store(
-            hass, ERROR_HISTORY_STORAGE_VERSION, error_history_store_key(entry_id)
-        )
+        self._store = _error_history_store(hass, entry_id)
         self._histories: dict[str, dict[str, Any]] = {}
+        self._unsaved = False
+
+    @staticmethod
+    async def async_remove(hass: HomeAssistant, entry_id: str) -> None:
+        """Remove the saved histories of a config entry."""
+        await _error_history_store(hass, entry_id).async_remove()
 
     async def async_load(self) -> None:
         """Load the saved histories."""
@@ -93,9 +110,18 @@ class ViCareErrorHistoryStore:
     def async_save(self, gateway_serial: str, history: dict[str, Any]) -> None:
         """Save the history of a gateway, as returned by its as_dict()."""
         self._histories[gateway_serial] = history
-        self._store.async_delay_save(
-            lambda: dict(self._histories), ERROR_HISTORY_SAVE_DELAY
-        )
+        self._unsaved = True
+        self._store.async_delay_save(self._data_to_save, ERROR_HISTORY_SAVE_DELAY)
+
+    async def async_flush(self) -> None:
+        """Write a save still due now, before the entry unloads."""
+        if self._unsaved:
+            # Also cancels the delayed save, which could outlive the entry.
+            await self._store.async_save(self._data_to_save())
+
+    def _data_to_save(self) -> dict[str, dict[str, Any]]:
+        self._unsaved = False
+        return dict(self._histories)
 
 
 class ViCareCoordinator(DataUpdateCoordinator[None]):
@@ -138,10 +164,10 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
         # True once the history was fetched since setup.
         self.error_history_fetched = False
         self._error_history_store = error_history_store
+        # Updated in the executor, acknowledged from the event loop.
+        self._error_history_lock = Lock()
         self._error_history = error_history_store.history(accessor.serial)
         self._error_history_to_save: dict[str, Any] | None = None
-        # Error events not yet handed to the device's event entity.
-        self._new_error_events: dict[str, list[ViCareEvent]] = {}
         self._refreshes_until_error_events = 0
 
     @callback
@@ -156,11 +182,24 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
 
     def active_errors(self, device_id: str) -> list[ViCareEvent]:
         """Return the raises of the errors of the device that stand."""
-        return self._error_history.active_errors(device_id)
+        with self._error_history_lock:
+            return self._error_history.active_errors(device_id)
 
-    def take_new_error_events(self, device_id: str) -> list[ViCareEvent]:
-        """Return the device's new error events, oldest first, only once."""
-        return self._new_error_events.pop(device_id, [])
+    def pending_error_events(self, device_id: str) -> list[ViCareEvent]:
+        """Return the device's new error events not acknowledged, oldest first.
+
+        They are saved until acknowledged, so a restart does not lose them.
+        """
+        with self._error_history_lock:
+            return self._error_history.pending(device_id)
+
+    @callback
+    def async_acknowledge_error_events(self, events: list[ViCareEvent]) -> None:
+        """Take error events off the pending ones once they were fired."""
+        with self._error_history_lock:
+            self._error_history.acknowledge(events)
+            history = self._error_history.as_dict()
+        self._error_history_store.async_save(self._accessor.serial, history)
 
     @override
     async def _async_update_data(self) -> None:
@@ -241,8 +280,6 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
 
     def _refresh_error_events(self) -> None:
         """Fetch the error history when due. Runs in the executor."""
-        # Events the entity did not take, such as of a disabled one, lapse.
-        self._new_error_events = {}
         if not self.error_events_supported:
             return
         if self._refreshes_until_error_events > 0:
@@ -251,13 +288,12 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
         # A failed fetch waits its turn too, or it would spend a call each refresh.
         self._refreshes_until_error_events = ERROR_EVENTS_EVERY - 1
         try:
-            page = self._device.service.fetch_events(
-                self._accessor,
-                EVENT_TYPE_DEVICE_ERROR,
-                gateway_serials=self._accessor.serial,
-                limit=ERROR_EVENTS_LIMIT,
-            )
-        except PyViCareNotPaidForError:
+            events = self._fetch_error_events()
+        except PyViCareInvalidCredentialsError as err:
+            raise ConfigEntryAuthFailed from err
+        except OAuth2TokenRequestReauthError:
+            raise
+        except PyViCareNotPaidForError, PyViCareNotSupportedFeatureError:
             _LOGGER.debug(
                 "The event history is not available for gateway %s",
                 self._accessor.serial,
@@ -265,6 +301,7 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
             self.error_events_supported = False
             return
         except (
+            OAuth2TokenRequestBaseError,
             PyViCareDeviceCommunicationError,
             PyViCareInternalServerError,
             PyViCareInvalidDataError,
@@ -278,10 +315,34 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
                 err,
             )
             return
-        new: defaultdict[str, list[ViCareEvent]] = defaultdict(list)
-        for event in self._error_history.update(page.events):
-            if event.device_id:
-                new[event.device_id].append(event)
-        self._new_error_events = dict(new)
+        with self._error_history_lock:
+            self._error_history.update(events)
+            self._error_history_to_save = self._error_history.as_dict()
         self.error_history_fetched = True
-        self._error_history_to_save = self._error_history.as_dict()
+
+    def _fetch_error_events(self) -> list[ViCareEvent]:
+        """Fetch the newest error events, newest first.
+
+        Without a saved history it also reads a few pages further back, for
+        errors raised before the newest page that still stand.
+        """
+        with self._error_history_lock:
+            pages = (
+                1
+                if self._error_history.initialized
+                else ERROR_EVENTS_BACKFILL_PAGES + 1
+            )
+        events: list[ViCareEvent] = []
+        cursor: str | None = None
+        for _ in range(pages):
+            page = self._device.service.fetch_events(
+                self._accessor,
+                EVENT_TYPE_DEVICE_ERROR,
+                gateway_serials=self._accessor.serial,
+                limit=ERROR_EVENTS_LIMIT,
+                cursor=cursor,
+            )
+            events.extend(page.events)
+            if not (cursor := page.next_cursor):
+                break
+        return events

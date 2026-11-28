@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from contextlib import suppress
+from dataclasses import replace
 import logging
 import os
 
@@ -43,7 +44,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.config_entry_oauth2_flow import MY_AUTH_CALLBACK_PATH
-from homeassistant.helpers.storage import STORAGE_DIR, Store
+from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
 
 from .api import ConfigEntryAuth
@@ -54,13 +55,7 @@ from .const import (
     VICARE_TOKEN_FILENAME,
     VIESSMANN_DEVELOPER_PORTAL,
 )
-from .coordinator import (
-    ERROR_HISTORY_STORAGE_VERSION,
-    ViCareCoordinator,
-    ViCareErrorHistoryStore,
-    error_history_store_key,
-    feature_interval,
-)
+from .coordinator import ViCareCoordinator, ViCareErrorHistoryStore, feature_interval
 from .services import async_setup_services
 from .types import ViCareConfigEntry, ViCareData, ViCareDevice
 from .utils import get_device_identifier, get_device_name, get_device_serial, get_rooms
@@ -208,6 +203,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ViCareConfigEntry) -> No
     gateway_count = len(devices_by_gateway)
     error_history_store = ViCareErrorHistoryStore(hass, entry.entry_id)
     await error_history_store.async_load()
+    entry.runtime_data = replace(
+        entry.runtime_data, error_history_store=error_history_store
+    )
     coordinators: list[ViCareCoordinator] = []
     for gateway_devices in devices_by_gateway.values():
         representative = gateway_devices[0]
@@ -391,13 +389,13 @@ def _gateway_delivers_data(config: PyViCareDeviceConfig) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ViCareConfigEntry) -> None:
     """Unload ViCare config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    if (store := entry.runtime_data.error_history_store) is not None:
+        await store.async_flush()
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ViCareConfigEntry) -> None:
     """Remove the saved error history of the config entry."""
-    await Store(
-        hass, ERROR_HISTORY_STORAGE_VERSION, error_history_store_key(entry.entry_id)
-    ).async_remove()
+    await ViCareErrorHistoryStore.async_remove(hass, entry.entry_id)
 
 
 async def async_migrate_devices_and_entities(

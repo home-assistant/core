@@ -28,7 +28,13 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
 from . import async_poll
-from .conftest import MockViCareService, async_setup_error_events, error_events_pyvicare
+from .conftest import (
+    Fixture,
+    MockPyViCare,
+    MockViCareService,
+    async_setup_error_events,
+    error_events_pyvicare,
+)
 
 ENTITY_ID = "event.model0_error"
 DEVICE_ID = "deviceId0"
@@ -151,7 +157,8 @@ def _track_fired(hass: HomeAssistant) -> list[tuple[str, str, str]]:
         old_state, new_state = event.data["old_state"], event.data["new_state"]
         if old_state is None or old_state.state == STATE_UNAVAILABLE:
             return
-        assert new_state is not None
+        if new_state is None or new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return
         fired.append(
             (
                 new_state.attributes[ATTR_EVENT_TYPE],
@@ -269,3 +276,65 @@ async def test_unavailable_when_the_history_is_refused(
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
     assert hass.states.get("binary_sensor.model0_problem").state == STATE_UNAVAILABLE
+
+
+async def _restart(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> MockViCareService:
+    """Unload the entry and set it up again, as a restart would."""
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    return await async_setup_error_events(hass, config_entry, error_events_pyvicare())
+
+
+async def test_events_fired_before_a_restart_do_not_fire_again(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test fired events are not fired again after a restart."""
+    _save_history_of_previous_run(hass_storage)
+    fired = _track_fired(hass)
+    await async_setup_error_events(hass, mock_config_entry, error_events_pyvicare())
+    await async_poll(hass, freezer, mock_config_entry)
+    assert fired == NOVEMBER_26
+
+    await _restart(hass, mock_config_entry)
+    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+    assert fired == NOVEMBER_26
+
+
+async def test_events_not_fired_before_a_restart_fire_after_it(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a restart right after the history was read keeps its new events.
+
+    The history is saved before the entity fires its new events, so they must
+    be saved as pending, not as done.
+    """
+    _save_history_of_previous_run(hass_storage)
+    fired = _track_fired(hass)
+    await async_setup_error_events(hass, mock_config_entry, error_events_pyvicare())
+    assert fired == []
+
+    await _restart(hass, mock_config_entry)
+    await async_poll(hass, freezer, mock_config_entry)
+    assert fired == NOVEMBER_26
+
+
+async def test_device_with_a_logbook_has_the_error_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a device that reports only a logbook reads its errors too."""
+    vicare = MockPyViCare(
+        [Fixture({"type:heatpump"}, "vicare/Vitocal222G_Vitovent300W.json")]
+    )
+    await async_setup_error_events(hass, mock_config_entry, vicare)
+
+    assert hass.states.get(ENTITY_ID) is not None
+    assert hass.states.get("binary_sensor.model0_problem") is not None

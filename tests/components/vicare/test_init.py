@@ -1,6 +1,6 @@
 """Test ViCare initialization and migration."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import Mock, call, patch
 
@@ -8,6 +8,7 @@ from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from PyViCare.PyViCareErrorHistory import ViCareErrorHistory
 from PyViCare.PyViCareUtils import (
     PyViCareDeviceCommunicationError,
     PyViCareInternalServerError,
@@ -23,6 +24,7 @@ import requests
 from homeassistant.components.vicare.const import DEFAULT_CACHE_DURATION, DOMAIN
 from homeassistant.components.vicare.coordinator import (
     ERROR_EVENTS_EVERY,
+    ERROR_EVENTS_LIMIT,
     ERROR_HISTORY_SAVE_DELAY,
     error_history_store_key,
     feature_interval,
@@ -37,6 +39,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
+    OAuth2TokenRequestConnectionError,
     OAuth2TokenRequestReauthError,
     OAuth2TokenRequestTransientError,
 )
@@ -47,7 +50,13 @@ from homeassistant.helpers import (
 )
 
 from . import MODULE, async_poll, setup_integration
-from .conftest import Fixture, MockPyViCare, MockViCareService
+from .conftest import (
+    Fixture,
+    MockPyViCare,
+    MockViCareService,
+    async_setup_error_events,
+    error_events_pyvicare,
+)
 
 # The feature interval of one gateway, stretched to make room for the history.
 UPDATE_INTERVAL = timedelta(seconds=feature_interval(1))
@@ -1225,6 +1234,7 @@ async def test_error_events_every_tenth_refresh(
     assert mock_vicare_error_events.fetch_events.call_args.kwargs == {
         "gateway_serials": "gateway0",
         "limit": 100,
+        "cursor": None,
     }
 
     await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY - 1)
@@ -1321,3 +1331,129 @@ async def test_error_events_not_paid_for(
 
         await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY * 2)
         assert service.fetch_events.call_count == 1
+
+
+async def test_error_history_is_saved_when_unloading(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a reload right after a fetch reads the history of that fetch."""
+    mock_vicare_error_events.add_error_event(
+        "deviceId0", "F.380", True, "2026-11-28T10:00:00.000Z"
+    )
+    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    saved = hass_storage[error_history_store_key(mock_config_entry.entry_id)]
+    history = ViCareErrorHistory.from_dict(saved["data"]["gateway0"])
+    assert [event.error_code for event in history.active_errors("deviceId0")] == [
+        "F.380"
+    ]
+
+
+async def test_removing_right_after_a_fetch_leaves_no_history(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a save still due when the entry is removed does not bring it back."""
+    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=ERROR_HISTORY_SAVE_DELAY))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert error_history_store_key(mock_config_entry.entry_id) not in hass_storage
+
+
+async def test_first_fetch_finds_errors_beyond_the_first_page(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an error raised before the newest page still stands at first setup."""
+    vicare = error_events_pyvicare()
+    service = vicare.services["gateway0"]
+    service.events.clear()
+    service.add_error_event("deviceId0", "F.357", True, "2026-11-01T08:00:00.000Z")
+    for minute in range(ERROR_EVENTS_LIMIT):
+        service.add_error_event(
+            "deviceId0",
+            "F.380",
+            minute % 2 == 0,
+            (datetime(2026, 11, 2, tzinfo=UTC) + timedelta(minutes=minute)).isoformat(),
+        )
+    await async_setup_error_events(hass, mock_config_entry, vicare)
+
+    assert hass.states.get("binary_sensor.model0_problem").state == "on"
+    assert service.fetch_events.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OAuth2TokenRequestConnectionError(domain=DOMAIN),
+        PyViCareDeviceCommunicationError({"extendedPayload": {"reason": "x"}}),
+    ],
+)
+async def test_error_events_transient_failures_keep_the_gateway(
+    hass: HomeAssistant,
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test a failed history fetch, such as a token renewal, keeps the features."""
+    mock_vicare_error_events.fetch_events.side_effect = error
+    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+
+    assert hass.states.get(SENSOR_ID).state != STATE_UNAVAILABLE
+    assert hass.states.get("binary_sensor.model0_problem").state == "off"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PyViCareInvalidCredentialsError({"error": "invalid_token"}),
+        OAuth2TokenRequestReauthError(
+            domain=DOMAIN, request_info=Mock(real_url="https://token"), status=400
+        ),
+    ],
+)
+async def test_error_events_credential_failures_start_reauth(
+    hass: HomeAssistant,
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test invalid credentials in the history fetch ask to reauthenticate."""
+    mock_vicare_error_events.fetch_events.side_effect = error
+    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+async def test_error_events_not_supported(
+    hass: HomeAssistant,
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a history the API does not support is treated as refused."""
+    mock_vicare_error_events.fetch_events.side_effect = (
+        PyViCareNotSupportedFeatureError("events")
+    )
+    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+
+    assert hass.states.get("binary_sensor.model0_problem").state == STATE_UNAVAILABLE
+    assert hass.states.get(SENSOR_ID).state != STATE_UNAVAILABLE

@@ -19,7 +19,7 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 
 if TYPE_CHECKING:
-    from .coordinator import ViCareCoordinator
+    from .coordinator import ViCareCoordinator, ViCareErrorHistoryStore
 
 
 class HeatingProgram(enum.StrEnum):
@@ -94,6 +94,7 @@ class ViCareData:
 
     client: PyViCare
     devices: list[ViCareDevice]
+    error_history_store: ViCareErrorHistoryStore | None = None
 
 
 type ViCareConfigEntry = ConfigEntry[ViCareData]
