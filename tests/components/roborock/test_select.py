@@ -206,8 +206,14 @@ async def test_mop_intensity_select_state(
         "custom_water_flow",
         "extreme",
         "smart_mode",
+        "smart_water",
         "slight",
+        "low",
+        "gentle",
+        "medium",
         "moderate",
+        "high",
+        "extreme",
     ]
 
 
