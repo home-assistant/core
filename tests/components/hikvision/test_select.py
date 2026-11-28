@@ -562,7 +562,7 @@ async def test_flip_direction_turns_flip_on_and_off(
     # Only the flag is stored as changed: the camera has no direction "OFF".
     assert "setting ImageFlip/enabled to false" in caplog.text
     assert "ImageFlipStyle to OFF" not in caplog.text
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     assert coordinator.data.get("ImageFlip/ImageFlipStyle") != "OFF"
     mock_image_settings.set_image_setting.assert_not_called()
     assert hass.states.get(FLIP_DIRECTION).state == "off"
@@ -615,7 +615,7 @@ async def test_no_link_to_an_entity_this_setup_did_not_add(
     setting the integration does not know keeps its path.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     entity_registry.async_get_or_create(
         SELECT_DOMAIN,
         "hikvision",
@@ -876,7 +876,7 @@ async def test_a_linked_write_shows_the_mode_and_its_flag(
     changes anyway.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     (setting,) = (s for s in coordinator.settings if s.path == "BLC/BLCMode")
     started = threading.Event()
     finish = threading.Event()
@@ -924,7 +924,7 @@ async def test_a_conflict_on_a_linked_write_is_explained_only_when_it_fits(
 ) -> None:
     """Test the conflict message of a linked write depends on what it writes."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     setting = ImageSetting(
         path,
         ImageSettingType.SELECT,

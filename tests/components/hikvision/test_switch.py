@@ -470,7 +470,7 @@ async def test_a_renamed_entity_is_still_linked(
 
     assert [e.data["entity_id"] for e in events] == ["switch.renamed_hlc"]
     # Removing the renamed entity forgets it.
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     entity_registry.async_remove("switch.renamed_hlc")
     await hass.async_block_till_done()
     assert "hlc/enabled" not in coordinator.entity_ids
@@ -627,7 +627,7 @@ async def test_settings_switched_off_before_a_failed_request_are_shown(
     assert [flow["context"]["source"] for flow in flows] == (
         [SOURCE_REAUTH] if error.status_code == 401 else []
     )
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     assert coordinator.data["HLC/enabled"] == "false"
     assert "hlc/enabled" not in coordinator.data
     assert [(e.data["name"], e.data.get("entity_id")) for e in events] == [
@@ -900,7 +900,7 @@ async def test_a_value_spelled_otherwise_follows_its_setting(
     the setting has one value.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     assert hass.states.get(HLC).state == STATE_ON
     values = {
         path: value
