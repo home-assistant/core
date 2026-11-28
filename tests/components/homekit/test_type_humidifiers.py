@@ -956,8 +956,17 @@ async def test_humidifier_with_linked_fan_speed_number(
         pytest.param({"min": 1, "max": 3, "step": 1}, 100, 3, id="level_3"),
         pytest.param({"min": 1, "max": 3, "step": 1}, 50, 2, id="between_levels"),
         pytest.param({"min": 0, "max": 100, "step": 1}, 50, 50, id="percentage"),
-        pytest.param({"min": 0, "max": 100, "step": 1}, 1, 1, id="percentage_low"),
-        pytest.param({"min": 0, "max": 100, "step": 1}, 5, 5, id="percentage_5"),
+        pytest.param({"min": 1, "max": 3, "step": 1}, 67, 2, id="rounded_level_2"),
+        pytest.param({"min": 1, "max": 3, "step": 1}, 33, 1, id="rounded_level_1"),
+        pytest.param(
+            {"min": 0, "max": 100, "step": 1}, 200 / 101, 1, id="percentage_low"
+        ),
+        pytest.param(
+            {"min": 0, "max": 100, "step": 1}, 600 / 101, 5, id="percentage_5"
+        ),
+        pytest.param(
+            {"min": 1, "max": 255, "step": 1}, 100 / 255, 1, id="many_levels_lowest"
+        ),
         pytest.param({"min": 10, "max": 50, "step": 10}, 60, 30, id="step"),
         pytest.param(
             {"min": 0, "max": 11, "step": 3}, 100, 9, id="max_not_reachable_by_step"
@@ -1194,3 +1203,43 @@ async def test_humidifier_linked_fan_speed_range_change_reloads(
         hass.states.async_set(FAN_SPEED_NUMBER, "2", {"min": 1, "max": 5, "step": 1})
         await hass.async_block_till_done()
         assert mock_reload.called
+
+
+@pytest.mark.parametrize(
+    ("number_attributes", "number_state", "expected"),
+    [
+        pytest.param({"min": 1, "max": 80, "step": 1}, "3", 3.75, id="80_levels"),
+        pytest.param(
+            {"min": 1, "max": 255, "step": 1}, "1", 100 / 255, id="255_levels_lowest"
+        ),
+        pytest.param({"min": 0, "max": 100, "step": 1}, "50", 5100 / 101, id="0_100"),
+    ],
+)
+async def test_humidifier_linked_fan_speed_number_percentage(
+    hass: HomeAssistant,
+    hk_driver: AccessoryDriver,
+    number_attributes: dict[str, float],
+    number_state: str,
+    expected: float,
+) -> None:
+    """Test the shown speed matches the level exactly, also with many levels."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(FAN_SPEED_NUMBER, number_state, number_attributes)
+    hass.states.async_set(entity_id, STATE_ON)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {CONF_LINKED_FAN_SPEED_NUMBER: FAN_SPEED_NUMBER},
+    )
+    hk_driver.add_accessory(acc)
+
+    assert acc.char_rotation_speed is not None
+    assert acc.char_rotation_speed.properties[PROP_MIN_STEP] == pytest.approx(
+        100 / (number_attributes["max"] - number_attributes["min"] + 1)
+    )
+    assert acc.char_rotation_speed.value == pytest.approx(expected)

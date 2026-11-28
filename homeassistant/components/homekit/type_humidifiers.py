@@ -44,10 +44,6 @@ from homeassistant.core import (
     split_entity_id,
 )
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.util.percentage import (
-    percentage_to_ranged_value,
-    ranged_value_to_percentage,
-)
 
 from .accessories import TYPES, HomeAccessory
 from .const import (
@@ -252,9 +248,7 @@ class HumidifierDehumidifier(HomeAccessory):
             self.char_rotation_speed = serv_humidifier_dehumidifier.configure_char(
                 CHAR_ROTATION_SPEED,
                 value=0,
-                properties={
-                    PROP_MIN_STEP: 100 / levels[3] if levels and levels[3] <= 100 else 1
-                },
+                properties={PROP_MIN_STEP: 100 / levels[3] if levels else 1},
             )
 
         self.async_update_state(state)
@@ -439,9 +433,7 @@ class HumidifierDehumidifier(HomeAccessory):
         level = min(count, max(1, round((value - low) / step) + 1))
         if TYPE_CHECKING:
             assert self.char_rotation_speed
-        self.char_rotation_speed.set_value(
-            ranged_value_to_percentage((1, count), level)
-        )
+        self.char_rotation_speed.set_value(level * 100 / count)
 
     def _set_fan_speed(self, percentage: float) -> None:
         """Set the linked fan speed number from a HomeKit percentage."""
@@ -453,13 +445,8 @@ class HumidifierDehumidifier(HomeAccessory):
             self._async_update_fan_speed(fan_speed_state)
             return
         low, high, step, count = levels
-        # 66.67% of 3 levels has to stay level 2
-        level = min(
-            count,
-            max(
-                1, math.ceil(percentage_to_ranged_value((1, count), percentage) - 1e-6)
-            ),
-        )
+        # The value is not snapped to minStep yet, so take the nearest level
+        level = min(count, max(1, math.floor(percentage * count / 100 + 0.5)))
         value = min(high, round(low + (level - 1) * step, 10))
         self.async_call_service(
             split_entity_id(self.linked_fan_speed_number)[0],
