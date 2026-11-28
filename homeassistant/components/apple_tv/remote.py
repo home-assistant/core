@@ -76,19 +76,28 @@ class AppleTVRemote(AppleTVEntity, RemoteEntity):
         delay = kwargs.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
         hold_secs = kwargs.get(ATTR_HOLD_SECS, DEFAULT_HOLD_SECS)
 
-        if not self.atv:
+        atv = self.atv
+        if not atv:
             _LOGGER.error("Unable to send commands, not connected to %s", self.name)
             return
 
         for _ in range(num_repeats):
             for single_command in command:
+                if atv is not self.atv:
+                    # The connection was re-established while the sequence was
+                    # running, so the remaining commands cannot be sent on it
+                    _LOGGER.debug(
+                        "Connection to %s changed, aborting command sequence",
+                        self.name,
+                    )
+                    return
                 attr_value: Any = None
                 if attributes := COMMAND_TO_ATTRIBUTE.get(single_command):
-                    attr_value = self.atv
+                    attr_value = atv
                     for attr_name in attributes:
                         attr_value = getattr(attr_value, attr_name, None)
                 if not attr_value:
-                    attr_value = getattr(self.atv.remote_control, single_command, None)
+                    attr_value = getattr(atv.remote_control, single_command, None)
                 if not attr_value:
                     raise ValueError("Command not found. Exiting sequence")
 

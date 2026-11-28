@@ -12,6 +12,30 @@ from homeassistant.components.remote import (
 )
 
 
+async def test_command_sequence_aborts_when_connection_changes() -> None:
+    """Stop a command sequence when the connection is replaced mid-sequence."""
+    remote = AppleTVRemote("test", "test", None)
+    remote.atv = AsyncMock()
+    replacement = AsyncMock()
+    old_atv = remote.atv
+
+    async def _replace_connection() -> None:
+        """Simulate a reconnect while the sequence is running."""
+        remote.atv = replacement
+
+    old_atv.remote_control.home.side_effect = _replace_connection
+
+    await remote.async_send_command(
+        ["home", "home"],
+        **{ATTR_NUM_REPEATS: 1, ATTR_DELAY_SECS: 0, ATTR_HOLD_SECS: 0.0},
+    )
+
+    # The first command caused the reconnect, the second was not sent on the
+    # replacement connection and nothing was raised
+    assert old_atv.remote_control.home.call_count == 1
+    assert replacement.remote_control.home.call_count == 0
+
+
 @pytest.mark.parametrize(
     ("command", "method", "hold_secs"),
     [

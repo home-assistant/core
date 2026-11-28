@@ -44,7 +44,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import AppleTvConfigEntry, AppleTVManager
+from . import TRANSPORT_ERRORS, AppleTvConfigEntry, AppleTVManager
 from .browse_media import build_app_list
 from .const import DOMAIN
 from .entity import AppleTVEntity
@@ -245,6 +245,7 @@ class AppleTvMediaPlayer(
         self._playing = playstatus
         self._playing_last_updated = dt_util.utcnow()
         self.async_write_ha_state()
+        self.manager.async_playback_recovered()
 
     @callback
     @override
@@ -256,6 +257,16 @@ class AppleTvMediaPlayer(
         _LOGGER.warning("A %s error occurred: %s", exception.__class__, exception)
         self._playing = None
         self.async_write_ha_state()
+        if isinstance(exception, TRANSPORT_ERRORS):
+            # The update channel is gone, so re-establish the connection and
+            # let pyatv subscribe again
+            self.manager.async_reconnect("playback update error")
+        else:
+            # A metadata problem recurs on the replacement session, so it is
+            # logged only and never causes a reconnect every minute
+            _LOGGER.debug(
+                "Not reconnecting to %s after %s", self.entity_id, exception.__class__
+            )
 
     @callback
     @override
@@ -264,6 +275,7 @@ class AppleTvMediaPlayer(
 
         This is a callback function from pyatv.interface.PowerListener.
         """
+        self.manager.async_power_state_updated(old_state, new_state)
         self.async_write_ha_state()
 
     @callback
