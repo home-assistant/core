@@ -1,5 +1,6 @@
 """Test Enphase Envoy select."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -41,6 +42,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 
 from . import setup_integration
 
@@ -355,7 +357,7 @@ async def test_select_storage_modes_if_none(
 
 
 @pytest.mark.parametrize("mock_envoy", ["envoy_metered_batt_relay"], indirect=True)
-@pytest.mark.parametrize("day", ["mon", "tue", "wed", "thu", "fri", "sat", "sun"])
+@pytest.mark.parametrize("day", ["mon", "tue", "wed", "fri", "sat", "sun"])
 async def test_select_generator_exercise_day(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
@@ -370,9 +372,8 @@ async def test_select_generator_exercise_day(
     assert (entity_state := hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY))
     assert entity_state.state == "thu"
 
+    # set new value as pyenphase is mocked
     mock_envoy.data.generator_schedule.exercise_day = day
-    mock_envoy.data.raw = {"changed": "0"}
-
     await hass.services.async_call(
         SELECT_DOMAIN,
         SERVICE_SELECT_OPTION,
@@ -385,13 +386,40 @@ async def test_select_generator_exercise_day(
     mock_envoy.update_generator_schedule.assert_awaited_once_with(
         {"exercise_day": day}, refresh=True
     )
+    mock_envoy.update_generator_schedule.reset_mock()
 
+    # skip any debouncer time
+    freezer.tick(timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN))
+    async_fire_time_changed(hass)
+
+    # value didn't change as raw didn't change
+    assert (entity_state := hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY))
+    assert entity_state.state == "thu"
+
+    # repeat update so data refresh runs, simulate raw changed by update
+    mock_envoy.data.generator_schedule.exercise_day = day
+    mock_envoy.data.raw = {"changed": "1"}
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {
+            ATTR_ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+            ATTR_OPTION: day,
+        },
+        blocking=True,
+    )
+    mock_envoy.update_generator_schedule.assert_awaited_once_with(
+        {"exercise_day": day}, refresh=True
+    )
+    mock_envoy.update_generator_schedule.reset_mock()
+
+    # value should update, raw changed and and updatecoordinator has a deepcopy that didn't change along
     assert (entity_state := hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY))
     assert entity_state.state == day
 
     # verify value is unavailable if data is none
     mock_envoy.data.generator_schedule = None
-    mock_envoy.data.raw = {"changed": "1"}
+    mock_envoy.data.raw = {"changed": "2"}
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
