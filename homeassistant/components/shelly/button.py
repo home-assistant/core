@@ -328,6 +328,8 @@ class RpcIrCodeButton(ShellyRpcAttributeEntity, ButtonEntity):
         """Initialize IRCode button."""
         super().__init__(coordinator, key, attribute, description)
 
+        self._attr_unique_id = f"{super().unique_id}-{self.status['uid']}"
+
         if (custom_name := get_rpc_custom_name(coordinator.device, key)) is not None:
             self._attr_name = custom_name
         else:
