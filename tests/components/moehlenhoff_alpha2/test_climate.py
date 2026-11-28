@@ -108,3 +108,90 @@ async def test_preset_change_waits_for_number_write(hass: HomeAssistant) -> None
     ]
     assert (state := hass.states.get(hass.states.async_entity_ids(climate.DOMAIN)[0]))
     assert state.attributes[ATTR_TEMPERATURE] == 19.0
+
+
+async def test_target_temperature_uses_mode_after_waiting_for_preset_write(
+    hass: HomeAssistant,
+) -> None:
+    """Test target writes use the active mode after a preset change completes."""
+    with patch(
+        "homeassistant.components.moehlenhoff_alpha2.PLATFORMS",
+        [Platform.CLIMATE],
+    ):
+        entry = await init_integration(hass)
+
+    preset_write_started = asyncio.Event()
+    release_preset_write = asyncio.Event()
+
+    async def update_heat_area(
+        _heat_area_id: str, attributes: dict[str, float | int]
+    ) -> None:
+        if "HEATAREA_MODE" in attributes:
+            preset_write_started.set()
+            await release_preset_write.wait()
+
+    with patch(
+        "homeassistant.components.moehlenhoff_alpha2.coordinator.Alpha2Base.update_heat_area",
+        side_effect=update_heat_area,
+    ) as mock_update_heat_area:
+        preset_task = hass.async_create_task(
+            hass.services.async_call(
+                climate.DOMAIN,
+                climate.SERVICE_SET_PRESET_MODE,
+                {
+                    ATTR_ENTITY_ID: hass.states.async_entity_ids(climate.DOMAIN)[0],
+                    climate.ATTR_PRESET_MODE: PRESET_NIGHT,
+                },
+                blocking=True,
+            )
+        )
+        await preset_write_started.wait()
+
+        target_temperature_write_started = asyncio.Event()
+        set_target_temperature = entry.runtime_data.async_set_target_temperature
+
+        async def track_target_temperature(
+            heat_area_id: str, target_temperature: float
+        ) -> None:
+            target_temperature_write_started.set()
+            await set_target_temperature(heat_area_id, target_temperature)
+
+        with patch.object(
+            entry.runtime_data,
+            "async_set_target_temperature",
+            new=track_target_temperature,
+        ):
+            target_task = hass.async_create_task(
+                hass.services.async_call(
+                    climate.DOMAIN,
+                    climate.SERVICE_SET_TEMPERATURE,
+                    {
+                        ATTR_ENTITY_ID: hass.states.async_entity_ids(climate.DOMAIN)[0],
+                        ATTR_TEMPERATURE: 22.2,
+                    },
+                    blocking=True,
+                )
+            )
+            await target_temperature_write_started.wait()
+
+            target_waited_for_preset_write = mock_update_heat_area.await_args_list == [
+                call("Alpha2Test:1", {"HEATAREA_MODE": 2})
+            ]
+
+            release_preset_write.set()
+            await asyncio.gather(preset_task, target_task)
+
+    await hass.async_block_till_done()
+
+    assert target_waited_for_preset_write
+    assert mock_update_heat_area.await_args_list == [
+        call("Alpha2Test:1", {"HEATAREA_MODE": 2}),
+        call("Alpha2Test:1", {"T_TARGET": 22.2, "T_HEAT_NIGHT": 22.2}),
+    ]
+    heat_area = entry.runtime_data.data["heat_areas"]["Alpha2Test:1"]
+    assert heat_area["HEATAREA_MODE"] == 2
+    assert heat_area["T_HEAT_DAY"] == 21.0
+    assert heat_area["T_HEAT_NIGHT"] == 22.2
+    assert heat_area["T_TARGET"] == 22.2
+    assert (state := hass.states.get(hass.states.async_entity_ids(climate.DOMAIN)[0]))
+    assert state.attributes[ATTR_TEMPERATURE] == 22.2

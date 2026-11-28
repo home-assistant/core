@@ -102,75 +102,79 @@ class Alpha2BaseCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         self, heat_area_id: str, target_temperature: float
     ) -> None:
         """Set the target temperature of the given heat area."""
-        _LOGGER.debug(
-            "Setting target temperature of heat area %s to %0.1f",
-            heat_area_id,
-            target_temperature,
-        )
+        async with self._heat_area_locks[heat_area_id]:
+            _LOGGER.debug(
+                "Setting target temperature of heat area %s to %0.1f",
+                heat_area_id,
+                target_temperature,
+            )
 
-        update_data: dict[str, float | int] = {"T_TARGET": target_temperature}
-        is_cooling = self.get_cooling()
+            update_data: dict[str, float | int] = {"T_TARGET": target_temperature}
+            if (
+                active_temperature_attribute := self._get_active_temperature_attribute(
+                    heat_area_id
+                )
+            ) is not None:
+                update_data[active_temperature_attribute] = target_temperature
+
+            await self._async_set_heat_area_attributes(heat_area_id, update_data)
+
+    def _get_active_temperature_attribute(self, heat_area_id: str) -> str | None:
+        """Return the active day/night temperature attribute for a heat area."""
         heat_area_mode = self.data["heat_areas"][heat_area_id]["HEATAREA_MODE"]
+        is_cooling = self.get_cooling()
         if heat_area_mode == 1:
-            if is_cooling:
-                update_data["T_COOL_DAY"] = target_temperature
-            else:
-                update_data["T_HEAT_DAY"] = target_temperature
-        elif heat_area_mode == 2:
-            if is_cooling:
-                update_data["T_COOL_NIGHT"] = target_temperature
-            else:
-                update_data["T_HEAT_NIGHT"] = target_temperature
-
-        await self.async_set_heat_area_attributes(heat_area_id, update_data)
+            return "T_COOL_DAY" if is_cooling else "T_HEAT_DAY"
+        if heat_area_mode == 2:
+            return "T_COOL_NIGHT" if is_cooling else "T_HEAT_NIGHT"
+        return None
 
     async def async_set_heat_area_attributes(
         self, heat_area_id: str, attributes: dict[str, float | int]
     ) -> None:
         """Set attributes of the given heat area."""
         async with self._heat_area_locks[heat_area_id]:
-            heat_area = self.data["heat_areas"][heat_area_id]
-            minimum = attributes.get("T_TARGET_MIN", heat_area.get("T_TARGET_MIN", 0))
-            maximum = attributes.get("T_TARGET_MAX", heat_area.get("T_TARGET_MAX", 50))
-            if minimum > maximum:
-                raise HomeAssistantError(
-                    "The minimum target temperature must not exceed the maximum"
-                )
+            await self._async_set_heat_area_attributes(heat_area_id, attributes)
 
-            update_attributes = attributes.copy()
-            active_temperature_attribute = None
-            heat_area_mode = heat_area["HEATAREA_MODE"]
-            if heat_area_mode == 1:
-                active_temperature_attribute = (
-                    "T_COOL_DAY" if self.get_cooling() else "T_HEAT_DAY"
-                )
-            elif heat_area_mode == 2:
-                active_temperature_attribute = (
-                    "T_COOL_NIGHT" if self.get_cooling() else "T_HEAT_NIGHT"
-                )
-            if (
-                active_temperature_attribute is not None
-                and active_temperature_attribute in update_attributes
-                and "T_TARGET" not in update_attributes
-            ):
-                update_attributes["T_TARGET"] = update_attributes[
-                    active_temperature_attribute
-                ]
+    async def _async_set_heat_area_attributes(
+        self, heat_area_id: str, attributes: dict[str, float | int]
+    ) -> None:
+        """Set heat-area attributes while its room lock is held."""
+        heat_area = self.data["heat_areas"][heat_area_id]
+        minimum = attributes.get("T_TARGET_MIN", heat_area.get("T_TARGET_MIN", 0))
+        maximum = attributes.get("T_TARGET_MAX", heat_area.get("T_TARGET_MAX", 50))
+        if minimum > maximum:
+            raise HomeAssistantError(
+                "The minimum target temperature must not exceed the maximum"
+            )
 
-            try:
-                await self.base.update_heat_area(heat_area_id, update_attributes)
-            except (aiohttp.ClientError, TimeoutError) as http_err:
-                raise HomeAssistantError(
-                    "Failed to set heat area settings, communication error with alpha2 base"
-                ) from http_err
+        update_attributes = attributes.copy()
+        active_temperature_attribute = self._get_active_temperature_attribute(
+            heat_area_id
+        )
+        if (
+            active_temperature_attribute is not None
+            and active_temperature_attribute in update_attributes
+            and "T_TARGET" not in update_attributes
+        ):
+            update_attributes["T_TARGET"] = update_attributes[
+                active_temperature_attribute
+            ]
 
-            self.data["heat_areas"][heat_area_id].update(update_attributes)
-            for attribute in update_attributes:
-                key = heat_area_id, attribute
-                self._heat_area_write_revisions[key] = (
-                    self._heat_area_write_revisions.get(key, 0) + 1
-                )
-            self.async_update_listeners()
+        try:
+            await self.base.update_heat_area(heat_area_id, update_attributes)
+        except (aiohttp.ClientError, TimeoutError) as http_err:
+            raise HomeAssistantError(
+                "Failed to set heat area settings, communication error with alpha2 base"
+            ) from http_err
+
+        self.data["heat_areas"][heat_area_id].update(update_attributes)
+        for attribute in update_attributes:
+            key = heat_area_id, attribute
+            self._heat_area_write_revisions[key] = (
+                self._heat_area_write_revisions.get(key, 0) + 1
+            )
+        self.async_update_listeners()
 
     async def async_set_heat_area_mode(
         self, heat_area_id: str, heat_area_mode: int
