@@ -1,0 +1,20 @@
+{
+  "network_status": 0,
+  "ams_password_error": false,
+  "task_suspend_reason": 0,
+  "task_mode": 2,
+  "task_mode_perm": 2,
+  "task_mode_delay": 0.0,
+  "gpu_suspend_reason": 0,
+  "gpu_mode": 2,
+  "gpu_mode_perm": 2,
+  "gpu_mode_delay": 0.0,
+  "network_suspend_reason": 0,
+  "network_mode": 2,
+  "network_mode_perm": 2,
+  "network_mode_delay": 0.0,
+  "disallow_attach": false,
+  "simple_gui_only": false,
+  "max_event_log_lines": 2000,
+  "manager_must_quit": false
+}

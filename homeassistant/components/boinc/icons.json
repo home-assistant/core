@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "sensor": {
+      "running_tasks": {
+        "default": "mdi:play-circle-outline"
+      }
+    }
+  }
+}

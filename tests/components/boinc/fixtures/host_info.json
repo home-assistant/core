@@ -1,0 +1,11 @@
+{
+  "timezone": 3600,
+  "domain_name": "cruncher",
+  "ip_addr": "192.168.1.20",
+  "host_cpid": "0123456789abcdef0123456789abcdef",
+  "p_ncpus": 8,
+  "p_vendor": "GenuineIntel",
+  "p_model": "Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz",
+  "os_name": "Linux",
+  "os_version": "Debian GNU/Linux 12 (bookworm)"
+}

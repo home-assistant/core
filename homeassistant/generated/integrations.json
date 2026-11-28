@@ -1751,6 +1751,15 @@
       "config_flow": true,
       "iot_class": "local_polling"
     },
+    "boinc": {
+      "name": "BOINC",
+      "integration_type": "service",
+      "categories": [
+        "computers_network.monitoring"
+      ],
+      "config_flow": true,
+      "iot_class": "local_polling"
+    },
     "bond": {
       "name": "Bond",
       "integration_type": "hub",

@@ -1,0 +1,47 @@
+[
+  {
+    "name": "task_running_1",
+    "project_url": "https://einsteinathome.org/",
+    "state": 2,
+    "ready_to_report": false,
+    "active_task": {
+      "active_task_state": 1,
+      "scheduler_state": 2,
+      "fraction_done": 0.42
+    }
+  },
+  {
+    "name": "task_running_2",
+    "project_url": "https://einsteinathome.org/",
+    "state": 2,
+    "ready_to_report": false,
+    "active_task": {
+      "active_task_state": 1,
+      "scheduler_state": 2,
+      "fraction_done": 0.13
+    }
+  },
+  {
+    "name": "task_preempted",
+    "project_url": "https://www.worldcommunitygrid.org/",
+    "state": 2,
+    "ready_to_report": false,
+    "active_task": {
+      "active_task_state": 9,
+      "scheduler_state": 1,
+      "fraction_done": 0.7
+    }
+  },
+  {
+    "name": "task_waiting",
+    "project_url": "https://www.worldcommunitygrid.org/",
+    "state": 2,
+    "ready_to_report": false
+  },
+  {
+    "name": "task_done",
+    "project_url": "https://einsteinathome.org/",
+    "state": 5,
+    "ready_to_report": true
+  }
+]

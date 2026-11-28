@@ -117,6 +117,7 @@ FLOWS = {
         "bluesound",
         "bluetooth",
         "bluetti_modbus",
+        "boinc",
         "bond",
         "bosch_alarm",
         "bosch_shc",
