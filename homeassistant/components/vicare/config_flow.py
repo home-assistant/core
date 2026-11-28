@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Mapping
 from http import HTTPStatus
 import logging
+from types import MappingProxyType
 from typing import Any, override
 
 from aiohttp import ClientError, ClientResponseError
@@ -18,10 +19,12 @@ from homeassistant.const import CONF_ACCESS_TOKEN, CONF_TOKEN
 from homeassistant.exceptions import (
     ImplementationUnavailableError,
     OAuth2TokenRequestBaseError,
+    UnknownImplementationError,
 )
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.discovery_flow import DiscoveryKey
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .const import DOMAIN
@@ -68,6 +71,25 @@ class ViCareFlowHandler(
                 response.raise_for_status()
                 user_data: dict[str, Any] = await response.json()
                 return user_data
+
+    def _preserve_legacy_dhcp_discovery_key(self, entry: ConfigEntry) -> None:
+        """Preserve the DHCP identity of a legacy entry before migration."""
+        unique_id = entry.unique_id
+        if unique_id is None or len(unique_id) != 17 or unique_id.count(":") != 5:
+            return
+
+        discovery_key = DiscoveryKey(
+            domain="dhcp", key=unique_id.replace(":", ""), version=1
+        )
+        known_discovery_keys = entry.discovery_keys.get("dhcp", ())
+        if discovery_key not in known_discovery_keys:
+            self.hass.config_entries.async_update_entry(
+                entry,
+                discovery_keys=MappingProxyType(
+                    entry.discovery_keys
+                    | {"dhcp": tuple([*known_discovery_keys, discovery_key][-10:])}
+                ),
+            )
 
     async def _async_get_legacy_account_id(self, entry: ConfigEntry) -> str:
         """Return the account ID of an entry created before account IDs."""
@@ -123,6 +145,8 @@ class ViCareFlowHandler(
                     ):
                         return self.async_abort(reason="legacy_reconfigure_required")
                     return self.async_abort(reason="cannot_connect")
+                except UnknownImplementationError:
+                    return self.async_abort(reason="legacy_reconfigure_required")
                 except KeyError, TypeError, ValueError:
                     self.logger.exception("Invalid user data received from Viessmann")
                     return self.async_abort(reason="unknown")
@@ -134,6 +158,7 @@ class ViCareFlowHandler(
             reauth_entry = self._get_reauth_entry()
             if _is_legacy_unique_id(reauth_entry.unique_id):
                 self._abort_if_unique_id_configured(error="already_configured_account")
+                self._preserve_legacy_dhcp_discovery_key(reauth_entry)
             else:
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
             return self.async_update_reload_and_abort(
@@ -145,6 +170,7 @@ class ViCareFlowHandler(
             reconfigure_entry = self._get_reconfigure_entry()
             if _is_legacy_unique_id(reconfigure_entry.unique_id):
                 self._abort_if_unique_id_configured(error="already_configured_account")
+                self._preserve_legacy_dhcp_discovery_key(reconfigure_entry)
             else:
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
             return self.async_update_reload_and_abort(

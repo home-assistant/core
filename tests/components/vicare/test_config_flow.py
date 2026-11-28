@@ -323,6 +323,32 @@ async def test_legacy_entry_without_token_requires_reconfigure(
 
 
 @pytest.mark.usefixtures("current_request_with_host")
+async def test_legacy_entry_unknown_implementation_requires_reconfigure(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a removed legacy OAuth implementation requires reconfigure."""
+    entry = _make_legacy_entry(mock_config_entry, None)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "auth_implementation": "unknown"}
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    _mock_user_response(aioclient_mock, "second-user-id", "second@example.com")
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "legacy_reconfigure_required"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.usefixtures("current_request_with_host")
 async def test_user_data_connection_error(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
@@ -526,6 +552,67 @@ async def test_reconfigure_updates_legacy_unique_id(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.unique_id == USER_ID
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_reauth_preserves_legacy_mac_discovery_key(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that reauth preserves DHCP rediscovery for a legacy MAC entry."""
+    entry = _make_legacy_entry(mock_config_entry, format_mac(MOCK_MAC))
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    _mock_user_response(aioclient_mock)
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert DHCP_DISCOVERY_KEY in entry.discovery_keys["dhcp"]
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP, "discovery_key": DHCP_DISCOVERY_KEY},
+        data=DHCP_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_reconfigure_preserves_legacy_mac_discovery_key(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that reconfigure preserves DHCP rediscovery for a legacy MAC entry."""
+    entry = _make_legacy_entry(mock_config_entry, format_mac(MOCK_MAC))
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    _mock_user_response(aioclient_mock)
+    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert DHCP_DISCOVERY_KEY in entry.discovery_keys["dhcp"]
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP, "discovery_key": DHCP_DISCOVERY_KEY},
+        data=DHCP_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 @pytest.mark.usefixtures("current_request_with_host")
