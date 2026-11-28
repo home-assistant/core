@@ -14,8 +14,11 @@ from homeassistant.components.homekit.const import (
     CONF_FEATURE,
     CONF_FEATURE_LIST,
     CONF_LINKED_BATTERY_SENSOR,
+    CONF_LINKED_CHILD_LOCK_SWITCH,
     CONF_LINKED_DOORBELL_SENSOR,
+    CONF_LINKED_FAN_SPEED_NUMBER,
     CONF_LINKED_MOTION_SENSOR,
+    CONF_LINKED_SWING_MODE_SWITCH,
     CONF_LINKED_VALVE_DURATION,
     CONF_LINKED_VALVE_END_TIME,
     CONF_LINKED_WATER_LEVEL_SENSOR,
@@ -168,6 +171,11 @@ def test_validate_entity_config() -> None:
         {"valve.test": {CONF_TYPE: "invalid_type"}},
         # Must be sensor entity
         {"humidifier.test": {CONF_LINKED_WATER_LEVEL_SENSOR: "switch.demo"}},
+        # Must be switch or input_boolean entity
+        {"humidifier.test": {CONF_LINKED_CHILD_LOCK_SWITCH: "sensor.demo"}},
+        {"humidifier.test": {CONF_LINKED_SWING_MODE_SWITCH: "sensor.demo"}},
+        # Must be number or input_number entity
+        {"humidifier.test": {CONF_LINKED_FAN_SPEED_NUMBER: "sensor.demo"}},
     ]
 
     for conf in configs:
@@ -198,13 +206,14 @@ def test_validate_entity_config() -> None:
         "alarm_control_panel.demo": {ATTR_CODE: "1234", CONF_LOW_BATTERY_THRESHOLD: 20}
     }
 
-    assert vec(
-        {"humidifier.demo": {CONF_LINKED_WATER_LEVEL_SENSOR: "sensor.water_level"}}
-    ) == {
-        "humidifier.demo": {
-            CONF_LINKED_WATER_LEVEL_SENSOR: "sensor.water_level",
-            CONF_LOW_BATTERY_THRESHOLD: 20,
-        }
+    humidifier_config = {
+        CONF_LINKED_WATER_LEVEL_SENSOR: "sensor.water_level",
+        CONF_LINKED_CHILD_LOCK_SWITCH: "switch.child_lock",
+        CONF_LINKED_SWING_MODE_SWITCH: "input_boolean.swing",
+        CONF_LINKED_FAN_SPEED_NUMBER: "number.fan_level",
+    }
+    assert vec({"humidifier.demo": humidifier_config}) == {
+        "humidifier.demo": {**humidifier_config, CONF_LOW_BATTERY_THRESHOLD: 20}
     }
 
     assert vec({"lock.demo": {}}) == {
