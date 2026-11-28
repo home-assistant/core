@@ -90,6 +90,7 @@ PLATFORMS = [
     Platform.CAMERA,
     Platform.EVENT,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.SWITCH,
 ]
 
