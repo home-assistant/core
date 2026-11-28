@@ -35,8 +35,9 @@ class ImageSwitchSetting:
     enabled_by_default: bool = False
 
 
-# The switch platform makes a switch of each of these. The translation key is
-# the key.
+# The switch platform makes a switch of each of these, and the sensor platform a
+# read-only sensor when the camera offers only one of the two values. The
+# translation key is the key.
 IMAGE_SWITCH_SETTINGS: tuple[ImageSwitchSetting, ...] = (
     # Only a camera that has the flag without a mode to go with it gets this one: pyHik
     # folds the flag into the mode, which is then a select.
