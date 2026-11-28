@@ -18,10 +18,13 @@ from homeassistant.core import HomeAssistant
 
 from .types import ViCareConfigEntry
 
+CONF_TITLE = "title"
+
 TO_REDACT = {
     CONF_ACCESS_TOKEN,
     CONF_CLIENT_ID,
     CONF_PASSWORD,
+    CONF_TITLE,
     CONF_TOKEN,
     CONF_USERNAME,
 }

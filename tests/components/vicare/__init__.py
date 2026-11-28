@@ -15,7 +15,7 @@ ENTRY_CONFIG: Final[dict[str, str]] = {
     CONF_CLIENT_ID: "5678",
 }
 
-MOCK_MAC = "B874241B7B9"
+MOCK_MAC = "B874241B7B90"
 
 
 async def setup_integration(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:

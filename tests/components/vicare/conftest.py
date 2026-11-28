@@ -143,7 +143,7 @@ def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
-        unique_id="ViCare",
+        unique_id="mock-user-id",
         entry_id="1234",
         version=2,
         minor_version=1,

@@ -25,7 +25,6 @@ UNSUPPORTED_DEVICES = [
     "E3_RoomControl_One_522",
 ]
 
-VICARE_NAME = "ViCare"
 VICARE_TOKEN_FILENAME = "vicare_token.save"
 
 VIESSMANN_DEVELOPER_PORTAL = "https://app.developer.viessmann-climatesolutions.com"

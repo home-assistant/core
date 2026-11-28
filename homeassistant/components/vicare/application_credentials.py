@@ -6,6 +6,7 @@ from PyViCare.PyViCareAbstractOAuthManager import (
     AUTHORIZE_URL,
     SCOPE_IOT,
     SCOPE_OFFLINE_ACCESS,
+    SCOPE_USER,
     TOKEN_URL,
 )
 
@@ -15,7 +16,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     LocalOAuth2ImplementationWithPkce,
 )
 
-VICARE_SCOPES = [SCOPE_IOT, SCOPE_OFFLINE_ACCESS]
+VICARE_SCOPES = [SCOPE_IOT, SCOPE_USER, SCOPE_OFFLINE_ACCESS]
 
 
 async def async_get_description_placeholders(hass: HomeAssistant) -> dict[str, str]:

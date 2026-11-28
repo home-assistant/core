@@ -29,9 +29,7 @@ rules:
   runtime-data: done
   test-before-configure: done
   test-before-setup: done
-  unique-config-entry:
-    status: todo
-    comment: Uniqueness is not checked yet.
+  unique-config-entry: done
 
   # Silver
   action-exceptions: todo

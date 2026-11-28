@@ -4752,8 +4752,8 @@
       'source': 'user',
       'subentries': list([
       ]),
-      'title': 'Mock Title',
-      'unique_id': 'ViCare',
+      'title': '**REDACTED**',
+      'unique_id': 'mock-user-id',
       'version': 2,
     }),
   })
