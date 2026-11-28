@@ -179,3 +179,18 @@ async def test_motion_binary_sensor_mqtt_disabled(
 
     assert hass.states.get("binary_sensor.amazon_fire_plugged_in")
     assert hass.states.get(MOTION_ENTITY_ID) is None
+
+
+async def test_motion_binary_sensor_mqtt_not_set_up(
+    hass: HomeAssistant,
+    mock_fully_kiosk: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test the motion binary sensor is unavailable without MQTT in Home Assistant."""
+    state = hass.states.get(MOTION_ENTITY_ID)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    state = hass.states.get("binary_sensor.amazon_fire_plugged_in")
+    assert state
+    assert state.state == STATE_ON

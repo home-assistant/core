@@ -110,6 +110,12 @@ class FullyMotionBinarySensor(FullyKioskEntity, BinarySensorEntity):
             MOTION_EVENT, self._motion_detected
         )
 
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if motion events can be received."""
+        return super().available and self._motion_subscription is not None
+
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Close MQTT subscription and cancel the off timer when removed."""
