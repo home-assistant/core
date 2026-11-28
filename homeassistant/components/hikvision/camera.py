@@ -1,5 +1,6 @@
 """Support for Hikvision cameras."""
 
+from dataclasses import replace
 from typing import override
 
 from pyhik.hikvision import VideoChannel
@@ -7,9 +8,11 @@ from pyhik.hikvision import VideoChannel
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HikvisionConfigEntry
+from .const import DOMAIN, SIGNAL_CREDENTIALS_REJECTED
 from .entity import HikvisionEntity
 
 PARALLEL_UPDATES = 0
@@ -17,6 +20,15 @@ RTSP_PORT = 554
 
 STREAM_TYPE_MAIN = 1
 STREAM_TYPE_SUB = 2
+
+
+class _LoginRejected(Exception):
+    """The device rejected the credentials before a request could be sent."""
+
+
+def _login_rejected_error() -> HomeAssistantError:
+    """Return the error for a request not sent: another failed login could lock the account."""
+    return HomeAssistantError(translation_domain=DOMAIN, translation_key="invalid_auth")
 
 
 async def async_setup_entry(
@@ -58,6 +70,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
     ) -> None:
         """Initialize the camera."""
         super().__init__(hass, entry, channel.id)
+        self._entry_id = entry.entry_id
         self._video_channel = channel
         self._stream_type = stream_type
         if stream_type == STREAM_TYPE_MAIN:
@@ -78,14 +91,58 @@ class HikvisionCamera(HikvisionEntity, Camera):
             self._callback_id += ".substream"
 
     @override
+    async def async_added_to_hass(self) -> None:
+        """Stop the video stream once the device rejects the credentials."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_CREDENTIALS_REJECTED.format(self._entry_id),
+                self._async_credentials_rejected,
+            )
+        )
+
+    async def _async_credentials_rejected(self) -> None:
+        """Stop the video: it would keep logging in with the rejected password.
+
+        Repeated failed logins can lock the account. The reload that applies new
+        credentials makes new camera entities.
+        """
+        if (stream := self.stream) is not None:
+            self.stream = None
+            # Stream.stop() leaves the worker of a preloaded stream running. A copy
+            # of its settings without preloading stops it, and keeps the user's
+            # choice for the next camera entity.
+            stream.dynamic_stream_settings = replace(
+                stream.dynamic_stream_settings, preload_stream=False
+            )
+            await stream.stop()
+        # stream_source() gives none now: that unregisters the WebRTC provider,
+        # such as go2rtc, which closes its sessions and stops preloading.
+        await self.async_refresh_providers()
+
+    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image from the camera."""
+        data = self._data
+        camera = self._camera
+        channel = self._video_channel.id
+
+        def _get_snapshot() -> bytes | None:
+            # Checked again when the job runs: the credentials can be rejected
+            # while it waits for a worker.
+            if data.login_rejected:
+                raise _LoginRejected
+            return camera.get_snapshot(channel)
+
+        if data.login_rejected:
+            raise _login_rejected_error()
         try:
-            return await self.hass.async_add_executor_job(
-                self._camera.get_snapshot, self._video_channel.id
-            )
+            return await self.hass.async_add_executor_job(_get_snapshot)
+        except _LoginRejected:
+            raise _login_rejected_error() from None
         except Exception as err:
             raise HomeAssistantError(
                 f"Error getting image from {self._video_channel.name}: {err}"
@@ -93,5 +150,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
 
     @override
     async def stream_source(self) -> str | None:
-        """Return the stream source URL."""
+        """Return the stream source URL; none once the credentials were rejected."""
+        if self._data.login_rejected:
+            return None
         return self._camera.get_stream_url(self._channel, stream_type=self._stream_type)
