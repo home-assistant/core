@@ -17,6 +17,7 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -277,6 +278,21 @@ class EnvoyGeneratorScheduleNumberEntity(EnvoyGeneratorScheduleEntity, NumberEnt
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Update the schedule setting, keeping the rest of the schedule."""
+        minimum = 0 if (_m := self.entity_description.native_min_value) is None else _m
+        step = 1 if (_s := self.entity_description.native_step) is None else _s
+        if abs(value - minimum) % step:
+            # if new value is not minimum plus multiple of step size raise validation error
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_step_size",
+                translation_placeholders={
+                    "number": self.entity_id,
+                    "minimum": f"{minimum}",
+                    "value": f"{value}",
+                    "step_size": f"{step}",
+                },
+            )
+
         async with self.coordinator.generator_schedule_semaphore:
             # serialize between time, number and select platforms
             await self.entity_description.update_fn(self.envoy, int(value))

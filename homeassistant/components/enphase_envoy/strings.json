@@ -889,6 +889,9 @@
     "envoy_token_lifetime_service_no_device_id": {
       "message": "No Envoy found by token lifetime action. Configure an Envoy or specify a `device_id` if more than 1 Envoy is configured."
     },
+    "invalid_step_size": {
+      "message": "Value {value} for {number} is invalid, use multiples of {step_size}, starting from {minimum}."
+    },
     "no_token_auth": {
       "message": "{service}: Envoy token authorization is only used with firmware version 7.0 and later."
     },

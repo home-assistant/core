@@ -23,7 +23,7 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
@@ -322,6 +322,43 @@ async def test_number_operation_generator_schedule_with_error(
     with pytest.raises(
         HomeAssistantError,
         match=f"Failed to execute async_set_native_value for {test_entity}, host",
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {
+                ATTR_ENTITY_ID: test_entity,
+                ATTR_VALUE: test_value,
+            },
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize("mock_envoy", ["envoy_metered_batt_relay"], indirect=True)
+@pytest.mark.parametrize(
+    ("test_entity", "test_value", "step_size", "minimum"),
+    [
+        pytest.param(GENERATOR_EXERCISE_DURATION_ENTITY, 15.0, 10, 10, id="duration"),
+        pytest.param(GENERATOR_EXERCISE_INTERVAL_ENTITY, 3.4, 1, 1, id="interval"),
+    ],
+)
+async def test_number_operation_generator_schedule_with_step_size_error(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+    test_entity: str,
+    test_value: float,
+    step_size: float,
+    minimum: float,
+) -> None:
+    """Test the generator exercise schedule number entities with error returned."""
+    with patch("homeassistant.components.enphase_envoy.PLATFORMS", [Platform.NUMBER]):
+        await setup_integration(hass, config_entry)
+
+    mock_envoy.update_generator_schedule.side_effect = EnvoyError("Test")
+    with pytest.raises(
+        ServiceValidationError,
+        match=f"Value {test_value} for {test_entity} is invalid, use multiples of {step_size}, starting from {minimum}",
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
