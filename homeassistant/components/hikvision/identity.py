@@ -715,11 +715,13 @@ def _channel_in(rest: str) -> str | None:
     """Return the channel that an entity's unique ID names, if it names one.
 
     After the device's ID, the unique ID of a camera is "_<channel>", with
-    "_substream" after it for the substream, and that of an event
+    "_substream" after it for the substream, that of an image setting of an
+    attached camera "_<channel>_image_<setting>", and that of an event
     "_<event>_<channel>": a channel is "_<channel>". Anything else names none, such
-    as another camera's complete ID that starts with "_<digits>_".
+    as a setting of the device itself, or another camera's complete ID that starts
+    with "_<digits>_".
     """
-    if (match := re.fullmatch(r"(_\d+)(?:_substream)?", rest)) is not None:
+    if (match := re.fullmatch(r"(_\d+)(?:_substream|_image_.+)?", rest)) is not None:
         return match.group(1)
     event, separator, channel = rest[1:].rpartition("_")
     if separator and channel.isdigit() and event in EVENT_NAMES:

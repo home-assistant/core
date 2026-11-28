@@ -2425,10 +2425,12 @@ async def test_a_rejection_while_the_camera_is_added_unregisters_its_provider(
         await setup
         await hass.async_block_till_done()
 
-    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
-    assert entity is not None
+    # The setup stops: refused, nothing would run.
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    [entity] = provider.registered
     assert entity.webrtc_provider is None
-    assert provider.unregistered == [entity, entity]
+    # At the rejection, missed otherwise, then by the removal of the failed setup.
+    assert provider.unregistered == [entity] * 3
     unregister()
 
 

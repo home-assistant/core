@@ -28,6 +28,7 @@ CONF_OWN_IDS = "own_ids"
 # were about to move to an enabled one, with the device they were on.
 CONF_DISABLED_FOR_A_MOVE = "disabled_for_a_move"
 
+
 # Default values
 DEFAULT_PORT = 80
 
