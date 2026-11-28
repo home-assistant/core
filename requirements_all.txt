@@ -1872,7 +1872,7 @@ onedrive-personal-sdk==0.2.0
 onvif-zeep-async==4.3.0
 
 # homeassistant.components.onvif
-onvif_parsers==2.5.0
+onvif_parsers==3.3.1
 
 # homeassistant.components.opengarage
 open-garage==0.3.1
