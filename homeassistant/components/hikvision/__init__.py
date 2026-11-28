@@ -81,6 +81,7 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.CAMERA,
     Platform.EVENT,
+    Platform.NUMBER,
     Platform.SWITCH,
 ]
 
@@ -308,6 +309,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     entry.async_on_unload(lambda: async_restore_device_disabled(hass, entry))
 
     try:
+        # Again, with no await until the device is registered: another entry for
+        # the device may have been set up while the stream started.
+        async_check_identity_owner(hass, entry, device_id, stream_id)
         # Register the main device before platforms that use via_device
         device_registry = dr.async_get(hass)
         device_registry.async_get_or_create(

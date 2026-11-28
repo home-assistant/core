@@ -492,8 +492,25 @@ class HikvisionCamera(HikvisionEntity, Camera):
                 raise HomeAssistantError(
                     f"The WebRTC provider of {self.entity_id} did not unregister it"
                 )
+            await self._async_register_current(provider)
         if (replacement := self.async_replacement()) is not None:
             await replacement.async_register_or_later()
+
+    async def _async_register_current(self, unregistered: CameraWebRTCProvider) -> None:
+        """Register the live camera again with its provider, if another was told.
+
+        The old provider of a reloaded go2rtc has the same server: the camera's ID
+        was taken from the new one too. The caller holds the lock.
+        """
+        if (
+            not self._removed
+            and not self._data.login_rejected
+            and not self._data.rejected_in_a_worker
+            and (provider := self.webrtc_provider) is not None
+            and provider is not unregistered
+            and not await self._async_register_with(provider)
+        ):
+            self._async_register_later()
 
     async def async_register_or_later(self) -> None:
         """Register the camera again with its provider, until it takes it.
@@ -749,6 +766,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
                 # Home Assistant logs a failed unregistration, and goes on with the
                 # new provider: the old one would keep preloading. Told again.
                 await self._async_unregister_or_later(old)
+                await self._async_register_current(old)
             if self._removed and self.webrtc_provider is not None:
                 # Registered while the camera was being removed, after Home
                 # Assistant looked for a provider to unregister: undone here, as

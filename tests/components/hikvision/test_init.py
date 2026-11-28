@@ -1654,6 +1654,45 @@ async def test_an_entry_with_a_made_up_id_does_not_take_a_real_one(
     assert devices == {(DOMAIN, TEST_DEVICE_ID)}
 
 
+async def test_entries_for_the_same_device_set_up_together_do_not_share_it(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test two entries for one device set up at once: one only is set up.
+
+    Both check the device's ID before the stream starts, and neither has
+    registered anything yet: the second would take the first one's entities.
+    """
+    mock_config_entry.add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        title="Other",
+        data={**mock_config_entry.data, CONF_HOST: "192.0.2.9"},
+    )
+    other.add_to_hass(hass)
+
+    # Home Assistant sets up the integration's other entries together with it.
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    states = sorted(
+        [mock_config_entry.state, other.state], key=lambda state: state.value
+    )
+    assert states == [ConfigEntryState.LOADED, ConfigEntryState.SETUP_ERROR]
+    loaded = (
+        mock_config_entry
+        if mock_config_entry.state is ConfigEntryState.LOADED
+        else other
+    )
+    assert {
+        entity.config_entry_id
+        for entity in entity_registry.entities.values()
+        if entity.platform == DOMAIN
+    } == {loaded.entry_id}
+
+
 async def test_a_device_whose_entities_another_entry_has_is_not_set_up(
     hass: HomeAssistant,
     mock_hikcamera: MagicMock,

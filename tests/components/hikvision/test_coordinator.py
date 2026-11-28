@@ -1,7 +1,8 @@
 """Test the request handling of the Hikvision image settings coordinator."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
 from datetime import timedelta
 import logging
 import threading
@@ -53,6 +54,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
 )
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
@@ -1009,6 +1011,70 @@ async def test_a_write_after_the_credentials_were_replaced_is_refused(
     )
 
     with pytest.raises(HomeAssistantError) as err:
+        await coordinator.async_set_setting(HLC_PATH, "false")
+
+    assert err.value.translation_key == "image_settings_closed"
+    mock_image_settings.set_image_setting.assert_not_called()
+
+
+@contextmanager
+def _saved_while_queued(hass: HomeAssistant, entry: MockConfigEntry) -> Generator[None]:
+    """Save new credentials once a request is queued for a worker of the executor.
+
+    Its caller checked them before: a busy executor starts the job later.
+    """
+    add_job = hass.async_add_executor_job
+
+    def _queue(target: Callable[..., Any], *args: Any) -> asyncio.Future[Any]:
+        if target.__qualname__ != "_async_add_tracked_job.<locals>._run":
+            return add_job(target, *args)
+        # Once: what follows the request runs as usual.
+        hass.async_add_executor_job = add_job  # type: ignore[method-assign]
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_PASSWORD: "corrected"}
+        )
+        return add_job(target, *args)
+
+    with patch.object(hass, "async_add_executor_job", _queue):
+        yield
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_poll_queued_when_new_credentials_are_saved_sends_nothing(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a poll that starts after new credentials were saved sends nothing."""
+    await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data.image_coordinator
+    mock_image_settings.get_image_values.reset_mock()
+
+    with _saved_while_queued(hass, mock_config_entry):
+        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_key == "image_settings_closed"
+    mock_image_settings.get_image_values.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_write_queued_when_new_credentials_are_saved_sends_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a write that starts after new credentials were saved sends nothing."""
+    await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data.image_coordinator
+
+    with (
+        _saved_while_queued(hass, mock_config_entry),
+        pytest.raises(HomeAssistantError) as err,
+    ):
         await coordinator.async_set_setting(HLC_PATH, "false")
 
     assert err.value.translation_key == "image_settings_closed"

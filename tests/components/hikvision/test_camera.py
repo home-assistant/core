@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 import contextlib
 import threading
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyhik.isapi import ISAPIAuthError
@@ -701,6 +701,25 @@ class _FailingToUnregisterProvider(_SlowToUnregisterProvider):
             self.failures -= 1
             raise HomeAssistantError("go2rtc is not answering")
         await super().async_unregister_camera(camera)
+
+
+class _SharedServerProvider(_FailingToUnregisterProvider):
+    """A provider of a go2rtc server, which a reload gives a new provider for."""
+
+    def __init__(self, server: set[str], failures: int = 0) -> None:
+        """Initialize the provider with the cameras its server has."""
+        super().__init__(failures)
+        self.server = server
+
+    async def async_register_camera(self, camera: Camera) -> None:
+        """Add the camera to the server."""
+        await super().async_register_camera(camera)
+        self.server.add(camera.entity_id)
+
+    async def async_unregister_camera(self, camera: Camera) -> None:
+        """Take the camera from the server, whichever provider added it."""
+        await super().async_unregister_camera(camera)
+        self.server.discard(camera.entity_id)
 
 
 class _FailingToRegisterAgainProvider(_FailingToUnregisterProvider):
@@ -1542,6 +1561,69 @@ async def test_a_replaced_provider_that_failed_to_unregister_is_told_again(
     assert first.calls[-1] == ("unregistered", entity)
     assert second.calls[-1] == ("register", entity)
     unregister_second()
+
+
+@pytest.mark.parametrize("failures", [1, 2], ids=["told_again", "told_later"])
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_reloaded_provider_keeps_the_camera_told_to_the_old_one(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    failures: int,
+) -> None:
+    """Test the camera stays registered with the server of a reloaded go2rtc.
+
+    The old provider is told again the camera is unregistered, at once or later:
+    the server takes it from the new provider too, which then preloads nothing.
+    """
+    await setup_integration(hass, mock_config_entry)
+    server: set[str] = set()
+    old = _SharedServerProvider(server, failures)
+    unregister_old = async_register_webrtc_provider(hass, old)
+    await hass.async_block_till_done()
+    # go2rtc reloads: Home Assistant forgets the old provider, which failed.
+    unregister_old()
+    await hass.async_block_till_done()
+    new = _SharedServerProvider(server)
+    unregister_new = async_register_webrtc_provider(hass, new)
+    await hass.async_block_till_done()
+    freezer.tick(STOP_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert old.calls[-1] == ("unregistered", ANY)
+    assert server == {CAMERA}
+    assert new.calls[-1] == ("register", ANY)
+    unregister_new()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_rejected_camera_is_not_registered_again_with_a_reloaded_provider(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the old provider told later does not bring back a rejected camera."""
+    await setup_integration(hass, mock_config_entry)
+    server: set[str] = set()
+    old = _SharedServerProvider(server, failures=2)
+    unregister_old = async_register_webrtc_provider(hass, old)
+    await hass.async_block_till_done()
+    unregister_old()
+    await hass.async_block_till_done()
+    new = _SharedServerProvider(server)
+    unregister_new = async_register_webrtc_provider(hass, new)
+    await hass.async_block_till_done()
+    async_mark_login_rejected(hass, mock_config_entry)
+    await hass.async_block_till_done()
+
+    freezer.tick(STOP_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert old.calls[-1] == ("unregistered", ANY)
+    assert not server
+    unregister_new()
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
