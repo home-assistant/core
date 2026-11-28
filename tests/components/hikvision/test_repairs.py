@@ -25,6 +25,7 @@ from homeassistant.components.hikvision.const import (
     CONF_DECLINED,
     CONF_DERIVED_ID,
     CONF_RANDOM_ID,
+    CONF_RECORDER,
     DOMAIN,
 )
 from homeassistant.components.hikvision.identity import async_link_entity, declined_copy
@@ -41,7 +42,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -2054,19 +2055,22 @@ async def test_a_repair_whose_unload_fails_changes_nothing(
     flow_id = data["flow_id"]
     await process_repair_fix_flow(client, flow_id, json={"keep": earlier.devices[0].id})
 
-    # Stopping the event stream fails.
-    mock_hikcamera.return_value.disconnect.side_effect = RuntimeError("Stuck")
-    data = await process_repair_fix_flow(
-        client, flow_id, json={"keep": earlier.entities[MOTION][0].id}
-    )
-    await hass.async_block_till_done()
+    # Unloading a platform fails.
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms_or_raise",
+        side_effect=HomeAssistantError("Stuck"),
+    ):
+        data = await process_repair_fix_flow(
+            client, flow_id, json={"keep": earlier.entities[MOTION][0].id}
+        )
+        await hass.async_block_till_done()
 
     assert data["type"] == "abort"
     assert data["reason"] == "restart_required"
     assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
     assert _registries(hass, mock_config_entry) == before
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(mock_config_entry))
-    mock_hikcamera.return_value.disconnect.side_effect = None
     mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
 
 
@@ -4211,6 +4215,12 @@ async def test_another_integrations_entity_keeps_a_later_user_disable(
     # onto the kept one, disabled, before it waits.
     ["unchosen", "replaced"],
 )
+@pytest.mark.parametrize(
+    ("model", "recorded"),
+    [("NVR", {}), ("Camera", {CONF_RECORDER: True})],
+    # A recorder that reports the type of a camera, recorded as one.
+    ids=["nvr", "recorder"],
+)
 async def test_a_kept_channel_entity_is_not_disabled_by_a_disabled_kept_nvr(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -4220,17 +4230,23 @@ async def test_a_kept_channel_entity_is_not_disabled_by_a_disabled_kept_nvr(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     start: str,
+    model: str,
+    recorded: dict[str, bool],
 ) -> None:
     """Test an enabled channel entity waits for its channel, not on a disabled NVR.
 
     On the kept NVR, disabled, it would be disabled too, and the setup that
     registers its channel would keep it so.
     """
+    mock_hikcamera.return_value.get_type = model
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, **recorded}
+    )
     earlier = await _set_up_with_ties(hass, freezer, mock_config_entry)
     kept, other = earlier.devices
     for device in (kept, other):
         # As an earlier setup of the NVR registered it.
-        device_registry.async_update_device(device.id, model="NVR")
+        device_registry.async_update_device(device.id, model=model)
     device_registry.async_update_device(
         kept.id, disabled_by=dr.DeviceEntryDisabler.USER
     )

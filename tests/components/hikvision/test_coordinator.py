@@ -761,22 +761,31 @@ async def test_a_deferred_rejection_of_replaced_credentials_is_dropped(
     assert not hass.config_entries.flow.async_progress()
 
 
-@pytest.mark.usefixtures("mock_hikcamera", "freezer", "mock_image_settings")
-async def test_an_unload_that_fails_to_stop_the_stream_leaves_the_entry_polling(
+@pytest.mark.usefixtures("mock_hikcamera", "mock_image_settings")
+async def test_an_unload_that_fails_to_stop_the_stream_still_unloads(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_hikcamera: MagicMock,
 ) -> None:
-    """Test a failure after the platforms unloaded does not leave it unloading."""
-    await setup_integration(hass, mock_config_entry)
-    mock_hikcamera.return_value.disconnect.side_effect = RuntimeError("stuck")
+    """Test a stream stop that fails once the platforms are gone ends the unload.
 
-    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    The stop is tried again later: failed, the entry could not be set up again
+    until a restart.
+    """
+    await setup_integration(hass, mock_config_entry)
+    disconnect = mock_hikcamera.return_value.disconnect
+    disconnect.side_effect = [RuntimeError("stuck"), None]
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
-    # The stream stops at the end of the test.
-    mock_hikcamera.return_value.disconnect.side_effect = None
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert disconnect.call_count == 1
+    freezer.tick(STOP_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert disconnect.call_count == 2
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -1045,15 +1054,18 @@ async def test_a_write_after_the_credentials_were_replaced_is_refused(
 
 
 @contextmanager
-def _saved_while_queued(hass: HomeAssistant, entry: MockConfigEntry) -> Generator[None]:
+def _saved_while_queued(
+    hass: HomeAssistant, entry: MockConfigEntry, coordinator: HikvisionImageCoordinator
+) -> Generator[None]:
     """Save new credentials once a request is queued for a worker of the executor.
 
-    Its caller checked them before: a busy executor starts the job later.
+    Its caller checked them before: a busy executor starts the job later. The
+    request is the job queued while the coordinator holds the lock of its client.
     """
     add_job = hass.async_add_executor_job
 
     def _queue(target: Callable[..., Any], *args: Any) -> asyncio.Future[Any]:
-        if target.__qualname__ != "_async_add_tracked_job.<locals>._run":
+        if not coordinator.lock.locked():
             return add_job(target, *args)
         # Once: what follows the request runs as usual.
         hass.async_add_executor_job = add_job  # type: ignore[method-assign]
@@ -1078,7 +1090,7 @@ async def test_a_poll_queued_when_new_credentials_are_saved_sends_nothing(
     [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.get_image_values.reset_mock()
 
-    with _saved_while_queued(hass, mock_config_entry):
+    with _saved_while_queued(hass, mock_config_entry, coordinator):
         freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -1099,7 +1111,7 @@ async def test_a_write_queued_when_new_credentials_are_saved_sends_nothing(
     [coordinator] = mock_config_entry.runtime_data.image_coordinators
 
     with (
-        _saved_while_queued(hass, mock_config_entry),
+        _saved_while_queued(hass, mock_config_entry, coordinator),
         pytest.raises(HomeAssistantError) as err,
     ):
         await coordinator.async_set_setting(HLC_PATH, "false")
@@ -2084,11 +2096,12 @@ async def test_a_close_cancelled_before_it_ran_is_still_owed(
 
 
 @pytest.mark.parametrize(
-    ("failing_step", "state"),
+    ("failing_step", "state", "closes"),
     [
         # The platforms may still be set up: not retried.
-        ("unload_platforms", ConfigEntryState.SETUP_ERROR),
-        ("close", ConfigEntryState.SETUP_RETRY),
+        ("unload_platforms", ConfigEntryState.SETUP_ERROR, 1),
+        # Tried again as the setup ends.
+        ("close", ConfigEntryState.SETUP_RETRY, 2),
     ],
 )
 async def test_a_failed_clean_up_step_does_not_skip_the_others(
@@ -2099,6 +2112,7 @@ async def test_a_failed_clean_up_step_does_not_skip_the_others(
     caplog: pytest.LogCaptureFixture,
     failing_step: str,
     state: ConfigEntryState,
+    closes: int,
 ) -> None:
     """Test every clean-up step of a failed setup runs.
 
@@ -2136,7 +2150,7 @@ async def test_a_failed_clean_up_step_does_not_skip_the_others(
 
     assert mock_config_entry.state is state
     assert "Error while cleaning up after a failed setup" in caplog.text
-    mock_image_settings.close.assert_called_once()
+    assert mock_image_settings.close.call_count == closes
     mock_hikcamera.return_value.disconnect.assert_called_once()
 
 
@@ -2471,55 +2485,6 @@ async def test_a_conflict_whose_blocker_was_switched_off_shows_the_cameras_code(
     assert err.value.translation_key == "image_setting_refused"
 
 
-async def test_a_rejection_after_an_unload_that_closed_the_client_is_dealt_with(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_hikcamera: MagicMock,
-    mock_image_settings: MagicMock,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test a 401 deferred by an unload whose stream stop failed still asks again.
-
-    The unload closes the client, and shuts the coordinator down, even when the
-    stream could not be stopped: the entry stays loaded, its stream still sending
-    the rejected password.
-    """
-    await setup_integration(hass, mock_config_entry)
-    [coordinator] = mock_config_entry.runtime_data.image_coordinators
-    mock_image_settings.set_image_setting.side_effect = ISAPIAuthError(
-        "Invalid credentials", 401
-    )
-    mock_hikcamera.return_value.disconnect.side_effect = [RuntimeError("stuck"), None]
-
-    async def _rejected_while_unloading(*args: object) -> None:
-        with pytest.raises(HomeAssistantError):
-            await _switch(hass, "turn_off")
-        # Only recorded so far.
-        assert not hass.config_entries.flow.async_progress()
-
-    with patch.object(
-        hass.config_entries,
-        "async_unload_platforms_or_raise",
-        _rejected_while_unloading,
-    ):
-        await hass.config_entries.async_unload(mock_config_entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
-    assert coordinator.closed
-    flows = hass.config_entries.flow.async_progress()
-    assert len(flows) == 1
-    assert flows[0]["context"]["source"] == SOURCE_REAUTH
-    assert mock_hikcamera.return_value.disconnect.call_count == 2
-    # The credentials were not replaced: the reauthentication asks for them.
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"restart_required_{mock_config_entry.entry_id}"
-        )
-        is None
-    )
-
-
 async def test_a_stream_the_reload_with_new_credentials_cannot_stop_first_is_stopped(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -2672,17 +2637,10 @@ async def test_new_credentials_after_a_failed_unload_need_a_restart(
 
 
 @pytest.mark.parametrize(
-    ("stop_error", "unloaded", "state", "asked", "calls"),
-    [
-        (
-            RuntimeError("stuck"),
-            False,
-            ConfigEntryState.FAILED_UNLOAD,
-            [SOURCE_REAUTH],
-            2,
-        ),
-        (None, True, ConfigEntryState.NOT_LOADED, [], 1),
-    ],
+    # The stop is tried again later: the platforms are gone all the same.
+    "stop_error",
+    [RuntimeError("stuck"), None],
+    ids=["stop_fails", "stop_works"],
 )
 async def test_a_rejection_deferred_by_a_cancelled_unload(
     hass: HomeAssistant,
@@ -2690,16 +2648,11 @@ async def test_a_rejection_deferred_by_a_cancelled_unload(
     mock_hikcamera: MagicMock,
     mock_image_settings: MagicMock,
     stop_error: Exception | None,
-    unloaded: bool,
-    state: ConfigEntryState,
-    asked: list[str],
-    calls: int,
 ) -> None:
     """Test a 401 deferred by an unload cancelled during the stream stop.
 
-    If the stop then fails, the entry stays loaded, its stream still sending the
-    rejected password: new credentials are asked for, and the stream stopped again.
-    If it works, the entry is gone, and nothing is asked for.
+    The entry is gone, also if the stop fails, which is tried again: nothing is
+    asked for. The next setup asks, if the device still refuses the password.
     """
     await setup_integration(hass, mock_config_entry)
     [coordinator] = mock_config_entry.runtime_data.image_coordinators
@@ -2743,17 +2696,16 @@ async def test_a_rejection_deferred_by_a_cancelled_unload(
         await asyncio.sleep(0)
         finish.set()
         # What the release did is what the unload reports.
-        assert await unload is unloaded
+        assert await unload
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert coordinator.closed
-    assert mock_config_entry.state is state
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     assert [
         flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
-    ] == asked
-    assert disconnect.call_count == calls
-    # Polling again if it stays loaded.
-    assert coordinator.unloading is unloaded
+    ] == []
+    assert disconnect.call_count == 1
+    assert coordinator.unloading
 
 
 async def test_a_rejection_deferred_by_an_unload_as_home_assistant_stops_is_dropped(
@@ -3520,7 +3472,7 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
     """Test the setup's client is closed later if its closes fail as it is cancelled.
 
     A camera without image settings has its client closed by the setup, which is
-    cancelled while it closes.
+    cancelled while it closes. The close of the failed setup's clean-up fails too.
     """
     mock_config_entry.add_to_hass(hass)
     started = threading.Event()
@@ -3534,8 +3486,12 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
         finish.wait(5)
         raise OSError("stuck")
 
-    # One that fails as the setup is cancelled, then one that works.
-    outcomes = [_fail, lambda: None]
+    def _fail_at_once() -> None:
+        raise OSError("still stuck")
+
+    # One that fails as the setup is cancelled, one at its clean-up, then one
+    # that works.
+    outcomes = [_fail, _fail_at_once, lambda: None]
 
     def _close() -> None:
         closes.append(1)
@@ -3552,10 +3508,10 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
         finish.set()
         with pytest.raises(asyncio.CancelledError):
             await setup
-    assert len(closes) == 1
+    assert len(closes) == 2
 
     freezer.tick(STOP_RETRY_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert len(closes) == 2
+    assert len(closes) == 3

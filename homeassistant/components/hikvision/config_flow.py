@@ -30,9 +30,12 @@ from . import (
     async_retire_replaced_connection,
 )
 from .const import (
+    CONF_CAMERA_ENDPOINTS,
     CONF_CONFIRMED_ID,
     CONF_DERIVED_ID,
     CONF_RANDOM_ID,
+    CONF_RECORDER,
+    CONF_RECORDER_ID,
     CONNECTION_KEYS,
     DEFAULT_PORT,
     DOMAIN,
@@ -94,6 +97,8 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
     _confirmed_replaced: tuple[object, ...]
     # What records the confirmation of the device that answered (see confirmed_id).
     _confirmed_id: str | bool = True
+    # The ID the device gave when the user was asked to confirm it.
+    _confirmed_device_id: object = None
     # What the entry recorded of its ID when the device was to be confirmed.
     _asked_with: tuple[object, object, object] | None = None
 
@@ -260,6 +265,7 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             self._confirmed_input = user_input
             self._confirmed_replaced = replaced
             self._confirmed_id = confirmed_id(device_id)
+            self._confirmed_device_id = device_id
             return await self.async_step_reauth_confirm_device()
         # Only an ID the device gave can be checked against it: not one recorded as
         # made up, unless the device gives its own and only the user confirmed that.
@@ -285,6 +291,7 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             replaced,
             asked_with=_recorded_id(reauth_entry),
             checked_input=user_input,
+            device_id=device_id,
         )
 
     async def async_step_reauth_confirm_device(
@@ -314,6 +321,7 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             self._confirmed_replaced,
             asked_with=self._asked_with,
             checked_input=self._confirmed_input,
+            device_id=self._confirmed_device_id,
         )
 
     @callback
@@ -344,6 +352,7 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
         *,
         asked_with: tuple[object, object, object] | None = None,
         checked_input: dict[str, Any],
+        device_id: object,
     ) -> ConfigFlowResult:
         """Save the new credentials, and set the entry up again with them.
 
@@ -358,7 +367,9 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason=reason)
             settled = asked_with is not None and _recorded_id(entry) != asked_with
             if not settled:
-                return await self._async_save_reauth_locked(entry, data_updates)
+                return await self._async_save_reauth_locked(
+                    entry, data_updates, device_id
+                )
         # Checked again, against the same settings it replaces.
         result = await self._async_check_reauth(entry, checked_input, replaced)
         if isinstance(result, str):
@@ -366,9 +377,15 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
         return result
 
     async def _async_save_reauth_locked(
-        self, entry: HikvisionConfigEntry, data_updates: dict[str, Any]
+        self,
+        entry: HikvisionConfigEntry,
+        data_updates: dict[str, Any],
+        device_id: object,
     ) -> ConfigFlowResult:
-        """Save the new credentials; the caller holds the entry's setup lock."""
+        """Save the new credentials; the caller holds the entry's setup lock.
+
+        ``device_id``: the ID the device gave when it was checked.
+        """
         data = {**entry.data, **data_updates}
         if CONF_CONFIRMED_ID in data_updates:
             # Confirmed by the user now: what a setup learned is replaced.
@@ -377,6 +394,16 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             ir.async_delete_issue(
                 self.hass, DOMAIN, unconfirmed_id_issue_id(entry.entry_id)
             )
+        if (data.get(CONF_RANDOM_ID) or entry.unique_id is None) and not (
+            # Unless it gave the stable ID the recorder was recorded with.
+            not is_random_id_made_up(device_id)
+            and data.get(CONF_RECORDER_ID) == str(device_id)
+        ):
+            # Nothing shows the device that answers is the one set up before:
+            # whether it is a recorder is found out again.
+            data.pop(CONF_RECORDER, None)
+            data.pop(CONF_RECORDER_ID, None)
+            data.pop(CONF_CAMERA_ENDPOINTS, None)
         self.hass.config_entries.async_update_entry(entry, data=data)
         if async_needs_a_restart(self.hass, entry):
             # Only a restart sets up an entry whose unload failed: a repair issue

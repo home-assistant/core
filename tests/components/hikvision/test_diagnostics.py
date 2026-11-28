@@ -1,9 +1,11 @@
 """Test Hikvision diagnostics."""
 
 import asyncio
+from datetime import timedelta
 import json
 import math
 import threading
+from typing import Any
 from unittest.mock import MagicMock, patch
 import uuid
 
@@ -12,7 +14,11 @@ import pyhik
 from pyhik.image import ImageSetting, ImageSettingType
 from pyhik.isapi import ISAPIConnectionError, RawResponse
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_fixture,
+)
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
@@ -25,9 +31,13 @@ from homeassistant.components.hikvision.const import (
     CONF_DISABLED_FOR_A_MOVE,
     CONF_DISABLED_WITH,
     CONF_OWN_IDS,
+    CONF_RECORDER,
+    CONF_RECORDER_ID,
     DOMAIN,
 )
+from homeassistant.components.hikvision.coordinator import SCAN_INTERVAL
 from homeassistant.components.hikvision.diagnostics import (
+    DIAGNOSTICS_TIME,
     TO_REDACT,
     async_get_config_entry_diagnostics,
 )
@@ -81,15 +91,22 @@ async def test_entry_diagnostics(
 
 
 @pytest.mark.usefixtures("raw_documents", "mock_hikcamera", "mock_image_settings")
+@pytest.mark.parametrize(
+    "recorded",
+    [{}, {CONF_RECORDER: True, CONF_RECORDER_ID: TEST_DEVICE_ID}],
+    ids=["camera", "recorder"],
+)
 async def test_credentials_are_redacted(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     mock_config_entry: MockConfigEntry,
+    recorded: dict[str, Any],
 ) -> None:
     """Test the credentials, the address and every recorded device ID are redacted.
 
     The recorded IDs are those other devices at its address gave, the one the user
-    confirmed or a setup learned, and the registry IDs the repairs keep.
+    confirmed or a setup learned, the one its camera endpoints answered with, the
+    one it gave as a recorder, and the registry IDs the repairs keep.
     """
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
@@ -101,6 +118,7 @@ async def test_credentials_are_redacted(
             CONF_DERIVED_ID: "learned-derived-id",
             CONF_DECLINED: ["declined-copy-registry-id"],
             CONF_DISABLED_WITH: {"entity-registry-id": "device-registry-id"},
+            **recorded,
         },
     )
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -109,6 +127,8 @@ async def test_credentials_are_redacted(
     result = await get_diagnostics_for_config_entry(
         hass, hass_client, mock_config_entry
     )
+
+    assert TEST_DEVICE_ID not in json.dumps(result["entry"])
 
     data = result["entry"]["data"]
     assert data["host"] == "**REDACTED**"
@@ -254,10 +274,9 @@ async def test_a_setting_whose_entity_another_entry_has_is_not_known(
     disabled_by: er.RegistryEntryDisabler | None,
     known: bool,
 ) -> None:
-    """Test a setting counts only with an entity of the entry, also a disabled one.
+    """Test only an entity this entry owns, disabled or not, makes a setting known.
 
-    Not one another entry for the same device took over: the gain's, and the
-    sharpness' for the other entry.
+    An entity of another entry for the same device does not.
     """
     mock_image_settings.get_image_settings.return_value = [
         ImageSetting(
@@ -439,14 +458,21 @@ async def test_raw_documents_are_reported_as_sent(
 
 @pytest.mark.usefixtures("mock_hikcamera")
 @pytest.mark.parametrize(
-    ("response", "expected"),
+    ("response", "capabilities", "values", "sent"),
     [
         pytest.param(
-            RawResponse(404, b"<ResponseStatus/>"), "error: HTTP 404", id="http_error"
+            RawResponse(404, b"<ResponseStatus/>"),
+            "error: HTTP 404",
+            "error: HTTP 404",
+            2,
+            id="http_error",
         ),
+        # The next one would wait as long, holding the client.
         pytest.param(
             ISAPIConnectionError("Timeout connecting to 192.0.2.1"),
             "error: ISAPIConnectionError",
+            "error: not read, the camera did not answer",
+            1,
             id="connection_error",
         ),
     ],
@@ -457,7 +483,9 @@ async def test_unreadable_raw_documents(
     mock_config_entry: MockConfigEntry,
     mock_image_settings: MagicMock,
     response: RawResponse | Exception,
-    expected: str,
+    capabilities: str,
+    values: str,
+    sent: int,
 ) -> None:
     """Test a document that cannot be read is reported as such."""
     mock_image_settings.request_raw.side_effect = [response, response]
@@ -468,11 +496,152 @@ async def test_unreadable_raw_documents(
     )
 
     assert result["image_settings"]["raw_documents"] == {
-        "capabilities": expected,
-        "values": expected,
+        "capabilities": capabilities,
+        "values": values,
     }
+    assert mock_image_settings.request_raw.call_count == sent
     # The address from the error text is not in the diagnostics.
     assert "192.0.2.1" not in str(result)
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_raw_documents_past_the_time_of_the_download_are_not_read(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the raw documents are not read once the values took all the time.
+
+    Each would wait for its timeout too, holding the client.
+    """
+    await setup_integration(hass, mock_config_entry)
+    values = mock_image_settings.get_image_values.return_value
+
+    def _slow_values(*args: Any, **kwargs: Any) -> dict[str, str]:
+        freezer.tick(DIAGNOSTICS_TIME)
+        return dict(values)
+
+    mock_image_settings.get_image_values.side_effect = _slow_values
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    assert result["image_settings"]["raw_documents"] == dict.fromkeys(
+        ("capabilities", "values"), "error: not read, the download took too long"
+    )
+    mock_image_settings.request_raw.assert_not_called()
+
+
+async def _async_hold_the_client(
+    hass: HomeAssistant,
+    mock_image_settings: MagicMock,
+    freezer: FrozenDateTimeFactory | None = None,
+) -> threading.Event:
+    """Start a poll that holds the client until the event returned is set.
+
+    As its interval starts it, with a frozen clock; as updating an entity does
+    otherwise.
+    """
+    started = threading.Event()
+    release = threading.Event()
+    values = dict(mock_image_settings.get_image_values.return_value)
+
+    def _slow_values(*args: Any, **kwargs: Any) -> dict[str, str]:
+        started.set()
+        release.wait(5)
+        return values
+
+    mock_image_settings.get_image_values.side_effect = _slow_values
+    for frozen in filter(None, [freezer]):
+        frozen.tick(SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+    for _ in [None] * (freezer is None):
+        assert await async_setup_component(hass, "homeassistant", {})
+        hass.async_create_task(
+            hass.services.async_call(
+                "homeassistant",
+                "update_entity",
+                {"entity_id": "switch.front_camera_highlight_compensation"},
+                blocking=True,
+            )
+        )
+    assert await hass.async_add_executor_job(started.wait, 5)
+    return release
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_reads_whose_turn_comes_too_late_are_not_sent(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test reads that waited past the deadline for a poll are not sent.
+
+    The deadline was not reached when they were asked for: each would wait for its
+    own timeout too, holding back the writes behind it. The values come from the
+    cache.
+    """
+    await setup_integration(hass, mock_config_entry)
+    release = await _async_hold_the_client(hass, mock_image_settings, freezer)
+    download = hass.async_create_task(
+        get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
+    )
+    # Until it waits for the client: nothing else runs.
+    for _ in range(200):
+        await asyncio.sleep(0)
+    assert not download.done()
+    freezer.tick(DIAGNOSTICS_TIME)
+    polls = mock_image_settings.get_image_values.call_count
+    release.set()
+
+    result = await download
+
+    assert result["image_settings"]["values_source"] == "cached"
+    assert result["image_settings"]["raw_documents"] == dict.fromkeys(
+        ("capabilities", "values"), "error: not read, the download took too long"
+    )
+    assert mock_image_settings.get_image_values.call_count == polls
+    mock_image_settings.request_raw.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_raw_document_stops_waiting_for_its_turn_at_the_deadline(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a read gives up at the deadline while a poll or write still runs.
+
+    Behind slow requests of an NVR, it would wait minutes before the download
+    falls back to the cached values. The deadline is the download's, which only the
+    coordinator's request sees: it is given here.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    release = await _async_hold_the_client(hass, mock_image_settings)
+    request = hass.async_create_task(
+        coordinator.async_diagnostics_request(
+            mock_image_settings.request_raw,
+            "GET",
+            "/x",
+            deadline=hass.loop.time() + 0.05,
+        )
+    )
+    done, _ = await asyncio.wait({request}, timeout=5)
+    # Still running.
+    assert not release.is_set()
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert request in done
+    with pytest.raises(TimeoutError):
+        await request
+    mock_image_settings.request_raw.assert_not_called()
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -482,9 +651,15 @@ async def test_raw_documents_are_not_read_with_a_rejected_password(
     mock_config_entry: MockConfigEntry,
     mock_image_settings: MagicMock,
 ) -> None:
-    """Test the diagnostics do not send a password the camera already rejected."""
+    """Test the diagnostics do not send a password the camera already rejected.
+
+    Rejected when an earlier download asked for a document.
+    """
     await setup_integration(hass, mock_config_entry)
-    mock_config_entry.runtime_data.image_coordinators[0].credentials_rejected = True
+    mock_image_settings.request_raw.side_effect = [RawResponse(401, b"")]
+    await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_image_settings.request_raw.reset_mock()
 
     result = await get_diagnostics_for_config_entry(
         hass, hass_client, mock_config_entry
@@ -522,7 +697,6 @@ async def test_a_rejected_password_stops_reading_raw_documents(
     }
     # The rejection is dealt with as for any other request.
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert mock_config_entry.runtime_data.image_coordinators[0].credentials_rejected
     mock_hikcamera.return_value.disconnect.assert_called_once()
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
@@ -593,36 +767,47 @@ async def test_a_cancelled_download_keeps_the_client_until_the_request_ends(
     mock_config_entry: MockConfigEntry,
     mock_image_settings: MagicMock,
 ) -> None:
-    """Test the lock stays held until the raw read ends, though the download stops.
+    """Test a raw read runs to its end before the next one, though its download stops.
 
     Another request would otherwise overlap it on the same client.
     """
     await setup_integration(hass, mock_config_entry)
-    [coordinator] = mock_config_entry.runtime_data.image_coordinators
-    started = threading.Event()
+    first_started = threading.Event()
     finish = threading.Event()
+    running: list[str] = []
+    overlapped: list[str] = []
 
     def _slow_read(method: str, endpoint: str) -> RawResponse:
-        started.set()
-        finish.wait(5)
+        if running:
+            overlapped.append(endpoint)
+        running.append(endpoint)
+        if not first_started.is_set():
+            first_started.set()
+            finish.wait(5)
+        running.remove(endpoint)
         return RawResponse(200, b"<ImageChannel/>")
 
     mock_image_settings.request_raw.side_effect = _slow_read
     download = hass.async_create_task(
         async_get_config_entry_diagnostics(hass, mock_config_entry)
     )
-    await hass.async_add_executor_job(started.wait, 5)
+    await hass.async_add_executor_job(first_started.wait, 5)
 
     download.cancel()
-    for _ in range(10):
+    another = hass.async_create_task(
+        async_get_config_entry_diagnostics(hass, mock_config_entry)
+    )
+    for _ in range(100):
         await asyncio.sleep(0)
-    assert coordinator.lock.locked()
-    assert not download.done()
+    # Not sent while the first one runs.
+    assert mock_image_settings.request_raw.call_count == 1
 
     finish.set()
     with pytest.raises(asyncio.CancelledError):
         await download
-    assert not coordinator.lock.locked()
+    await another
+    assert mock_image_settings.request_raw.call_count > 1
+    assert overlapped == []
 
 
 @pytest.mark.usefixtures("raw_documents", "mock_hikcamera")
@@ -794,8 +979,7 @@ async def test_current_values_are_read_from_the_camera(
     assert result["image_settings"]["settings"]["Gain/GainLevel"]["value"] == "70"
     assert result["image_settings"]["other_values"] == {}
     # Only the diagnostics got the new values.
-    [coordinator] = mock_config_entry.runtime_data.image_coordinators
-    assert coordinator.data == {"Gain/GainLevel": "50"}
+    assert hass.states.get("number.front_camera_gain").state == "50.0"
 
 
 @pytest.mark.usefixtures("raw_documents", "mock_hikcamera")
