@@ -1,6 +1,6 @@
 """Library for working with CalDAV api."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import NamedTuple, cast
 
 from caldav.calendarobjectresource import CalendarObjectResource, FreeBusy
@@ -10,6 +10,10 @@ from caldav.elements import ical
 from icalendar import FBTYPE
 
 from homeassistant.core import HomeAssistant
+
+# sabre/dav compares floating and all-day events to the range as UTC times,
+# and time zones are up to 14 hours away from UTC.
+FREE_BUSY_QUERY_MARGIN = timedelta(hours=14)
 
 
 class CalDavCalendar(NamedTuple):
@@ -86,8 +90,8 @@ def _busy_periods(
     for component in free_busy.icalendar_instance.walk("VFREEBUSY"):
         periods = component.get("FREEBUSY")
         if periods is None:
-            # Radicale answers with one VFREEBUSY per span and its type in FBTYPE.
-            if str(component.get("FBTYPE", "")).upper().startswith("BUSY"):
+            # Radicale 3.2.3 to 3.8.1 sends a VFREEBUSY per occurrence with an FBTYPE.
+            if str(component.get("FBTYPE", "")).upper() not in ("", FBTYPE.FREE):
                 found.append(
                     BusyPeriod(component.decoded("DTSTART"), component.decoded("DTEND"))
                 )
@@ -113,6 +117,7 @@ def get_busy_periods(
     calendar: Calendar, start: datetime, end: datetime
 ) -> list[BusyPeriod]:
     """Ask the server when a calendar is busy (RFC 4791 section 7.10)."""
-    return _busy_periods(
-        cast(FreeBusy, calendar.freebusy_request(start, end)), start, end
+    free_busy = calendar.freebusy_request(
+        start - FREE_BUSY_QUERY_MARGIN, end + FREE_BUSY_QUERY_MARGIN
     )
+    return _busy_periods(cast(FreeBusy, free_busy), start, end)

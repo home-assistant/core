@@ -312,6 +312,7 @@ AMERICA_NEW_YORK = "America/New_York"
 ASIA_BAGHDAD = "Asia/Baghdad"
 
 TEST_ENTITY = "calendar.example"
+PRIVATE_ENTITY = "calendar.example_private"
 CALENDAR_NAME = "Example"
 
 
@@ -1707,7 +1708,7 @@ async def test_get_free_busy_fails_for_a_calendar_with_a_search(
     calendars: list[Mock],
     setup_platform_cb: Callable[[], Awaitable[None]],
 ) -> None:
-    """Test a calendar that shows only the events matching a search gets no busy periods."""
+    """Test the action fails for a calendar with a search, without asking the server."""
     await setup_platform_cb()
 
     with pytest.raises(ServiceValidationError) as err:
@@ -1715,16 +1716,14 @@ async def test_get_free_busy_fails_for_a_calendar_with_a_search(
             DOMAIN,
             "get_free_busy",
             {
-                ATTR_ENTITY_ID: "calendar.example_private",
-                "start": "2026-11-29 00:00:00",
-                "end": "2026-11-30 00:00:00",
+                ATTR_ENTITY_ID: PRIVATE_ENTITY,
+                "start_date_time": "2026-11-29 00:00:00",
+                "end_date_time": "2026-11-30 00:00:00",
             },
             blocking=True,
             return_response=True,
         )
 
     assert err.value.translation_key == "free_busy_search_not_supported"
-    assert err.value.translation_placeholders == {
-        "calendar": "calendar.example_private"
-    }
+    assert err.value.translation_placeholders == {"calendar": PRIVATE_ENTITY}
     calendars[0].freebusy_request.assert_not_called()

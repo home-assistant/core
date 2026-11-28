@@ -4,13 +4,14 @@ get_free_busy:
       domain: calendar
       integration: caldav
   fields:
-    start:
-      required: true
+    start_date_time:
       example: "2026-01-05 08:00:00"
       selector:
         datetime:
-    end:
-      required: true
+    end_date_time:
       example: "2026-01-05 18:00:00"
       selector:
         datetime:
+    duration:
+      selector:
+        duration:

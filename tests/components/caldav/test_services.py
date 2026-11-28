@@ -1,11 +1,11 @@
 """Tests for the CalDAV actions."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import Mock
 
 from caldav.calendarobjectresource import FreeBusy
-from caldav.lib.error import DAVError, ReportError
+from caldav.lib.error import DAVError, ReportError, ResponseError
 from caldav.lib.http_sync import requests as caldav_requests
 from caldav.lib.url import URL
 import probatio
@@ -14,7 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.caldav.const import DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
 
@@ -22,6 +22,9 @@ SERVICE_GET_FREE_BUSY = "get_free_busy"
 TEST_ENTITY = "calendar.example"
 START = "2026-11-29 00:00:00"
 END = "2026-11-30 00:00:00"
+RANGE = {"start_date_time": START, "end_date_time": END}
+NOW = datetime(2026, 11, 28, 12, tzinfo=UTC)
+MARGIN = timedelta(hours=14)
 
 FREE_BUSY_LINES = """BEGIN:VCALENDAR
 VERSION:2.0
@@ -34,6 +37,7 @@ FREEBUSY:20261129T170000Z/20261129T180000Z,20261129T200000Z/PT30M
 FREEBUSY;FBTYPE=BUSY-TENTATIVE:20261129T173000Z/20261129T190000Z
 FREEBUSY;FBTYPE=FREE:20261129T220000Z/20261129T230000Z
 FREEBUSY;FBTYPE=BUSY-UNAVAILABLE:20261129T090000Z/20261129T100000Z
+FREEBUSY;FBTYPE=X-OUT-OF-OFFICE:20261129T150000Z/20261129T160000Z
 END:VFREEBUSY
 END:VCALENDAR
 """
@@ -65,6 +69,11 @@ DTSTART:20261129T090000Z
 DTEND:20261129T100000Z
 FBTYPE:BUSY-UNAVAILABLE
 END:VFREEBUSY
+BEGIN:VFREEBUSY
+DTSTART:20261129T150000Z
+DTEND:20261129T160000Z
+FBTYPE:X-OUT-OF-OFFICE
+END:VFREEBUSY
 END:VCALENDAR
 """
 FREE_BUSY_SINGLE = """BEGIN:VCALENDAR
@@ -84,17 +93,22 @@ PRODID:-//PYVOBJECT//NONSGML Version 0.9.9//EN
 BEGIN:VFREEBUSY
 DTSTART:20261129T170000Z
 DTEND:20261129T200000Z
-FBTYPE:busy
+FBTYPE:BUSY
 END:VFREEBUSY
 BEGIN:VFREEBUSY
 DTSTART:20261129T180000Z
 DTEND:20261129T190000Z
-FBTYPE:busy
+FBTYPE:BUSY
 END:VFREEBUSY
 BEGIN:VFREEBUSY
 DTSTART:20261129T200000Z
 DTEND:20261129T203000Z
-FBTYPE:busy
+FBTYPE:BUSY
+END:VFREEBUSY
+BEGIN:VFREEBUSY
+DTSTART:20261129T203000Z
+DTEND:20261129T210000Z
+FBTYPE:free
 END:VFREEBUSY
 END:VCALENDAR
 """
@@ -144,6 +158,11 @@ VERSION:2.0
 PRODID:-//PYVOBJECT//NONSGML Version 0.9.9//EN
 END:VCALENDAR
 """
+HREFS_ONLY = """<?xml version='1.0' encoding='utf-8'?>
+<multistatus xmlns="DAV:">
+<response><href>/admin/example/event.ics</href></response>
+</multistatus>
+"""
 
 
 def _free_busy(data: str) -> FreeBusy:
@@ -153,6 +172,7 @@ def _free_busy(data: str) -> FreeBusy:
 
 BUSY_PERIODS = [
     {"start": "2026-11-29T01:00:00-08:00", "end": "2026-11-29T02:00:00-08:00"},
+    {"start": "2026-11-29T07:00:00-08:00", "end": "2026-11-29T08:00:00-08:00"},
     {"start": "2026-11-29T09:00:00-08:00", "end": "2026-11-29T11:00:00-08:00"},
     {"start": "2026-11-29T12:00:00-08:00", "end": "2026-11-29T12:30:00-08:00"},
 ]
@@ -182,34 +202,34 @@ def mock_calendars(calendar: Mock) -> list[Mock]:
     return [calendar]
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 async def setup_integration(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
     """Fixture to set up the config entry."""
     config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(config_entry.entry_id)
 
 
-async def _get_free_busy(hass: HomeAssistant, **data: Any) -> Any:
+async def _get_free_busy(hass: HomeAssistant, data: dict[str, Any]) -> ServiceResponse:
     """Call the action for the calendar."""
     return await hass.services.async_call(
         DOMAIN,
         SERVICE_GET_FREE_BUSY,
-        {ATTR_ENTITY_ID: TEST_ENTITY, "start": START, "end": END, **data},
+        {ATTR_ENTITY_ID: TEST_ENTITY, **data},
         blocking=True,
         return_response=True,
     )
 
 
 async def test_get_free_busy_registered_without_config_entry(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+    hass: HomeAssistant,
 ) -> None:
-    """Test the action exists when no config entry is loaded."""
-    await hass.config_entries.async_unload(config_entry.entry_id)
+    """Test the action exists without a config entry."""
     assert await async_setup_component(hass, DOMAIN, {})
 
     assert hass.services.has_service(DOMAIN, SERVICE_GET_FREE_BUSY)
 
 
+@pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
     ("data", "expected"),
     [
@@ -235,7 +255,7 @@ async def test_get_free_busy_registered_without_config_entry(
                     "end": "2026-11-29T12:30:00-08:00",
                 }
             ],
-            id="touching_and_contained_as_radicale",
+            id="touching_contained_and_lowercase_free_as_radicale",
         ),
         pytest.param(
             FREE_BUSY_BEYOND_RANGE,
@@ -265,14 +285,57 @@ async def test_get_free_busy_returns_merged_busy_periods_in_local_time(
     """Test the busy periods of a calendar within the range, without the free ones."""
     calendar.freebusy_request.return_value = _free_busy(data)
 
-    response = await _get_free_busy(hass)
+    response = await _get_free_busy(hass, RANGE)
 
     assert response == {TEST_ENTITY: {"periods": expected}}
     calendar.freebusy_request.assert_called_once_with(
-        datetime(2026, 11, 29, 8, tzinfo=UTC), datetime(2026, 11, 30, 8, tzinfo=UTC)
+        datetime(2026, 11, 29, 8, tzinfo=UTC) - MARGIN,
+        datetime(2026, 11, 30, 8, tzinfo=UTC) + MARGIN,
     )
 
 
+@pytest.mark.freeze_time(NOW)
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    ("data", "start", "end"),
+    [
+        pytest.param(
+            {"start_date_time": START, "duration": {"hours": 2}},
+            datetime(2026, 11, 29, 8, tzinfo=UTC),
+            datetime(2026, 11, 29, 10, tzinfo=UTC),
+            id="start_and_duration",
+        ),
+        pytest.param(
+            {"end_date_time": END},
+            NOW,
+            datetime(2026, 11, 30, 8, tzinfo=UTC),
+            id="end_from_now",
+        ),
+        pytest.param(
+            {"duration": {"hours": 2}},
+            NOW,
+            datetime(2026, 11, 28, 14, tzinfo=UTC),
+            id="duration_from_now",
+        ),
+    ],
+)
+async def test_get_free_busy_starts_now_and_takes_a_duration(
+    hass: HomeAssistant,
+    calendar: Mock,
+    data: dict[str, Any],
+    start: datetime,
+    end: datetime,
+) -> None:
+    """Test the time range starts now without a start and can end after a duration."""
+    calendar.freebusy_request.return_value = _free_busy(FREE_BUSY_NOTHING)
+
+    response = await _get_free_busy(hass, data)
+
+    assert response == {TEST_ENTITY: {"periods": []}}
+    calendar.freebusy_request.assert_called_once_with(start - MARGIN, end + MARGIN)
+
+
+@pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
     ("error", "translation_key"),
     [
@@ -309,7 +372,7 @@ async def test_get_free_busy_fails_when_the_calendar_query_fails(
     calendar.freebusy_request.side_effect = error
 
     with pytest.raises(HomeAssistantError) as err:
-        await _get_free_busy(hass)
+        await _get_free_busy(hass, RANGE)
 
     assert type(err.value) is HomeAssistantError
     assert err.value.translation_key == translation_key
@@ -317,35 +380,82 @@ async def test_get_free_busy_fails_when_the_calendar_query_fails(
     assert err.value.__cause__ is error
 
 
-@pytest.mark.parametrize("end", [START, "2026-11-28 00:00:00"], ids=["same", "before"])
+@pytest.mark.usefixtures("setup_integration")
+async def test_get_free_busy_fails_when_the_answer_has_no_icalendar_data(
+    hass: HomeAssistant, calendar: Mock
+) -> None:
+    """Test an answer without iCalendar data, as Radicale 3.2.2 sends, is refused."""
+    calendar.freebusy_request.return_value = _free_busy(HREFS_ONLY)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _get_free_busy(hass, RANGE)
+
+    assert err.value.translation_key == "free_busy_query_not_supported"
+    assert err.value.translation_placeholders == {"calendar": TEST_ENTITY}
+    assert isinstance(err.value.__cause__, ResponseError)
+
+
+@pytest.mark.freeze_time(NOW)
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param({"start_date_time": START, "end_date_time": START}, id="same"),
+        pytest.param(
+            {"start_date_time": START, "end_date_time": "2026-11-28 00:00:00"},
+            id="before",
+        ),
+        pytest.param(
+            {"start_date_time": START, "duration": {"seconds": 0}},
+            id="zero_duration",
+        ),
+        pytest.param({"end_date_time": "2026-11-28 00:00:00"}, id="before_now"),
+    ],
+)
 async def test_get_free_busy_fails_when_end_is_not_after_start(
-    hass: HomeAssistant, calendar: Mock, end: str
+    hass: HomeAssistant, calendar: Mock, data: dict[str, Any]
 ) -> None:
     """Test a time range that does not end after its start is refused."""
     with pytest.raises(ServiceValidationError) as err:
-        await _get_free_busy(hass, end=end)
+        await _get_free_busy(hass, data)
 
     assert err.value.translation_key == "end_not_after_start"
     calendar.freebusy_request.assert_not_called()
 
 
+@pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
     ("data", "return_response", "error"),
     [
-        ({"end": END}, True, probatio.Invalid),
-        ({"start": START}, True, probatio.Invalid),
-        ({"start": START, "end": END}, False, ServiceValidationError),
+        pytest.param(
+            {"start_date_time": START},
+            True,
+            probatio.Invalid,
+            id="without_end_and_duration",
+        ),
+        pytest.param(
+            {**RANGE, "duration": {"hours": 2}},
+            True,
+            probatio.Invalid,
+            id="end_and_duration",
+        ),
+        pytest.param(
+            {"start_date_time": START, "duration": {"hours": -2}},
+            True,
+            probatio.Invalid,
+            id="negative_duration",
+        ),
+        pytest.param(RANGE, False, ServiceValidationError, id="without_response"),
     ],
-    ids=["without_start", "without_end", "without_response"],
 )
-async def test_get_free_busy_needs_a_range_and_a_response(
+async def test_get_free_busy_rejects_invalid_data(
     hass: HomeAssistant,
     calendar: Mock,
-    data: dict[str, str],
+    data: dict[str, Any],
     return_response: bool,
     error: type[Exception],
 ) -> None:
-    """Test the action is refused without a start, an end or a response."""
+    """Test the action is refused for invalid data or without a response."""
     with pytest.raises(error):
         await hass.services.async_call(
             DOMAIN,

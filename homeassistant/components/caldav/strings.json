@@ -64,13 +64,17 @@
     "get_free_busy": {
       "description": "Retrieves the busy periods of a calendar in a time range, as reported by the CalDAV server.",
       "fields": {
-        "end": {
-          "description": "The end of the time range.",
-          "name": "End time"
+        "duration": {
+          "description": "The length of the time range from Start time.",
+          "name": "[%key:component::calendar::services::get_events::fields::duration::name%]"
         },
-        "start": {
-          "description": "The start of the time range.",
-          "name": "Start time"
+        "end_date_time": {
+          "description": "The end of the time range. Cannot be used with Duration.",
+          "name": "[%key:component::calendar::services::get_events::fields::end_date_time::name%]"
+        },
+        "start_date_time": {
+          "description": "The start of the time range. When not set, defaults to now.",
+          "name": "[%key:component::calendar::services::get_events::fields::start_date_time::name%]"
         }
       },
       "name": "Get free/busy"

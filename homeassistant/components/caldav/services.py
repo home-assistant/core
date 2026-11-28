@@ -4,7 +4,7 @@ from enum import StrEnum
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from caldav.lib.error import DAVError, ReportError
+from caldav.lib.error import DAVError, ReportError, ResponseError
 from caldav.lib.http_sync import requests as caldav_requests
 import probatio
 
@@ -36,16 +36,43 @@ class CalDavService(StrEnum):
 class CalDavServiceArgument(StrEnum):
     """CalDAV action fields."""
 
-    START = "start"
-    END = "end"
+    DURATION = "duration"
+    END_DATE_TIME = "end_date_time"
+    START_DATE_TIME = "start_date_time"
+
+
+GET_FREE_BUSY_SCHEMA = probatio.All(
+    probatio.AtLeastOne(
+        CalDavServiceArgument.END_DATE_TIME.value,
+        CalDavServiceArgument.DURATION.value,
+    ),
+    probatio.AtMostOne(
+        CalDavServiceArgument.END_DATE_TIME.value,
+        CalDavServiceArgument.DURATION.value,
+    ),
+    cv.make_entity_service_schema(
+        {
+            probatio.Optional(CalDavServiceArgument.START_DATE_TIME): cv.datetime,
+            probatio.Optional(CalDavServiceArgument.END_DATE_TIME): cv.datetime,
+            probatio.Optional(CalDavServiceArgument.DURATION): probatio.All(
+                cv.time_period, cv.positive_timedelta
+            ),
+        }
+    ),
+)
 
 
 async def _async_get_free_busy(
     entity: WebDavCalendarEntity, call: ServiceCall
 ) -> ServiceResponse:
     """Return the busy periods of a calendar in local time."""
-    start = dt_util.as_utc(call.data[CalDavServiceArgument.START])
-    end = dt_util.as_utc(call.data[CalDavServiceArgument.END])
+    start = call.data.get(CalDavServiceArgument.START_DATE_TIME, dt_util.now())
+    if CalDavServiceArgument.DURATION in call.data:
+        end = start + call.data[CalDavServiceArgument.DURATION]
+    else:
+        end = call.data[CalDavServiceArgument.END_DATE_TIME]
+    start = dt_util.as_utc(start)
+    end = dt_util.as_utc(end)
     if end <= start:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="end_not_after_start"
@@ -62,9 +89,12 @@ async def _async_get_free_busy(
         )
     except (caldav_requests.exceptions.RequestException, DAVError) as err:
         translation_key = "free_busy_request_failed"
-        if isinstance(err, ReportError) and err.status in (
-            HTTPStatus.METHOD_NOT_ALLOWED,
-            HTTPStatus.NOT_IMPLEMENTED,
+        # caldav raises ResponseError for an answer without iCalendar data, which is
+        # how Radicale before 3.2.3 answers the free-busy query.
+        if isinstance(err, ResponseError) or (
+            isinstance(err, ReportError)
+            and err.status
+            in (HTTPStatus.METHOD_NOT_ALLOWED, HTTPStatus.NOT_IMPLEMENTED)
         ):
             translation_key = "free_busy_query_not_supported"
         raise HomeAssistantError(
@@ -91,10 +121,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         CalDavService.GET_FREE_BUSY,
         entity_domain=CALENDAR_DOMAIN,
-        schema={
-            probatio.Required(CalDavServiceArgument.START): cv.datetime,
-            probatio.Required(CalDavServiceArgument.END): cv.datetime,
-        },
+        schema=GET_FREE_BUSY_SCHEMA,
         func=_async_get_free_busy,
         supports_response=SupportsResponse.ONLY,
     )
