@@ -7,9 +7,11 @@ import time
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
+from freezegun.api import FrozenDateTimeFactory
 from PyTado.http import Http
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+import requests_mock
 
 from homeassistant.components.tado import DOMAIN
 from homeassistant.components.tado.coordinator import SCAN_INTERVAL
@@ -117,7 +119,6 @@ async def test_empty_response_is_retried(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
-@pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
     ("now", "min_interval", "max_interval"),
     [
@@ -137,15 +138,17 @@ async def test_empty_response_is_retried(
 )
 async def test_empty_response_updates_backoff(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
     now: datetime,
     min_interval: timedelta,
     max_interval: timedelta,
 ) -> None:
     """Test that an empty response backs off on an existing coordinator."""
     coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    init_integration.get("https://my.tado.com/api/v2/me", json={})
 
     with (
-        patch("PyTado.interface.Tado.get_me", return_value={}),
         patch(
             "PyTado.interface.Tado.rate_limit_info",
             return_value={"per-day": 1000, "remaining": 0},
@@ -155,15 +158,18 @@ async def test_empty_response_updates_backoff(
             return_value=now,
         ),
     ):
-        await coordinator.async_refresh()
-        await hass.async_block_till_done()
+        freezer.tick(coordinator.update_interval + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert not coordinator.last_update_success
     assert min_interval <= coordinator.update_interval <= max_interval
 
 
 @pytest.mark.usefixtures("init_integration")
-async def test_remaining_rate_limit_during_reset_window(hass: HomeAssistant) -> None:
+async def test_remaining_rate_limit_during_reset_window(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
     """Test that the remaining budget is spread over the next reset window."""
     coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
 
@@ -177,15 +183,18 @@ async def test_remaining_rate_limit_during_reset_window(hass: HomeAssistant) -> 
             return_value=datetime(2025, 1, 1, 12, 30, tzinfo=ZoneInfo("Europe/Berlin")),
         ),
     ):
-        await coordinator.async_refresh()
-        await hass.async_block_till_done()
+        freezer.tick(coordinator.update_interval + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert coordinator.last_update_success
     assert coordinator.update_interval > timedelta(minutes=30)
 
 
 @pytest.mark.usefixtures("init_integration")
-async def test_depleted_rate_limit_waits_for_reset(hass: HomeAssistant) -> None:
+async def test_depleted_rate_limit_waits_for_reset(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
     """Test that a depleted rate limit backs off until the limit resets."""
     coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
 
@@ -199,8 +208,9 @@ async def test_depleted_rate_limit_waits_for_reset(hass: HomeAssistant) -> None:
             return_value=datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
         ),
     ):
-        await coordinator.async_refresh()
-        await hass.async_block_till_done()
+        freezer.tick(coordinator.update_interval + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     # Tado resets the budget at 12:00 Berlin time, which is five hours away.
     assert coordinator.update_interval == timedelta(hours=5)
