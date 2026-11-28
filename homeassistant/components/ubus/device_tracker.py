@@ -198,8 +198,8 @@ def _async_merge_device(
     if survivor_device is None:
         # The survivor has no device; keep the duplicate's, moved to the
         # survivor's config entry.
-        if survivor.config_entry_id is None:
-            return
+        if TYPE_CHECKING:
+            assert survivor.config_entry_id is not None
         device_registry.async_update_device(
             dup_device.id, new_config_entry_id=survivor.config_entry_id
         )

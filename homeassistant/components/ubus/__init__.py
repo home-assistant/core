@@ -1,6 +1,5 @@
 """The OpenWrt (ubus) integration."""
 
-# pylint: disable=home-assistant-use-runtime-data  # The merging set is cross-entry state; entry.runtime_data is per-entry and is cleared by the hub reload a merge runs
 import contextlib
 import logging
 from types import MappingProxyType
@@ -25,8 +24,9 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.typing import ConfigType
 
 from .config_flow import UbusConfigFlow
-from .const import DOMAIN, SUBENTRY_TYPE_ROUTER
+from .const import DATA_UBUS, DOMAIN, SUBENTRY_TYPE_ROUTER
 from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator
+from .hub import HubConsolidator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,8 +35,14 @@ PLATFORMS = [Platform.DEVICE_TRACKER]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
+def _async_consolidator(hass: HomeAssistant) -> HubConsolidator:
+    """Return the hub consolidator, reserving it if the component setup is pending."""
+    return hass.data.setdefault(DATA_UBUS, HubConsolidator(hass))
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the OpenWrt (ubus) integration."""
+    hass.data[DATA_UBUS] = HubConsolidator(hass)
     # Consolidate one-router-per-entry installs before any entry is set
     # up, so an entry the migration removes is never set up for.
     await _async_migrate(hass)
@@ -54,86 +60,52 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
     coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     if coordinator.subentries_changed():
         # Refresh right away; a debounced request can be discarded while a
-        # tick holds the refresh lock.
-        await coordinator.async_refresh()
+        # tick holds the refresh lock. The refresh is owned by the entry,
+        # so removing the hub mid-poll cancels it instead of letting the
+        # old coordinator finish the tick and repair a removed entry.
+        entry.async_create_background_task(
+            hass,
+            coordinator.async_refresh(),
+            name=f"{DOMAIN}_subentry_refresh_{entry.entry_id}",
+        )
         return
     coordinator.async_signal_clients_updated()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
-    """Set up the OpenWrt (ubus) hub from a config entry."""
-    # The startup consolidation may have run before a hub existed: it
-    # skips installs without an enabled entry, so the first hub,
-    # created later by a YAML import or a re-enabled entry, must merge
-    # into the existing hub instead of becoming a second poller. A hub
-    # holding routers is the only target; an empty shell left by a
-    # failed migration is meant to be deleted. A hub mid-transition is
-    # waited on through its setup lock, held for the whole transition,
-    # so a racing setup never starts a second coordinator: a hub being
-    # merged into is marked merging, and one being unloaded is mid
-    # transition either way. An entry set up at the same time is never
-    # waited on: it merges into the hub, not the other way around, and
-    # waiting on it could deadlock a merge whose hub reload races it.
-    merging: set[str] = hass.data.setdefault(DOMAIN, set())
-    while True:
-        hub = None
-        definite = None
-        for candidate in hass.config_entries.async_entries(DOMAIN):
+    """Set up the OpenWrt (ubus) entry as the hub, or merge it into one.
+
+    The hub is reserved before it is set up, so an entry which finds the
+    hub reserved merges into it, waiting on the hub's setup lock while the
+    hub reloads with its routers; the hub never waits on a non-hub's lock,
+    so a racing setup can never wait on both sides of the same lock. A hub
+    mid-reload is still the hub, as the reservation is on the entry, not
+    on its loaded state.
+    """
+    consolidator = _async_consolidator(hass)
+    if (hub := consolidator.enter(entry)) is not None:
+        await _async_migrate_other(hass, hub, entry, holding_setup_lock=True)
+        return
+    # This entry is the hub: the startup consolidation requires an enabled
+    # entry, so disabled entries it skipped still hold tracker ids which
+    # keep this hub from reporting shared clients; merge them in before
+    # the platform claims ids. An entrant merging into the hub itself is
+    # skipped, as it waits on the hub's setup lock and the wait would
+    # deadlock on its own.
+    for other in sorted(
+        (
+            candidate
+            for candidate in hass.config_entries.async_entries(DOMAIN)
             if (
-                candidate is entry
-                or candidate.disabled_by is not None
-                or candidate.version > UbusConfigFlow.VERSION
-                or candidate.data
-                or not candidate.subentries
-                or (
-                    candidate.state
-                    not in (
-                        ConfigEntryState.LOADED,
-                        ConfigEntryState.SETUP_IN_PROGRESS,
-                        ConfigEntryState.UNLOAD_IN_PROGRESS,
-                    )
-                    and candidate.entry_id not in merging
-                )
-            ):
-                continue
-            if candidate.state is ConfigEntryState.LOADED:
-                if hub is None or candidate.entry_id < hub.entry_id:
-                    hub = candidate
-            elif (
-                candidate.entry_id in merging
-                or candidate.state is ConfigEntryState.UNLOAD_IN_PROGRESS
-            ):
-                if definite is None or candidate.entry_id < definite.entry_id:
-                    definite = candidate
-        if hub is not None:
-            break
-        if definite is None:
-            break
-        async with definite.setup_lock:
-            pass
-    if hub is not None:
-        merged = await _async_migrate_other(hass, hub, entry, holding_setup_lock=True)
-        if merged:
-            return
-    else:
-        # This entry is the first hub: the startup consolidation
-        # requires an enabled entry, so disabled entries it skipped
-        # still hold tracker ids which keep this hub from reporting
-        # shared clients; merge them into it before its platform
-        # claims ids.
-        for other in sorted(
-            (
-                candidate
-                for candidate in hass.config_entries.async_entries(DOMAIN)
-                if (
-                    candidate is not entry
-                    and candidate.version <= UbusConfigFlow.VERSION
-                    and candidate.disabled_by is not None
-                )
-            ),
-            key=lambda candidate: candidate.entry_id,
-        ):
-            await _async_migrate_other(hass, entry, other)
+                candidate is not entry
+                and candidate.version <= UbusConfigFlow.VERSION
+                and candidate.disabled_by is not None
+                and candidate.entry_id not in consolidator.merging
+            )
+        ),
+        key=lambda candidate: candidate.entry_id,
+    ):
+        await _async_migrate_other(hass, entry, other)
     coordinator = UbusDataUpdateCoordinator(hass, entry)
     # A coordinator only polls while it has a listener; the entity updates
     # are driven by the presence signal, not by it.
@@ -165,6 +137,11 @@ def _async_keep_polling() -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
+    """Release the hub identity when the hub entry is removed."""
+    _async_consolidator(hass).clear_hub(entry)
 
 
 async def async_remove_config_entry_device(
@@ -229,6 +206,7 @@ async def _async_migrate(hass: HomeAssistant) -> None:
     its own entry; a router whose entry had polling disabled starts
     polling, with a warning per subentry, the hub's own included.
     """
+    consolidator = _async_consolidator(hass)
     entries = [
         entry
         for entry in hass.config_entries.async_entries(DOMAIN)
@@ -240,23 +218,42 @@ async def _async_migrate(hass: HomeAssistant) -> None:
     hubs = [e for e in hub_candidates if not e.data]
     populated_hubs = [e for e in hubs if e.subentries]
     hub = min(populated_hubs or hubs or hub_candidates, key=lambda e: e.entry_id)
+    consolidator.elect(hub)
     # Polling is one entry-level preference, so the hub keeps polling
     # when any entry polled on its own entry; an entry which did not
     # poll starts polling, warned per subentry.
-    polling_reconciled = False
-    if hub.pref_disable_polling and any(
-        not candidate.pref_disable_polling for candidate in hub_candidates
-    ):
-        hass.config_entries.async_update_entry(hub, pref_disable_polling=False)
-        polling_reconciled = True
+    reconciled = _async_reconcile_polling(hass, hub, hub_candidates)
     _async_convert_own_data(hass, hub)
-    if polling_reconciled:
+    if reconciled:
         # The flip also starts polling for the hub's own routers,
         # which the transferred-entry warnings below do not reach.
         for subentry in hub.subentries.values():
             _async_create_polling_enabled_issue(hass, hub, subentry)
     for other in sorted((e for e in entries if e is not hub), key=lambda e: e.entry_id):
+        if other.entry_id in consolidator.merging:
+            # The entry is merging into the hub itself and reloads it;
+            # migrating it here would wait on its setup lock, which the
+            # merge waits on in turn.
+            continue
         await _async_migrate_other(hass, hub, other)
+
+
+@callback
+def _async_reconcile_polling(
+    hass: HomeAssistant, hub: UbusConfigEntry, entrants: list[ConfigEntry]
+) -> bool:
+    """Make the hub poll when any entry it absorbs polled on its own.
+
+    Returns whether the preference was flipped, so the caller can warn
+    the hub's own subentries, which the transferred entries' warnings do
+    not reach.
+    """
+    if hub.pref_disable_polling and any(
+        not candidate.pref_disable_polling for candidate in entrants
+    ):
+        hass.config_entries.async_update_entry(hub, pref_disable_polling=False)
+        return True
+    return False
 
 
 @callback
@@ -385,29 +382,28 @@ async def _async_migrate_other(
             else entry.entry_id
         )
     if holding_setup_lock:
-        if hub.pref_disable_polling and not entry.pref_disable_polling:
-            hass.config_entries.async_update_entry(hub, pref_disable_polling=False)
+        if _async_reconcile_polling(hass, hub, [entry]):
             for subentry in hub.subentries.values():
                 _async_create_polling_enabled_issue(hass, hub, subentry)
         collision_subentries = _async_transfer_to_hub(hass, hub, entry)
         # The hub already normalized its own tracker ids, before
         # the merge moved this entry's over; reload it so the
         # merged ids are normalized too, not left as duplicates.
-        # async_reload returns False instead of raising on a
-        # failed unload or setup. The reload takes the hub off
-        # the loaded state, so it is marked merging: a setup
-        # racing it waits on the hub's setup lock, held for the
-        # whole reload.
-        merging: set[str] = hass.data.setdefault(DOMAIN, set())
-        merging.add(hub.entry_id)
+        # The reload waits on the hub's setup lock, which the hub
+        # never waits on in turn: the hub's own merges skip the
+        # entries marked merging, and this entry is marked, so the
+        # wait is one-way. async_reload returns False instead of
+        # raising on a failed unload or setup.
         try:
             if not await hass.config_entries.async_reload(hub.entry_id):
                 _async_create_hub_reload_failed_issue(hass, hub, entry, host)
-        finally:
-            merging.discard(hub.entry_id)
+        except UnknownEntry:
+            # The hub was removed while the merge ran; its routers went
+            # with it, and there is no hub left to repair.
+            pass
         # The removal needs the setup lock, which is held for the
         # rest of the setup, so it runs in a deferred task.
-        hass.async_create_task(_async_deferred_removal(hass, hub, entry, host))
+        hass.async_create_task(_async_deferred_removal(hass, entry))
     else:
         # Hold the entry's setup lock so it is never removed mid-setup and
         # no setup can start while it is unloaded.
@@ -517,20 +513,21 @@ def _async_create_polling_enabled_issue(
     )
 
 
-async def _async_deferred_removal(
-    hass: HomeAssistant, hub: ConfigEntry, entry: ConfigEntry, host: str
-) -> None:
+async def _async_deferred_removal(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove a merged entry once its setup lock is released.
 
     The removal runs in a task because the setup lock is held for the
     rest of the setup; an unexpected failure cannot reach the
     migration handler, so it surfaces as a task error.
     """
+    consolidator = _async_consolidator(hass)
     try:
         await hass.config_entries.async_remove(entry.entry_id)
     except UnknownEntry:
         # The entry was already removed; nothing is left to repair.
         return
+    finally:
+        consolidator.release(entry)
 
 
 def _merge_device_survivors(

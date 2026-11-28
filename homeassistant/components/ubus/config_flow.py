@@ -168,7 +168,15 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_supported_subentry_types(
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
-        """Return the subentry types this integration supports."""
+        """Return the subentry types this integration supports.
+
+        A legacy entry still carries its router in entry.data; setup
+        converts that router into a subentry, so the router subentry flow
+        stays hidden until then, as adding a router first would duplicate
+        the converted host's unique id and abort the conversion.
+        """
+        if config_entry.data:
+            return {}
         return {SUBENTRY_TYPE_ROUTER: RouterSubentryFlow}
 
     @staticmethod

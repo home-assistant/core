@@ -134,7 +134,7 @@ async def test_router_added_during_first_refresh_polls_immediately(
     finally:
         release.set()
     assert await setup_task
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The added router was polled right away, not on the next tick.
     assert ubus[MOCK_HOST_B].connect.call_count >= 1
@@ -354,7 +354,7 @@ async def test_subentry_added_polls_new_router(
             unique_id=MOCK_HOST_B,
         ),
     )
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # No reload: the entry stays loaded and polls the new router.
     assert mock_config_entry.state is ConfigEntryState.LOADED
@@ -549,7 +549,7 @@ async def test_router_reconfiguration_discards_stale_stamps(
     hass.config_entries.async_update_subentry(
         mock_config_entry, subentry, data=MOCK_HOST_CONFIG_C, title=MOCK_HOST_C
     )
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The new host has never seen the phone, so the old host's stamps are
     # dropped with it; the tracker is unavailable, not home on the new host.
@@ -724,7 +724,7 @@ async def test_host_reconfiguration_publishes_new_source(
     hass.config_entries.async_update_subentry(
         mock_config_entry, subentry, data=MOCK_HOST_CONFIG_B, title=MOCK_HOST_B
     )
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(entity_id)
     assert state is not None
@@ -886,7 +886,7 @@ async def test_subentry_removed_releases_its_stamps(
         if subentry.data[CONF_HOST] == MOCK_HOST_B
     )
     hass.config_entries.async_remove_subentry(two_router_hub, subentry_b.subentry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The entry stays loaded with its remaining router.
     assert two_router_hub.state is ConfigEntryState.LOADED

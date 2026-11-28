@@ -33,7 +33,7 @@ from homeassistant.const import (
     STATE_NOT_HOME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownHandler
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.translation import async_get_translations
 
@@ -250,6 +250,36 @@ async def test_subentry_flow_adds_router(
     }
 
 
+async def test_subentry_flow_hidden_until_legacy_entry_converted(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test the router subentry flow stays hidden until a legacy entry converts.
+
+    A legacy entry still carries its router in entry.data; adding another
+    router first would duplicate the converted host's unique id and abort
+    the entry's own conversion, so the flow is hidden until setup moves
+    the data into a subentry.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST)
+    entry.add_to_hass(hass)
+    with pytest.raises(UnknownHandler, match="does not support subentry 'router'"):
+        await hass.config_entries.subentries.async_init(
+            (entry.entry_id, SUBENTRY_TYPE_ROUTER),
+            context={"source": SOURCE_USER},
+        )
+
+    # Once the entry is set up and converted, the flow is available.
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_ROUTER),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+
+
 async def test_subentry_flow_existing_host_form_error(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
@@ -344,6 +374,62 @@ async def test_subentry_flow_connect_errors(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == MOCK_HOST_B
+
+
+@pytest.mark.parametrize(
+    ("connect", "reason"),
+    [
+        pytest.param(
+            {"side_effect": ConnectionError("boom")},
+            "cannot_connect",
+            id="cannot_connect",
+        ),
+        pytest.param(
+            {"side_effect": PermissionError("Access denied")},
+            "invalid_auth",
+            id="access_denied",
+        ),
+        pytest.param(
+            {"side_effect": None, "return_value": None},
+            "invalid_auth",
+            id="no_session",
+        ),
+    ],
+)
+async def test_subentry_reconfigure_connect_errors(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_ubus: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    connect: dict,
+    reason: str,
+) -> None:
+    """Test the reconfigure step reports connection failures as form errors."""
+    mock_config_entry.add_to_hass(hass)
+    mock_ubus.return_value.connect.configure_mock(**connect)
+    subentry = next(iter(mock_config_entry.subentries.values()))
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: MOCK_HOST_B}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": reason}
+    assert len(mock_config_entry.subentries) == 1
+
+    def _connect() -> str:
+        mock_ubus.return_value.session_id = "session-id"
+        return "session-id"
+
+    mock_ubus.return_value.connect.side_effect = _connect
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: MOCK_HOST_B}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
 
 
 async def test_subentry_reconfigure_updates_data_and_repolls(

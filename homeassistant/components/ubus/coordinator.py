@@ -447,13 +447,17 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                             # failure would otherwise be discarded unlogged.
                             _LOGGER.warning(
                                 "Router %s is unreachable: %s",
-                                self._router_host(subentry_id),
+                                host.host,
                                 str(result) or type(result).__name__,
                                 exc_info=(
                                     None
                                     if isinstance(
                                         result,
-                                        (UpdateFailed, TimeoutError, asyncio.CancelledError),
+                                        (
+                                            UpdateFailed,
+                                            TimeoutError,
+                                            asyncio.CancelledError,
+                                        ),
                                     )
                                     else result
                                 ),
@@ -468,7 +472,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                     if not was_healthy:
                         _LOGGER.info(
                             "Router %s is reachable again",
-                            self._router_host(subentry_id),
+                            host.host,
                         )
                 # Stamps are sequenced by observation time, so the newest
                 # sighting reports the client's source.
@@ -551,8 +555,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                     # client view is for the old host.
                     self._inflight.pop(host, None)
                     self.latest_views.pop(subentry_id, None)
-                    # The health record belongs to the old host.
-                    self.host_health.pop(subentry_id, None)
+                    if host.host != subentry.data[CONF_HOST]:
+                        # The health record belongs to the old host; on
+                        # the same host it still says whether the router
+                        # answered, so reconfiguring an unreachable
+                        # router cannot default its stamps healthy.
+                        self.host_health.pop(subentry_id, None)
                     self._async_delete_credentials_issue(subentry_id)
                 self.hosts[subentry_id] = _UbusHost(subentry)
         self._polled_signature = self._subentries_signature()
@@ -586,10 +594,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     @override
     def _schedule_refresh(self) -> None:
         """Schedule the next tick, phase-locked to the current tick's start."""
-        if self._update_interval_seconds is None:
-            return
         interval = self._update_interval_seconds
-        if self._tick_start is not None:
+        if interval is not None and self._tick_start is not None:
             # Anchor the next tick to this tick's start, so a slow tick does
             # not stretch the period; an overrun tick fires right away.
             self._update_interval_seconds = max(
@@ -609,6 +615,35 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if subentry_id not in subentries:
                 del self.host_health[subentry_id]
         self.async_signal_clients_updated()
+        if self.config_entry.pref_disable_polling and not self.hass.is_stopping:
+            self._async_schedule_expiry_signal()
+
+    @callback
+    def _async_schedule_expiry_signal(self) -> None:
+        """Signal when the freshest stamp leaves the keep-home window.
+
+        With polling disabled no later tick re-signals, so an expired
+        window would otherwise leave the client home in the state
+        machine; the signal re-evaluates the trackers, and a later
+        refresh schedules on its own fresher stamps, a stale signal
+        finding the signature unchanged and sending nothing.
+        """
+        earliest = min(
+            (
+                stamp.last_seen
+                for per_host in (self.data_or_none or {}).values()
+                for stamp in per_host.values()
+            ),
+            default=None,
+        )
+        if earliest is None:
+            return
+        delay = (earliest + self._consider_home() - dt_util.utcnow()).total_seconds()
+        if delay > 0:
+            self.hass.loop.call_at(
+                self.hass.loop.time() + delay,
+                self.async_signal_clients_updated,
+            )
 
     @callback
     def _async_create_credentials_issue(self, subentry_id: str) -> None:
@@ -617,8 +652,6 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         There is no subentry reauth, so persistent invalid credentials are
         surfaced as a repair right away instead of prompting for them.
         """
-        if (host := self.hosts.get(subentry_id)) is None:
-            return
         ir.async_create_issue(
             self.hass,
             DOMAIN,
@@ -629,19 +662,13 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             issue_domain=DOMAIN,
             severity=ir.IssueSeverity.ERROR,
             translation_key="persistent_invalid_credentials",
-            translation_placeholders={"host": host.host},
+            translation_placeholders={"host": self.hosts[subentry_id].host},
         )
 
     @callback
     def _async_delete_credentials_issue(self, subentry_id: str) -> None:
         """Close the credential repair when the router answers again."""
         ir.async_delete_issue(self.hass, DOMAIN, f"invalid_credentials_{subentry_id}")
-
-    def _router_host(self, subentry_id: str) -> str:
-        """Return the host of a subentry's router, for log messages."""
-        if (host := self.hosts.get(subentry_id)) is not None:
-            return host.host
-        return subentry_id
 
     @callback
     def async_signal_clients_updated(self) -> None:

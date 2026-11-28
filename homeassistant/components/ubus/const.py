@@ -1,6 +1,15 @@
 """Constants for the OpenWrt (ubus) integration."""
 
+from typing import TYPE_CHECKING
+
+from homeassistant.util.hass_dict import HassKey
+
+if TYPE_CHECKING:
+    from .hub import HubConsolidator
+
 DOMAIN = "ubus"
+
+DATA_UBUS: HassKey[HubConsolidator] = HassKey(DOMAIN)
 
 SUBENTRY_TYPE_ROUTER = "router"
 
