@@ -17,6 +17,8 @@ from homeassistant.components.hikvision.const import (
     CONF_DERIVED_ID,
     CONF_OWN_IDS,
     CONF_RANDOM_ID,
+    CONF_RECORDER,
+    CONF_RECORDER_ID,
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
@@ -600,6 +602,79 @@ async def test_a_device_a_setup_loaded_with_its_own_id_is_reauthenticated(
 
 
 _DERIVED_ID = uuid.uuid5(uuid.NAMESPACE_URL, "serialNumber:sn1")
+
+
+@pytest.mark.parametrize(
+    ("stored_id", "reported_id", "random_id", "recorder_id", "kept"),
+    [
+        pytest.param(str(uuid.uuid4()), uuid.uuid4(), True, {}, False, id="made_up"),
+        pytest.param(None, TEST_DEVICE_ID, False, {}, False, id="no_id"),
+        pytest.param(TEST_DEVICE_ID, TEST_DEVICE_ID, False, {}, True, id="own"),
+        # The stable ID the recorder was recorded with: the same recorder.
+        pytest.param(
+            str(uuid.uuid4()),
+            _DERIVED_ID,
+            True,
+            {CONF_RECORDER_ID: str(_DERIVED_ID)},
+            True,
+            id="recorded_stable_id",
+        ),
+        pytest.param(
+            str(uuid.uuid4()),
+            uuid.uuid5(uuid.NAMESPACE_URL, "serialNumber:another"),
+            True,
+            {CONF_RECORDER_ID: str(_DERIVED_ID)},
+            False,
+            id="another_stable_id",
+        ),
+    ],
+)
+async def test_a_reauthentication_that_cannot_check_the_device_finds_its_kind_again(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    stored_id: str | None,
+    reported_id: uuid.UUID | str,
+    random_id: bool,
+    recorder_id: dict[str, str],
+    kept: bool,
+) -> None:
+    """Test a device set up as a recorder is found out to be one again.
+
+    Nothing shows the device a made-up ID answers with is the one set up before, nor
+    any device for an entry without an ID: a camera at the recorder's address would
+    be set up as an NVR.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Front Camera",
+        unique_id=stored_id,
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+            CONF_VERIFY_SSL: True,
+            CONF_RANDOM_ID: random_id,
+            CONF_RECORDER: True,
+            **recorder_id,
+        },
+    )
+    entry.add_to_hass(hass)
+    mock_hikcamera.return_value.get_id = reported_id
+    result = await entry.start_reauth_flow(hass)
+
+    with patch(
+        "homeassistant.components.hikvision.async_setup_entry", return_value=True
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"},
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert (CONF_RECORDER in entry.data) is kept
 
 
 @pytest.mark.parametrize(

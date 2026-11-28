@@ -1,13 +1,17 @@
 """Test the Hikvision image settings of the cameras attached to an NVR."""
 
 import asyncio
+from collections.abc import Callable
 import contextlib
 from datetime import timedelta
 import logging
 import threading
+from typing import Any
 from unittest.mock import MagicMock, patch
+import uuid
 
 from freezegun.api import FrozenDateTimeFactory
+from pyhik.constants import NVR_DEVICE
 from pyhik.image import (
     ImageChannelInfo,
     ImageSetting,
@@ -31,13 +35,29 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.hikvision import IMAGE_SETTINGS_RETRY_INTERVAL
-from homeassistant.components.hikvision.const import DOMAIN, EVENT_IMAGE_SETTING_CHANGED
+from homeassistant.components.hikvision import (
+    _CAMERAS_READ,
+    _CHANNEL_TURNS,
+    _SLOW_CHANNELS,
+    IMAGE_SETTINGS_RETRY_INTERVAL,
+    IMAGE_SETTINGS_RETRY_MAX,
+    NVR_DISCOVERY_TIME,
+)
+from homeassistant.components.hikvision.const import (
+    CONF_CAMERA_ENDPOINTS,
+    CONF_CONFIRMED_ID,
+    CONF_RANDOM_ID,
+    CONF_RECORDER,
+    CONF_RECORDER_ID,
+    DOMAIN,
+    EVENT_IMAGE_SETTING_CHANGED,
+)
 from homeassistant.components.hikvision.coordinator import (
     NVR_SCAN_INTERVAL,
     SCAN_INTERVAL,
 )
 from homeassistant.components.hikvision.diagnostics import (
+    DIAGNOSTICS_TIME,
     async_get_config_entry_diagnostics,
 )
 from homeassistant.components.select import (
@@ -57,7 +77,12 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    label_registry as lr,
+)
 
 from . import setup_integration
 from .conftest import TEST_DEVICE_ID
@@ -117,6 +142,33 @@ def mock_nvr_image_settings(
     return client
 
 
+@pytest.fixture
+def camera_endpoint_error() -> ISAPIError:
+    """Return how a recorder answers the camera endpoints: busy, by default."""
+    return ISAPIError("Request failed with status 503", 503, "serviceUnavailable")
+
+
+@pytest.fixture
+def recorder_with_camera_type(
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+    camera_endpoint_error: ISAPIError,
+) -> MagicMock:
+    """Make the mocked client a recorder that reports the type of a camera.
+
+    It answers the camera endpoints with an error, and lists the cameras
+    attached to it on the NVR's.
+    """
+
+    def get_image_settings(channel: int = 1, proxy: bool = False) -> list[ImageSetting]:
+        for error in () if proxy else (camera_endpoint_error,):
+            raise error
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = get_image_settings
+    return mock_nvr_image_settings
+
+
 def warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     """Return the warnings the integration logged."""
     return [
@@ -128,10 +180,10 @@ def warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 @pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("mock_nvr_image_settings")
 async def test_image_entities_share_the_device_of_the_channel_entities(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_nvr_image_settings: MagicMock,
     mock_hik_nvr: MagicMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -152,7 +204,7 @@ async def test_image_entities_share_the_device_of_the_channel_entities(
             for entity in er.async_entries_for_config_entry(
                 entity_registry, mock_config_entry.entry_id
             )
-            if entity.domain == "binary_sensor"
+            if entity.domain == Platform.BINARY_SENSOR
             and entity.unique_id.endswith(f"_{channel}")
         ]
         assert others
@@ -207,6 +259,46 @@ async def test_an_unexpected_error_reading_a_camera_leaves_out_only_its_settings
     assert hass.states.get(HLC_1).state == STATE_ON
     assert hass.states.get(HLC_2) is None
     assert "Unexpected error reading the image settings of channel 2" in caplog.text
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_the_retry_does_not_ask_again_a_camera_without_the_settings(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+) -> None:
+    """Test a camera refused for good is not asked by the retry of a busy one.
+
+    Each retry would be refused, and logged, again. A reload by the user asks it
+    again: its permissions or its firmware may have changed.
+    """
+    errors = {
+        1: ISAPINotSupportedError("not supported", 403, "notSupport"),
+        2: ISAPIError("busy", 503, "serviceUnavailable"),
+    }
+    asked: list[int] = []
+
+    def _get_image_settings(
+        channel: int = 1, proxy: bool = False
+    ) -> list[ImageSetting]:
+        asked.append(channel)
+        raise errors[channel]
+
+    mock_nvr_image_settings.get_image_settings.side_effect = _get_image_settings
+    await setup_integration(hass, mock_config_entry)
+    assert sorted(asked) == [1, 2]
+
+    asked.clear()
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert asked == [2]
+
+    asked.clear()
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert sorted(asked) == [1, 2]
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
@@ -349,18 +441,32 @@ async def test_other_settings_changed_to_make_room_are_logged_for_the_camera(
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize(
+    ("error", "retried"),
+    [
+        # Busy: read again later, as the camera may answer then.
+        (ISAPINotSupportedError("not supported", 503, "serviceUnavailable"), True),
+        (ISAPINotSupportedError("not supported", 404, "notSupport"), False),
+    ],
+    ids=["service_unavailable", "not_supported"],
+)
 async def test_camera_that_cannot_be_proxied_is_skipped(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_nvr_image_settings: MagicMock,
     settings: list[ImageSetting],
     caplog: pytest.LogCaptureFixture,
+    error: ISAPINotSupportedError,
+    retried: bool,
 ) -> None:
     """Test a camera the NVR lists but cannot proxy does not stop the others."""
+    asked: list[int] = []
 
     def get_image_settings(channel: int = 1, proxy: bool = False):
+        asked.append(channel)
         if channel == 2:
-            raise ISAPINotSupportedError("not supported", 503, "serviceUnavailable")
+            raise error
         return settings
 
     mock_nvr_image_settings.get_image_settings.side_effect = get_image_settings
@@ -371,6 +477,11 @@ async def test_camera_that_cannot_be_proxied_is_skipped(
     assert hass.states.get(HLC_1).state == STATE_ON
     assert hass.states.get(HLC_2) is None
     assert not warnings(caplog)
+    asked.clear()
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (2 in asked) is retried
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
@@ -563,6 +674,477 @@ async def test_attached_cameras_are_tried_again_after_a_server_error(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(HLC_1).state == STATE_ON
+    assert hass.states.get(HLC_2).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_hik_nvr", "mock_nvr_image_settings")
+async def test_cameras_left_after_the_discovery_time_are_tried_again_later(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test cameras that do not answer do not hold the setup for each of them.
+
+    Past the time, the others are read by the retry.
+    """
+    with patch("homeassistant.components.hikvision.NVR_DISCOVERY_TIME", timedelta(0)):
+        await setup_integration(hass, mock_config_entry)
+
+    assert [
+        coordinator.channel
+        for coordinator in mock_config_entry.runtime_data.image_coordinators
+    ] == [1]
+    assert hass.states.get(HLC_1).state == STATE_ON
+    assert hass.states.get(HLC_2) is None
+
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(HLC_2).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_a_camera_left_by_a_slow_one_is_read_first_by_the_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test the setups after one that ran out of time get to the cameras left.
+
+    The first camera takes the time of all, at each setup: read first again, it
+    would leave the second without entities for good.
+    """
+
+    def _get_image_settings(channel: int = 1, proxy: bool = False) -> object:
+        if channel == 1:
+            freezer.tick(NVR_DISCOVERY_TIME + timedelta(seconds=10))
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = _get_image_settings
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(HLC_1).state == STATE_ON
+    assert hass.states.get(HLC_2) is None
+
+    for _ in range(2):
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(HLC_1).state == STATE_ON
+    assert hass.states.get(HLC_2).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize(
+    ("unsupported", "asked"),
+    [((), [1, 2, 1, 2]), ((1,), [1, 2, 2, 2])],
+    ids=["failing", "one_without_settings"],
+)
+async def test_the_cameras_that_fail_take_turns_at_the_setups(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    unsupported: tuple[int, ...],
+    asked: list[int],
+) -> None:
+    """Test each setup out of time tries the camera tried longest ago first.
+
+    Once all failed, all are slow: tried in the same order, the first would take
+    the time of every setup. One without the settings goes after those that may
+    still answer.
+    """
+    tried: list[int] = []
+
+    def _get_image_settings(channel: int = 1, proxy: bool = False) -> object:
+        tried.append(channel)
+        if channel in unsupported:
+            raise ISAPINotSupportedError("not supported", 404)
+        freezer.tick(timedelta(seconds=15))
+        raise PROXY_ERROR
+
+    mock_nvr_image_settings.get_image_settings.side_effect = _get_image_settings
+    with patch(
+        "homeassistant.components.hikvision.NVR_DISCOVERY_TIME", timedelta(seconds=5)
+    ):
+        await setup_integration(hass, mock_config_entry)
+        firsts = [tried[0]]
+        for _ in range(3):
+            before = len(tried)
+            freezer.tick(IMAGE_SETTINGS_RETRY_MAX + timedelta(seconds=1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            firsts.append(tried[before])
+
+    assert firsts == asked
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_the_setups_after_one_out_of_time_keep_the_cameras_it_read(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+    image_values: dict[str, str],
+) -> None:
+    """Test cameras none of which is slow all get entities, one setup at a time.
+
+    Each takes too long for all to fit in one setup: the next reads those left
+    first, and keeps the ones read before, then stops retrying. The next setups
+    read the one read longest ago, and keep the others as they are now, also
+    unavailable.
+    """
+    asked: list[int] = []
+
+    def _get_image_settings(channel: int = 1, proxy: bool = False) -> object:
+        asked.append(channel)
+        freezer.tick(timedelta(seconds=5))
+        return settings
+
+    mock_nvr_image_settings.get_image_settings.side_effect = _get_image_settings
+    with patch(
+        "homeassistant.components.hikvision.NVR_DISCOVERY_TIME", timedelta(seconds=5)
+    ):
+        await setup_integration(hass, mock_config_entry)
+        assert hass.states.get(HLC_1).state == STATE_ON
+        assert hass.states.get(HLC_2) is None
+
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert hass.states.get(HLC_1).state == STATE_ON
+        assert hass.states.get(HLC_2).state == STATE_ON
+        # Kept as it is now, not as it was read.
+        turned_off = {
+            path: "false" if value == "true" else value
+            for path, value in image_values.items()
+        }
+        mock_nvr_image_settings.get_image_values.side_effect = (
+            lambda channel=1, proxy=False: dict(
+                {2: turned_off}.get(channel, image_values)
+            )
+        )
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: HLC_2},
+            blocking=True,
+        )
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get(HLC_2).state == STATE_OFF
+        assert asked[-1] == 1
+        # The first camera stops answering its polls.
+        mock_nvr_image_settings.get_image_values.side_effect = (
+            lambda channel=1, proxy=False: dict(
+                {1: None, 2: turned_off}.get(channel) or _no_answer()
+            )
+        )
+        freezer.tick(NVR_SCAN_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(HLC_1).state == STATE_UNAVAILABLE
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert asked[-1] == 2
+        assert hass.states.get(HLC_1).state == STATE_UNAVAILABLE
+        reads = mock_nvr_image_settings.get_image_settings.call_count
+        freezer.tick(IMAGE_SETTINGS_RETRY_MAX)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Nothing left: no setup reads them again.
+    assert mock_nvr_image_settings.get_image_settings.call_count == reads
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize(
+    ("failing", "error"),
+    [
+        (
+            "get_image_settings",
+            ISAPINotSupportedError("not supported", 403, "notSupport"),
+        ),
+        ("get_image_settings", ISAPIAuthError("Forbidden", 403)),
+        ("get_image_values", ISAPIAuthError("Forbidden", 403)),
+    ],
+    ids=["no_image_settings", "settings_forbidden", "values_forbidden"],
+)
+async def test_cameras_without_image_settings_are_not_tried_again_and_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    failing: str,
+    error: Exception,
+) -> None:
+    """Test cameras whose image settings fail for good are each tried once.
+
+    Too slow for one setup: once all were tried, nothing is left to read, and no
+    reload interrupts the video and events again.
+    """
+    tried: list[int] = []
+
+    def _fails(channel: int = 1, proxy: bool = False) -> object:
+        tried.append(channel)
+        freezer.tick(NVR_DISCOVERY_TIME + timedelta(seconds=10))
+        raise error
+
+    getattr(mock_nvr_image_settings, failing).side_effect = _fails
+    await setup_integration(hass, mock_config_entry)
+    for _ in range(4):
+        freezer.tick(IMAGE_SETTINGS_RETRY_MAX + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert sorted(tried) == [1, 2]
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize("failing", ["get_image_settings", "get_image_values"])
+async def test_a_camera_that_failed_its_read_is_not_kept_as_read_before(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+    image_values: dict[str, str],
+    failing: str,
+) -> None:
+    """Test a setup out of time does not show what a failed read replaced.
+
+    The second camera's read fails: a later setup out of time would otherwise show
+    its earlier values, available.
+    """
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(HLC_2).state == STATE_ON
+
+    def _fails_for_2(channel: int = 1, proxy: bool = False) -> object:
+        if channel == 2:
+            raise ISAPIConnectionError("Timeout")
+        return settings if failing == "get_image_settings" else dict(image_values)
+
+    getattr(mock_nvr_image_settings, failing).side_effect = _fails_for_2
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    # The next one has time for the first camera only, as it reads it first.
+    mock_nvr_image_settings.get_image_settings.side_effect = _slow_channel_1(
+        freezer, lambda channel: settings
+    )
+    getattr(mock_nvr_image_settings, failing).side_effect = (
+        _slow_channel_1(freezer, _fails_for_2)
+        if failing == "get_image_settings"
+        else _fails_for_2
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(HLC_2) is None or (
+        hass.states.get(HLC_2).state == STATE_UNAVAILABLE
+    )
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_the_cameras_read_are_kept_for_a_recorder_that_makes_up_its_id(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+) -> None:
+    """Test a recorder that gives a new made-up ID at each setup keeps its cameras.
+
+    The next setup out of time would read them all again, and never get further.
+    """
+    stored = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=stored,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True},
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(HLC_2).state == STATE_ON
+
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+    mock_nvr_image_settings.get_image_settings.side_effect = _slow_channel_1(
+        freezer, lambda channel: settings
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(HLC_2).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_cameras_with_no_image_entity_on_are_not_polled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the cameras whose image entities are all disabled are not polled.
+
+    What is kept of them for the next setup must not keep the polling on: it
+    would hold the client, and the writes of the others, for nothing.
+    """
+    await setup_integration(hass, mock_config_entry)
+    for entity in er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    ):
+        if "_image_" in entity.unique_id:
+            entity_registry.async_update_entity(
+                entity.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+            )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    polls = mock_nvr_image_settings.get_image_values.call_count
+
+    freezer.tick(NVR_SCAN_INTERVAL * 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_nvr_image_settings.get_image_values.call_count == polls
+
+
+@pytest.mark.usefixtures("mock_hik_nvr", "mock_nvr_image_settings")
+async def test_what_is_kept_for_the_next_setups_goes_with_the_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a removed entry leaves nothing kept for its next setups.
+
+    What was read of its cameras is kept with the settings it was read with,
+    password included.
+    """
+    await setup_integration(hass, mock_config_entry)
+    kept = (_CAMERAS_READ, _CHANNEL_TURNS, _SLOW_CHANNELS)
+    assert all(mock_config_entry.entry_id in hass.data[key] for key in kept)
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not any(mock_config_entry.entry_id in hass.data[key] for key in kept)
+
+
+def _slow_channel_1(
+    freezer: FrozenDateTimeFactory, read: Callable[[int], object]
+) -> Callable[..., object]:
+    """Make the first camera take the time of the whole setup."""
+
+    def _read(channel: int = 1, proxy: bool = False) -> object:
+        if channel == 1:
+            freezer.tick(NVR_DISCOVERY_TIME + timedelta(seconds=10))
+        return read(channel)
+
+    return _read
+
+
+def _set_up_as_an_nvr(hass: HomeAssistant, entry: MockConfigEntry) -> bool:
+    """Return whether the entry's cameras have devices of their own, as an NVR's.
+
+    Each linked through the recorder, with the image settings of its camera on it.
+    """
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    channels = [
+        device
+        for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+        if device.via_device_id is not None
+    ]
+    if not channels:
+        return False
+    for channel in channels:
+        recorder = dev_reg.async_get(channel.via_device_id)
+        assert recorder is not None
+        assert recorder.via_device_id is None
+    image = ent_reg.async_get(HLC_1)
+    assert image is not None
+    assert image.device_id in {channel.id for channel in channels}
+    return True
+
+
+def _no_answer() -> dict[str, str]:
+    """Fail as a camera that does not answer."""
+    raise ISAPIConnectionError("Timeout")
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+async def test_a_client_that_failed_to_close_is_closed_by_the_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+) -> None:
+    """Test the client of an NVR with no camera to read is closed again later.
+
+    Nothing else keeps it once its close failed.
+    """
+    mock_nvr_image_settings.get_image_settings.side_effect = ISAPINotSupportedError(
+        "Not supported"
+    )
+    mock_nvr_image_settings.close.side_effect = [OSError("stuck"), None]
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_nvr_image_settings.close.call_count == 1
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_nvr_image_settings.close.call_count == 2
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize(
+    ("failing", "error"),
+    [
+        ("get_image_settings", ISAPIConnectionError("Timeout")),
+        ("get_image_values", ISAPIConnectionError("Timeout")),
+        # It has none: it would hold back the others at every setup.
+        ("get_image_settings", ISAPINotSupportedError("Not supported")),
+    ],
+)
+async def test_a_camera_left_by_one_that_fails_fast_is_read_first_by_the_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    failing: str,
+    error: Exception,
+) -> None:
+    """Test a camera that fails, even quickly, is read after the others next time.
+
+    Its settings, or its values: it used up the time of the setup, and read first
+    again, it would leave the next camera without entities for good.
+    """
+    method = getattr(mock_nvr_image_settings, failing)
+    read = method.side_effect
+
+    def _slow(channel: int = 1, proxy: bool = False) -> object:
+        freezer.tick(timedelta(seconds=5))
+        if channel == 1:
+            raise error
+        return read(channel, proxy)
+
+    method.side_effect = _slow
+    with patch(
+        "homeassistant.components.hikvision.NVR_DISCOVERY_TIME", timedelta(seconds=5)
+    ):
+        await setup_integration(hass, mock_config_entry)
+        assert hass.states.get(HLC_2) is None
+
+        freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
     assert hass.states.get(HLC_2).state == STATE_ON
 
 
@@ -904,12 +1486,23 @@ async def test_a_camera_that_does_not_allow_the_values_is_not_tried_again(
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
+@pytest.mark.parametrize(
+    "reject",
+    [
+        # A camera that worked is rejected before the retry is due.
+        lambda data: setattr(data.image_coordinators[0], "credentials_rejected", True),
+        # Or a worker got a 401 the loop has not dealt with yet.
+        lambda data: setattr(data, "rejected_in_a_worker", True),
+    ],
+    ids=["recorded", "in_a_worker"],
+)
 async def test_no_reload_is_scheduled_once_the_password_was_rejected(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_nvr_image_settings: MagicMock,
     image_values: dict[str, str],
+    reject: Callable[[Any], None],
 ) -> None:
     """Test a retry that was waiting does not reload the entry with the old password."""
 
@@ -920,8 +1513,7 @@ async def test_no_reload_is_scheduled_once_the_password_was_rejected(
 
     mock_nvr_image_settings.get_image_values.side_effect = get_image_values
     await setup_integration(hass, mock_config_entry)
-    # A camera that worked is rejected before the retry is due
-    mock_config_entry.runtime_data.image_coordinators[0].credentials_rejected = True
+    reject(mock_config_entry.runtime_data)
     mock_nvr_image_settings.get_image_channels.reset_mock()
 
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
@@ -1052,6 +1644,42 @@ async def test_an_unload_during_a_download_stops_the_cameras_not_read_yet(
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
+async def test_the_diagnostics_describe_the_cameras_left_from_the_cache(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+) -> None:
+    """Test a download that runs out of time reads no more cameras.
+
+    Each that does not answer waits for the timeout, holding the client: the
+    others are described from what the polls got.
+    """
+    await setup_integration(hass, mock_config_entry)
+    values = mock_nvr_image_settings.get_image_values.side_effect
+
+    def _slow_values(channel: int = 1, proxy: bool = False) -> dict[str, str]:
+        freezer.tick(DIAGNOSTICS_TIME + timedelta(seconds=1))
+        return values(channel, proxy)
+
+    mock_nvr_image_settings.get_image_values.reset_mock()
+    mock_nvr_image_settings.get_image_values.side_effect = _slow_values
+    mock_nvr_image_settings.request_raw.side_effect = lambda method, endpoint: (
+        RawResponse(200, b"<ImageChannel/>")
+    )
+
+    result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+
+    assert result["channel_image_settings"]["1"]["values_source"] == "camera"
+    left = result["channel_image_settings"]["2"]
+    assert left["values_source"] == "cached"
+    assert set(left["raw_documents"].values()) == {
+        "error: not read, the download took too long"
+    }
+    assert mock_nvr_image_settings.get_image_values.call_count == 1
+
+
+@pytest.mark.usefixtures("mock_hik_nvr")
 async def test_the_client_is_shared_and_closed_once_on_unload(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1067,6 +1695,328 @@ async def test_the_client_is_shared_and_closed_once_on_unload(
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
 
     mock_nvr_image_settings.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "camera_endpoint_error",
+    [
+        ISAPIError("Request failed with status 503", 503, "serviceUnavailable"),
+        ISAPIAuthError("Forbidden", 403),
+    ],
+    ids=["error", "forbidden"],
+)
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_recorder_that_reports_a_camera_type_is_set_up_as_an_nvr(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_hik_get_channels: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an NVR that reports itself as a camera is found by its errors.
+
+    It is recorded as a recorder, and set up again as an NVR: its events and its
+    video go on the device of each camera, as its image settings do.
+    """
+    camera = mock_hikcamera.return_value
+    assert camera.get_type == "Camera"
+    camera.current_event_states = {"Motion": [(False, 1), (False, 2)]}
+
+    with caplog.at_level(logging.INFO):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    assert mock_config_entry.data[CONF_RECORDER_ID] == TEST_DEVICE_ID
+    assert "reports the type of a camera but is a recorder" in caplog.text
+    data = mock_config_entry.runtime_data
+    assert data.is_nvr
+    # The video of each camera is asked for by its channel.
+    assert camera.device_type == NVR_DEVICE
+    assert [c.channel for c in data.image_coordinators] == [1, 2]
+    # The second setup reads the channels as for an NVR.
+    mock_hik_get_channels.assert_called_once()
+    entity = entity_registry.async_get(HLC_1)
+    assert entity.unique_id == f"{TEST_DEVICE_ID}_1_image_highlight_compensation"
+    device = device_registry.async_get(entity.device_id)
+    assert device.identifiers == {(DOMAIN, f"{TEST_DEVICE_ID}_1")}
+    # The events of the camera are on its device too.
+    motion = [
+        entry
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entry.domain == Platform.BINARY_SENSOR and entry.unique_id.endswith("_1")
+    ]
+    assert motion
+    assert {entry.device_id for entry in motion} == {device.id}
+    assert not warnings(caplog)
+
+
+@pytest.mark.usefixtures("mock_hik_get_channels")
+@pytest.mark.usefixtures("recorder_with_camera_type")
+@pytest.mark.parametrize("camera_endpoint_error", [ISAPIAuthError("Forbidden", 403)])
+async def test_a_device_that_makes_up_its_id_is_not_set_up_again_as_a_recorder(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a device that makes up a new ID at each connection is not reloaded.
+
+    The entry keeps none of its own to put them under: set up again as an NVR,
+    its entities would be registered under yet another ID.
+    """
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        await setup_integration(hass, mock_config_entry)
+
+    mock_schedule_reload.assert_not_called()
+    assert CONF_RECORDER not in mock_config_entry.data
+
+
+@pytest.mark.usefixtures("mock_hik_get_channels")
+@pytest.mark.parametrize(
+    ("unique_id", "data"),
+    [
+        (None, {}),
+        (uuid.uuid4(), {CONF_RANDOM_ID: True, CONF_CONFIRMED_ID: True}),
+    ],
+    ids=["kept_now", "uuid_object"],
+)
+@pytest.mark.usefixtures("recorder_with_camera_type")
+@pytest.mark.parametrize("camera_endpoint_error", [ISAPIAuthError("Forbidden", 403)])
+async def test_a_device_whose_made_up_id_the_entry_kept_is_set_up_as_a_recorder(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    unique_id: uuid.UUID | None,
+    data: dict[str, object],
+) -> None:
+    """Test an entry that keeps a made-up ID still finds a recorder.
+
+    Its entities are under the ID kept, which a recorder's setup uses too: the
+    first made up for an entry without one, or the one confirmed for an entry
+    from before the user flow stored its ID as text, which kept pyHik's UUID
+    object.
+    """
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=unique_id,
+        data={**mock_config_entry.data, **data},
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        await setup_integration(hass, mock_config_entry)
+
+    mock_schedule_reload.assert_called_once_with(mock_config_entry.entry_id)
+    assert mock_config_entry.data[CONF_RECORDER]
+
+
+async def test_a_recorded_recorder_is_set_up_as_an_nvr_at_once(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_hik_get_channels: MagicMock,
+    mock_nvr_image_settings: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a device known to be a recorder is not read as a camera first."""
+    assert mock_hikcamera.return_value.get_type == "Camera"
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_RECORDER: True,
+            CONF_RECORDER_ID: TEST_DEVICE_ID,
+        },
+    )
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    mock_schedule_reload.assert_not_called()
+    assert _set_up_as_an_nvr(hass, mock_config_entry)
+    assert mock_hikcamera.return_value.device_type == NVR_DEVICE
+    # Its events are read as for an NVR, though it reports some as a camera.
+    mock_hikcamera.return_value.get_event_triggers.assert_called_once()
+    mock_hik_get_channels.assert_called_once()
+    for call in mock_nvr_image_settings.get_image_settings.call_args_list:
+        assert call.kwargs["proxy"] is True
+    # A device for each camera, with its image settings.
+    for channel in (1, 2):
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{TEST_DEVICE_ID}_{channel}"), mock_config_entry.entry_id
+        )
+        assert device is not None
+        assert er.async_entries_for_device(entity_registry, device.id)
+
+
+@pytest.mark.parametrize(
+    ("recorder_id", "is_nvr"),
+    [(TEST_DEVICE_ID, True), ("another-device", False), (None, False)],
+    # Recorded under a made-up ID: a device that gives its own is found out again.
+    ids=["same_device", "another_device", "recorded_with_a_made_up_id"],
+)
+@pytest.mark.usefixtures("mock_image_settings")
+async def test_a_recorder_flag_is_kept_for_the_device_it_was_found_on(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    recorder_id: str | None,
+    is_nvr: bool,
+) -> None:
+    """Test a camera that replaced the recorder at its address is set up as one."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_RECORDER: True,
+            **({} if recorder_id is None else {CONF_RECORDER_ID: recorder_id}),
+        },
+    )
+
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    # Its video and events are asked for as from an NVR.
+    assert (mock_hikcamera.return_value.device_type == NVR_DEVICE) is is_nvr
+    assert (CONF_RECORDER in mock_config_entry.data) is is_nvr
+    assert (CONF_RECORDER_ID in mock_config_entry.data) is is_nvr
+
+
+@pytest.mark.usefixtures("mock_image_settings")
+async def test_a_device_with_a_made_up_id_is_not_the_recorder_whose_id_is_known(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a device that makes up its ID where the recorder gave its own is not it.
+
+    A camera that replaced the recorder at its address: set up as a camera.
+    """
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_RECORDER: True,
+            CONF_RECORDER_ID: TEST_DEVICE_ID,
+        },
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert not _set_up_as_an_nvr(hass, mock_config_entry)
+    assert CONF_RECORDER not in mock_config_entry.data
+
+
+@pytest.mark.usefixtures("mock_hik_get_channels")
+async def test_a_recorder_with_a_made_up_id_keeps_its_cameras_entities(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    recorder_with_camera_type: MagicMock,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the settings of a recorder's cameras stay on them with a made-up ID.
+
+    It reports a camera type, so its device has the model of a camera: the entry
+    still knows it is a recorder, whose cameras are its channels.
+    """
+    own = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=own,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True, CONF_RECORDER: True},
+    )
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    recorder = device_registry.async_get_device_by_identifier(
+        (DOMAIN, own), mock_config_entry.entry_id
+    )
+    first = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{own}_1"), mock_config_entry.entry_id
+    )
+    assert recorder is not None
+    assert recorder.model == "Camera"
+    assert first is not None
+    assert first.via_device_id == recorder.id
+    switches = [
+        entity
+        for entity in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entity.unique_id.startswith(f"{own}_1_")
+    ]
+    assert switches
+    assert {entity.device_id for entity in switches} == {first.id}
+    # Its busy camera endpoints are not asked again: its channels confirm it.
+    await _async_check_read_again(hass, freezer, recorder_with_camera_type, False)
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize(
+    ("recorded_for", "probed"),
+    [
+        # A camera failing for now: not taken for a recorder.
+        (TEST_DEVICE_ID, False),
+        # Another device answered the camera endpoints: this one may be a recorder.
+        ("DS-ANOTHER0000000000", True),
+        # Under a made-up ID: this one, which gives its own, may be a recorder.
+        (True, True),
+    ],
+)
+async def test_a_camera_whose_endpoints_worked_is_not_probed_as_a_recorder(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    recorded_for: str | bool,
+    probed: bool,
+) -> None:
+    """Test a camera that answered before is not reclassified after an error.
+
+    Its setup records the ID of the device whose camera endpoints answered.
+    """
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.data[CONF_CAMERA_ENDPOINTS] == TEST_DEVICE_ID
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_CAMERA_ENDPOINTS: recorded_for},
+    )
+    mock_image_settings.get_image_settings.side_effect = ISAPINotSupportedError(
+        "Not supported"
+    )
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_image_settings.get_image_channels.called is probed
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -1103,6 +2053,32 @@ async def test_nvr_endpoints_are_not_tried_after_an_auth_or_connection_error(
     await setup_integration(hass, mock_config_entry)
 
     mock_isapi_client.return_value.get_image_channels.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ISAPINotSupportedError("not supported", 404), id="not_found"),
+        pytest.param(PROXY_ERROR, id="error"),
+    ],
+)
+async def test_camera_without_image_settings_tries_the_nvr_endpoints_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_isapi_client: MagicMock,
+    error: ISAPIError,
+) -> None:
+    """Test a failing camera is probed once, and still loads without entities."""
+    mock_isapi_client.return_value.get_image_settings.side_effect = error
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not mock_config_entry.runtime_data.image_coordinators
+    mock_isapi_client.return_value.get_image_channels.assert_called_once_with(
+        proxy=True
+    )
 
 
 @pytest.mark.usefixtures("mock_hik_nvr")
@@ -1399,3 +2375,635 @@ async def test_a_linked_change_goes_to_the_camera_through_the_nvr(
     assert write.kwargs == {"channel": 2, "proxy": True}
     assert hass.states.get(BLC_MODE_2).state == "up"
     assert hass.states.get(BLC_MODE_1).state == "auto"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_entities_a_disabled_recorder_disabled_stay_disabled_as_an_nvr(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the events a disabled recorder disabled stay so on its cameras' devices.
+
+    Set up as an NVR, each camera gets a device of its own, enabled: the events
+    registered on it would be enabled too.
+    """
+    camera = mock_hikcamera.return_value
+    camera.current_event_states = {"Motion": [(False, 1)]}
+
+    mock_config_entry.add_to_hass(hass)
+    # Also the device of channel 4, as an earlier setup left it.
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID), (DOMAIN, f"{TEST_DEVICE_ID}_4")},
+    )
+    # Not reported any more, and on the recorder's channel: they stay on it,
+    # disabled by it.
+    staying = [
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{TEST_DEVICE_ID}_Motion_{channel}",
+            config_entry=mock_config_entry,
+            device_id=recorder.id,
+        )
+        for channel in (3, 4)
+    ]
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=recorder.id,
+    )
+    device_registry.async_update_device(
+        recorder.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    # A channel device from when it was set up as an NVR, disabled too: its
+    # entity stays disabled by it, and is enabled with it.
+    channel_2 = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{TEST_DEVICE_ID}_2")},
+    )
+    motion_2 = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Motion_2",
+        config_entry=mock_config_entry,
+        device_id=channel_2.id,
+    )
+    device_registry.async_update_device(
+        channel_2.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    kept = entity_registry.async_get(motion.entity_id)
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{TEST_DEVICE_ID}_1"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    assert kept.device_id == channel.id
+    assert kept.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert entity_registry.async_get(motion_2.entity_id).disabled_by is (
+        er.RegistryEntryDisabler.DEVICE
+    )
+    for entity in staying:
+        left = entity_registry.async_get(entity.entity_id)
+        assert left.device_id == recorder.id
+        assert left.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_entities_of_an_enabled_channel_stay_enabled_when_found_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a recorder found out again keeps the events of its cameras enabled.
+
+    As after a reauthentication with a made-up ID: set up as a camera first, its
+    events go to the recorder's device, disabled, and would stay disabled.
+    """
+    camera = mock_hikcamera.return_value
+    camera.current_event_states = {"Motion": [(False, 1)]}
+
+    mock_config_entry.add_to_hass(hass)
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+    )
+    device_registry.async_update_device(
+        recorder.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    channel = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{TEST_DEVICE_ID}_1")},
+        via_device_id=recorder.id,
+    )
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=channel.id,
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    kept = entity_registry.async_get(motion.entity_id)
+    assert kept.device_id == channel.id
+    assert kept.disabled_by is None
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+async def test_entities_a_disabled_recorder_disabled_stay_disabled_when_recorded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a setup of an entry already recorded as a recorder keeps them disabled.
+
+    As when the setup that found the recorder ended before the platforms of an NVR
+    moved its entities, or found it while loaded, which then reloads it.
+    """
+    mock_hikcamera.return_value.current_event_states = {"Motion": [(False, 1)]}
+    mock_nvr_image_settings.get_image_settings.return_value = settings
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_RECORDER: True,
+            CONF_RECORDER_ID: TEST_DEVICE_ID,
+        },
+    )
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+    )
+    motion, staying = (
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{TEST_DEVICE_ID}_Motion_{channel}",
+            config_entry=mock_config_entry,
+            device_id=recorder.id,
+        )
+        for channel in (1, 3)
+    )
+    device_registry.async_update_device(
+        recorder.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{TEST_DEVICE_ID}_1"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    kept = entity_registry.async_get(motion.entity_id)
+    assert kept.device_id == channel.id
+    assert kept.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    left = entity_registry.async_get(staying.entity_id)
+    assert left.device_id == recorder.id
+    assert left.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_entities_of_a_recorder_stay_in_its_area_as_an_nvr(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    area_registry: ar.AreaRegistry,
+    label_registry: lr.LabelRegistry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the events in the recorder's area stay in it on their cameras' devices.
+
+    Set up as an NVR, each camera gets a device of its own, which the platforms
+    register in no area. One the user put in an area of its own stays in it.
+    """
+    camera = mock_hikcamera.return_value
+    camera.current_event_states = {
+        "Motion": [(False, 1)],
+        "Line Crossing": [(False, 1)],
+    }
+
+    mock_config_entry.add_to_hass(hass)
+    garage = area_registry.async_create("Garage")
+    office = area_registry.async_create("Office")
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+    )
+    label = label_registry.async_create("Outdoor")
+    device_registry.async_update_device(
+        recorder.id, area_id=garage.id, labels={label.label_id}
+    )
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=recorder.id,
+    )
+    line = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Line Crossing_1",
+        config_entry=mock_config_entry,
+        device_id=recorder.id,
+        original_name="Line crossing",
+    )
+    entity_registry.async_update_entity(line.entity_id, area_id=office.id)
+    # A channel device from when it was set up as an NVR keeps its own area.
+    channel_2 = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{TEST_DEVICE_ID}_2")},
+    )
+    device_registry.async_update_device(channel_2.id, area_id=office.id)
+    # Of channels the recorder no longer reports: no device is made for them.
+    for channel in (2, 3):
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{TEST_DEVICE_ID}_Motion_{channel}",
+            config_entry=mock_config_entry,
+            device_id=recorder.id,
+        )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{TEST_DEVICE_ID}_1"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    assert channel.area_id == garage.id
+    assert channel.labels == {label.label_id}
+    assert channel.via_device_id == recorder.id
+    assert entity_registry.async_get(motion.entity_id).device_id == channel.id
+    assert entity_registry.async_get(line.entity_id).area_id == office.id
+    assert device_registry.async_get(channel_2.id).area_id == office.id
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{TEST_DEVICE_ID}_3"), mock_config_entry.entry_id
+        )
+        is None
+    )
+    # A camera no longer reported has its event left on the recorder: the area
+    # the user cleared is not given back at the next setup.
+    device_registry.async_update_device(channel_2.id, area_id=None)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert device_registry.async_get(channel_2.id).area_id is None
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_a_channel_device_registered_before_gets_the_recorder_s_area(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    area_registry: ar.AreaRegistry,
+    label_registry: lr.LabelRegistry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the entities moved to a camera's device registered before stay targeted.
+
+    It has no area or labels of its own: the events in the recorder's area would
+    leave it.
+    """
+    mock_hikcamera.return_value.current_event_states = {"Motion": [(False, 1)]}
+
+    mock_config_entry.add_to_hass(hass)
+    garage = area_registry.async_create("Garage")
+    label = label_registry.async_create("Outdoor")
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+    )
+    device_registry.async_update_device(
+        recorder.id, area_id=garage.id, labels={label.label_id}
+    )
+    earlier = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{TEST_DEVICE_ID}_1")},
+    )
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=recorder.id,
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    assert entity_registry.async_get(motion.entity_id).device_id == earlier.id
+    channel = device_registry.async_get(earlier.id)
+    assert channel.area_id == garage.id
+    assert channel.labels == {label.label_id}
+
+
+@pytest.mark.parametrize(
+    ("settings_error", "recorder", "retry"),
+    [
+        pytest.param(None, False, False, id="camera_endpoints_answer"),
+        # Maybe only busy: still a recorder, and asked again as it lists no channel.
+        pytest.param(
+            ISAPIError("busy", 503, "serviceUnavailable"),
+            True,
+            True,
+            id="camera_busy",
+        ),
+        # An answer that cannot be read will not change: the recorder setup goes on.
+        pytest.param(ValueError("bad XML"), True, False, id="unexpected_error"),
+    ],
+)
+async def test_a_camera_that_replaced_a_recorder_with_a_made_up_id_is_a_camera(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+    settings_error: Exception | None,
+    recorder: bool,
+    retry: bool,
+) -> None:
+    """Test a device set up as a recorder whose camera endpoints answer is a camera.
+
+    The recorder was recorded under a made-up ID, and the camera that replaced it
+    makes one up too: only its endpoints tell them apart.
+    """
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+    mock_image_settings.get_image_settings.side_effect = settings_error
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=str(uuid.uuid4()),
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True, CONF_RECORDER: True},
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.data.get(CONF_RECORDER, False) is recorder
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data.is_nvr is recorder
+    await _async_check_read_again(hass, freezer, mock_image_settings, retry)
+
+
+async def _async_check_read_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    read_again: bool,
+) -> None:
+    """Check whether the camera endpoints are read again once the retry is due."""
+    reads = client.get_image_settings.call_count
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (client.get_image_settings.call_count > reads) is read_again
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_a_channel_device_of_a_made_up_id_gets_the_recorder_s_area(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    area_registry: ar.AreaRegistry,
+    label_registry: lr.LabelRegistry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the cameras of a recorder with a made-up ID get its area and labels.
+
+    The entry keeps its ID, and links the entities on the recorder to the camera's
+    device registered before, ahead of the platforms: they were on the recorder.
+    """
+    mock_hikcamera.return_value.current_event_states = {"Motion": [(False, 1)]}
+    mock_hikcamera.return_value.get_id = uuid.uuid4()
+
+    stored = str(uuid.uuid4())
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        unique_id=stored,
+        data={**mock_config_entry.data, CONF_RANDOM_ID: True, CONF_RECORDER: True},
+    )
+    garage = area_registry.async_create("Garage")
+    label = label_registry.async_create("Outdoor")
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, stored)},
+    )
+    device_registry.async_update_device(
+        recorder.id, area_id=garage.id, labels={label.label_id}
+    )
+    earlier = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{stored}_1")},
+        model="NVR channel",
+    )
+    motion = entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{stored}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=recorder.id,
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert entity_registry.async_get(motion.entity_id).device_id == earlier.id
+    channel = device_registry.async_get(earlier.id)
+    assert channel.area_id == garage.id
+    assert channel.labels == {label.label_id}
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_cameras_of_a_recorder_keep_an_area_or_labels_given_meanwhile(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    area_registry: ar.AreaRegistry,
+    label_registry: lr.LabelRegistry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the recorder's area only goes where the user gave none; labels add up.
+
+    The platforms register the devices of the channels before the image settings
+    are discovered: the user can give them an area or labels meanwhile.
+    """
+    mock_hikcamera.return_value.current_event_states = {
+        "Motion": [(False, 1), (False, 2), (False, 3)]
+    }
+
+    mock_config_entry.add_to_hass(hass)
+    garage = area_registry.async_create("Garage")
+    office = area_registry.async_create("Office")
+    outdoor = label_registry.async_create("Outdoor")
+    indoor = label_registry.async_create("Indoor")
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+    )
+    device_registry.async_update_device(
+        recorder.id, area_id=garage.id, labels={outdoor.label_id}
+    )
+    channels = {
+        channel: device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, f"{TEST_DEVICE_ID}_{channel}")},
+        )
+        for channel in ("1", "2", "3")
+    }
+    device_registry.async_update_device(channels["1"].id, area_id=office.id)
+    device_registry.async_update_device(channels["2"].id, labels={indoor.label_id})
+    for channel in channels:
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{TEST_DEVICE_ID}_Motion_{channel}",
+            config_entry=mock_config_entry,
+            device_id=recorder.id,
+        )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.data[CONF_RECORDER] is True
+    first, second, third = (
+        device_registry.async_get(device.id) for device in channels.values()
+    )
+    assert (first.area_id, first.labels) == (office.id, {outdoor.label_id})
+    # Automations that targeted the recorder's label still reach its entities.
+    assert (second.area_id, second.labels) == (
+        garage.id,
+        {indoor.label_id, outdoor.label_id},
+    )
+    assert (third.area_id, third.labels) == (garage.id, {outdoor.label_id})
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+async def test_a_failed_setup_of_a_recorder_keeps_its_cameras_in_its_area(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_nvr_image_settings: MagicMock,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a setup that fails after its platforms still places their devices.
+
+    The next setup finds the devices, and no longer counts them as the recorder's.
+    """
+    mock_hikcamera.return_value.current_event_states = {"Motion": [(False, 1)]}
+    mock_nvr_image_settings.get_image_channels.side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_RECORDER: True,
+            CONF_RECORDER_ID: TEST_DEVICE_ID,
+        },
+    )
+    garage = area_registry.async_create("Garage")
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+    )
+    device_registry.async_update_device(recorder.id, area_id=garage.id)
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=recorder.id,
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{TEST_DEVICE_ID}_1"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    assert channel.area_id == garage.id
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.BINARY_SENSOR]])
+@pytest.mark.parametrize("listed", [True, False], ids=["settings", "none"])
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_a_camera_whose_settings_were_read_before_stays_a_camera(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nvr_image_settings: MagicMock,
+    settings: list[ImageSetting],
+    listed: bool,
+) -> None:
+    """Test a camera that is only busy is not taken for a recorder.
+
+    Its camera endpoints answered before, also with no settings it has entities
+    for: set up as an NVR, its entities would be replaced by new ones.
+    """
+    first = settings if listed else []
+    mock_nvr_image_settings.get_image_settings.side_effect = (
+        lambda channel=1, proxy=False: first
+    )
+    await setup_integration(hass, mock_config_entry)
+    # Busy at the reload, as a recorder that reports a camera type would answer.
+    mock_nvr_image_settings.get_image_settings.side_effect = PROXY_ERROR
+
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert CONF_RECORDER not in mock_config_entry.data
+    assert not mock_config_entry.runtime_data.is_nvr
+    mock_nvr_image_settings.get_image_channels.assert_not_called()
+
+
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR]])
+@pytest.mark.usefixtures("recorder_with_camera_type")
+async def test_entities_of_a_recorder_keep_its_labels_as_an_nvr(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    label_registry: lr.LabelRegistry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the device of each camera gets the labels of a recorder in no area."""
+    mock_hikcamera.return_value.current_event_states = {"Motion": [(False, 1)]}
+
+    mock_config_entry.add_to_hass(hass)
+    label = label_registry.async_create("Outdoor")
+    recorder = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+    )
+    device_registry.async_update_device(recorder.id, labels={label.label_id})
+    entity_registry.async_get_or_create(
+        Platform.BINARY_SENSOR,
+        DOMAIN,
+        f"{TEST_DEVICE_ID}_Motion_1",
+        config_entry=mock_config_entry,
+        device_id=recorder.id,
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    channel = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{TEST_DEVICE_ID}_1"), mock_config_entry.entry_id
+    )
+    assert channel is not None
+    assert channel.area_id is None
+    assert channel.labels == {label.label_id}

@@ -1,5 +1,6 @@
 """Diagnostics support for Hikvision."""
 
+from datetime import timedelta
 import math
 from typing import Any
 
@@ -22,20 +23,24 @@ from homeassistant.helpers import entity_registry as er
 
 from . import HikvisionConfigEntry
 from .const import (
+    CONF_CAMERA_ENDPOINTS,
     CONF_CONFIRMED_ID,
     CONF_DECLINED,
     CONF_DERIVED_ID,
     CONF_DISABLED_FOR_A_MOVE,
     CONF_OWN_IDS,
+    CONF_RECORDER_ID,
     ISSUE_DEVICES,
     ISSUE_ENTITIES,
     ISSUE_STREAM_IDS,
 )
 from .coordinator import HikvisionImageCoordinator
 
-# With the IDs other devices at its address gave, the one the user confirmed or a
-# setup learned, and the registry IDs the repairs keep.
+# How long a download reads the cameras, before describing the rest from the cache.
+DIAGNOSTICS_TIME = timedelta(seconds=30)
+# Every device ID the entry stores, besides its credentials and address.
 TO_REDACT = {
+    CONF_CAMERA_ENDPOINTS,
     CONF_CONFIRMED_ID,
     CONF_DECLINED,
     CONF_DERIVED_ID,
@@ -43,13 +48,13 @@ TO_REDACT = {
     CONF_HOST,
     CONF_OWN_IDS,
     CONF_PASSWORD,
+    CONF_RECORDER_ID,
     CONF_USERNAME,
     "title",
     "unique_id",
 }
-# Read by the diagnostics integration, which adds the repair issues: the titles in
-# their placeholders, device IDs in their data. Only a persistent issue is exported
-# with them; the others are redacted too, should one become persistent.
+# Redacted from the repair issues the diagnostics integration adds: the ones that
+# are not persistent too, which it exports once they become persistent.
 ISSUE_KEYS_TO_REDACT = {
     CONF_CONFIRMED_ID,
     ISSUE_DEVICES,
@@ -124,22 +129,35 @@ def _setting_to_dict(
 
 
 async def _async_read_raw_documents(
-    coordinator: HikvisionImageCoordinator,
+    coordinator: HikvisionImageCoordinator, deadline: float
 ) -> dict[str, str]:
     """Read the raw documents as the coordinator sends any request.
 
     One request each: the coordinator checks before each one that the credentials
-    were not rejected or replaced meanwhile.
+    were not rejected or replaced meanwhile. None past the deadline, nor after one
+    that did not reach the camera: each would wait as long, holding the client.
     """
     documents: dict[str, str] = {}
+    unreached = False
     for name, endpoint in _raw_endpoints(coordinator.channel).items():
+        if unreached:
+            documents[name] = "error: not read, the camera did not answer"
+            continue
+        if coordinator.hass.loop.time() >= deadline:
+            documents[name] = "error: not read, the download took too long"
+            continue
         try:
-            documents[name] = await coordinator.async_diagnostics_request(
-                _read_raw_document, coordinator.client, endpoint
+            documents[name] = document = await coordinator.async_diagnostics_request(
+                _read_raw_document, coordinator.client, endpoint, deadline=deadline
             )
+        except TimeoutError:
+            # Reached while it waited for the polls and writes before it.
+            documents[name] = "error: not read, the download took too long"
+            continue
         except ISAPIAuthError:
             # The next one is not sent: the credentials are rejected now.
             documents[name] = "error: HTTP 401"
+            continue
         except HomeAssistantError:
             reason = (
                 "credentials rejected"
@@ -147,19 +165,24 @@ async def _async_read_raw_documents(
                 else "the image settings client is closing"
             )
             documents[name] = f"error: {reason}"
+            continue
+        unreached = document == f"error: {ISAPIConnectionError.__name__}"
     return documents
 
 
 async def _async_read_values(
-    coordinator: HikvisionImageCoordinator,
+    coordinator: HikvisionImageCoordinator, deadline: float
 ) -> tuple[dict[str, str], str, bool]:
     """Return the current values, where they come from, and if the camera answered.
 
     The cached values are used if the camera cannot be read: they are the last ones
-    a poll or a write got.
+    a poll or a write got. Also once the deadline passed while the read waited for
+    the polls and writes before it: it would wait for its own timeout too.
     """
     try:
-        return await coordinator.async_read_values(), "camera", True
+        return await coordinator.async_read_values(deadline), "camera", True
+    except TimeoutError:
+        return coordinator.data or {}, "cached", True
     except ISAPIConnectionError:
         return coordinator.data or {}, "cached", False
     except ISAPIError, HomeAssistantError:
@@ -209,9 +232,15 @@ async def async_get_config_entry_diagnostics(
     # A standalone camera lists none: it has channel 1, as its camera platform.
     diagnostics["channels"] = sorted(data.channels) or [1]
 
-    for coordinator in data.image_coordinators:
+    # The cameras of an NVR that does not answer each wait for the timeout, holding
+    # the client: past this time, the others are described from the cache.
+    deadline = hass.loop.time() + DIAGNOSTICS_TIME.total_seconds()
+    for index, coordinator in enumerate(data.image_coordinators):
         description = await _async_describe(
-            coordinator, _known_paths(hass, entry, coordinator)
+            coordinator,
+            _known_paths(hass, entry, coordinator),
+            live=not index or hass.loop.time() < deadline,
+            deadline=deadline,
         )
         if coordinator.channel is None:
             diagnostics["image_settings"] = description
@@ -225,10 +254,20 @@ async def async_get_config_entry_diagnostics(
 
 
 async def _async_describe(
-    coordinator: HikvisionImageCoordinator, known_paths: set[str]
+    coordinator: HikvisionImageCoordinator,
+    known_paths: set[str],
+    live: bool,
+    deadline: float,
 ) -> dict[str, Any]:
-    """Describe the image settings of one camera."""
-    values, values_source, answered = await _async_read_values(coordinator)
+    """Describe the image settings of one camera, from the cache if not live."""
+    if live:
+        values, values_source, answered = await _async_read_values(
+            coordinator, deadline
+        )
+        not_read = "error: the camera did not answer"
+    else:
+        values, values_source, answered = coordinator.data or {}, "cached", False
+        not_read = "error: not read, the download took too long"
     # The flag of a linked mode is part of its setting: pyHik folds it in.
     discovered = {
         path.lower()
@@ -255,9 +294,7 @@ async def _async_describe(
         },
         # Not read from a camera that did not answer: each request would wait as
         # long, holding the lock the writes of its settings wait for.
-        "raw_documents": await _async_read_raw_documents(coordinator)
+        "raw_documents": await _async_read_raw_documents(coordinator, deadline)
         if answered
-        else dict.fromkeys(
-            _raw_endpoints(coordinator.channel), "error: the camera did not answer"
-        ),
+        else dict.fromkeys(_raw_endpoints(coordinator.channel), not_read),
     }
