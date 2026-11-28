@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
+from http import HTTPStatus
 import logging
 from typing import Any, override
 
@@ -34,7 +35,11 @@ USER_DATA_URL = (
 
 def _is_legacy_unique_id(unique_id: str | None) -> bool:
     """Return if the unique ID belongs to an entry created before account IDs."""
-    return unique_id is None or (len(unique_id) == 17 and unique_id.count(":") == 5)
+    return (
+        unique_id is None
+        or unique_id == "ViCare"
+        or (len(unique_id) == 17 and unique_id.count(":") == 5)
+    )
 
 
 class ViCareFlowHandler(
@@ -98,9 +103,11 @@ class ViCareFlowHandler(
             return self.async_abort(reason="unknown")
 
         if self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE):
-            for entry in self._async_current_entries():
+            for entry in self._async_current_entries(include_ignore=False):
                 if not _is_legacy_unique_id(entry.unique_id):
                     continue
+                if not entry.data.get(CONF_TOKEN):
+                    return self.async_abort(reason="legacy_reconfigure_required")
                 try:
                     legacy_account_id = await self._async_get_legacy_account_id(entry)
                 except (
@@ -112,6 +119,7 @@ class ViCareFlowHandler(
                     if (
                         isinstance(err, ClientResponseError)
                         and 400 <= err.status <= 499
+                        and err.status != HTTPStatus.TOO_MANY_REQUESTS
                     ):
                         return self.async_abort(reason="legacy_reconfigure_required")
                     return self.async_abort(reason="cannot_connect")
