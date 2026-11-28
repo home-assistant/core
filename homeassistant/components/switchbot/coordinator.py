@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import logging
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 import switchbot
 from switchbot import SwitchbotModel
@@ -59,6 +59,13 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         self.config_entry = config_entry
         self._ready_event = asyncio.Event()
         self._was_unavailable = True
+        self.quick_key_settings: dict[str, Any] | None = None
+
+    @callback
+    def async_set_quick_key_settings(self, settings: dict[str, Any]) -> None:
+        """Store the latest Quick Key settings and notify listeners."""
+        self.quick_key_settings = settings
+        self.async_update_listeners()
 
     @callback
     def _needs_poll(
