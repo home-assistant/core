@@ -2,7 +2,12 @@
 
 from bluetti_modbus_lib import AGGREGATE_SLAVE_ID
 from freezegun.api import FrozenDateTimeFactory
-from modbus_connection import ModbusTimeoutError
+from modbus_connection import (
+    ModbusConnectionError,
+    ModbusProtocolError,
+    ModbusTimeoutError,
+    ServerDeviceBusyError,
+)
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 import pytest
 from pytest_homeassistant.common import (
@@ -124,6 +129,39 @@ async def test_pack_that_stops_answering(
     state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
     assert state.state == "79"
+
+
+@pytest.mark.parametrize(
+    ("error", "attempts"),
+    [
+        pytest.param(ModbusTimeoutError("timed out"), 1, id="timeout"),
+        pytest.param(ModbusProtocolError("truncated"), 2, id="protocol"),
+        pytest.param(ModbusConnectionError("lost"), 2, id="connection"),
+        pytest.param(ServerDeviceBusyError(6), 2, id="busy"),
+    ],
+)
+@pytest.mark.usefixtures("three_packs")
+async def test_failing_pack_is_retried_once_without_disconnecting(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+    error: Exception,
+    attempts: int,
+) -> None:
+    """A failing pack is read again once, unless it timed out, on the same link."""
+    await setup_integration(hass, mock_config_entry)
+    pack = mock_modbus_connection.for_unit(43)
+    pack.fail_requests(error)
+    pack.read_events.clear()
+
+    await _tick(hass, freezer)
+
+    assert len(pack.read_events) == attempts
+    assert pack.connected
+    state = hass.states.get(PACK_3_SOC_ENTITY)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("three_packs")
