@@ -45,10 +45,9 @@ def _make_device(
 ) -> IndoorUnit | KumoStation:
     """Create the appropriate device instance from DeviceInfo."""
     cls = IndoorUnit if info.is_indoor_unit else KumoStation
-    # No shared session: the Wi-Fi adapters have room for very few
-    # connections, and the library can only close a connection after each
-    # poll or command when it owns the session. A pooled keep-alive socket
-    # in the shared session would hold one of those slots.
+    # No shared session: the library only closes a connection after each poll
+    # or command when it owns the session, freeing one of the adapter's few
+    # connection slots.
     return cls(
         name=info.label,
         address=address,
