@@ -633,5 +633,7 @@ def _fan_speed_levels(state: State | None) -> _FanSpeedLevels | None:
         return None
     if not all(map(math.isfinite, (low, high, step))) or step <= 0 or high < low:
         return None
+    if not math.isfinite(steps := (high - low) / step):
+        return None
     # 1e-9 for float steps like 0.1
-    return _FanSpeedLevels(low, high, step, math.floor((high - low) / step + 1e-9) + 1)
+    return _FanSpeedLevels(low, high, step, math.floor(steps + 1e-9) + 1)

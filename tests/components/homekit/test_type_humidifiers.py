@@ -1337,6 +1337,9 @@ async def test_humidifier_turn_on_before_fan_speed(
         pytest.param("inf", {"min": 1, "max": 3, "step": 1}, id="inf_state"),
         pytest.param("1", {"min": math.nan, "max": 3, "step": 1}, id="nan_min"),
         pytest.param("1", {"min": 1, "max": math.inf, "step": 1}, id="inf_max"),
+        pytest.param(
+            "1", {"min": -1e308, "max": 1e308, "step": 1}, id="overflowing_range"
+        ),
     ],
 )
 async def test_humidifier_linked_fan_speed_non_finite(
