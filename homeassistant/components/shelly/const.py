@@ -31,6 +31,8 @@ DOMAIN: Final = "shelly"
 
 LOGGER: Logger = getLogger(__package__)
 
+STORAGE_ID: Final = 0
+
 # BLE provisioning
 PROVISIONING_TIMEOUT: Final = 35  # 35 seconds to wait for device to connect to WiFi
 CONF_SSID: Final = "ssid"
@@ -348,7 +350,6 @@ MODEL_NEO_WATER_VALVE = "NeoWaterValve"
 MODEL_FRANKEVER_WATER_VALVE = "WaterValve"
 MODEL_LINKEDGO_ST802_THERMOSTAT = "ST-802"
 MODEL_LINKEDGO_ST1820_THERMOSTAT = "ST1820"
-MODEL_TOP_EV_CHARGER_EVE01 = "EVE01"
 MODEL_FRANKEVER_IRRIGATION_CONTROLLER = "Irrigation"
 
 ROLE_GENERIC = "generic"
