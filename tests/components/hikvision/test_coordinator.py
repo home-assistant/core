@@ -1045,15 +1045,18 @@ async def test_a_write_after_the_credentials_were_replaced_is_refused(
 
 
 @contextmanager
-def _saved_while_queued(hass: HomeAssistant, entry: MockConfigEntry) -> Generator[None]:
+def _saved_while_queued(
+    hass: HomeAssistant, entry: MockConfigEntry, coordinator: HikvisionImageCoordinator
+) -> Generator[None]:
     """Save new credentials once a request is queued for a worker of the executor.
 
-    Its caller checked them before: a busy executor starts the job later.
+    Its caller checked them before: a busy executor starts the job later. The
+    request is the job queued while the coordinator holds the lock of its client.
     """
     add_job = hass.async_add_executor_job
 
     def _queue(target: Callable[..., Any], *args: Any) -> asyncio.Future[Any]:
-        if target.__qualname__ != "_async_add_tracked_job.<locals>._run":
+        if not coordinator.lock.locked():
             return add_job(target, *args)
         # Once: what follows the request runs as usual.
         hass.async_add_executor_job = add_job  # type: ignore[method-assign]
@@ -1078,7 +1081,7 @@ async def test_a_poll_queued_when_new_credentials_are_saved_sends_nothing(
     [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.get_image_values.reset_mock()
 
-    with _saved_while_queued(hass, mock_config_entry):
+    with _saved_while_queued(hass, mock_config_entry, coordinator):
         freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -1099,7 +1102,7 @@ async def test_a_write_queued_when_new_credentials_are_saved_sends_nothing(
     [coordinator] = mock_config_entry.runtime_data.image_coordinators
 
     with (
-        _saved_while_queued(hass, mock_config_entry),
+        _saved_while_queued(hass, mock_config_entry, coordinator),
         pytest.raises(HomeAssistantError) as err,
     ):
         await coordinator.async_set_setting(HLC_PATH, "false")
@@ -2084,11 +2087,12 @@ async def test_a_close_cancelled_before_it_ran_is_still_owed(
 
 
 @pytest.mark.parametrize(
-    ("failing_step", "state"),
+    ("failing_step", "state", "closes"),
     [
         # The platforms may still be set up: not retried.
-        ("unload_platforms", ConfigEntryState.SETUP_ERROR),
-        ("close", ConfigEntryState.SETUP_RETRY),
+        ("unload_platforms", ConfigEntryState.SETUP_ERROR, 1),
+        # Tried again as the setup ends.
+        ("close", ConfigEntryState.SETUP_RETRY, 2),
     ],
 )
 async def test_a_failed_clean_up_step_does_not_skip_the_others(
@@ -2099,6 +2103,7 @@ async def test_a_failed_clean_up_step_does_not_skip_the_others(
     caplog: pytest.LogCaptureFixture,
     failing_step: str,
     state: ConfigEntryState,
+    closes: int,
 ) -> None:
     """Test every clean-up step of a failed setup runs.
 
@@ -2136,7 +2141,7 @@ async def test_a_failed_clean_up_step_does_not_skip_the_others(
 
     assert mock_config_entry.state is state
     assert "Error while cleaning up after a failed setup" in caplog.text
-    mock_image_settings.close.assert_called_once()
+    assert mock_image_settings.close.call_count == closes
     mock_hikcamera.return_value.disconnect.assert_called_once()
 
 
@@ -3520,7 +3525,7 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
     """Test the setup's client is closed later if its closes fail as it is cancelled.
 
     A camera without image settings has its client closed by the setup, which is
-    cancelled while it closes.
+    cancelled while it closes. The close of the failed setup's clean-up fails too.
     """
     mock_config_entry.add_to_hass(hass)
     started = threading.Event()
@@ -3534,8 +3539,12 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
         finish.wait(5)
         raise OSError("stuck")
 
-    # One that fails as the setup is cancelled, then one that works.
-    outcomes = [_fail, lambda: None]
+    def _fail_at_once() -> None:
+        raise OSError("still stuck")
+
+    # One that fails as the setup is cancelled, one at its clean-up, then one
+    # that works.
+    outcomes = [_fail, _fail_at_once, lambda: None]
 
     def _close() -> None:
         closes.append(1)
@@ -3552,10 +3561,10 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
         finish.set()
         with pytest.raises(asyncio.CancelledError):
             await setup
-    assert len(closes) == 1
+    assert len(closes) == 2
 
     freezer.tick(STOP_RETRY_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert len(closes) == 2
+    assert len(closes) == 3
