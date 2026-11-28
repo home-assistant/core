@@ -7,6 +7,7 @@ import pyhik
 from pyhik.image import ImageSetting
 from pyhik.isapi import (
     ENDPOINT_IMAGE_CHANNEL,
+    ENDPOINT_IMAGE_PROXY_CHANNEL,
     ISAPIAuthError,
     ISAPIClient,
     ISAPIConnectionError,
@@ -37,12 +38,19 @@ TO_REDACT = {
 # their placeholders, device IDs in their data.
 ISSUE_KEYS_TO_REDACT = {"name", "devices", "entities", "stream_ids"}
 
-# The camera's own documents, as it sends them: they hold image settings only,
-# and are what is needed to report a camera model or add it to pyhik's tests.
-RAW_DOCUMENTS = {
-    "capabilities": f"{ENDPOINT_IMAGE_CHANNEL.format(channel=1)}/capabilities",
-    "values": ENDPOINT_IMAGE_CHANNEL.format(channel=1),
-}
+
+def _raw_endpoints(channel: int | None) -> dict[str, str]:
+    """Return where each of the camera's own documents is read.
+
+    From the camera, or the NVR's proxy. As the camera sends them, they hold image
+    settings only, and are what is needed to report a model or add it to pyhik's
+    tests.
+    """
+    if channel is None:
+        endpoint = ENDPOINT_IMAGE_CHANNEL.format(channel=1)
+    else:
+        endpoint = ENDPOINT_IMAGE_PROXY_CHANNEL.format(channel=channel)
+    return {"capabilities": f"{endpoint}/capabilities", "values": endpoint}
 
 
 def _read_raw_document(client: ISAPIClient, endpoint: str) -> str:
@@ -103,7 +111,7 @@ async def _async_read_raw_documents(
     were not rejected or replaced meanwhile.
     """
     documents: dict[str, str] = {}
-    for name, endpoint in RAW_DOCUMENTS.items():
+    for name, endpoint in _raw_endpoints(coordinator.channel).items():
         try:
             documents[name] = await coordinator.async_diagnostics_request(
                 _read_raw_document, coordinator.client, endpoint
@@ -179,38 +187,55 @@ async def async_get_config_entry_diagnostics(
     diagnostics["device_type"] = data.device_type
     diagnostics["channels"] = sorted(data.channels)
 
-    if (coordinator := data.image_coordinator) is not None:
-        values, values_source, answered = await _async_read_values(coordinator)
-        # The flag of a linked mode is part of its setting: pyHik folds it in.
-        discovered = {
-            path.lower()
-            for setting in coordinator.settings
-            for path in (setting.path, setting.linked_enabled_path)
-            if path is not None
-        }
-        values_by_path = {path.lower(): value for path, value in values.items()}
-        known_paths = _known_paths(hass, entry, coordinator)
-        diagnostics["image_settings"] = {
-            "values_source": values_source,
-            "settings": {
-                setting.path: _setting_to_dict(
-                    setting,
-                    values_by_path,
-                    known_paths,
-                )
-                for setting in coordinator.settings
-            },
-            # Values the camera reports that no discovered setting describes.
-            "other_values": {
-                path: value
-                for path, value in values.items()
-                if path.lower() not in discovered
-            },
-            # Not read from a camera that did not answer: each request would wait
-            # as long, holding the lock the writes of its settings wait for.
-            "raw_documents": await _async_read_raw_documents(coordinator)
-            if answered
-            else dict.fromkeys(RAW_DOCUMENTS, "error: the camera did not answer"),
-        }
+    for coordinator in data.image_coordinators:
+        description = await _async_describe(
+            coordinator, _known_paths(hass, entry, coordinator)
+        )
+        if coordinator.channel is None:
+            diagnostics["image_settings"] = description
+        else:
+            # The cameras attached to an NVR, by channel ID.
+            diagnostics.setdefault("channel_image_settings", {})[
+                str(coordinator.channel)
+            ] = description
 
     return diagnostics
+
+
+async def _async_describe(
+    coordinator: HikvisionImageCoordinator, known_paths: set[str]
+) -> dict[str, Any]:
+    """Describe the image settings of one camera."""
+    values, values_source, answered = await _async_read_values(coordinator)
+    # The flag of a linked mode is part of its setting: pyHik folds it in.
+    discovered = {
+        path.lower()
+        for setting in coordinator.settings
+        for path in (setting.path, setting.linked_enabled_path)
+        if path is not None
+    }
+    values_by_path = {path.lower(): value for path, value in values.items()}
+    return {
+        "values_source": values_source,
+        "settings": {
+            setting.path: _setting_to_dict(
+                setting,
+                values_by_path,
+                known_paths,
+            )
+            for setting in coordinator.settings
+        },
+        # Values the camera reports that no discovered setting describes.
+        "other_values": {
+            path: value
+            for path, value in values.items()
+            if path.lower() not in discovered
+        },
+        # Not read from a camera that did not answer: each request would wait as
+        # long, holding the lock the writes of its settings wait for.
+        "raw_documents": await _async_read_raw_documents(coordinator)
+        if answered
+        else dict.fromkeys(
+            _raw_endpoints(coordinator.channel), "error: the camera did not answer"
+        ),
+    }

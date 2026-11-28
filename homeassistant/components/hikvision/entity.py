@@ -17,6 +17,37 @@ from .const import DOMAIN
 from .coordinator import HikvisionImageCoordinator
 
 
+def channel_device_info(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, channel: int
+) -> DeviceInfo:
+    """Return the device of one NVR channel, linked to the NVR via via_device_id."""
+    data = entry.runtime_data
+    identifier = (DOMAIN, f"{data.device_id}_{channel}")
+    nvr_id: str | None = dr.async_get_device_id_by_identifier(
+        hass, (DOMAIN, data.device_id), config_entry_id=entry.entry_id
+    )
+    if (
+        channel_device := dr.async_get(hass).async_get_device_by_identifier(
+            identifier, entry.entry_id
+        )
+    ) is not None and channel_device.id == nvr_id:
+        # A device kept from earlier IDs can be the NVR and the channel at once: it
+        # cannot be linked through itself, and it stays the NVR, which the linking
+        # of the other channels goes by.
+        return DeviceInfo(identifiers={identifier})
+    return DeviceInfo(
+        identifiers={identifier},
+        via_device_id=nvr_id,
+        translation_key="nvr_channel",
+        translation_placeholders={
+            "device_name": data.device_name,
+            "channel_number": str(channel),
+        },
+        manufacturer="Hikvision",
+        model="NVR channel",
+    )
+
+
 class HikvisionEntity(Entity):
     """Base class for Hikvision entities."""
 
@@ -40,33 +71,9 @@ class HikvisionEntity(Entity):
         self._camera = self._data.camera
         self._channel = channel
 
-        if self._data.device_type == "NVR":
+        if self._data.is_nvr:
             # NVR channels get their own device linked to the NVR via via_device_id
-            identifier = (DOMAIN, f"{self._data.device_id}_{channel}")
-            nvr_id: str | None = dr.async_get_device_id_by_identifier(
-                hass, (DOMAIN, self._data.device_id), config_entry_id=entry.entry_id
-            )
-            if (
-                channel_device := dr.async_get(hass).async_get_device_by_identifier(
-                    identifier, entry.entry_id
-                )
-            ) is not None and channel_device.id == nvr_id:
-                # A device kept from earlier IDs can be the NVR and the channel at
-                # once: it cannot be linked through itself, and it stays the NVR,
-                # which the linking of the other channels goes by.
-                self._attr_device_info = DeviceInfo(identifiers={identifier})
-                return
-            self._attr_device_info = DeviceInfo(
-                identifiers={identifier},
-                via_device_id=nvr_id,
-                translation_key="nvr_channel",
-                translation_placeholders={
-                    "device_name": self._data.device_name,
-                    "channel_number": str(channel),
-                },
-                manufacturer="Hikvision",
-                model="NVR channel",
-            )
+            self._attr_device_info = channel_device_info(hass, entry, channel)
         else:
             # Single camera device
             self._attr_device_info = DeviceInfo(
@@ -127,16 +134,22 @@ class HikvisionImageEntity(CoordinatorEntity[HikvisionImageCoordinator]):
         self._path = path
         # From the key of the description, not from the path: the firmware can spell
         # or shape a path differently, and the entity must stay the same.
-        self._attr_unique_id = f"{data.device_id}_image_{description.key}"
+        self._attr_unique_id = f"{coordinator.unique_id_prefix}{description.key}"
         coordinator.setting_entities.add(
             (path.lower(), self._platform_domain, self._attr_unique_id)
         )
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, data.device_id)},
-            name=data.device_name,
-            manufacturer="Hikvision",
-            model=data.device_type,
-        )
+        if coordinator.channel is None:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, data.device_id)},
+                name=data.device_name,
+                manufacturer="Hikvision",
+                model=data.device_type,
+            )
+        else:
+            # A camera attached to an NVR is the device of its channel.
+            self._attr_device_info = channel_device_info(
+                coordinator.hass, entry, coordinator.channel
+            )
 
     @property
     @override

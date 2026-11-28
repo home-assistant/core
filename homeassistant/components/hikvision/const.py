@@ -18,6 +18,7 @@ CONF_CONFIRMED_ID = "confirmed_id"
 # them are not those of made-up IDs, even with the form of one.
 CONF_OWN_IDS = "own_ids"
 
+
 # Default values
 DEFAULT_PORT = 80
 

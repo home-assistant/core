@@ -493,7 +493,7 @@ async def test_a_renamed_entity_is_still_linked(
 
     assert [e.data["entity_id"] for e in events] == ["switch.renamed_hlc"]
     # Removing the renamed entity forgets it.
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     entity_registry.async_remove("switch.renamed_hlc")
     await hass.async_block_till_done()
     assert "hlc/enabled" not in coordinator.entity_ids

@@ -430,8 +430,10 @@ def _channel_in(rest: str) -> str | None:
     """Return the channel that an entity's unique ID names, if it names one.
 
     After the device's ID, the unique ID of a camera is "_<channel>", with
-    "_substream" after it for the substream, and that of an event
-    "_<event>_<channel>": a channel is "_<channel>". Anything else names none.
+    "_substream" after it for the substream, that of an image setting of an
+    attached camera "_<channel>_image_<setting>", and that of an event
+    "_<event>_<channel>": a channel is "_<channel>". Anything else, such as a
+    setting of the device itself, names none.
     """
     if (match := re.match(r"(_\d+)(?:_|$)", rest)) is not None:
         return match.group(1)
