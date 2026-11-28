@@ -431,10 +431,15 @@ class HikvisionCamera(HikvisionEntity, Camera):
             await replacement.async_register_again(self)
 
     async def _async_unregister_replaced(self, provider: CameraWebRTCProvider) -> None:
-        """Tell a provider a refresh replaced that the camera is unregistered."""
+        """Tell a provider a refresh replaced that the camera is unregistered.
+
+        The current one is registered again after: a reloaded go2rtc's old and new
+        providers have the same server, which the old one's was taken from too.
+        """
         async with self._providers_lock:
             if provider is not self._provider:
                 await self._async_unregister_or_later(provider)
+                await self._async_register_current(provider)
 
     async def async_register_again(self, old: HikvisionCamera) -> None:
         """Undo what the camera this one replaced did late, then register again.
@@ -464,9 +469,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
     async def _async_unregister_or_later(self, provider: CameraWebRTCProvider) -> None:
         """Tell a provider the camera is unregistered, until it takes it.
 
-        It would go on preloading with the camera's source. The provider the camera
-        has now is told again it is registered: another instance of go2rtc on the
-        same server shares the camera's ID, which the unregistration ends there.
+        It would go on preloading with the camera's source.
         """
         if not await self._async_unregister_from(provider):
             async_stop_later(
@@ -474,24 +477,6 @@ class HikvisionCamera(HikvisionEntity, Camera):
                 f"the WebRTC preloading of {self.entity_id}",
                 partial(self._async_unregister_again, provider),
             )
-            return
-        await self._async_register_active_again(provider)
-
-    async def _async_register_active_again(
-        self, unregistered: CameraWebRTCProvider
-    ) -> None:
-        """Register the camera again with its provider, after another one let it go.
-
-        The caller holds the providers lock.
-        """
-        if (
-            not self._removed
-            and not self._data.login_rejected
-            and (active := self.webrtc_provider) is not None
-            and active is not unregistered
-            and not await self._async_register_with(active)
-        ):
-            self._async_register_later()
 
     async def _async_unregister_again(self, provider: CameraWebRTCProvider) -> None:
         """Tell a provider again the camera is unregistered; raise if it fails.
@@ -507,9 +492,25 @@ class HikvisionCamera(HikvisionEntity, Camera):
                 raise HomeAssistantError(
                     f"The WebRTC provider of {self.entity_id} did not unregister it"
                 )
-            await self._async_register_active_again(provider)
+            await self._async_register_current(provider)
         if (replacement := self.async_replacement()) is not None:
             await replacement.async_register_or_later()
+
+    async def _async_register_current(self, unregistered: CameraWebRTCProvider) -> None:
+        """Register the live camera again with its provider, if another was told.
+
+        The old provider of a reloaded go2rtc has the same server: the camera's ID
+        was taken from the new one too. The caller holds the lock.
+        """
+        if (
+            not self._removed
+            and not self._data.login_rejected
+            and not self._data.rejected_in_a_worker
+            and (provider := self.webrtc_provider) is not None
+            and provider is not unregistered
+            and not await self._async_register_with(provider)
+        ):
+            self._async_register_later()
 
     async def async_register_or_later(self) -> None:
         """Register the camera again with its provider, until it takes it.
@@ -817,6 +818,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
                 # again, then forgotten.
                 self._provider = new
                 await self._async_unregister_or_later(old)
+                await self._async_register_current(old)
             if self._removed and self.webrtc_provider is not None:
                 # Registered while the camera was being removed, after Home
                 # Assistant looked for a provider to unregister: undone here, as
@@ -869,7 +871,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
 
         What webrtc_provider gives, which cannot be overridden. Home Assistant
         tells the provider of a preference update with it, and the update can wait
-        before it gets the source: if the provider is replaced meanwhile, that one
+        before it gets the source: if the provider is removed meanwhile, that one
         may still preload with it.
         """
         provider = self._current_provider
