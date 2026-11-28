@@ -296,6 +296,61 @@ def _add_home_security_notification_values(node_state: NodeDataType) -> NodeData
     return updated_state
 
 
+def _add_system_emergency_siren_notification_values(
+    node_state: NodeDataType,
+) -> NodeDataType:
+    """Return a node state with more System, Emergency Alarm and Siren values.
+
+    System states 5 and 7 and the Emergency Alarm value are synthetic:
+    zwave-js reports them as events.
+    """
+    updated_state = copy.deepcopy(node_state)
+    hardware_status_value = next(
+        value_data
+        for value_data in updated_state["values"]
+        if value_data.get("commandClass") == 113
+        and value_data.get("property") == "System"
+        and value_data.get("propertyKey") == "Hardware status"
+    )
+    hardware_status_value["metadata"]["states"]["5"] = "Heartbeat"
+    hardware_status_value["metadata"]["states"]["7"] = "Emergency shutoff"
+    for property_, property_key, notification_type, states in (
+        (
+            "System",
+            "Cover status",
+            9,
+            {"0": "idle", "6": "Tampering, product cover removed"},
+        ),
+        (
+            "Emergency Alarm",
+            "Alarm status",
+            10,
+            {
+                "0": "idle",
+                "1": "Contact police",
+                "2": "Contact fire service",
+                "3": "Contact medical service",
+                "254": "Unknown event/state",
+            },
+        ),
+        (
+            "Siren",
+            "Siren status",
+            14,
+            {"0": "idle", "1": "Siren active", "254": "Unknown siren state"},
+        ),
+    ):
+        value_data = copy.deepcopy(hardware_status_value)
+        value_data["property"] = value_data["propertyName"] = property_
+        value_data["propertyKey"] = value_data["propertyKeyName"] = property_key
+        value_data["metadata"]["label"] = property_key
+        value_data["metadata"]["ccSpecific"]["notificationType"] = notification_type
+        value_data["metadata"]["states"] = states
+        value_data["value"] = 0
+        updated_state["values"].append(value_data)
+    return updated_state
+
+
 def _set_opening_state_metadata_states(
     node_state: dict[str, Any], states: dict[str, str]
 ) -> dict[str, Any]:
@@ -2226,6 +2281,254 @@ async def test_home_security_notification_sensors_state_update(
 
         assert (state := hass.states.get(entity_id))
         assert state.state == expected_state
+
+
+@pytest.fixture(name="climate_adc_t3000_system_emergency_siren")
+def climate_adc_t3000_system_emergency_siren_fixture(
+    client: MagicMock, climate_adc_t3000_state: NodeDataType
+) -> Node:
+    """Load ADC-T3000 node with more System, Emergency Alarm and Siren values."""
+    node = Node(
+        client, _add_system_emergency_siren_notification_values(climate_adc_t3000_state)
+    )
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "device_class", "entity_category"),
+    [
+        pytest.param(
+            "binary_sensor.adc_t3000_system_hardware_failure",
+            BinarySensorDeviceClass.PROBLEM,
+            EntityCategory.DIAGNOSTIC,
+            id="system_hardware_failure",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_system_software_failure_with_failure_code",
+            BinarySensorDeviceClass.PROBLEM,
+            EntityCategory.DIAGNOSTIC,
+            id="system_software_failure_with_failure_code",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_tampering_product_cover_removed",
+            BinarySensorDeviceClass.PROBLEM,
+            EntityCategory.DIAGNOSTIC,
+            id="system_tampering_product_cover_removed",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_emergency_shutoff",
+            BinarySensorDeviceClass.PROBLEM,
+            EntityCategory.DIAGNOSTIC,
+            id="system_emergency_shutoff",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_heartbeat",
+            None,
+            None,
+            id="system_catch_all",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_contact_police",
+            BinarySensorDeviceClass.PROBLEM,
+            None,
+            id="emergency_contact_police",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_contact_medical_service",
+            BinarySensorDeviceClass.PROBLEM,
+            None,
+            id="emergency_contact_medical_service",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_unknown_event_state",
+            None,
+            None,
+            id="emergency_catch_all",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_siren_active",
+            BinarySensorDeviceClass.SOUND,
+            None,
+            id="siren_active",
+        ),
+        pytest.param(
+            "binary_sensor.adc_t3000_unknown_siren_state",
+            None,
+            None,
+            id="siren_catch_all",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("climate_adc_t3000_system_emergency_siren", "integration")
+async def test_system_emergency_siren_notification_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entity_id: str,
+    device_class: BinarySensorDeviceClass | None,
+    entity_category: EntityCategory | None,
+) -> None:
+    """Test System, Emergency Alarm and Siren notification sensors."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is entity_category
+    assert entity_entry.disabled_by is None
+
+
+@pytest.mark.usefixtures("climate_adc_t3000_system_emergency_siren", "integration")
+async def test_system_emergency_siren_notification_sensors_count(
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that only non-idle states create System, Emergency and Siren entities."""
+    assert sorted(
+        entry.unique_id.partition("-113-0-")[2]
+        for entry in entity_registry.entities.values()
+        if entry.domain == BINARY_SENSOR_DOMAIN
+        and any(
+            f"-113-0-{property_}-" in entry.unique_id
+            for property_ in ("System", "Emergency Alarm", "Siren")
+        )
+    ) == [
+        "Emergency Alarm-Alarm status.1",
+        "Emergency Alarm-Alarm status.2",
+        "Emergency Alarm-Alarm status.254",
+        "Emergency Alarm-Alarm status.3",
+        "Siren-Siren status.1",
+        "Siren-Siren status.254",
+        "System-Cover status.6",
+        "System-Hardware status.1",
+        "System-Hardware status.3",
+        "System-Hardware status.5",
+        "System-Hardware status.7",
+        "System-Software status.2",
+        "System-Software status.4",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("property_", "property_key", "new_value", "entity_id"),
+    [
+        pytest.param(
+            "System",
+            "Hardware status",
+            7,
+            "binary_sensor.adc_t3000_emergency_shutoff",
+            id="system_emergency_shutoff",
+        ),
+        pytest.param(
+            "Emergency Alarm",
+            "Alarm status",
+            2,
+            "binary_sensor.adc_t3000_contact_fire_service",
+            id="emergency_contact_fire_service",
+        ),
+        pytest.param(
+            "Siren",
+            "Siren status",
+            1,
+            "binary_sensor.adc_t3000_siren_active",
+            id="siren_active",
+        ),
+    ],
+)
+async def test_system_emergency_siren_notification_sensors_state_update(
+    hass: HomeAssistant,
+    climate_adc_t3000_system_emergency_siren: Node,
+    integration: MockConfigEntry,
+    property_: str,
+    property_key: str,
+    new_value: int,
+    entity_id: str,
+) -> None:
+    """Test System, Emergency and Siren sensors turn on and off for their state."""
+    node = climate_adc_t3000_system_emergency_siren
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_OFF
+
+    for prev_value, value, expected_state in (
+        (0, new_value, STATE_ON),
+        (new_value, 0, STATE_OFF),
+    ):
+        node.receive_event(
+            Event(
+                type="value updated",
+                data={
+                    "source": "node",
+                    "event": "value updated",
+                    "nodeId": node.node_id,
+                    "args": {
+                        "commandClassName": "Notification",
+                        "commandClass": 113,
+                        "endpoint": 0,
+                        "property": property_,
+                        "propertyKey": property_key,
+                        "newValue": value,
+                        "prevValue": prev_value,
+                        "propertyName": property_,
+                        "propertyKeyName": property_key,
+                    },
+                },
+            )
+        )
+        await hass.async_block_till_done()
+
+        assert (state := hass.states.get(entity_id))
+        assert state.state == expected_state
+
+
+@pytest.fixture(name="climate_adc_t3000_weather_alarm")
+def climate_adc_t3000_weather_alarm_fixture(
+    client: MagicMock, climate_adc_t3000_state: NodeDataType
+) -> Node:
+    """Load ADC-T3000 node with a Weather Alarm notification value."""
+    node_state = copy.deepcopy(climate_adc_t3000_state)
+    value_data = copy.deepcopy(
+        next(
+            value_data
+            for value_data in node_state["values"]
+            if value_data.get("commandClass") == 113
+            and value_data.get("property") == "System"
+            and value_data.get("propertyKey") == "Hardware status"
+        )
+    )
+    value_data["property"] = value_data["propertyName"] = "Weather Alarm"
+    value_data["propertyKey"] = value_data["propertyKeyName"] = "Moisture status"
+    value_data["metadata"]["label"] = "Moisture status"
+    value_data["metadata"]["ccSpecific"]["notificationType"] = 16
+    value_data["metadata"]["states"] = {"0": "idle", "2": "Moisture alarm"}
+    node_state["values"].append(value_data)
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.usefixtures("climate_adc_t3000_weather_alarm", "integration")
+async def test_unmigrated_notification_type_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test old-style discovery of a notification type without schemas."""
+    entity_id = "binary_sensor.adc_t3000_moisture_alarm"
+    assert [
+        entry.unique_id.partition("-113-0-")[2]
+        for entry in entity_registry.entities.values()
+        if entry.domain == BINARY_SENSOR_DOMAIN
+        and "-113-0-Weather Alarm-" in entry.unique_id
+    ] == ["Weather Alarm-Moisture status.2"]
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
 
 
 async def test_hoppe_ehandle_connectsense(
