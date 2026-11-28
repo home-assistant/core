@@ -2,12 +2,11 @@
 
 import asyncio
 from collections.abc import Mapping
-from http import HTTPStatus
 import logging
 from types import MappingProxyType
 from typing import Any, override
 
-from aiohttp import ClientError, ClientResponseError
+from aiohttp import ClientError
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -16,11 +15,6 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_TOKEN
-from homeassistant.exceptions import (
-    ImplementationUnavailableError,
-    OAuth2TokenRequestBaseError,
-    UnknownImplementationError,
-)
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
@@ -91,20 +85,6 @@ class ViCareFlowHandler(
                 ),
             )
 
-    async def _async_get_legacy_account_id(self, entry: ConfigEntry) -> str:
-        """Return the account ID of an entry created before account IDs."""
-        implementation = (
-            await config_entry_oauth2_flow.async_get_config_entry_implementation(
-                self.hass, entry
-            )
-        )
-        session = config_entry_oauth2_flow.OAuth2Session(
-            self.hass, entry, implementation
-        )
-        await session.async_ensure_token_valid()
-        user_data = await self._async_get_user_data(session.token[CONF_ACCESS_TOKEN])
-        return str(user_data["id"])
-
     @override
     async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
         """Create an entry after OAuth or update existing for reauth."""
@@ -124,34 +104,11 @@ class ViCareFlowHandler(
             self.logger.exception("Invalid user data received from Viessmann")
             return self.async_abort(reason="unknown")
 
-        if self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE):
-            for entry in self._async_current_entries(include_ignore=False):
-                if not _is_legacy_unique_id(entry.unique_id):
-                    continue
-                if not entry.data.get(CONF_TOKEN):
-                    return self.async_abort(reason="legacy_reconfigure_required")
-                try:
-                    legacy_account_id = await self._async_get_legacy_account_id(entry)
-                except (
-                    TimeoutError,
-                    ClientError,
-                    ImplementationUnavailableError,
-                    OAuth2TokenRequestBaseError,
-                ) as err:
-                    if (
-                        isinstance(err, ClientResponseError)
-                        and 400 <= err.status <= 499
-                        and err.status != HTTPStatus.TOO_MANY_REQUESTS
-                    ):
-                        return self.async_abort(reason="legacy_reconfigure_required")
-                    return self.async_abort(reason="cannot_connect")
-                except UnknownImplementationError:
-                    return self.async_abort(reason="legacy_reconfigure_required")
-                except KeyError, TypeError, ValueError:
-                    self.logger.exception("Invalid user data received from Viessmann")
-                    return self.async_abort(reason="unknown")
-                if legacy_account_id == account_id:
-                    return self.async_abort(reason="already_configured_account")
+        if self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE) and any(
+            _is_legacy_unique_id(entry.unique_id)
+            for entry in self._async_current_entries(include_ignore=False)
+        ):
+            return self.async_abort(reason="legacy_reconfigure_required")
 
         await self.async_set_unique_id(account_id)
         if self.source == SOURCE_REAUTH:

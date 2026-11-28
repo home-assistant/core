@@ -1,21 +1,15 @@
 """Test the ViCare config flow."""
 
 from http import HTTPStatus
-from typing import Any
 
 from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import (
-    AiohttpClientMocker,
-    AiohttpClientMockResponse,
-)
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
-from yarl import URL
 
 from homeassistant.components.vicare.const import DOMAIN
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_IGNORE, SOURCE_USER
-from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow, discovery_flow
@@ -192,155 +186,6 @@ async def test_duplicate_legacy_account_flow(
     )
 
     _mock_user_response(aioclient_mock)
-    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured_account"
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-
-
-@pytest.mark.usefixtures("current_request_with_host")
-async def test_second_account_with_legacy_entry_flow(
-    hass: HomeAssistant,
-    hass_client_no_auth: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test that another account can be added next to a legacy entry."""
-    _make_legacy_entry(mock_config_entry, None).add_to_hass(hass)
-    responses = [
-        {"id": "second-user-id", "loginId": "second@example.com"},
-        {"id": USER_ID, "loginId": USER_LOGIN_ID},
-    ]
-
-    async def _user_data_response(
-        method: str, url: URL, data: dict[str, Any] | None
-    ) -> AiohttpClientMockResponse:
-        return AiohttpClientMockResponse(method, url, json=responses.pop(0))
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    aioclient_mock.get(USER_DATA_URL, side_effect=_user_data_response)
-    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "second@example.com"
-    assert result["result"].unique_id == "second-user-id"
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
-
-
-@pytest.mark.usefixtures("current_request_with_host")
-@pytest.mark.parametrize(
-    ("error_response", "expected_reason"),
-    [
-        pytest.param(
-            {"status": 403, "json": {}},
-            "legacy_reconfigure_required",
-            id="legacy_reconfigure_required",
-        ),
-        pytest.param(
-            {"status": 429, "json": {}},
-            "cannot_connect",
-            id="rate_limited",
-        ),
-        pytest.param(
-            {"status": 500, "json": {}},
-            "cannot_connect",
-            id="cannot_connect",
-        ),
-        pytest.param(
-            {"status": 200, "json": {}},
-            "unknown",
-            id="invalid_user_data",
-        ),
-    ],
-)
-async def test_legacy_account_verification_error(
-    hass: HomeAssistant,
-    hass_client_no_auth: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
-    mock_config_entry: MockConfigEntry,
-    error_response: dict[str, Any],
-    expected_reason: str,
-) -> None:
-    """Test that setup stops when a legacy account cannot be verified."""
-    _make_legacy_entry(mock_config_entry, None).add_to_hass(hass)
-    responses = [
-        {
-            "status": 200,
-            "json": {"id": "second-user-id", "loginId": "second@example.com"},
-        },
-        error_response,
-    ]
-
-    async def _user_data_response(
-        method: str, url: URL, data: dict[str, Any] | None
-    ) -> AiohttpClientMockResponse:
-        response = responses.pop(0)
-        return AiohttpClientMockResponse(
-            method,
-            url,
-            status=response["status"],
-            json=response["json"],
-        )
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    aioclient_mock.get(USER_DATA_URL, side_effect=_user_data_response)
-    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == expected_reason
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-
-
-@pytest.mark.usefixtures("current_request_with_host")
-async def test_legacy_entry_without_token_requires_reconfigure(
-    hass: HomeAssistant,
-    hass_client_no_auth: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test that a legacy entry without a token must be reconfigured first."""
-    entry = _make_legacy_entry(mock_config_entry, None)
-    entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_TOKEN: {}})
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    _mock_user_response(aioclient_mock, "second-user-id", "second@example.com")
-    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "legacy_reconfigure_required"
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-
-
-@pytest.mark.usefixtures("current_request_with_host")
-async def test_legacy_entry_unknown_implementation_requires_reconfigure(
-    hass: HomeAssistant,
-    hass_client_no_auth: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test that a removed legacy OAuth implementation requires reconfigure."""
-    entry = _make_legacy_entry(mock_config_entry, None)
-    entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(
-        entry, data={**entry.data, "auth_implementation": "unknown"}
-    )
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    _mock_user_response(aioclient_mock, "second-user-id", "second@example.com")
     result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
 
     assert result["type"] is FlowResultType.ABORT
