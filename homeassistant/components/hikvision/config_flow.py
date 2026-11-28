@@ -20,8 +20,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_RANDOM_ID, DEFAULT_PORT, DOMAIN
-from .identity import is_made_up_id, is_random_id_made_up
+from .const import CONF_CONFIRMED_ID, CONF_RANDOM_ID, DEFAULT_PORT, DOMAIN
+from .identity import (
+    async_record_random_id,
+    confirmed_id,
+    is_random_id_made_up,
+    needs_device_confirmation,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +52,11 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
     MINOR_VERSION = 1
+
+    # The new credentials, while the reauthentication asks about the device.
+    _confirmed_input: dict[str, Any]
+    # What records the confirmation of the device that answered (see confirmed_id).
+    _confirmed_id: str | bool = True
 
     @override
     async def async_step_user(
@@ -151,10 +161,22 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
                         "invalid_auth" if camera.auth_failed else "cannot_connect"
                     )
                 else:
-                    # An entry without an ID, from before entries stored one, has
-                    # nothing to check the device against.
-                    if reauth_entry.unique_id is not None and not (
-                        isinstance(device_id, uuid.UUID) and is_made_up_id(reauth_entry)
+                    # As the setup does, which a rejection may have stopped first.
+                    async_record_random_id(self.hass, reauth_entry, device_id)
+                    if needs_device_confirmation(reauth_entry, device_id):
+                        # Made up for it, or another device's at its address.
+                        self._confirmed_input = user_input
+                        self._confirmed_id = confirmed_id(device_id)
+                        return await self.async_step_reauth_confirm_device()
+                    # Only an ID the device gave can be checked against it: not
+                    # one recorded as made up, unless the device gives its own and
+                    # only the user confirmed that.
+                    if reauth_entry.unique_id is not None and (
+                        not reauth_entry.data.get(CONF_RANDOM_ID)
+                        or (
+                            reauth_entry.data.get(CONF_CONFIRMED_ID)
+                            and not isinstance(device_id, uuid.UUID)
+                        )
                     ):
                         await self.async_set_unique_id(str(device_id))
                         # As text: an entry from before the user flow stored its ID
@@ -177,4 +199,27 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             description_placeholders={"name": reauth_entry.title},
             errors=errors,
+        )
+
+    async def async_step_reauth_confirm_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask whether the device that answers is the entry's, and save if it is.
+
+        The entry's ID looks made up, but nothing shows it was: the device answers
+        with a made-up ID, which another device at its address could give too.
+        """
+        reauth_entry = self._get_reauth_entry()
+        if user_input is None:
+            return self.async_show_form(
+                step_id="reauth_confirm_device",
+                description_placeholders={"name": reauth_entry.title},
+            )
+        return self.async_update_reload_and_abort(
+            reauth_entry,
+            data_updates={
+                **self._confirmed_input,
+                CONF_RANDOM_ID: True,
+                CONF_CONFIRMED_ID: self._confirmed_id,
+            },
         )
