@@ -3,7 +3,9 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 import logging
+import math
 from typing import Any
 import uuid
 from xml.etree.ElementTree import ParseError
@@ -11,7 +13,13 @@ from xml.etree.ElementTree import ParseError
 from pyhik.constants import SENSOR_MAP
 from pyhik.hikvision import HikCamera, VideoChannel, get_video_channels
 from pyhik.image import ImageSetting
-from pyhik.isapi import ISAPIAuthError, ISAPIClient, ISAPIError, ISAPINotSupportedError
+from pyhik.isapi import (
+    ISAPIAuthError,
+    ISAPIClient,
+    ISAPIConnectionError,
+    ISAPIError,
+    ISAPINotSupportedError,
+)
 import requests
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -33,6 +41,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
 )
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util.hass_dict import HassKey
 
@@ -81,6 +90,18 @@ _STREAMS_LEFT: HassKey[dict[str, list[HikvisionData]]] = HassKey(
 )
 
 
+# How long to wait before trying the image settings again after a failed read,
+# twice as long after each failed reload in a row, up to the limit: each reload
+# restarts the event stream and the video.
+IMAGE_SETTINGS_RETRY_INTERVAL = timedelta(minutes=5)
+IMAGE_SETTINGS_RETRY_MAX = timedelta(hours=6)
+# The failed reads in a row, by entry, across its setups.
+_IMAGE_RETRIES: HassKey[dict[str, int]] = HassKey(f"{DOMAIN}_image_retries")
+# Enough to reach the limit.
+_IMAGE_RETRY_DOUBLINGS = math.ceil(
+    math.log2(IMAGE_SETTINGS_RETRY_MAX / IMAGE_SETTINGS_RETRY_INTERVAL)
+)
+
 # What the event stream feeds, in the order they are set up: before the image
 # settings are read, as a camera that is slow to answer must not hold back the
 # events of its stream. The cameras last: their setup waits for the WebRTC provider.
@@ -114,6 +135,8 @@ class HikvisionData:
     image_coordinator: HikvisionImageCoordinator | None = None
     # The stop of the event stream, shared by everything that stops it
     stream_stop: asyncio.Task[None] | None = None
+    # Whether a reload is scheduled to read the image settings again
+    image_retry_scheduled: bool = False
     # The settings of the entry this setup connected with
     connection: dict[str, object] = field(default_factory=dict)
     # Set once the device rejected the credentials of this setup: nothing more is
@@ -377,6 +400,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
             # Again, for the channel devices the platforms registered.
             async_link_to_kept_devices(hass, entry, device_id, given_ids)
         async_restore_device_disabled(hass, entry)
+        if not entry.runtime_data.image_retry_scheduled:
+            # Read, or not to be tried again: the next failure waits the least.
+            hass.data.get(_IMAGE_RETRIES, {}).pop(entry.entry_id, None)
     except BaseException as err:
         # Unless the unload says it worked: one that raises leaves them too.
         platforms_left = True
@@ -778,6 +804,8 @@ async def _async_discover_image_settings(
         _LOGGER.warning("Not allowed to read the image settings of %s: %s", host, err)
     except ISAPIError as err:
         _LOGGER.warning("Unable to read the image settings of %s: %s", host, err)
+        if _may_work_later(err):
+            _async_retry_image_settings_later(hass, entry)
     else:
         coordinator = HikvisionImageCoordinator(hass, entry, client, settings)
         try:
@@ -792,6 +820,8 @@ async def _async_discover_image_settings(
                 ) from err
             # The events work without the image settings, so do not hold them back.
             _LOGGER.warning("Unable to read the image values of %s: %s", host, err)
+            if _may_work_later(err):
+                _async_retry_image_settings_later(hass, entry)
         except ConfigEntryAuthFailed as err:
             await close()
             # The credentials may have been replaced while it closed.
@@ -802,6 +832,70 @@ async def _async_discover_image_settings(
             return coordinator
     await close()
     return None
+
+
+def _may_work_later(err: BaseException) -> bool:
+    """Return whether a failed read may work if it is tried again later.
+
+    Only a camera that could not be reached, or answered that it cannot serve the
+    request now (an HTTP 5xx is how a busy camera answers), may answer later. One
+    that does not allow the read, or does not have it, will not change its mind,
+    and neither will an answer that could not be read: trying again would only
+    reload the entry, and restart its event stream, every few minutes.
+
+    The first refresh wraps the error of the camera, so the causes are followed.
+    """
+    cause: BaseException | None = err
+    while cause is not None:
+        if isinstance(cause, ISAPIConnectionError):
+            return True
+        if isinstance(cause, ISAPIError):
+            return (
+                not isinstance(cause, (ISAPIAuthError, ISAPINotSupportedError))
+                and cause.status_code is not None
+                and cause.status_code >= 500
+            )
+        cause = cause.__cause__
+    return False
+
+
+def _async_retry_image_settings_later(
+    hass: HomeAssistant, entry: HikvisionConfigEntry
+) -> None:
+    """Try the image settings again later, by reloading the entry.
+
+    The camera may only have been busy or restarting, and without this its image
+    entities would be missing until the integration is reloaded by hand. The
+    timer goes with the entry: an unload, or a failed setup, cancels it.
+    """
+    entry.runtime_data.image_retry_scheduled = True
+    retries = hass.data.setdefault(_IMAGE_RETRIES, {})
+    failed = retries.get(entry.entry_id, 0)
+    retries[entry.entry_id] = failed + 1
+    # The doubling stops once past the limit: the delay would overflow.
+    delay = min(
+        IMAGE_SETTINGS_RETRY_INTERVAL * 2 ** min(failed, _IMAGE_RETRY_DOUBLINGS),
+        IMAGE_SETTINGS_RETRY_MAX,
+    )
+
+    @callback
+    def _reload(_now: datetime) -> None:
+        if hass.is_stopping:
+            return
+        if entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
+            # The setup that asked for it still runs, as its platforms are set up:
+            # later, or nothing would read the image settings again.
+            _arm()
+            return
+        # Not once its unload has begun: the timer only goes once it is done, and
+        # the reload would set the entry up again.
+        if entry.state is ConfigEntryState.LOADED:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    def _arm() -> None:
+        entry.async_on_unload(async_call_later(hass, delay, _reload))
+
+    _arm()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
