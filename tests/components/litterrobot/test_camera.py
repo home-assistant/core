@@ -333,7 +333,7 @@ async def test_webrtc_offer_failure(
     hass_ws_client: WebSocketGenerator,
     error: Exception,
 ) -> None:
-    """A relay that fails to start reports why, and is closed and not kept."""
+    """A relay that fails to start reports it, and is closed and not kept."""
     await _setup(hass, mock_account_with_litterrobot_5_pro)
     client = await hass_ws_client(hass)
 
@@ -347,7 +347,7 @@ async def test_webrtc_offer_failure(
     assert response["event"] == {
         "type": "error",
         "code": "webrtc_offer_failed",
-        "message": "Failed to start the camera stream: refused",
+        "message": "Failed to start the camera stream",
     }
     assert _state(hass) == CameraState.IDLE
     relay.close.assert_awaited_once()
@@ -410,7 +410,7 @@ async def test_webrtc_offer_without_a_camera_client(
     assert response["event"] == {
         "type": "error",
         "code": "webrtc_offer_failed",
-        "message": "Camera is not available for this device: no camera",
+        "message": "Camera is not available for this device",
     }
 
 

@@ -303,10 +303,10 @@
   },
   "exceptions": {
     "camera_not_available": {
-      "message": "Camera is not available for this device: {error}"
+      "message": "Camera is not available for this device"
     },
     "camera_stream_failed": {
-      "message": "Failed to start the camera stream: {error}"
+      "message": "Failed to start the camera stream"
     },
     "cannot_connect": {
       "message": "Unable to fetch data from the Whisker API: {error}"

@@ -225,7 +225,6 @@ class LitterRobotCameraEntity(LitterRobotEntity[LitterRobot5], Camera):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="camera_not_available",
-                translation_placeholders={"error": str(err)},
             ) from err
 
         relay = CameraSignalingRelay(client)
@@ -267,7 +266,6 @@ class LitterRobotCameraEntity(LitterRobotEntity[LitterRobot5], Camera):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="camera_stream_failed",
-                translation_placeholders={"error": str(err)},
             ) from err
         except BaseException:
             # cancelled (Home Assistant is stopping), or an error the library
