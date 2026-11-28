@@ -1706,7 +1706,7 @@ millheater==0.14.1
 minio==7.2.20
 
 # homeassistant.components.mitsubishi_comfort
-mitsubishi-comfort==0.6.2
+mitsubishi-comfort==0.6.3
 
 # homeassistant.components.moat
 moat-ble==0.1.1
