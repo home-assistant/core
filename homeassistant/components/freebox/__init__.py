@@ -96,6 +96,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FreeboxConfigEntry) -> N
         router = FreeboxRouter(hass, entry, api, freebox_config)
         await router.update_all()
     except (HttpRequestError, ClientError, TimeoutError) as err:
+        await api.close()
         raise ConfigEntryNotReady from err
 
     update_failed = False

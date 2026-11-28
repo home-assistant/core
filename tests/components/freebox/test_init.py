@@ -119,6 +119,7 @@ async def test_setup_retries_when_the_router_cannot_be_reached(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert router().close.call_count == 1
 
 
 async def test_setup_import(hass: HomeAssistant, router: Mock) -> None:
@@ -271,6 +272,7 @@ async def test_unique_id_migration_cannot_connect(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert router().close.call_count == 1
     assert entry.reason == f"Failed to connect to the Freebox router at {MOCK_HOST}"
     assert entry.version == 1
 
