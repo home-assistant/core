@@ -30,7 +30,9 @@ from homeassistant.components.humidifier import (
     DEFAULT_MIN_HUMIDITY,
     DOMAIN as HUMIDIFIER_DOMAIN,
     SERVICE_SET_HUMIDITY,
+    HumidifierAction,
     HumidifierDeviceClass,
+    HumidifierEntityStateAttribute,
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
@@ -705,3 +707,101 @@ async def test_humidifier_that_reports_current_humidity(
 
     await hass.async_block_till_done()
     assert acc.char_current_humidity.value == 43.0
+
+
+@pytest.mark.parametrize(
+    ("device_class", "state", "action", "expected"),
+    [
+        pytest.param(
+            HumidifierDeviceClass.HUMIDIFIER, STATE_ON, None, 2, id="no_action"
+        ),
+        pytest.param(
+            HumidifierDeviceClass.HUMIDIFIER,
+            STATE_ON,
+            HumidifierAction.IDLE,
+            1,
+            id="humidifier_idle",
+        ),
+        pytest.param(
+            HumidifierDeviceClass.HUMIDIFIER,
+            STATE_ON,
+            HumidifierAction.HUMIDIFYING,
+            2,
+            id="humidifier_humidifying",
+        ),
+        pytest.param(
+            HumidifierDeviceClass.HUMIDIFIER,
+            STATE_ON,
+            HumidifierAction.OFF,
+            0,
+            id="humidifier_action_off",
+        ),
+        pytest.param(
+            HumidifierDeviceClass.HUMIDIFIER,
+            STATE_ON,
+            HumidifierAction.DRYING,
+            2,
+            id="humidifier_mismatched_action",
+        ),
+        pytest.param(
+            HumidifierDeviceClass.HUMIDIFIER,
+            STATE_OFF,
+            HumidifierAction.HUMIDIFYING,
+            0,
+            id="humidifier_off",
+        ),
+        pytest.param(
+            HumidifierDeviceClass.DEHUMIDIFIER,
+            STATE_ON,
+            HumidifierAction.DRYING,
+            3,
+            id="dehumidifier_drying",
+        ),
+        pytest.param(
+            HumidifierDeviceClass.DEHUMIDIFIER,
+            STATE_ON,
+            HumidifierAction.IDLE,
+            1,
+            id="dehumidifier_idle",
+        ),
+        pytest.param(
+            HumidifierDeviceClass.DEHUMIDIFIER,
+            STATE_ON,
+            HumidifierAction.HUMIDIFYING,
+            3,
+            id="dehumidifier_mismatched_action",
+        ),
+    ],
+)
+async def test_humidifier_current_state_from_action(
+    hass: HomeAssistant,
+    hk_driver: AccessoryDriver,
+    device_class: HumidifierDeviceClass,
+    state: str,
+    action: HumidifierAction | None,
+    expected: int,
+) -> None:
+    """Test the current state follows the humidifier action."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(entity_id, STATE_OFF, {ATTR_DEVICE_CLASS: device_class})
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass, hk_driver, "HumidifierDehumidifier", entity_id, 1, None
+    )
+    hk_driver.add_accessory(acc)
+
+    acc.run()
+    await hass.async_block_till_done()
+
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            ATTR_DEVICE_CLASS: device_class,
+            HumidifierEntityStateAttribute.ACTION: action,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert acc.char_current_humidifier_dehumidifier.value == expected

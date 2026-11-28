@@ -11,6 +11,7 @@ from homeassistant.components.humidifier import (
     DEFAULT_MAX_HUMIDITY,
     DEFAULT_MIN_HUMIDITY,
     DOMAIN as HUMIDIFIER_DOMAIN,
+    HumidifierAction,
     HumidifierDeviceClass,
     HumidifierEntityCapabilityAttribute,
     HumidifierEntityStateAttribute,
@@ -80,6 +81,13 @@ HC_STATE_IDLE = 1
 HC_STATE_HUMIDIFYING = 2
 HC_STATE_DEHUMIDIFYING = 3
 
+HC_HASS_TO_HOMEKIT_ACTION: dict[str | None, int] = {
+    HumidifierAction.OFF: HC_STATE_INACTIVE,
+    HumidifierAction.IDLE: HC_STATE_IDLE,
+    HumidifierAction.HUMIDIFYING: HC_STATE_HUMIDIFYING,
+    HumidifierAction.DRYING: HC_STATE_DEHUMIDIFYING,
+}
+
 BASE_VALID_VALUES = {
     "Inactive": HC_STATE_INACTIVE,
     "Idle": HC_STATE_IDLE,
@@ -119,6 +127,15 @@ class HumidifierDehumidifier(HomeAccessory):
             EntityStateAttribute.DEVICE_CLASS, HumidifierDeviceClass.HUMIDIFIER
         )
         self._hk_device_class = HC_HASS_TO_HOMEKIT_DEVICE_CLASS[device_class]
+
+        self._default_active_state = (
+            HC_STATE_HUMIDIFYING
+            if self._hk_device_class == HC_HUMIDIFIER
+            else HC_STATE_DEHUMIDIFYING
+        )
+        self._valid_current_states = set(
+            VALID_VALUES_BY_DEVICE_CLASS[device_class].values()
+        )
 
         self._target_humidity_char_name = HC_DEVICE_CLASS_TO_TARGET_CHAR[
             self._hk_device_class
@@ -383,13 +400,15 @@ class HumidifierDehumidifier(HomeAccessory):
         self.char_active.set_value(is_active)
 
         # Set current state
+        current_state = HC_STATE_INACTIVE
         if is_active:
-            if self._hk_device_class == HC_HUMIDIFIER:
-                current_state = HC_STATE_HUMIDIFYING
-            else:
-                current_state = HC_STATE_DEHUMIDIFYING
-        else:
-            current_state = HC_STATE_INACTIVE
+            current_state = HC_HASS_TO_HOMEKIT_ACTION.get(
+                attributes.get(HumidifierEntityStateAttribute.ACTION),
+                self._default_active_state,
+            )
+            # Fall back when the action does not match the device class
+            if current_state not in self._valid_current_states:
+                current_state = self._default_active_state
         self.char_current_humidifier_dehumidifier.set_value(current_state)
 
         # Update target humidity
