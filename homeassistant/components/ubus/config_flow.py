@@ -71,8 +71,8 @@ OPTIONS_SCHEMA = probatio.Schema(
     {
         probatio.Optional(CONF_CONSIDER_HOME): NumberSelector(
             NumberSelectorConfig(
-                # Below the polling interval the window rarely means anything.
-                min=30,
+                # Leave time for the next poll to complete.
+                min=60,
                 max=86400,
                 mode=NumberSelectorMode.BOX,
                 unit_of_measurement="s",

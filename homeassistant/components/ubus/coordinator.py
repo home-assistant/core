@@ -448,7 +448,15 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                             _LOGGER.warning(
                                 "Router %s is unreachable: %s",
                                 self._router_host(subentry_id),
-                                result,
+                                str(result) or type(result).__name__,
+                                exc_info=(
+                                    None
+                                    if isinstance(
+                                        result,
+                                        (UpdateFailed, TimeoutError, asyncio.CancelledError),
+                                    )
+                                    else result
+                                ),
                             )
                         continue
                     self.latest_views[subentry_id] = result[1]
@@ -731,7 +739,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             bool(self.hosts)
             and mac.lower() not in self._ungrounded
             and all(
-                self.host_health.get(subentry_id, True) for subentry_id in self.hosts
+                self.host_health.get(subentry_id, False) for subentry_id in self.hosts
             )
         )
 
