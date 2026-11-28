@@ -1,5 +1,6 @@
 """Test different accessory types: HumidifierDehumidifier."""
 
+import math
 from unittest.mock import patch
 
 from pyhap.accessory_driver import AccessoryDriver
@@ -739,7 +740,7 @@ async def test_humidifier_that_reports_current_humidity(
             HumidifierDeviceClass.HUMIDIFIER,
             STATE_ON,
             HumidifierAction.OFF,
-            0,
+            2,
             id="humidifier_action_off",
         ),
         pytest.param(
@@ -958,12 +959,10 @@ async def test_humidifier_with_linked_fan_speed_number(
         pytest.param({"min": 0, "max": 100, "step": 1}, 50, 50, id="percentage"),
         pytest.param({"min": 1, "max": 3, "step": 1}, 67, 2, id="rounded_level_2"),
         pytest.param({"min": 1, "max": 3, "step": 1}, 33, 1, id="rounded_level_1"),
-        pytest.param(
-            {"min": 0, "max": 100, "step": 1}, 200 / 101, 1, id="percentage_low"
-        ),
-        pytest.param(
-            {"min": 0, "max": 100, "step": 1}, 600 / 101, 5, id="percentage_5"
-        ),
+        pytest.param({"min": 0, "max": 100, "step": 1}, 1, 1, id="percentage_low"),
+        pytest.param({"min": 0, "max": 100, "step": 1}, 5, 5, id="percentage_5"),
+        pytest.param({"min": 0, "max": 100, "step": 1}, 0.2, 1, id="never_zero"),
+        pytest.param({"min": 0, "max": 3, "step": 1}, 100 / 3, 1, id="zero_based"),
         pytest.param(
             {"min": 1, "max": 255, "step": 1}, 100 / 255, 1, id="many_levels_lowest"
         ),
@@ -1200,19 +1199,31 @@ async def test_humidifier_linked_fan_speed_range_change_reloads(
         await hass.async_block_till_done()
         assert not mock_reload.called
 
+        # Same number of levels, so minStep does not change
+        hass.states.async_set(FAN_SPEED_NUMBER, "3", {"min": 2, "max": 4, "step": 1})
+        await hass.async_block_till_done()
+        assert not mock_reload.called
+
         hass.states.async_set(FAN_SPEED_NUMBER, "2", {"min": 1, "max": 5, "step": 1})
         await hass.async_block_till_done()
         assert mock_reload.called
 
 
 @pytest.mark.parametrize(
-    ("number_attributes", "number_state", "expected"),
+    ("number_attributes", "number_state", "expected", "min_step"),
     [
-        pytest.param({"min": 1, "max": 80, "step": 1}, "3", 3.75, id="80_levels"),
         pytest.param(
-            {"min": 1, "max": 255, "step": 1}, "1", 100 / 255, id="255_levels_lowest"
+            {"min": 1, "max": 80, "step": 1}, "3", 3.75, 100 / 80, id="80_levels"
         ),
-        pytest.param({"min": 0, "max": 100, "step": 1}, "50", 5100 / 101, id="0_100"),
+        pytest.param(
+            {"min": 1, "max": 255, "step": 1},
+            "1",
+            100 / 255,
+            100 / 255,
+            id="255_levels_lowest",
+        ),
+        pytest.param({"min": 0, "max": 100, "step": 1}, "50", 50, 1, id="0_100"),
+        pytest.param({"min": 0, "max": 3, "step": 1}, "0", 0, 100 / 3, id="0_3_off"),
     ],
 )
 async def test_humidifier_linked_fan_speed_number_percentage(
@@ -1221,6 +1232,7 @@ async def test_humidifier_linked_fan_speed_number_percentage(
     number_attributes: dict[str, float],
     number_state: str,
     expected: float,
+    min_step: float,
 ) -> None:
     """Test the shown speed matches the level exactly, also with many levels."""
     entity_id = "humidifier.test"
@@ -1239,7 +1251,115 @@ async def test_humidifier_linked_fan_speed_number_percentage(
     hk_driver.add_accessory(acc)
 
     assert acc.char_rotation_speed is not None
-    assert acc.char_rotation_speed.properties[PROP_MIN_STEP] == pytest.approx(
-        100 / (number_attributes["max"] - number_attributes["min"] + 1)
-    )
+    assert acc.char_rotation_speed.properties[PROP_MIN_STEP] == pytest.approx(min_step)
     assert acc.char_rotation_speed.value == pytest.approx(expected)
+
+
+async def test_humidifier_set_low_fan_speed_shows_level(
+    hass: HomeAssistant, hk_driver: AccessoryDriver
+) -> None:
+    """Test a low speed that pyhap snaps to 0 still shows the chosen level."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(FAN_SPEED_NUMBER, "1", {"min": 1, "max": 3, "step": 1})
+    hass.states.async_set(entity_id, STATE_ON)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {CONF_LINKED_FAN_SPEED_NUMBER: FAN_SPEED_NUMBER},
+    )
+    hk_driver.add_accessory(acc)
+    call_set_value = async_mock_service(hass, "input_number", "set_value")
+
+    _set_from_homekit(hk_driver, acc, "RotationSpeed", 10)
+    await hass.async_block_till_done()
+
+    assert call_set_value[0].data["value"] == 1
+    assert acc.char_rotation_speed is not None
+    assert acc.char_rotation_speed.value == pytest.approx(100 / 3)
+
+
+async def test_humidifier_turn_on_before_fan_speed(
+    hass: HomeAssistant, hk_driver: AccessoryDriver
+) -> None:
+    """Test the humidifier is turned on before the linked fan speed is set."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(FAN_SPEED_NUMBER, "1", {"min": 1, "max": 3, "step": 1})
+    hass.states.async_set(entity_id, STATE_OFF)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {CONF_LINKED_FAN_SPEED_NUMBER: FAN_SPEED_NUMBER},
+    )
+    hk_driver.add_accessory(acc)
+    calls: list[str] = []
+
+    async def _record(call: ServiceCall) -> None:
+        calls.append(f"{call.domain}.{call.service}")
+
+    hass.services.async_register(HUMIDIFIER_DOMAIN, SERVICE_TURN_ON, _record)
+    hass.services.async_register("input_number", "set_value", _record)
+
+    serv = acc.get_service("HumidifierDehumidifier")
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: serv.get_characteristic(char_name).to_HAP()[
+                        HAP_REPR_IID
+                    ],
+                    HAP_REPR_VALUE: value,
+                }
+                for char_name, value in (("RotationSpeed", 100), ("Active", 1))
+            ]
+        },
+        "mock_addr",
+    )
+    await hass.async_block_till_done()
+
+    assert calls == ["humidifier.turn_on", "input_number.set_value"]
+
+
+@pytest.mark.parametrize(
+    ("number_state", "number_attributes"),
+    [
+        pytest.param("nan", {"min": 1, "max": 3, "step": 1}, id="nan_state"),
+        pytest.param("inf", {"min": 1, "max": 3, "step": 1}, id="inf_state"),
+        pytest.param("1", {"min": math.nan, "max": 3, "step": 1}, id="nan_min"),
+        pytest.param("1", {"min": 1, "max": math.inf, "step": 1}, id="inf_max"),
+    ],
+)
+async def test_humidifier_linked_fan_speed_non_finite(
+    hass: HomeAssistant,
+    hk_driver: AccessoryDriver,
+    number_state: str,
+    number_attributes: dict[str, float],
+) -> None:
+    """Test non-finite number values are ignored."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(FAN_SPEED_NUMBER, number_state, number_attributes)
+    hass.states.async_set(entity_id, STATE_ON)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {CONF_LINKED_FAN_SPEED_NUMBER: FAN_SPEED_NUMBER},
+    )
+    hk_driver.add_accessory(acc)
+
+    assert acc.char_rotation_speed is not None
+    assert acc.char_rotation_speed.value == 0

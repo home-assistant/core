@@ -2,7 +2,7 @@
 
 import logging
 import math
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 from pyhap.characteristic import Characteristic
 from pyhap.const import CATEGORY_HUMIDIFIER
@@ -97,7 +97,6 @@ HC_STATE_HUMIDIFYING = 2
 HC_STATE_DEHUMIDIFYING = 3
 
 HC_HASS_TO_HOMEKIT_ACTION: dict[str | None, int] = {
-    HumidifierAction.OFF: HC_STATE_INACTIVE,
     HumidifierAction.IDLE: HC_STATE_IDLE,
     HumidifierAction.HUMIDIFYING: HC_STATE_HUMIDIFYING,
     HumidifierAction.DRYING: HC_STATE_DEHUMIDIFYING,
@@ -239,16 +238,16 @@ class HumidifierDehumidifier(HomeAccessory):
         }
 
         self.char_rotation_speed: Characteristic | None = None
-        self._fan_speed_levels: tuple[float, float, float, int] | None = None
+        self._fan_speed_divisions: int | None = None
         if self.linked_fan_speed_number:
-            self._fan_speed_levels = _fan_speed_levels(
-                states.get(self.linked_fan_speed_number)
-            )
-            levels = self._fan_speed_levels
+            if levels := _fan_speed_levels(states.get(self.linked_fan_speed_number)):
+                self._fan_speed_divisions = levels.divisions
             self.char_rotation_speed = serv_humidifier_dehumidifier.configure_char(
                 CHAR_ROTATION_SPEED,
                 value=0,
-                properties={PROP_MIN_STEP: 100 / levels[3] if levels else 1},
+                properties={
+                    PROP_MIN_STEP: 100 / levels.divisions if levels else 1,
+                },
             )
 
         self.async_update_state(state)
@@ -414,8 +413,8 @@ class HumidifierDehumidifier(HomeAccessory):
         new_state = event.data["new_state"]
         if (
             levels := _fan_speed_levels(new_state)
-        ) is not None and levels != self._fan_speed_levels:
-            # minStep depends on the range
+        ) is not None and levels.divisions != self._fan_speed_divisions:
+            # minStep depends on the number of levels
             self.async_reload()
             return
         self._async_update_fan_speed(new_state)
@@ -426,14 +425,21 @@ class HumidifierDehumidifier(HomeAccessory):
         if (
             new_state is None
             or (value := convert_to_float(new_state.state)) is None
+            or not math.isfinite(value)
             or (levels := _fan_speed_levels(new_state)) is None
         ):
             return
-        low, _, step, count = levels
-        level = min(count, max(1, round((value - low) / step) + 1))
+        index = min(levels.size - 1, max(0, round((value - levels.low) / levels.step)))
+        self._async_show_fan_speed(levels, index)
+
+    @callback
+    def _async_show_fan_speed(self, levels: _FanSpeedLevels, index: int) -> None:
+        """Show the level with the given index as RotationSpeed."""
         if TYPE_CHECKING:
             assert self.char_rotation_speed
-        self.char_rotation_speed.set_value(level * 100 / count)
+        self.char_rotation_speed.set_value(
+            (index + levels.first) * 100 / levels.divisions
+        )
 
     def _set_fan_speed(self, percentage: float) -> None:
         """Set the linked fan speed number from a HomeKit percentage."""
@@ -444,10 +450,17 @@ class HumidifierDehumidifier(HomeAccessory):
         if not percentage or (levels := _fan_speed_levels(fan_speed_state)) is None:
             self._async_update_fan_speed(fan_speed_state)
             return
-        low, high, step, count = levels
-        # The value is not snapped to minStep yet, so take the nearest level
-        level = min(count, max(1, math.floor(percentage * count / 100 + 0.5)))
-        value = min(high, round(low + (level - 1) * step, 10))
+        # Not snapped to minStep yet. Pick the nearest level, but never 0
+        index = min(
+            levels.size - 1,
+            max(
+                1 - levels.first,
+                math.floor(percentage * levels.divisions / 100 + 0.5) - levels.first,
+            ),
+        )
+        value = min(levels.high, round(levels.low + index * levels.step, 10))
+        # pyhap may have snapped a low value to 0
+        self._async_show_fan_speed(levels, index)
         self.async_call_service(
             split_entity_id(self.linked_fan_speed_number)[0],
             INPUT_NUMBER_SERVICE_SET_VALUE,
@@ -478,9 +491,6 @@ class HumidifierDehumidifier(HomeAccessory):
                     f"{char_name} to {char_values[char_name]}",
                 )
 
-        if CHAR_ROTATION_SPEED in char_values:
-            self._set_fan_speed(char_values[CHAR_ROTATION_SPEED])
-
         if CHAR_ACTIVE in char_values:
             self.async_call_service(
                 HUMIDIFIER_DOMAIN,
@@ -490,6 +500,10 @@ class HumidifierDehumidifier(HomeAccessory):
                 {TargetKey.ENTITY_ID: self.entity_id},
                 f"{CHAR_ACTIVE} to {char_values[CHAR_ACTIVE]}",
             )
+
+        # Set the speed after turning on, same as fans
+        if CHAR_ROTATION_SPEED in char_values:
+            self._set_fan_speed(char_values[CHAR_ROTATION_SPEED])
 
         if self._target_humidity_char_name in char_values:
             state = self.hass.states.get(self.entity_id)
@@ -586,10 +600,28 @@ class HumidifierDehumidifier(HomeAccessory):
             self._async_update_fan_speed(states.get(self.linked_fan_speed_number))
 
 
-def _fan_speed_levels(
-    state: State | None,
-) -> tuple[float, float, float, int] | None:
-    """Return the min, max, step and number of levels of a linked fan speed number."""
+class _FanSpeedLevels(NamedTuple):
+    """Levels of a linked fan speed number."""
+
+    low: float
+    high: float
+    step: float
+    size: int
+
+    @property
+    def first(self) -> int:
+        """Return 0 when the lowest level is 0%, else 1."""
+        # For a number starting at 0, the value 0 means stopped
+        return 0 if self.low == 0 and self.size > 1 else 1
+
+    @property
+    def divisions(self) -> int:
+        """Return the number of percentage steps between 0% and 100%."""
+        return self.size - 1 + self.first
+
+
+def _fan_speed_levels(state: State | None) -> _FanSpeedLevels | None:
+    """Return the levels of a linked fan speed number."""
     if state is None:
         return None
     attributes = state.attributes
@@ -599,7 +631,7 @@ def _fan_speed_levels(
         step = float(attributes.get(INPUT_NUMBER_CONF_STEP, 1))
     except KeyError, TypeError, ValueError:
         return None
-    if step <= 0 or high < low:
+    if not all(map(math.isfinite, (low, high, step))) or step <= 0 or high < low:
         return None
     # 1e-9 for float steps like 0.1
-    return low, high, step, math.floor((high - low) / step + 1e-9) + 1
+    return _FanSpeedLevels(low, high, step, math.floor((high - low) / step + 1e-9) + 1)
