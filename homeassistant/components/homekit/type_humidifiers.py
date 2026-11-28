@@ -32,8 +32,6 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
     EntityStateAttribute,
     TargetKey,
 )
@@ -68,6 +66,7 @@ from .const import (
     CONF_LINKED_HUMIDITY_SENSOR,
     CONF_LINKED_SWING_MODE_SWITCH,
     CONF_LINKED_WATER_LEVEL_SENSOR,
+    IGNORED_STATES,
     PROP_MAX_VALUE,
     PROP_MIN_STEP,
     PROP_MIN_VALUE,
@@ -76,8 +75,6 @@ from .const import (
 from .util import convert_to_float
 
 _LOGGER = logging.getLogger(__name__)
-
-IGNORED_STATES = {STATE_UNAVAILABLE, STATE_UNKNOWN}
 
 HC_HUMIDIFIER = 1
 HC_DEHUMIDIFIER = 2
@@ -239,28 +236,26 @@ class HumidifierDehumidifier(HomeAccessory):
             self.char_water_level = serv_humidifier_dehumidifier.configure_char(
                 CHAR_WATER_LEVEL, value=0
             )
-            if water_level_state := states.get(self.linked_water_level_sensor):
-                self._async_update_water_level(water_level_state)
 
-        self.char_linked_switches: dict[str, Characteristic] = {}
-        for char_name, entity_id in self.linked_switches.items():
-            self.char_linked_switches[char_name] = (
-                serv_humidifier_dehumidifier.configure_char(char_name, value=0)
-            )
-            self._async_update_linked_switch(char_name, states.get(entity_id))
+        self.char_linked_switches: dict[str, Characteristic] = {
+            char_name: serv_humidifier_dehumidifier.configure_char(char_name, value=0)
+            for char_name in self.linked_switches
+        }
 
         self.char_rotation_speed: Characteristic | None = None
+        self._fan_speed_levels: tuple[float, float, float, int] | None = None
         if self.linked_fan_speed_number:
-            fan_speed_state = states.get(self.linked_fan_speed_number)
-            levels = _fan_speed_levels(fan_speed_state)
+            self._fan_speed_levels = _fan_speed_levels(
+                states.get(self.linked_fan_speed_number)
+            )
+            levels = self._fan_speed_levels
             self.char_rotation_speed = serv_humidifier_dehumidifier.configure_char(
                 CHAR_ROTATION_SPEED,
                 value=0,
                 properties={
-                    PROP_MIN_STEP: 100 / levels[2] if levels and levels[2] <= 100 else 1
+                    PROP_MIN_STEP: 100 / levels[3] if levels and levels[3] <= 100 else 1
                 },
             )
-            self._async_update_fan_speed(fan_speed_state)
 
         self.async_update_state(state)
 
@@ -422,7 +417,14 @@ class HumidifierDehumidifier(HomeAccessory):
         self, event: Event[EventStateChangedData]
     ) -> None:
         """Handle linked fan speed number state change event."""
-        self._async_update_fan_speed(event.data["new_state"])
+        new_state = event.data["new_state"]
+        if (
+            levels := _fan_speed_levels(new_state)
+        ) is not None and levels != self._fan_speed_levels:
+            # RotationSpeed minStep is derived from the range, so rebuild
+            self.async_reload()
+            return
+        self._async_update_fan_speed(new_state)
 
     @callback
     def _async_update_fan_speed(self, new_state: State | None) -> None:
@@ -433,7 +435,7 @@ class HumidifierDehumidifier(HomeAccessory):
             or (levels := _fan_speed_levels(new_state)) is None
         ):
             return
-        low, step, count = levels
+        low, _, step, count = levels
         level = min(count, max(1, round((value - low) / step) + 1))
         if TYPE_CHECKING:
             assert self.char_rotation_speed
@@ -445,22 +447,22 @@ class HumidifierDehumidifier(HomeAccessory):
         """Set the linked fan speed number from a HomeKit percentage."""
         if TYPE_CHECKING:
             assert self.linked_fan_speed_number
-        # HomeKit sends 0 together with Active=0 when turning the device off
-        if not percentage:
+        fan_speed_state = self.hass.states.get(self.linked_fan_speed_number)
+        # HomeKit sends 0 together with Active=0 when turning the device off;
+        # keep showing the current speed instead
+        if not percentage or (levels := _fan_speed_levels(fan_speed_state)) is None:
+            self._async_update_fan_speed(fan_speed_state)
             return
-        levels = _fan_speed_levels(self.hass.states.get(self.linked_fan_speed_number))
-        if levels is None:
-            return
-        low, step, count = levels
-        # Round first: HomeKit sends multiples of minStep, e.g. 66.67 for 2 of 3
+        low, high, step, count = levels
+        # pyhap snaps the percentage to minStep, so the tolerance only absorbs
+        # float error, e.g. 66.67% of 3 levels must stay level 2
         level = min(
             count,
             max(
-                1,
-                math.ceil(round(percentage_to_ranged_value((1, count), percentage), 1)),
+                1, math.ceil(percentage_to_ranged_value((1, count), percentage) - 1e-6)
             ),
         )
-        value = low + (level - 1) * step
+        value = min(high, round(low + (level - 1) * step, 10))
         self.async_call_service(
             split_entity_id(self.linked_fan_speed_number)[0],
             INPUT_NUMBER_SERVICE_SET_VALUE,
@@ -585,9 +587,28 @@ class HumidifierDehumidifier(HomeAccessory):
         if isinstance(current_humidity, (int, float)):
             self.char_current_humidity.set_value(current_humidity)
 
+        self._async_update_linked_chars()
 
-def _fan_speed_levels(state: State | None) -> tuple[float, float, int] | None:
-    """Return the minimum, step and number of levels of a linked fan speed number."""
+    @callback
+    def _async_update_linked_chars(self) -> None:
+        """Update characteristics of linked entities from their current state.
+
+        Also called when a service call from HomeKit fails, which only resyncs
+        the humidifier itself.
+        """
+        states = self.hass.states
+        if self.linked_water_level_sensor:
+            self._async_update_water_level(states.get(self.linked_water_level_sensor))
+        for char_name, entity_id in self.linked_switches.items():
+            self._async_update_linked_switch(char_name, states.get(entity_id))
+        if self.linked_fan_speed_number:
+            self._async_update_fan_speed(states.get(self.linked_fan_speed_number))
+
+
+def _fan_speed_levels(
+    state: State | None,
+) -> tuple[float, float, float, int] | None:
+    """Return the min, max, step and number of levels of a linked fan speed number."""
     if state is None:
         return None
     attributes = state.attributes
@@ -599,4 +620,5 @@ def _fan_speed_levels(state: State | None) -> tuple[float, float, int] | None:
         return None
     if step <= 0 or high < low:
         return None
-    return low, step, round((high - low) / step) + 1
+    # Levels the step can reach; the tolerance absorbs float error like 0.1 steps
+    return low, high, step, math.floor((high - low) / step + 1e-9) + 1

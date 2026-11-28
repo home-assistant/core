@@ -1,5 +1,7 @@
 """Test different accessory types: HumidifierDehumidifier."""
 
+from unittest.mock import patch
+
 from pyhap.accessory_driver import AccessoryDriver
 from pyhap.const import (
     CATEGORY_HUMIDIFIER,
@@ -50,7 +52,8 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 
 
 async def test_humidifier(hass: HomeAssistant, hk_driver, events: list[Event]) -> None:
@@ -953,8 +956,19 @@ async def test_humidifier_with_linked_fan_speed_number(
         pytest.param({"min": 1, "max": 3, "step": 1}, 100, 3, id="level_3"),
         pytest.param({"min": 1, "max": 3, "step": 1}, 50, 2, id="between_levels"),
         pytest.param({"min": 0, "max": 100, "step": 1}, 50, 50, id="percentage"),
+        pytest.param({"min": 0, "max": 100, "step": 1}, 1, 1, id="percentage_low"),
+        pytest.param({"min": 0, "max": 100, "step": 1}, 5, 5, id="percentage_5"),
         pytest.param({"min": 10, "max": 50, "step": 10}, 60, 30, id="step"),
+        pytest.param(
+            {"min": 0, "max": 11, "step": 3}, 100, 9, id="max_not_reachable_by_step"
+        ),
+        pytest.param({"min": 0.1, "max": 0.3, "step": 0.1}, 100, 0.3, id="float_step"),
+        pytest.param({"min": 5, "max": 5, "step": 1}, 100, 5, id="single_level"),
     ],
+)
+@pytest.mark.parametrize(
+    "fan_speed_entity_id",
+    ["input_number.humidifier_fan_speed", "number.humidifier_fan_speed"],
 )
 async def test_humidifier_set_linked_fan_speed_number(
     hass: HomeAssistant,
@@ -962,11 +976,14 @@ async def test_humidifier_set_linked_fan_speed_number(
     number_attributes: dict[str, float],
     percentage: float,
     expected_value: float,
+    fan_speed_entity_id: str,
 ) -> None:
     """Test setting the linked fan speed number from HomeKit."""
     entity_id = "humidifier.test"
 
-    hass.states.async_set(FAN_SPEED_NUMBER, "1", number_attributes)
+    hass.states.async_set(
+        fan_speed_entity_id, str(number_attributes["min"]), number_attributes
+    )
     hass.states.async_set(entity_id, STATE_ON)
     await hass.async_block_till_done()
     acc = HumidifierDehumidifier(
@@ -975,23 +992,25 @@ async def test_humidifier_set_linked_fan_speed_number(
         "HumidifierDehumidifier",
         entity_id,
         1,
-        {CONF_LINKED_FAN_SPEED_NUMBER: FAN_SPEED_NUMBER},
+        {CONF_LINKED_FAN_SPEED_NUMBER: fan_speed_entity_id},
     )
     hk_driver.add_accessory(acc)
-    call_set_value = async_mock_service(hass, "input_number", "set_value")
+    call_set_value = async_mock_service(
+        hass, fan_speed_entity_id.split(".", maxsplit=1)[0], "set_value"
+    )
 
     _set_from_homekit(hk_driver, acc, "RotationSpeed", percentage)
     await hass.async_block_till_done()
 
     assert len(call_set_value) == 1
-    assert call_set_value[0].data[ATTR_ENTITY_ID] == FAN_SPEED_NUMBER
+    assert call_set_value[0].data[ATTR_ENTITY_ID] == fan_speed_entity_id
     assert call_set_value[0].data["value"] == expected_value
 
 
 async def test_humidifier_set_linked_fan_speed_number_zero(
     hass: HomeAssistant, hk_driver: AccessoryDriver
 ) -> None:
-    """Test a fan speed of 0 from HomeKit does not change the linked number."""
+    """Test turning off from HomeKit keeps the linked number and shown speed."""
     entity_id = "humidifier.test"
 
     hass.states.async_set(FAN_SPEED_NUMBER, "2", {"min": 1, "max": 3, "step": 1})
@@ -1008,10 +1027,29 @@ async def test_humidifier_set_linked_fan_speed_number_zero(
     hk_driver.add_accessory(acc)
     call_set_value = async_mock_service(hass, "input_number", "set_value")
 
-    _set_from_homekit(hk_driver, acc, "RotationSpeed", 0)
+    call_turn_off = async_mock_service(hass, HUMIDIFIER_DOMAIN, SERVICE_TURN_OFF)
+    serv = acc.get_service("HumidifierDehumidifier")
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: serv.get_characteristic(char_name).to_HAP()[
+                        HAP_REPR_IID
+                    ],
+                    HAP_REPR_VALUE: 0,
+                }
+                for char_name in ("Active", "RotationSpeed")
+            ]
+        },
+        "mock_addr",
+    )
     await hass.async_block_till_done()
 
     assert call_set_value == []
+    assert len(call_turn_off) == 1
+    assert acc.char_rotation_speed is not None
+    assert acc.char_rotation_speed.value == pytest.approx(200 / 3)
 
 
 async def test_humidifier_with_missing_linked_entities(
@@ -1067,3 +1105,92 @@ async def test_humidifier_without_linked_entities(
     assert {char.display_name for char in serv.characteristics}.isdisjoint(
         {"LockPhysicalControls", "SwingMode", "RotationSpeed", "WaterLevel"}
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "domain", "service", "char_name", "value", "expected"),
+    [
+        pytest.param(
+            {CONF_LINKED_CHILD_LOCK_SWITCH: "switch.humidifier_child_lock"},
+            "switch",
+            SERVICE_TURN_ON,
+            "LockPhysicalControls",
+            1,
+            0,
+            id="child_lock",
+        ),
+        pytest.param(
+            {CONF_LINKED_FAN_SPEED_NUMBER: FAN_SPEED_NUMBER},
+            "input_number",
+            "set_value",
+            "RotationSpeed",
+            100,
+            pytest.approx(100 / 3),
+            id="fan_speed",
+        ),
+    ],
+)
+async def test_humidifier_linked_entity_service_failure_resyncs(
+    hass: HomeAssistant,
+    hk_driver: AccessoryDriver,
+    config: dict[str, str],
+    domain: str,
+    service: str,
+    char_name: str,
+    value: float,
+    expected: float,
+) -> None:
+    """Test a failed service call on a linked entity resyncs HomeKit."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set("switch.humidifier_child_lock", STATE_OFF)
+    hass.states.async_set(FAN_SPEED_NUMBER, "1", {"min": 1, "max": 3, "step": 1})
+    hass.states.async_set(entity_id, STATE_ON)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass, hk_driver, "HumidifierDehumidifier", entity_id, 1, config
+    )
+    hk_driver.add_accessory(acc)
+
+    async def _fail(call: ServiceCall) -> None:
+        raise HomeAssistantError("device offline")
+
+    hass.services.async_register(domain, service, _fail)
+
+    _set_from_homekit(hk_driver, acc, char_name, value)
+    await hass.async_block_till_done()
+
+    char = acc.get_service("HumidifierDehumidifier").get_characteristic(char_name)
+    assert char.value == expected
+
+
+async def test_humidifier_linked_fan_speed_range_change_reloads(
+    hass: HomeAssistant, hk_driver: AccessoryDriver
+) -> None:
+    """Test a change of the linked number range reloads the accessory."""
+    entity_id = "humidifier.test"
+
+    hass.states.async_set(FAN_SPEED_NUMBER, "1", {"min": 1, "max": 3, "step": 1})
+    hass.states.async_set(entity_id, STATE_ON)
+    await hass.async_block_till_done()
+    acc = HumidifierDehumidifier(
+        hass,
+        hk_driver,
+        "HumidifierDehumidifier",
+        entity_id,
+        1,
+        {CONF_LINKED_FAN_SPEED_NUMBER: FAN_SPEED_NUMBER},
+    )
+    hk_driver.add_accessory(acc)
+
+    acc.run()
+    await hass.async_block_till_done()
+
+    with patch.object(acc, "async_reload") as mock_reload:
+        hass.states.async_set(FAN_SPEED_NUMBER, "2", {"min": 1, "max": 3, "step": 1})
+        await hass.async_block_till_done()
+        assert not mock_reload.called
+
+        hass.states.async_set(FAN_SPEED_NUMBER, "2", {"min": 1, "max": 5, "step": 1})
+        await hass.async_block_till_done()
+        assert mock_reload.called

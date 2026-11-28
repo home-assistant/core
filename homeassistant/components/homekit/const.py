@@ -1,6 +1,6 @@
 """Constants used be the HomeKit component."""
 
-from homeassistant.const import CONF_DEVICES
+from homeassistant.const import CONF_DEVICES, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.util.signal_type import SignalTypeFormat
 
 # #### Misc ####
@@ -357,3 +357,5 @@ STATUS_READY = 0
 STATUS_RUNNING = 1
 STATUS_STOPPED = 2
 STATUS_WAIT = 3
+
+IGNORED_STATES = {STATE_UNAVAILABLE, STATE_UNKNOWN}
