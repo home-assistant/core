@@ -20,9 +20,9 @@ import probatio
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
-from homeassistant.helpers.network import get_url
 
 from .const import DOMAIN, STATELESS_LLM_API
+from .types import MCPRequestContext
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,16 +90,23 @@ async def create_server(
     llm_api_id: str | list[str],
     llm_context: llm.LLMContext,
     read_only: bool,
+    base_url: str,
 ) -> Server:
     """Create a new Model Context Protocol Server.
 
     A Model Context Protocol Server object is associated with a single session.
-    The MCP SDK handles the details of the protocol.
+    The MCP SDK handles the details of the protocol. The base URL is the origin
+    the client used to reach this instance and is used for absolute URLs.
     """
 
-    async def get_api_instance(ctx: ServerRequestContext[Any]) -> llm.APIInstance:
+    async def get_api_instance(
+        ctx: ServerRequestContext[Any, MCPRequestContext],
+    ) -> llm.APIInstance:
         """Get the LLM API selected."""
-        device_id = ctx.meta.get(META_DEVICE_ID) if ctx.meta else None
+        device_id: object = ctx.request.device_id if ctx.request is not None else None
+        # Request metadata is authoritative, including an explicit null device ID.
+        if ctx.meta is not None:
+            device_id = ctx.meta.get(META_DEVICE_ID, device_id)
         if device_id is not None and not isinstance(device_id, str):
             raise ValueError(f"{META_DEVICE_ID} must be a string")
 
@@ -242,7 +249,7 @@ async def create_server(
         name="home-assistant",
         icons=[
             types.Icon(
-                src=f"{get_url(hass, require_current_request=True)}/static/icons/favicon-192x192.png",
+                src=f"{base_url}/static/icons/favicon-192x192.png",
                 mime_type="image/png",
                 sizes=["192x192"],
             )

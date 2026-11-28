@@ -26,9 +26,9 @@ from .conftest import SERIAL
 # The three-pack Balco 260 of bluetti-community/bluetti-modbus#55: the built-in
 # pack and three BC260 packs, the one at unit 41 not reporting.
 PACK_COUNT_ADDRESS = 51001
-PACK_2_SOC_ENTITY = "sensor.pack_2_battery_soc"
-PACK_3_SOC_ENTITY = "sensor.pack_3_battery_soc"
-PACK_4_SOC_ENTITY = "sensor.pack_4_battery_soc"
+PACK_2_SOC_ENTITY = "sensor.pack_2_soc"
+PACK_3_SOC_ENTITY = "sensor.pack_3_soc"
+PACK_4_SOC_ENTITY = "sensor.pack_4_soc"
 
 
 @pytest.fixture

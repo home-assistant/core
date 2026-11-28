@@ -4,26 +4,37 @@ from bluetti_modbus_lib import (
     AGGREGATE_SLAVE_ID,
     EXPANSION_PACK_FIRST_SLAVE_ID,
     MAX_BATTERY_PACKS,
+    Balco260,
 )
-from modbus_connection import ModbusTcpParams
+from modbus_connection import ModbusError, ModbusTcpParams
 
 from homeassistant.components.modbus import async_get_unit
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_UNIT_ID, DOMAIN
+from .const import (
+    CONF_UNIT_ID,
+    DOMAIN,
+    SCAN_INTERVAL,
+    SETTINGS_FIELDS,
+    SETTINGS_SCAN_INTERVAL,
+)
 from .coordinator import (
     BluettiModbusConfigEntry,
     BluettiModbusDataUpdateCoordinator,
     BluettiModbusRuntimeData,
 )
-from .device import expansion_pack, pack_summary, restricted_device
+from .device import bms_device, expansion_pack, pack_summary, restricted_device
 from .entity import bluetti_modbus_device_info
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
 
 
 async def async_setup_entry(
@@ -55,13 +66,27 @@ async def async_setup_entry(
         hass,
         entry,
         device,
-        pack_summary(summary_unit),
-        {
+        name="readings",
+        update_interval=SCAN_INTERVAL,
+        pack_summary=pack_summary(summary_unit),
+        packs={
             unit_id: expansion_pack(pack_unit)
             for unit_id, pack_unit in pack_units.items()
         },
     )
     await coordinator.async_config_entry_first_refresh()
+    settings_device = Balco260(unit)
+    # With the serial number, so settings only come from this entry's device.
+    settings_device.restrict_fields(SETTINGS_FIELDS | {"d_serial"})
+    settings = BluettiModbusDataUpdateCoordinator(
+        hass,
+        entry,
+        settings_device,
+        name="settings",
+        update_interval=SETTINGS_SCAN_INTERVAL,
+    )
+    # Settings that can't be read leave only the numbers unavailable.
+    await settings.async_refresh()
 
     # Firmware versions come from the first refresh's own values - device
     # identity, so they go on DeviceInfo rather than becoming sensors.
@@ -70,17 +95,30 @@ async def async_setup_entry(
         f"ARM {values['d_ver_arm']}, DSP {values['d_ver_dsp']}, "
         f"IoT {values['d_iot_ver']}"
     )
+    # The built-in battery is a child device, which has no firmware of its own.
+    bms = bms_device(unit)
+    try:
+        await bms.async_update_with_retry()
+    except ModbusError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="battery_firmware_unreadable",
+        ) from err
+    if bms.values["b_ver_count"]:
+        sw_version += f", BMS {bms.values['b_ver_1']}"
 
     # The first refresh only succeeds when this matches the entry's unique ID.
     serial = str(values["d_serial"])
     device_info = bluetti_modbus_device_info(
         serial, sw_version, host=entry.data[CONF_HOST]
     )
-    device_entry = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **device_info
+    # Registered up front: the built-in battery is a child of this device.
+    device_entry = dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=device_info
     )
     entry.runtime_data = BluettiModbusRuntimeData(
         coordinator=coordinator,
+        settings=settings,
         device_info=device_info,
         device_id=device_entry.id,
         serial=serial,
