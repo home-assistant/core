@@ -539,6 +539,19 @@ async def _async_fetch_any(
     raise other_error or CannotConnect("No responses received from any URL")
 
 
+def _matches_resource(resource: Any, mcp_server_url: str) -> bool:
+    """Return whether a protected resource metadata value matches the server URL."""
+    if not isinstance(resource, str):
+        return False
+    try:
+        parsed_resource = URL(resource)
+    except ValueError:
+        return False
+    return not parsed_resource.fragment and canonical_resource_uri(
+        resource
+    ) == canonical_resource_uri(mcp_server_url)
+
+
 def _resource_metadata_from_response(
     response: httpx2.Response, mcp_server_url: str
 ) -> ResourceMetadata | None:
@@ -551,7 +564,7 @@ def _resource_metadata_from_response(
         isinstance(data, dict)
         and (authorization_servers := data.get("authorization_servers"))
         and isinstance(authorization_servers, list)
-        and data.get("resource") == canonical_resource_uri(mcp_server_url)
+        and _matches_resource(data.get("resource"), mcp_server_url)
     ):
         return ResourceMetadata(
             authorization_servers=authorization_servers,

@@ -1887,6 +1887,23 @@ async def test_resource_metadata_unexpected_fetch_result(
     assert "Unexpected fetch result: CancelledError" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("raw_url", "metadata_resource", "canonical_url"),
+    [
+        pytest.param(
+            "https://user:secret@Example.COM:443/mcp#fragment",
+            "https://example.com/mcp",
+            "https://example.com/mcp",
+            id="userinfo_and_fragment",
+        ),
+        pytest.param(
+            "https://example.com:443/mcp",
+            "https://example.com:443/mcp",
+            "https://example.com/mcp",
+            id="explicit_default_port",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("current_request_with_host", "credential", "mock_setup_entry")
 @respx.mock
 async def test_authentication_flow_canonicalizes_resource_uri(
@@ -1894,10 +1911,11 @@ async def test_authentication_flow_canonicalizes_resource_uri(
     mock_mcp_client: Mock,
     aioclient_mock: AiohttpClientMocker,
     hass_client_no_auth: ClientSessionGenerator,
+    raw_url: str,
+    metadata_resource: str,
+    canonical_url: str,
 ) -> None:
     """Test resource URI strips userinfo and fragments and normalizes host/port."""
-    raw_url = "https://user:secret@Example.COM:443/mcp#fragment"
-    canonical_url = "https://example.com/mcp"
     header_url = "https://example.com/custom-discovery"
 
     result = await hass.config_entries.flow.async_init(
@@ -1915,7 +1933,7 @@ async def test_authentication_flow_canonicalizes_resource_uri(
         return_value=httpx2.Response(
             status_code=200,
             json={
-                "resource": canonical_url,
+                "resource": metadata_resource,
                 "authorization_servers": [AUTHORIZATION_SERVER],
                 "scopes_supported": SCOPES_SUPPORTED,
             },
