@@ -11,13 +11,13 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .client import AnovaBLEError, TemperatureUnit
+from .client import AnovaBLEError, AnovaBLETemperatureRejectedError, TemperatureUnit
 from .const import DOMAIN, MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
 from .coordinator import AnovaBLEConfigEntry, AnovaBLECoordinator
 
@@ -108,6 +108,11 @@ class AnovaClimate(CoordinatorEntity[AnovaBLECoordinator], ClimateEntity):
     async def _async_command(self, command: Awaitable[None]) -> None:
         try:
             await command
+        except AnovaBLETemperatureRejectedError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="temperature_rejected",
+            ) from err
         except AnovaBLEError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

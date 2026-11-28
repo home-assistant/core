@@ -34,6 +34,9 @@
     },
     "device_not_in_range": {
       "message": "The Anova with address {address} is not in range of any Bluetooth adapter or proxy"
+    },
+    "temperature_rejected": {
+      "message": "The Anova refused the target temperature. It may be outside the range allowed in the unit the cooker is set to."
     }
   }
 }

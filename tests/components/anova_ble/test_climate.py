@@ -9,6 +9,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.anova_ble.client import (
     AnovaBLEError,
+    AnovaBLETemperatureRejectedError,
     AnovaState,
     TemperatureUnit,
 )
@@ -20,7 +21,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
@@ -150,19 +151,47 @@ async def test_set_temperature_and_mode(
     mock_anova.async_start.assert_awaited_once_with()
 
 
+@pytest.mark.parametrize(
+    ("method", "error", "service", "data", "expected", "translation_key"),
+    [
+        pytest.param(
+            "async_start",
+            AnovaBLEError("boom"),
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            HomeAssistantError,
+            "communication_error",
+            id="communication",
+        ),
+        pytest.param(
+            "async_set_target_temperature",
+            AnovaBLETemperatureRejectedError("kept"),
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 60.0},
+            ServiceValidationError,
+            "temperature_rejected",
+            id="rejected",
+        ),
+    ],
+)
 async def test_command_error(
-    hass: HomeAssistant, config_entry: MockConfigEntry, mock_anova: MagicMock
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_anova: MagicMock,
+    method: str,
+    error: Exception,
+    service: ClimateService,
+    data: dict[str, Any],
+    expected: type[HomeAssistantError],
+    translation_key: str,
 ) -> None:
     """Test a failed command raises a translated error."""
-    mock_anova.async_start.side_effect = AnovaBLEError("boom")
-    with pytest.raises(HomeAssistantError) as exc_info:
+    getattr(mock_anova, method).side_effect = error
+    with pytest.raises(expected) as exc_info:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            ClimateService.SET_HVAC_MODE,
-            {
-                TargetKey.ENTITY_ID: ENTITY_ID,
-                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
-            },
+            service,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **data},
             blocking=True,
         )
-    assert exc_info.value.translation_key == "communication_error"
+    assert exc_info.value.translation_key == translation_key

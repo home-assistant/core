@@ -12,6 +12,7 @@ from homeassistant.components.anova_ble.client import (
     CHARACTERISTIC_UUID,
     AnovaBLE,
     AnovaBLEError,
+    AnovaBLETemperatureRejectedError,
     AnovaState,
     TemperatureUnit,
 )
@@ -32,6 +33,7 @@ class FakeCooker:
             "start": "start",
             "stop": "stop",
         }
+        self.set_temp_reply: str | None = None
         self.written: list[str] = []
         self.notify: Callable[[object, bytearray], None] | None = None
         self.disconnected: Callable[[object], None] | None = None
@@ -56,7 +58,7 @@ class FakeCooker:
         command = command[:-1]
         self.written.append(command)
         if command.startswith("set temp "):
-            reply: str | None = command.removeprefix("set temp ")
+            reply: str | None = self.set_temp_reply or command.removeprefix("set temp ")
         else:
             reply = self.replies[command]
         if reply is not None:
@@ -85,9 +87,12 @@ def cooker() -> Generator[FakeCooker]:
         fake.client.is_connected = True
         return fake.client
 
-    with patch.object(
-        client_module, "establish_connection", side_effect=_connect
-    ) as connect:
+    with (
+        patch.object(
+            client_module, "establish_connection", side_effect=_connect
+        ) as connect,
+        patch.object(client_module, "CONNECT_SETTLE", 0),
+    ):
         fake.connect = connect
         yield fake
 
@@ -145,6 +150,15 @@ async def test_set_target_temperature(
     cooker.replies["read unit"] = device_unit
     await anova.async_set_target_temperature(temperature, unit)
     assert cooker.written == ["read unit", command]
+
+
+async def test_set_target_temperature_rejected(
+    cooker: FakeCooker, anova: AnovaBLE
+) -> None:
+    """Test the cooker keeping its old target, as it does when out of range."""
+    cooker.set_temp_reply = "56.5"
+    with pytest.raises(AnovaBLETemperatureRejectedError, match="kept 56.5"):
+        await anova.async_set_target_temperature(150.0, TemperatureUnit.CELSIUS)
 
 
 @pytest.mark.parametrize(

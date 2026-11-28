@@ -26,6 +26,9 @@ CHARACTERISTIC_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb"
 LOCAL_NAME_PREFIX = "Anova"
 
 COMMAND_TIMEOUT = 5.0
+# The cooker drops a command written too soon after subscribing; 0.5 s was
+# reliable on hardware, so wait twice that.
+CONNECT_SETTLE = 1.0
 
 CMD_STATUS = "status"
 CMD_READ_UNIT = "read unit"
@@ -37,6 +40,10 @@ CMD_STOP = "stop"
 
 class AnovaBLEError(Exception):
     """Raised when the cooker cannot be reached or gives an unexpected reply."""
+
+
+class AnovaBLETemperatureRejectedError(AnovaBLEError):
+    """Raised when the cooker keeps its old target temperature, e.g. out of range."""
 
 
 class TemperatureUnit(StrEnum):
@@ -136,8 +143,14 @@ class AnovaBLE:
         """Set the target temperature, given in ``unit``."""
         async with self._lock:
             device_unit = _parse_unit(await self._async_command(CMD_READ_UNIT))
-            value = _convert(temperature, unit, device_unit)
-            _parse_temperature(await self._async_command(f"set temp {value:.1f}"))
+            value = f"{_convert(temperature, unit, device_unit):.1f}"
+            # The reply is the target the cooker now has; it ignores values
+            # outside its range.
+            reply = _parse_temperature(await self._async_command(f"set temp {value}"))
+        if reply != float(value):
+            raise AnovaBLETemperatureRejectedError(
+                f"Cooker kept {reply} instead of {value} {device_unit}"
+            )
 
     async def async_disconnect(self) -> None:
         """Close the connection, freeing the Bluetooth connection slot."""
@@ -172,6 +185,7 @@ class AnovaBLE:
             raise AnovaBLEError(
                 f"Could not subscribe to {self.address}, not an Anova?: {err}"
             ) from err
+        await asyncio.sleep(CONNECT_SETTLE)
         self._client = client
         return client
 
