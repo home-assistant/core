@@ -21,11 +21,30 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
-from .const import CONF_RANDOM_ID, DOMAIN
-from .identity import is_random_id_made_up, looks_made_up
+from .const import CONF_CONFIRMED_ID, DOMAIN, ISSUE_ENTRY_ID
+from .identity import (
+    async_check_identity_owner,
+    async_enable_with_former_devices,
+    async_learn_derived_id,
+    async_link_to_kept_devices,
+    async_record_own_id,
+    async_record_random_id,
+    async_restore_device_disabled,
+    async_settle_identities,
+    async_track_former_devices,
+    confirmed_id,
+    is_made_up_id,
+    needs_device_confirmation,
+    origin_unknown,
+    unconfirmed_id_issue_id,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +56,11 @@ class HikvisionData:
     """Data class for Hikvision runtime data."""
 
     camera: HikCamera
+    # What the entities and the device are registered under: stable, unlike the ID
+    # pyHik makes up for a device whose own ID is too short.
     device_id: str
+    # What pyHik puts in front of the events of the stream: the ID it gives now.
+    stream_id: str
     device_name: str
     device_type: str
     host: str
@@ -50,26 +73,35 @@ type HikvisionConfigEntry = ConfigEntry[HikvisionData]
 
 
 @callback
-def _async_record_random_id(
+def _async_confirm_made_up_id(
     hass: HomeAssistant, entry: HikvisionConfigEntry, camera_id: object
 ) -> None:
-    """Record where an older entry's ID came from, once the device settles it.
-
-    The device answering with the entry's ID as its own shows it is its own; it
-    answering with a random made-up one, for an entry whose ID has that form, shows
-    pyHik made that one up too. Anything else settles nothing, and the form of the
-    ID stays the guess.
-    """
-    if CONF_RANDOM_ID in entry.data:
+    """Stop the setup until the user confirms the device is the entry's."""
+    issue_id = unconfirmed_id_issue_id(entry.entry_id)
+    if not needs_device_confirmation(entry, camera_id):
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
         return
-    if not isinstance(camera_id, uuid.UUID) and str(camera_id) == str(entry.unique_id):
-        random_id = False
-    elif is_random_id_made_up(camera_id) and looks_made_up(entry.unique_id):
-        random_id = True
-    else:
-        return
-    hass.config_entries.async_update_entry(
-        entry, data={**entry.data, CONF_RANDOM_ID: random_id}
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        # What the confirmation records: a derived ID is checked again.
+        data={
+            ISSUE_ENTRY_ID: entry.entry_id,
+            CONF_CONFIRMED_ID: confirmed_id(camera_id),
+        },
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=(
+            "unconfirmed_id" if origin_unknown(entry) else "changed_derived_id"
+        ),
+        translation_placeholders={"name": entry.title},
+    )
+    raise ConfigEntryError(
+        translation_domain=DOMAIN,
+        translation_key="unconfirmed_id",
+        translation_placeholders={"name": entry.title},
     )
 
 
@@ -93,14 +125,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     except requests.exceptions.RequestException as err:
         raise ConfigEntryNotReady(f"Unable to connect to {host}") from err
 
-    device_id = camera.get_id
-    if device_id is None:
+    if (camera_id := camera.get_id) is None:
         if camera.auth_failed:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             )
         raise ConfigEntryNotReady(f"Unable to get device ID from {host}")
-    _async_record_random_id(hass, entry, device_id)
+    stream_id = str(camera_id)
+    device_id = stream_id
+    # Only where the ID came from: learned once the device is the entry's.
+    async_record_random_id(hass, entry, camera_id, learn_derived=False)
+    _async_confirm_made_up_id(hass, entry, camera_id)
+    made_up = isinstance(camera_id, uuid.UUID) and is_made_up_id(entry)
+    if made_up:
+        # Kept for a camera that makes one up: a real or derived ID is not lent.
+        device_id = str(entry.unique_id)
+    async_check_identity_owner(hass, entry, device_id, stream_id)
+    # Not before the ownership check: another entry's device would keep its ID here.
+    async_learn_derived_id(hass, entry, camera_id)
+    async_record_own_id(hass, entry, camera_id)
+    given_ids = async_settle_identities(hass, entry, device_id, stream_id, made_up)
 
     device_name = camera.get_name or host
     device_type = camera.get_type or "Camera"
@@ -117,6 +161,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     entry.runtime_data = HikvisionData(
         camera=camera,
         device_id=device_id,
+        stream_id=stream_id,
         device_name=device_name,
         device_type=device_type,
         host=host,
@@ -201,8 +246,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         manufacturer="Hikvision",
         model=device_type,
     )
+    # Also if the setup fails, or is cancelled, before the platforms moved them.
+    entry.async_on_unload(lambda: async_restore_device_disabled(hass, entry))
+    if made_up:
+        async_link_to_kept_devices(
+            hass, entry, device_id, given_ids, before_platforms=True
+        )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if made_up:
+        # The platforms registered the devices of channels none was kept for.
+        async_link_to_kept_devices(hass, entry, device_id, given_ids)
+    async_restore_device_disabled(hass, entry)
+    async_enable_with_former_devices(hass, entry)
+    entry.async_on_unload(async_track_former_devices(hass, entry))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
