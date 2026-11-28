@@ -4,10 +4,7 @@ rules:
     status: exempt
     comment: |
       This integration does not provide additional actions.
-  appropriate-polling:
-    status: exempt
-    comment: |
-      This integration uses local_push and does not poll.
+  appropriate-polling: done
   brands: done
   common-modules: done
   config-flow-test-coverage: done
@@ -42,7 +39,7 @@ rules:
     comment: |
       This integration has no configuration parameters.
   docs-installation-parameters: todo
-  entity-unavailable: todo
+  entity-unavailable: done
   integration-owner: done
   log-when-unavailable: todo
   parallel-updates: done
@@ -64,7 +61,7 @@ rules:
   dynamic-devices: todo
   entity-category: todo
   entity-device-class: todo
-  entity-disabled-by-default: todo
+  entity-disabled-by-default: done
   entity-translations: todo
   exception-translations: todo
   icon-translations: todo
