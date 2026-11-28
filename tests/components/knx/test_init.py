@@ -6,6 +6,11 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from xknx.exceptions import (
+    CommunicationError,
+    InvalidSecureConfiguration,
+    IPSecureAuthenticationError,
+)
 from xknx.io import (
     DEFAULT_MCAST_GRP,
     DEFAULT_MCAST_PORT,
@@ -51,9 +56,10 @@ from homeassistant.components.knx.const import (
     KNX_TELEGRAM_LOAD_HOURS_DEFAULT,
     KNXConfigEntryData,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 
 from . import KnxEntityGenerator
 from .conftest import KNXTestKit
@@ -303,6 +309,65 @@ async def _init_switch_and_wait_for_first_state_updater_run(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("start_error", "expected_state", "expected_flow_sources"),
+    [
+        pytest.param(
+            CommunicationError("unreachable"),
+            ConfigEntryState.SETUP_RETRY,
+            [],
+            id="communication_error",
+        ),
+        pytest.param(
+            IPSecureAuthenticationError("authentication failed"),
+            ConfigEntryState.SETUP_ERROR,
+            [SOURCE_REAUTH],
+            id="authentication_error",
+        ),
+        pytest.param(
+            InvalidSecureConfiguration("invalid keyring password"),
+            ConfigEntryState.SETUP_ERROR,
+            [SOURCE_REAUTH],
+            id="invalid_secure_configuration",
+        ),
+        pytest.param(
+            FileNotFoundError("keyring.knxkeys"),
+            ConfigEntryState.SETUP_ERROR,
+            [SOURCE_REAUTH],
+            id="keyring_file_missing",
+        ),
+    ],
+)
+async def test_setup_entry_connection_error(
+    hass: HomeAssistant,
+    start_error: Exception,
+    expected_state: ConfigEntryState,
+    expected_flow_sources: list[str],
+) -> None:
+    """Test unusable IP Secure keys start a reauth flow instead of retrying."""
+    config_entry = MockConfigEntry(
+        title="KNX",
+        domain=DOMAIN,
+        version=2,
+        minor_version=2,
+        data={
+            **DEFAULT_ENTRY_DATA,
+            CONF_KNX_CONNECTION_TYPE: CONF_KNX_ROUTING_SECURE,
+            CONF_KNX_ROUTING_BACKBONE_KEY: "bbaacc44bbaacc44bbaacc44bbaacc44",
+        },
+    )
+    config_entry.add_to_hass(hass)
+    with patch("homeassistant.components.knx.KNXModule") as knx_module_mock:
+        knx_module_mock.return_value.start.side_effect = start_error
+        await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done()
+
+    assert config_entry.state is expected_state
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == expected_flow_sources
 
 
 async def test_default_state_updater_enabled(

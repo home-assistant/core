@@ -22,6 +22,7 @@ from xknx.secure.keyring import Keyring, XMLInterface
 
 from homeassistant import data_entry_flow
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigFlow,
@@ -265,6 +266,11 @@ class KNXConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
             )
 
+        if self.source == SOURCE_REAUTH:
+            return self.async_update_reload_and_abort(
+                self._get_reauth_entry(), data_updates=self.new_entry_data
+            )
+
         return self.async_create_entry(
             title=DEFAULT_ENTRY_TITLE,
             data=DEFAULT_ENTRY_DATA | self.new_entry_data,
@@ -277,6 +283,25 @@ class KNXConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
         return await self.async_step_connection_type()
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle unusable IP Secure keys or keyring of an existing entry."""
+        self.initial_data = dict(self._get_reauth_entry().data)  # type: ignore[assignment]
+        connection_type = self.initial_data[CONF_KNX_CONNECTION_TYPE]
+        if connection_type == CONF_KNX_TUNNELING_TCP_SECURE:
+            # manual keys take precedence over a keyring
+            self.new_entry_data |= KNXConfigEntryData(
+                device_authentication=None,
+                user_id=None,
+                user_password=None,
+            )
+            await self._async_describe_configured_gateway()
+            return await self.async_step_secure_tunnel()
+        if connection_type == CONF_KNX_ROUTING_SECURE:
+            return await self.async_step_secure_routing()
+        return await self.async_step_secure_knxkeys()
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -869,8 +894,11 @@ class KNXConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_key_source_fields(self, manual_configured: bool) -> VolDictType:
         """Return the fields to select the IP Secure key source and upload a keyring."""
         sources = [KEY_SOURCE_KNXKEYS_UPLOAD, KEY_SOURCE_MANUAL]
-        if await self._async_get_stored_keyring() is not None:
+        stored_keyring = await self._async_get_stored_keyring()
+        if stored_keyring is not None:
             sources.insert(0, KEY_SOURCE_KNXKEYS_EXISTING)
+        # the keys in use failed in a reauth flow - don't default to the stored keyring
+        if stored_keyring is not None and self.source != SOURCE_REAUTH:
             default_source = KEY_SOURCE_KNXKEYS_EXISTING
         elif manual_configured:
             default_source = KEY_SOURCE_MANUAL

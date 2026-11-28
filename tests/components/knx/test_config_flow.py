@@ -182,6 +182,16 @@ def _key_source_options(result: config_entries.ConfigFlowResult) -> list[str]:
     return list(key_source_selector.config["options"])
 
 
+def _key_source_default(result: config_entries.ConfigFlowResult) -> str:
+    """Return the preselected IP Secure key source of a form."""
+    data_schema = result["data_schema"]
+    assert data_schema is not None
+    key_source = next(
+        key for key in data_schema.schema if key == CONF_KNX_SECURE_KEY_SOURCE
+    )
+    return key_source.default()
+
+
 def _tunnel_endpoint_options(
     result: config_entries.ConfigFlowResult,
 ) -> list[str] | None:
@@ -2109,6 +2119,311 @@ async def test_reconfigure_secure_tunnel_existing_keyring(
             CONF_KNX_SECURE_USER_ID: None,
             CONF_KNX_SECURE_USER_PASSWORD: None,
             CONF_KNX_TUNNEL_ENDPOINT_IA: "1.0.1",
+            CONF_KNX_ROUTING_BACKBONE_KEY: None,
+            CONF_KNX_ROUTING_SYNC_LATENCY_TOLERANCE: None,
+        },
+    )
+    knx_setup.assert_called_once()
+
+
+SECURE_TUNNEL_KEYRING_ENTRY_DATA = {
+    **SECURE_TUNNEL_ENTRY_DATA,
+    CONF_KNX_SECURE_USER_ID: None,
+    CONF_KNX_SECURE_USER_PASSWORD: None,
+    CONF_KNX_SECURE_DEVICE_AUTHENTICATION: None,
+    CONF_KNX_TUNNEL_ENDPOINT_IA: "1.0.1",
+}
+
+
+def _patch_configured_gateway_description() -> Any:
+    """Patch the description request to the configured tunneling gateway."""
+    return patch(
+        "homeassistant.components.knx.config_flow.request_description",
+        AsyncMock(
+            return_value=_gateway_descriptor(
+                "192.168.0.1",
+                3675,
+                supports_tunnelling_tcp=True,
+                requires_secure=True,
+            )
+        ),
+    )
+
+
+async def test_reauth_secure_tunnel_manual(
+    hass: HomeAssistant, knx_setup: AsyncMock
+) -> None:
+    """Test reauth flow correcting manually entered secure tunnel keys."""
+    mock_config_entry = MockConfigEntry(
+        title="KNX",
+        domain=DOMAIN,
+        version=2,
+        data=SECURE_TUNNEL_ENTRY_DATA,
+        options=DEFAULT_ENTRY_OPTIONS,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch_stored_keyring(), _patch_configured_gateway_description():
+        result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "secure_tunnel"
+    assert not result["errors"]
+    assert _key_source_options(result) == [
+        KEY_SOURCE_KNXKEYS_EXISTING,
+        KEY_SOURCE_KNXKEYS_UPLOAD,
+        KEY_SOURCE_MANUAL,
+    ]
+    assert _key_source_default(result) == KEY_SOURCE_MANUAL
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_KNX_SECURE_KEY_SOURCE: KEY_SOURCE_MANUAL,
+            CONF_KNX_SECURE_USER_ID: 3,
+            CONF_KNX_SECURE_USER_PASSWORD: "new_password",
+            CONF_KNX_SECURE_DEVICE_AUTHENTICATION: "new_device_auth",
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    _assert_mock_entry_data(
+        mock_config_entry,
+        {
+            **SECURE_TUNNEL_ENTRY_DATA,
+            CONF_KNX_SECURE_USER_ID: 3,
+            CONF_KNX_SECURE_USER_PASSWORD: "new_password",
+            CONF_KNX_SECURE_DEVICE_AUTHENTICATION: "new_device_auth",
+            CONF_KNX_TUNNEL_ENDPOINT_IA: None,
+        },
+    )
+    knx_setup.assert_called_once()
+
+
+async def test_reauth_secure_tunnel_manual_to_keyring(
+    hass: HomeAssistant, knx_setup: AsyncMock
+) -> None:
+    """Test reauth flow replacing manually entered keys by the stored keyring."""
+    mock_config_entry = MockConfigEntry(
+        title="KNX",
+        domain=DOMAIN,
+        version=2,
+        data=SECURE_TUNNEL_ENTRY_DATA,
+        options=DEFAULT_ENTRY_OPTIONS,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch_stored_keyring(), _patch_configured_gateway_description():
+        result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_KNX_SECURE_KEY_SOURCE: KEY_SOURCE_KNXKEYS_EXISTING},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "knxkeys_tunnel_select"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_KNX_TUNNEL_ENDPOINT_IA: CONF_KNX_AUTOMATIC},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    # manual keys would take precedence over the keyring
+    _assert_mock_entry_data(
+        mock_config_entry,
+        {
+            **SECURE_TUNNEL_ENTRY_DATA,
+            CONF_KNX_SECURE_USER_ID: None,
+            CONF_KNX_SECURE_USER_PASSWORD: None,
+            CONF_KNX_SECURE_DEVICE_AUTHENTICATION: None,
+            CONF_KNX_TUNNEL_ENDPOINT_IA: None,
+            CONF_KNX_ROUTING_BACKBONE_KEY: None,
+            CONF_KNX_ROUTING_SYNC_LATENCY_TOLERANCE: None,
+        },
+    )
+    knx_setup.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("user_input", "stored", "expected_password"),
+    [
+        pytest.param(
+            {
+                CONF_KNX_SECURE_KEY_SOURCE: KEY_SOURCE_KNXKEYS_UPLOAD,
+                CONF_KEYRING_FILE: FIXTURE_UPLOAD_UUID,
+                CONF_KNX_KNXKEY_PASSWORD: "new_password",
+            },
+            True,
+            "new_password",
+            id="upload",
+        ),
+        pytest.param(
+            {CONF_KNX_SECURE_KEY_SOURCE: KEY_SOURCE_KNXKEYS_EXISTING},
+            False,
+            "test",
+            id="existing",
+        ),
+    ],
+)
+async def test_reauth_secure_tunnel_keyring(
+    hass: HomeAssistant,
+    knx_setup: AsyncMock,
+    user_input: dict[str, Any],
+    stored: bool,
+    expected_password: str,
+) -> None:
+    """Test reauth flow of a secure tunnel using keys of a keyring."""
+    mock_config_entry = MockConfigEntry(
+        title="KNX",
+        domain=DOMAIN,
+        version=2,
+        data=SECURE_TUNNEL_KEYRING_ENTRY_DATA,
+        options=DEFAULT_ENTRY_OPTIONS,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch_stored_keyring(), _patch_configured_gateway_description():
+        result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "secure_tunnel"
+    assert _key_source_options(result) == [
+        KEY_SOURCE_KNXKEYS_EXISTING,
+        KEY_SOURCE_KNXKEYS_UPLOAD,
+        KEY_SOURCE_MANUAL,
+    ]
+    # the stored keyring is offered, but its keys just failed
+    assert _key_source_default(result) == KEY_SOURCE_KNXKEYS_UPLOAD
+
+    with patch_file_upload(stored=stored):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    _assert_mock_entry_data(
+        mock_config_entry,
+        {
+            **SECURE_TUNNEL_KEYRING_ENTRY_DATA,
+            CONF_KNX_KNXKEY_PASSWORD: expected_password,
+            CONF_KNX_ROUTING_BACKBONE_KEY: None,
+            CONF_KNX_ROUTING_SYNC_LATENCY_TOLERANCE: None,
+        },
+    )
+    knx_setup.assert_called_once()
+
+
+async def test_reauth_secure_routing(hass: HomeAssistant, knx_setup: AsyncMock) -> None:
+    """Test reauth flow of a secure routing connection."""
+    start_data = {
+        **DEFAULT_ENTRY_DATA,
+        CONF_KNX_CONNECTION_TYPE: CONF_KNX_ROUTING_SECURE,
+        CONF_KNX_ROUTING_BACKBONE_KEY: "bbaacc44bbaacc44bbaacc44bbaacc44",
+        CONF_KNX_ROUTING_SYNC_LATENCY_TOLERANCE: 2000,
+    }
+    mock_config_entry = MockConfigEntry(
+        title="KNX",
+        domain=DOMAIN,
+        version=2,
+        data=start_data,
+        options=DEFAULT_ENTRY_OPTIONS,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "secure_routing"
+    assert _key_source_options(result) == [KEY_SOURCE_KNXKEYS_UPLOAD, KEY_SOURCE_MANUAL]
+    assert _key_source_default(result) == KEY_SOURCE_MANUAL
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_KNX_SECURE_KEY_SOURCE: KEY_SOURCE_MANUAL,
+            CONF_KNX_ROUTING_BACKBONE_KEY: "00112233445566778899aabbccddeeff",
+            CONF_KNX_ROUTING_SYNC_LATENCY_TOLERANCE: 2000,
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    _assert_mock_entry_data(
+        mock_config_entry,
+        {
+            **start_data,
+            CONF_KNX_ROUTING_BACKBONE_KEY: "00112233445566778899aabbccddeeff",
+        },
+    )
+    knx_setup.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "connection_data",
+    [
+        pytest.param({CONF_KNX_CONNECTION_TYPE: CONF_KNX_AUTOMATIC}, id="automatic"),
+        pytest.param(
+            {
+                CONF_KNX_CONNECTION_TYPE: CONF_KNX_TUNNELING_TCP,
+                CONF_HOST: "192.168.0.1",
+                CONF_PORT: 3675,
+            },
+            id="tcp_tunnel",
+        ),
+    ],
+)
+async def test_reauth_keyring(
+    hass: HomeAssistant, knx_setup: AsyncMock, connection_data: dict[str, Any]
+) -> None:
+    """Test reauth flow replacing an unusable keyring of a non-secure connection."""
+    start_data = {
+        **DEFAULT_ENTRY_DATA,
+        **connection_data,
+        CONF_KNX_KNXKEY_FILENAME: "knx/keyring.knxkeys",
+        CONF_KNX_KNXKEY_PASSWORD: "wrong",
+        CONF_KNX_TUNNEL_ENDPOINT_IA: "1.0.1",
+    }
+    mock_config_entry = MockConfigEntry(
+        title="KNX",
+        domain=DOMAIN,
+        version=2,
+        data=start_data,
+        options=DEFAULT_ENTRY_OPTIONS,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "secure_knxkeys"
+    assert not result["errors"]
+
+    with (
+        _patch_configured_gateway_description(),
+        patch_file_upload(side_effect=InvalidSecureConfiguration()),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_KEYRING_FILE: FIXTURE_UPLOAD_UUID,
+                CONF_KNX_KNXKEY_PASSWORD: "wrong",
+            },
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "secure_knxkeys"
+    assert result["errors"] == {CONF_KNX_KNXKEY_PASSWORD: "keyfile_invalid_signature"}
+    knx_setup.assert_not_called()
+
+    with _patch_configured_gateway_description(), patch_file_upload():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_KEYRING_FILE: FIXTURE_UPLOAD_UUID,
+                CONF_KNX_KNXKEY_PASSWORD: "password",
+            },
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    _assert_mock_entry_data(
+        mock_config_entry,
+        {
+            **start_data,
+            CONF_KNX_KNXKEY_PASSWORD: "password",
             CONF_KNX_ROUTING_BACKBONE_KEY: None,
             CONF_KNX_ROUTING_SYNC_LATENCY_TOLERANCE: None,
         },

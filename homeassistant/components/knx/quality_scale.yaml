@@ -54,10 +54,7 @@ rules:
     status: exempt
     comment: |
       Integration is push based.
-  reauthentication-flow:
-    status: exempt
-    comment: |
-      Integration has no authentication.
+  reauthentication-flow: done
   test-coverage: done
   # Gold
   devices: done

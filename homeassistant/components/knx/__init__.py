@@ -6,12 +6,16 @@ from pathlib import Path
 from typing import Final
 
 import probatio
-from xknx.exceptions import XKNXException
+from xknx.exceptions import (
+    InvalidSecureConfiguration,
+    IPSecureAuthenticationError,
+    XKNXException,
+)
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.storage import STORAGE_DIR
@@ -131,6 +135,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     try:
         knx_module = KNXModule(hass, config, entry)
         await knx_module.start()
+    # FileNotFoundError: the imported keyring file is missing
+    except (
+        InvalidSecureConfiguration,
+        IPSecureAuthenticationError,
+        FileNotFoundError,
+    ) as ex:
+        raise ConfigEntryAuthFailed from ex
     except XKNXException as ex:
         raise ConfigEntryNotReady from ex
 
