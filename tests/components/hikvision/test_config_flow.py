@@ -9,7 +9,6 @@ from pytest_homeassistant.common import MockConfigEntry
 import requests
 
 from homeassistant.components.hikvision.const import CONF_RANDOM_ID, DOMAIN
-from homeassistant.components.hikvision.identity import looks_made_up
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
     CONF_HOST,
@@ -592,18 +591,59 @@ async def test_device_with_a_made_up_id_set_up_and_reauthenticated(
     assert entry.data[CONF_PASSWORD] == "new-password"
 
 
-@pytest.mark.parametrize(
-    ("stored_unique_id", "made_up"),
-    [(uuid.uuid4(), True), (uuid.uuid5(uuid.NAMESPACE_URL, "macAddress:aa"), False)],
-)
-def test_a_made_up_id_kept_as_a_uuid_object_is_recognised(
-    stored_unique_id: uuid.UUID, made_up: bool
-) -> None:
-    """Test an entry that kept pyHik's UUID object is still recognised as made up.
+_SAME_DERIVED_ID = uuid.uuid5(uuid.NAMESPACE_URL, "macAddress:cc")
 
-    Only a random one is: a derived one is checked like any other.
+
+@pytest.mark.parametrize(
+    ("stored_unique_id", "reason"),
+    [
+        (uuid.uuid4(), "reauth_successful"),
+        (uuid.uuid5(uuid.NAMESPACE_URL, "macAddress:aa"), "wrong_device"),
+        (_SAME_DERIVED_ID, "reauth_successful"),
+    ],
+)
+async def test_reauth_of_an_entry_that_kept_a_uuid_object(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    stored_unique_id: uuid.UUID,
+    reason: str,
+) -> None:
+    """Test an entry that kept pyHik's UUID object as its ID is reauthenticated.
+
+    Entries created before the user flow stored a string kept it, without a record
+    of where it came from. A random one is taken for a made-up ID, so a device
+    answering with another made-up one is accepted. A derived one is checked like
+    any other, as text: the device that gives the same one again is accepted.
     """
-    assert looks_made_up(stored_unique_id) is made_up
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=TEST_DEVICE_NAME,
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+        },
+        unique_id=stored_unique_id,
+    )
+    entry.add_to_hass(hass)
+    # The device answers with a made-up ID, or with the derived one it had.
+    mock_hikcamera.return_value.get_id = (
+        _SAME_DERIVED_ID if stored_unique_id == _SAME_DERIVED_ID else uuid.uuid4()
+    )
+    result = await entry.start_reauth_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    saved = reason == "reauth_successful"
+    assert (entry.data[CONF_PASSWORD] == "new-password") is saved
 
 
 async def test_reauth_flow_wrong_device(
