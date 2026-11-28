@@ -44,6 +44,15 @@ def mock_register_callback() -> Generator[MagicMock]:
 
 
 @pytest.fixture
+def mock_register_advertisement_callback() -> Generator[MagicMock]:
+    """Capture the every-advertisement callback the coordinator registers."""
+    with patch(
+        "homeassistant.components.anova_ble.coordinator.bluetooth.async_register_advertisement_callback"
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture
 async def frozen_entry(
     freezer: FrozenDateTimeFactory,
     hass: HomeAssistant,
@@ -51,6 +60,7 @@ async def frozen_entry(
     mock_anova: MagicMock,
     mock_address_present: MagicMock,
     mock_register_callback: MagicMock,
+    mock_register_advertisement_callback: MagicMock,
 ) -> MockConfigEntry:
     """Set up the integration after freezing time, so polls can be stepped."""
     mock_config_entry.add_to_hass(hass)
@@ -71,10 +81,8 @@ async def _advance(
     await hass.async_block_till_done()
 
 
-async def _advertise(hass: HomeAssistant, mock_register_callback: MagicMock) -> None:
-    advertisement_callback = mock_register_callback.call_args.args[1]
-    advertisement_callback(ANOVA_DISCOVERY_INFO, BluetoothChange.ADVERTISEMENT)
-    await hass.async_block_till_done()
+def _advertise(mock_register_advertisement_callback: MagicMock) -> None:
+    mock_register_advertisement_callback.call_args.args[1](ANOVA_DISCOVERY_INFO)
 
 
 async def test_stopped_disconnects_after_each_poll(
@@ -165,16 +173,17 @@ async def test_advertisement_after_failure_polls(
     freezer: FrozenDateTimeFactory,
     frozen_entry: MockConfigEntry,
     mock_anova: MagicMock,
-    mock_register_callback: MagicMock,
+    mock_register_advertisement_callback: MagicMock,
 ) -> None:
-    """Test an advertisement after a failed poll polls right away."""
+    """Test advertisements after a failed poll trigger one poll right away."""
     mock_anova.async_get_state.side_effect = AnovaBLEError("boom")
     await _advance(hass, freezer, IDLE_SECONDS)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
     mock_anova.async_get_state.side_effect = None
 
-    await _advertise(hass, mock_register_callback)
-    mock_anova.set_ble_device.assert_called_once_with(ANOVA_DISCOVERY_INFO.device)
+    _advertise(mock_register_advertisement_callback)
+    _advertise(mock_register_advertisement_callback)
+    await hass.async_block_till_done()
     assert mock_anova.async_get_state.await_count == 3
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
@@ -183,9 +192,23 @@ async def test_advertisement_while_available_does_not_poll(
     hass: HomeAssistant,
     frozen_entry: MockConfigEntry,
     mock_anova: MagicMock,
+    mock_register_advertisement_callback: MagicMock,
+) -> None:
+    """Test advertisements do not poll while polls succeed."""
+    _advertise(mock_register_advertisement_callback)
+    await hass.async_block_till_done()
+    assert mock_anova.async_get_state.await_count == 1
+
+
+async def test_bluetooth_event_updates_device(
+    hass: HomeAssistant,
+    frozen_entry: MockConfigEntry,
+    mock_anova: MagicMock,
     mock_register_callback: MagicMock,
 ) -> None:
-    """Test advertisements only update the device while polls succeed."""
-    await _advertise(hass, mock_register_callback)
+    """Test a new path to the cooker, e.g. a closer proxy, is used next time."""
+    mock_register_callback.call_args.args[1](
+        ANOVA_DISCOVERY_INFO, BluetoothChange.ADVERTISEMENT
+    )
     mock_anova.set_ble_device.assert_called_once_with(ANOVA_DISCOVERY_INFO.device)
     assert mock_anova.async_get_state.await_count == 1

@@ -7,6 +7,8 @@ time under a lock.
 """
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 import logging
@@ -80,6 +82,21 @@ def _parse_temperature(reply: str) -> float:
         raise AnovaBLEError(f"Unexpected temperature reply: {reply!r}") from err
 
 
+def _parse_status(reply: str) -> bool:
+    """Return whether the cooker is running; "low water" and others are not."""
+    if reply.lower() in TemperatureUnit or _is_number(reply):
+        raise AnovaBLEError(f"Unexpected status reply: {reply!r}")
+    return reply == "running"
+
+
+def _is_number(reply: str) -> bool:
+    try:
+        float(reply)
+    except ValueError:
+        return False
+    return True
+
+
 def _parse_unit(reply: str) -> TemperatureUnit:
     try:
         return TemperatureUnit(reply.lower())
@@ -113,15 +130,15 @@ class AnovaBLE:
 
     async def async_get_state(self) -> AnovaState:
         """Read the running state, unit and temperatures."""
-        async with self._lock:
-            status = await self._async_command(CMD_STATUS)
+        async with self._session():
+            running = _parse_status(await self._async_command(CMD_STATUS))
             unit = _parse_unit(await self._async_command(CMD_READ_UNIT))
             target = _parse_temperature(await self._async_command(CMD_READ_TARGET_TEMP))
             current = _parse_temperature(
                 await self._async_command(CMD_READ_CURRENT_TEMP)
             )
         return AnovaState(
-            running=status.startswith("running"),
+            running=running,
             unit=unit,
             target_temperature=target,
             current_temperature=current,
@@ -129,19 +146,19 @@ class AnovaBLE:
 
     async def async_start(self) -> None:
         """Start cooking."""
-        async with self._lock:
+        async with self._session():
             await self._async_command(CMD_START)
 
     async def async_stop(self) -> None:
         """Stop cooking."""
-        async with self._lock:
+        async with self._session():
             await self._async_command(CMD_STOP)
 
     async def async_set_target_temperature(
         self, temperature: float, unit: TemperatureUnit
     ) -> None:
         """Set the target temperature, given in ``unit``."""
-        async with self._lock:
+        async with self._session():
             device_unit = _parse_unit(await self._async_command(CMD_READ_UNIT))
             value = f"{_convert(temperature, unit, device_unit):.1f}"
             # The reply is the target the cooker now has; it ignores values
@@ -157,17 +174,36 @@ class AnovaBLE:
         async with self._lock:
             await self._async_disconnect()
 
+    @asynccontextmanager
+    async def _session(self) -> AsyncIterator[None]:
+        """Hold the lock; after any error, drop the connection.
+
+        A missing or unexpected reply means later replies may answer earlier
+        commands, so the next command starts on a fresh connection.
+        """
+        async with self._lock:
+            try:
+                yield
+            except AnovaBLEError:
+                await self._async_disconnect()
+                raise
+
     async def _async_disconnect(self) -> None:
         client, self._client = self._client, None
-        if client is not None and client.is_connected:
-            try:
-                await client.disconnect()
-            except BleakError:
-                _LOGGER.debug("%s: error while disconnecting", self.address)
+        if client is None:
+            return
+        # Also after the link was lost, to release the client's D-Bus
+        # connection and notification subscription.
+        try:
+            await client.disconnect()
+        except BleakError, TimeoutError:
+            _LOGGER.debug("%s: error while disconnecting", self.address)
 
     async def _async_ensure_connected(self) -> BleakClientWithServiceCache:
-        if self._client is not None and self._client.is_connected:
-            return self._client
+        if self._client is not None:
+            if self._client.is_connected:
+                return self._client
+            await self._async_disconnect()
         try:
             client = await establish_connection(
                 BleakClientWithServiceCache,
@@ -199,8 +235,6 @@ class AnovaBLE:
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 text = await reply
         except (BleakError, TimeoutError) as err:
-            # A late reply would be read as the answer to the next command.
-            await self._async_disconnect()
             raise AnovaBLEError(
                 f"No reply from {self.address} to {command!r}: {err}"
             ) from err

@@ -40,6 +40,7 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
             update_interval=IDLE_UPDATE_INTERVAL,
         )
         self.client = client
+        self._recovering = False
 
     @callback
     def async_start(self) -> None:
@@ -47,22 +48,41 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
         self.config_entry.async_on_unload(
             bluetooth.async_register_callback(
                 self.hass,
-                self._async_handle_advertisement,
+                self._async_handle_bluetooth_event,
                 BluetoothCallbackMatcher({ADDRESS: self.client.address}),
                 bluetooth.BluetoothScanningMode.PASSIVE,
             )
         )
+        # The cooker's advertisement is the same after a power cycle, so the
+        # change-driven callback above does not fire when it is plugged back in.
+        self.config_entry.async_on_unload(
+            bluetooth.async_register_advertisement_callback(
+                self.hass, self._async_handle_advertisement, self.client.address
+            )
+        )
 
     @callback
-    def _async_handle_advertisement(
+    def _async_handle_bluetooth_event(
         self,
         service_info: bluetooth.BluetoothServiceInfoBleak,
         change: bluetooth.BluetoothChange,
     ) -> None:
         self.client.set_ble_device(service_info.device)
-        # Plugged back in: refresh now rather than wait for the idle interval.
-        if not self.last_update_success:
-            self.hass.async_create_task(self.async_request_refresh(), eager_start=False)
+
+    @callback
+    def _async_handle_advertisement(
+        self, service_info: bluetooth.BluetoothServiceInfoBleak
+    ) -> None:
+        if self.last_update_success or self._recovering:
+            return
+        self._recovering = True
+        self.hass.async_create_task(self._async_recover(), eager_start=False)
+
+    async def _async_recover(self) -> None:
+        try:
+            await self.async_request_refresh()
+        finally:
+            self._recovering = False
 
     @override
     async def _async_update_data(self) -> AnovaState:

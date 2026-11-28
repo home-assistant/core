@@ -164,6 +164,8 @@ async def test_set_target_temperature_rejected(
 @pytest.mark.parametrize(
     ("command", "reply"),
     [
+        pytest.param("status", "c", id="status_unit"),
+        pytest.param("status", "56.5", id="status_number"),
         pytest.param("read unit", "x", id="unit"),
         pytest.param("read temp", "low water", id="temperature"),
     ],
@@ -171,10 +173,29 @@ async def test_set_target_temperature_rejected(
 async def test_unexpected_reply(
     cooker: FakeCooker, anova: AnovaBLE, command: str, reply: str
 ) -> None:
-    """Test a reply that is not from an Anova raises."""
+    """Test an unexpected reply raises and drops the out-of-step connection."""
     cooker.replies[command] = reply
     with pytest.raises(AnovaBLEError, match="Unexpected"):
         await anova.async_get_state()
+    cooker.client.disconnect.assert_awaited_once()
+    assert not anova.is_connected
+
+
+async def test_low_water_is_not_running(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test the low water alarm reads as not running."""
+    cooker.replies["status"] = "low water"
+    assert (await anova.async_get_state()).running is False
+
+
+async def test_lost_link_released_before_reconnect(
+    cooker: FakeCooker, anova: AnovaBLE
+) -> None:
+    """Test a client whose link dropped is disconnected before connecting again."""
+    await anova.async_start()
+    cooker.client.is_connected = False
+    await anova.async_stop()
+    cooker.client.disconnect.assert_awaited_once()
+    assert cooker.connect.call_count == 2
 
 
 async def test_no_reply_disconnects(cooker: FakeCooker, anova: AnovaBLE) -> None:
