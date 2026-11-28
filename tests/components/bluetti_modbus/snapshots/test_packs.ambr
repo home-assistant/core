@@ -23,7 +23,7 @@
       'manufacturer': 'BLUETTI',
       'model': None,
       'model_id': None,
-      'name': 'Pack 2',
+      'name': 'Expansion pack 1',
       'name_by_user': None,
       'serial_number': '4101',
       'sw_version': None,
@@ -51,7 +51,7 @@
       'manufacturer': 'BLUETTI',
       'model': 'BC260',
       'model_id': None,
-      'name': 'Pack 3',
+      'name': 'Expansion pack 2',
       'name_by_user': None,
       'serial_number': '4201',
       'sw_version': '20113.01.06',
@@ -79,7 +79,7 @@
       'manufacturer': 'BLUETTI',
       'model': 'BC260',
       'model_id': None,
-      'name': 'Pack 4',
+      'name': 'Expansion pack 3',
       'name_by_user': None,
       'serial_number': '4301',
       'sw_version': None,
@@ -87,405 +87,405 @@
     }),
   ])
 # ---
-# name: test_expansion_packs[sensor.pack_2_cell_count]
+# name: test_expansion_packs[sensor.expansion_pack_1_cell_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 Cell count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 Cell count',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_cell_count',
+    'entity_id': 'sensor.expansion_pack_1_cell_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_2_current]
+# name: test_expansion_packs[sensor.expansion_pack_1_current]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 Current',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 Current',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_current',
+    'entity_id': 'sensor.expansion_pack_1_current',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_2_cycle_count]
+# name: test_expansion_packs[sensor.expansion_pack_1_cycle_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 Cycle count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 Cycle count',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_cycle_count',
+    'entity_id': 'sensor.expansion_pack_1_cycle_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_2_soc]
+# name: test_expansion_packs[sensor.expansion_pack_1_soc]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 SoC',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 SoC',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_soc',
+    'entity_id': 'sensor.expansion_pack_1_soc',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_2_soh]
+# name: test_expansion_packs[sensor.expansion_pack_1_soh]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 SoH',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 SoH',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_soh',
+    'entity_id': 'sensor.expansion_pack_1_soh',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_2_temperature_sensor_count]
+# name: test_expansion_packs[sensor.expansion_pack_1_temperature_sensor_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 Temperature sensor count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 Temperature sensor count',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_temperature_sensor_count',
+    'entity_id': 'sensor.expansion_pack_1_temperature_sensor_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_2_total_charged_energy]
+# name: test_expansion_packs[sensor.expansion_pack_1_total_charged_energy]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 Total charged energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 Total charged energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.WATT_HOUR: 'Wh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_total_charged_energy',
+    'entity_id': 'sensor.expansion_pack_1_total_charged_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_2_total_discharged_energy]
+# name: test_expansion_packs[sensor.expansion_pack_1_total_discharged_energy]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 Total discharged energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 Total discharged energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.WATT_HOUR: 'Wh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_total_discharged_energy',
+    'entity_id': 'sensor.expansion_pack_1_total_discharged_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_2_voltage]
+# name: test_expansion_packs[sensor.expansion_pack_1_voltage]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 2 Voltage',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 1 Voltage',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_2_voltage',
+    'entity_id': 'sensor.expansion_pack_1_voltage',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unavailable',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_cell_count]
+# name: test_expansion_packs[sensor.expansion_pack_2_cell_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 Cell count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 Cell count',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_cell_count',
+    'entity_id': 'sensor.expansion_pack_2_cell_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '8',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_current]
+# name: test_expansion_packs[sensor.expansion_pack_2_current]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 Current',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 Current',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_current',
+    'entity_id': 'sensor.expansion_pack_2_current',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '18.6',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_cycle_count]
+# name: test_expansion_packs[sensor.expansion_pack_2_cycle_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 Cycle count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 Cycle count',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_cycle_count',
+    'entity_id': 'sensor.expansion_pack_2_cycle_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '18',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_soc]
+# name: test_expansion_packs[sensor.expansion_pack_2_soc]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 SoC',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 SoC',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_soc',
+    'entity_id': 'sensor.expansion_pack_2_soc',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '85',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_soh]
+# name: test_expansion_packs[sensor.expansion_pack_2_soh]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 SoH',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 SoH',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_soh',
+    'entity_id': 'sensor.expansion_pack_2_soh',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '100',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_temperature_sensor_count]
+# name: test_expansion_packs[sensor.expansion_pack_2_temperature_sensor_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 Temperature sensor count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 Temperature sensor count',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_temperature_sensor_count',
+    'entity_id': 'sensor.expansion_pack_2_temperature_sensor_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '4',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_total_charged_energy]
+# name: test_expansion_packs[sensor.expansion_pack_2_total_charged_energy]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 Total charged energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 Total charged energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.WATT_HOUR: 'Wh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_total_charged_energy',
+    'entity_id': 'sensor.expansion_pack_2_total_charged_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '48800',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_total_discharged_energy]
+# name: test_expansion_packs[sensor.expansion_pack_2_total_discharged_energy]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 Total discharged energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 Total discharged energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.WATT_HOUR: 'Wh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_total_discharged_energy',
+    'entity_id': 'sensor.expansion_pack_2_total_discharged_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '44800',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_3_voltage]
+# name: test_expansion_packs[sensor.expansion_pack_2_voltage]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 3 Voltage',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 2 Voltage',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_3_voltage',
+    'entity_id': 'sensor.expansion_pack_2_voltage',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '27.2',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_cell_count]
+# name: test_expansion_packs[sensor.expansion_pack_3_cell_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 Cell count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 Cell count',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_cell_count',
+    'entity_id': 'sensor.expansion_pack_3_cell_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '8',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_current]
+# name: test_expansion_packs[sensor.expansion_pack_3_current]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 Current',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 Current',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_current',
+    'entity_id': 'sensor.expansion_pack_3_current',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_cycle_count]
+# name: test_expansion_packs[sensor.expansion_pack_3_cycle_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 Cycle count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 Cycle count',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_cycle_count',
+    'entity_id': 'sensor.expansion_pack_3_cycle_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '24',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_soc]
+# name: test_expansion_packs[sensor.expansion_pack_3_soc]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 SoC',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 SoC',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_soc',
+    'entity_id': 'sensor.expansion_pack_3_soc',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '79',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_soh]
+# name: test_expansion_packs[sensor.expansion_pack_3_soh]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 SoH',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 SoH',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_soh',
+    'entity_id': 'sensor.expansion_pack_3_soh',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '99',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_temperature_sensor_count]
+# name: test_expansion_packs[sensor.expansion_pack_3_temperature_sensor_count]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 Temperature sensor count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 Temperature sensor count',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_temperature_sensor_count',
+    'entity_id': 'sensor.expansion_pack_3_temperature_sensor_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '4',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_total_charged_energy]
+# name: test_expansion_packs[sensor.expansion_pack_3_total_charged_energy]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 Total charged energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 Total charged energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.WATT_HOUR: 'Wh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_total_charged_energy',
+    'entity_id': 'sensor.expansion_pack_3_total_charged_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_total_discharged_energy]
+# name: test_expansion_packs[sensor.expansion_pack_3_total_discharged_energy]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 Total discharged energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 Total discharged energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.WATT_HOUR: 'Wh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_total_discharged_energy',
+    'entity_id': 'sensor.expansion_pack_3_total_discharged_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
   })
 # ---
-# name: test_expansion_packs[sensor.pack_4_voltage]
+# name: test_expansion_packs[sensor.expansion_pack_3_voltage]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Pack 4 Voltage',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Expansion pack 3 Voltage',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.pack_4_voltage',
+    'entity_id': 'sensor.expansion_pack_3_voltage',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

@@ -26,9 +26,9 @@ from .conftest import SERIAL
 # The three-pack Balco 260 of bluetti-community/bluetti-modbus#55: the built-in
 # pack and three BC260 packs, the one at unit 41 not reporting.
 PACK_COUNT_ADDRESS = 51001
-PACK_2_SOC_ENTITY = "sensor.pack_2_soc"
-PACK_3_SOC_ENTITY = "sensor.pack_3_soc"
-PACK_4_SOC_ENTITY = "sensor.pack_4_soc"
+PACK_1_SOC_ENTITY = "sensor.expansion_pack_1_soc"
+PACK_2_SOC_ENTITY = "sensor.expansion_pack_2_soc"
+PACK_3_SOC_ENTITY = "sensor.expansion_pack_3_soc"
 
 
 @pytest.fixture
@@ -89,10 +89,10 @@ async def test_silent_pack_is_unavailable(
     """A pack that answers only its serial number is unavailable, not 0 %."""
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get(PACK_2_SOC_ENTITY)
+    state = hass.states.get(PACK_1_SOC_ENTITY)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    state = hass.states.get(PACK_3_SOC_ENTITY)
+    state = hass.states.get(PACK_2_SOC_ENTITY)
     assert state is not None
     assert state.state == "85"
 
@@ -111,17 +111,17 @@ async def test_pack_that_stops_answering(
     pack.fail_requests(ModbusTimeoutError("timed out"))
     await _tick(hass, freezer)
 
-    state = hass.states.get(PACK_4_SOC_ENTITY)
+    state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    state = hass.states.get(PACK_3_SOC_ENTITY)
+    state = hass.states.get(PACK_2_SOC_ENTITY)
     assert state is not None
     assert state.state == "85"
 
     pack.fail_requests(None)
     await _tick(hass, freezer)
 
-    state = hass.states.get(PACK_4_SOC_ENTITY)
+    state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
     assert state.state == "79"
 
@@ -138,12 +138,12 @@ async def test_pack_that_answers_later_is_added(
     pack.fail_requests(ModbusTimeoutError("timed out"))
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get(PACK_4_SOC_ENTITY) is None
+    assert hass.states.get(PACK_3_SOC_ENTITY) is None
 
     pack.fail_requests(None)
     await _tick(hass, freezer)
 
-    state = hass.states.get(PACK_4_SOC_ENTITY)
+    state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
     assert state.state == "79"
 
@@ -152,10 +152,12 @@ async def test_pack_that_answers_later_is_added(
 async def test_packs_that_swap_slots_keep_their_readings(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Each pack's entities follow its serial number, not its slot."""
+    """Each pack's entities and name follow its serial number, not its slot."""
     await setup_integration(hass, mock_config_entry)
 
     registers = await async_load_json_object_fixture(
@@ -164,13 +166,23 @@ async def test_packs_that_swap_slots_keep_their_readings(
     mock_modbus_connection.for_unit(42).load_raw(registers["43"])
     mock_modbus_connection.for_unit(43).load_raw(registers["42"])
     await _tick(hass, freezer)
+    # A reload builds the pack entities again, from the slots they are in now.
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
-    state = hass.states.get(PACK_3_SOC_ENTITY)
-    assert state is not None
-    assert state.state == "85"
-    state = hass.states.get(PACK_4_SOC_ENTITY)
-    assert state is not None
-    assert state.state == "79"
+    for entity_id, soc, name in (
+        (PACK_2_SOC_ENTITY, "85", "Expansion pack 2"),
+        (PACK_3_SOC_ENTITY, "79", "Expansion pack 3"),
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == soc
+        entity = entity_registry.async_get(entity_id)
+        assert entity is not None
+        assert entity.device_id is not None
+        device = device_registry.async_get(entity.device_id)
+        assert device is not None
+        assert device.name == name
 
 
 @pytest.mark.parametrize("count", [1, 0])
@@ -264,12 +276,12 @@ async def test_deleted_pack_comes_back_when_reconnected(
     client = await hass_ws_client(hass)
     response = await client.remove_device(device.id)
     assert response["success"]
-    assert hass.states.get(PACK_4_SOC_ENTITY) is None
+    assert hass.states.get(PACK_3_SOC_ENTITY) is None
 
     pack.fail_requests(None)
     await _tick(hass, freezer)
 
-    state = hass.states.get(PACK_4_SOC_ENTITY)
+    state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
     assert state.state == "79"
 
@@ -308,6 +320,6 @@ async def test_silent_pack_gets_its_model_once_it_reports(
     )
     assert device is not None
     assert (device.model, device.sw_version) == ("BC260", "20113.01.06")
-    state = hass.states.get(PACK_2_SOC_ENTITY)
+    state = hass.states.get(PACK_1_SOC_ENTITY)
     assert state is not None
     assert state.state == "85"

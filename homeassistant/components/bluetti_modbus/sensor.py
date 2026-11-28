@@ -441,8 +441,13 @@ async def async_setup_entry(
                 description=description,
                 unit_id=unit_id,
                 values=values,
+                # A pack keeps the number of the slot it was first seen in.
+                registered=device_registry.async_get_device_by_identifier(
+                    (DOMAIN, pack_serial), entry.entry_id
+                )
+                is not None,
             )
-            for unit_id, values in new_packs.values()
+            for pack_serial, (unit_id, values) in new_packs.items()
             for description in PACK_SENSOR_DESCRIPTIONS
         )
 
@@ -532,6 +537,7 @@ class BluettiModbusPackSensor(BluettiModbusEntity, SensorEntity):
         description: BluettiModbusSensorEntityDescription,
         unit_id: int,
         values: dict[str, Any],
+        registered: bool,
     ) -> None:
         """Initialize an expansion pack sensor."""
         super().__init__(entry=entry, field_name=description.key)
@@ -539,12 +545,18 @@ class BluettiModbusPackSensor(BluettiModbusEntity, SensorEntity):
         pack_serial = str(values["b_serial"])
         self._pack_serial = pack_serial
         self._attr_unique_id = f"{pack_serial}_{description.key}"
+        if registered:
+            # Leaves the device's name, and the number in it, as they are.
+            self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, pack_serial)})
+            return
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, pack_serial)},
             manufacturer="BLUETTI",
             model=_pack_model(values),
-            # The built-in pack is pack 1.
-            name=f"Pack {unit_id - EXPANSION_PACK_FIRST_SLAVE_ID + 2}",
+            translation_key="expansion_pack",
+            translation_placeholders={
+                "number": str(unit_id - EXPANSION_PACK_FIRST_SLAVE_ID + 1)
+            },
             serial_number=pack_serial,
             sw_version=_pack_firmware(values),
             via_device_id=entry.runtime_data.device_id,
