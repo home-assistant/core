@@ -64,6 +64,15 @@ def _add_wlan_device(fh_class_mock: type[FritzHosts]) -> dict[str, Any]:
     return wlan_device_node["node_interfaces"][0]["node_links"][0]
 
 
+def _services_with_link_properties(**link_properties: Any) -> dict[str, dict[str, Any]]:
+    """Return Fritz services with the WAN access type replaced by the given properties."""
+    services = deepcopy(MOCK_FB_SERVICES)
+    common_link_properties = services["WANCommonIFC1"]["GetCommonLinkProperties"]
+    del common_link_properties["NewWANAccessType"]
+    common_link_properties.update(link_properties)
+    return services
+
+
 @pytest.fixture
 def wlan_device_link(fh_class_mock: type[FritzHosts]) -> dict[str, Any]:
     """Fixture that adds a WLAN connected device to the mocked hosts."""
@@ -262,6 +271,37 @@ async def test_sensor_cpu_temp_unknown_on_request_error(
 
 
 @pytest.mark.parametrize(
+    ("fc_data", "expected_state"),
+    [
+        pytest.param(MOCK_FB_SERVICES, "DSL", id="dsl"),
+        pytest.param(
+            _services_with_link_properties(NewWANAccessType="X_AVM-DE_Fiber"),
+            "Fiber",
+            id="avm_prefix",
+        ),
+        pytest.param(
+            _services_with_link_properties(), STATE_UNKNOWN, id="not_reported"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_sensor_wan_access_type(
+    hass: HomeAssistant,
+    expected_state: str,
+) -> None:
+    """Test the WAN access type sensor state."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SENSOR]):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.mock_title_wan_access_type"))
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
     ("key", "attribute", "booting_value", "booted_value", "expected_state"),
     [
         pytest.param(
@@ -353,7 +393,7 @@ async def test_sensor_addon_infos_not_supported(
     entity_registry: er.EntityRegistry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test transmission rate and traffic sensors are not created when not supported."""
+    """Test sensors based on the WAN add-on infos are not created when not supported."""
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
@@ -362,6 +402,7 @@ async def test_sensor_addon_infos_not_supported(
         await hass.async_block_till_done()
 
     for entity_id in (
+        "sensor.mock_title_wan_access_type",
         "sensor.mock_title_upload_throughput",
         "sensor.mock_title_download_throughput",
         "sensor.mock_title_gb_sent",
