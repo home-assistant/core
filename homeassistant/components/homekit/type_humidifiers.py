@@ -421,7 +421,7 @@ class HumidifierDehumidifier(HomeAccessory):
         if (
             levels := _fan_speed_levels(new_state)
         ) is not None and levels != self._fan_speed_levels:
-            # RotationSpeed minStep is derived from the range, so rebuild
+            # minStep depends on the range
             self.async_reload()
             return
         self._async_update_fan_speed(new_state)
@@ -448,14 +448,12 @@ class HumidifierDehumidifier(HomeAccessory):
         if TYPE_CHECKING:
             assert self.linked_fan_speed_number
         fan_speed_state = self.hass.states.get(self.linked_fan_speed_number)
-        # HomeKit sends 0 together with Active=0 when turning the device off;
-        # keep showing the current speed instead
+        # HomeKit sends 0 with Active=0 when turning off
         if not percentage or (levels := _fan_speed_levels(fan_speed_state)) is None:
             self._async_update_fan_speed(fan_speed_state)
             return
         low, high, step, count = levels
-        # pyhap snaps the percentage to minStep, so the tolerance only absorbs
-        # float error, e.g. 66.67% of 3 levels must stay level 2
+        # 66.67% of 3 levels has to stay level 2
         level = min(
             count,
             max(
@@ -591,11 +589,7 @@ class HumidifierDehumidifier(HomeAccessory):
 
     @callback
     def _async_update_linked_chars(self) -> None:
-        """Update characteristics of linked entities from their current state.
-
-        Also called when a service call from HomeKit fails, which only resyncs
-        the humidifier itself.
-        """
+        """Update linked characteristics, also after a failed service call."""
         states = self.hass.states
         if self.linked_water_level_sensor:
             self._async_update_water_level(states.get(self.linked_water_level_sensor))
@@ -620,5 +614,5 @@ def _fan_speed_levels(
         return None
     if step <= 0 or high < low:
         return None
-    # Levels the step can reach; the tolerance absorbs float error like 0.1 steps
+    # 1e-9 for float steps like 0.1
     return low, high, step, math.floor((high - low) / step + 1e-9) + 1
