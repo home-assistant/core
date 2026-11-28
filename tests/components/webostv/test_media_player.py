@@ -5,8 +5,14 @@ from http import HTTPStatus
 from typing import Any
 from unittest.mock import MagicMock
 
-import aiohttp
-from aiowebostv import WebOsTvInfo, WebOsTvPairError
+from aiowebostv import (
+    WebOsTvCommandError,
+    WebOsTvConnectionError,
+    WebOsTvInfo,
+    WebOsTvPairError,
+    WebOsTvRegistrationError,
+    WebOsTvWakeError,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, mock_restore_cache
@@ -26,9 +32,8 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_VOLUME_LEVEL,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
     MediaPlayerState,
     MediaType,
 )
@@ -37,7 +42,6 @@ from homeassistant.components.webostv.const import (
     CONF_SOURCES,
     DOMAIN,
     LIVE_TV_APP_ID,
-    WebOsTvCommandError,
     WebOsTvService,
     WebOsTvServiceArgument,
 )
@@ -54,10 +58,10 @@ from homeassistant.const import (
     SERVICE_MEDIA_NEXT_TRACK,
     SERVICE_MEDIA_PAUSE,
     SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PLAY_PAUSE,
     SERVICE_MEDIA_PREVIOUS_TRACK,
     SERVICE_MEDIA_STOP,
     SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
     SERVICE_VOLUME_DOWN,
     SERVICE_VOLUME_MUTE,
     SERVICE_VOLUME_SET,
@@ -66,13 +70,15 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     EntityStateAttribute,
 )
-from homeassistant.core import CoreState, HomeAssistant, State
+from homeassistant.core import CoreState, HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_webostv
-from .const import CHANNEL_2, ENTITY_ID, TV_MODEL, TV_NAME
+from .const import CHANNEL_2, ENTITY_ID, FAKE_UUID, TV_MODEL, TV_NAME
+
+MAC_ADDRESS = "aa:bb:cc:dd:ee:ff"
 
 
 async def mock_scan_interval(
@@ -135,13 +141,17 @@ async def test_media_play_pause(hass: HomeAssistant, client) -> None:
     data = {ATTR_ENTITY_ID: ENTITY_ID}
 
     # After init state is playing - check pause call
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PLAY_PAUSE, data, True)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.MEDIA_PLAY_PAUSE, data, True
+    )
 
     client.pause.assert_called_once()
     client.play.assert_not_called()
 
     # After pause state is paused - check play call
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PLAY_PAUSE, data, True)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.MEDIA_PLAY_PAUSE, data, True
+    )
 
     client.play.assert_called_once()
     client.pause.assert_called_once()
@@ -191,7 +201,9 @@ async def test_select_source_with_empty_source_list(
         HomeAssistantError,
         match=f"Source nonexistent not found in the sources list for {ENTITY_ID}",
     ):
-        await hass.services.async_call(MP_DOMAIN, SERVICE_SELECT_SOURCE, data, True)
+        await hass.services.async_call(
+            MP_DOMAIN, MediaPlayerService.SELECT_SOURCE, data, True
+        )
 
     client.launch_app.assert_not_called()
     client.set_input.assert_not_called()
@@ -206,7 +218,9 @@ async def test_select_app_source(hass: HomeAssistant, client) -> None:
         ATTR_ENTITY_ID: ENTITY_ID,
         ATTR_INPUT_SOURCE: "Live TV",
     }
-    await hass.services.async_call(MP_DOMAIN, SERVICE_SELECT_SOURCE, data, True)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.SELECT_SOURCE, data, True
+    )
 
     client.launch_app.assert_called_once_with(LIVE_TV_APP_ID)
     client.set_input.assert_not_called()
@@ -221,7 +235,9 @@ async def test_select_input_source(hass: HomeAssistant, client) -> None:
         ATTR_ENTITY_ID: ENTITY_ID,
         ATTR_INPUT_SOURCE: "Input01",
     }
-    await hass.services.async_call(MP_DOMAIN, SERVICE_SELECT_SOURCE, data, True)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.SELECT_SOURCE, data, True
+    )
 
     client.launch_app.assert_not_called()
     client.set_input.assert_called_once_with("in1")
@@ -313,13 +329,14 @@ async def test_select_sound_output(
 
 async def test_device_info_startup_off(
     hass: HomeAssistant,
-    client,
+    client: MagicMock,
     device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test device info when device is off at startup."""
     tv_info = client.tv_info
     client.tv_info = WebOsTvInfo()
+    client.mac_addresses = {}
     client.tv_state.is_on = False
     entry = await setup_webostv(hass)
     await client.mock_state_update()
@@ -341,6 +358,10 @@ async def test_device_info_startup_off(
 
     # Device info is received when the client connects to the TV
     client.tv_info = tv_info
+    client.mac_addresses = {
+        "wired": "aa:bb:cc:dd:ee:01",
+        "wifi": "aa:bb:cc:dd:ee:02",
+    }
     client.is_connected.return_value = False
     await mock_scan_interval(hass, freezer)
 
@@ -370,6 +391,13 @@ async def test_entity_attributes(
 
     # Volume level not available
     client.tv_state.volume = None
+    await client.mock_state_update()
+    attrs = hass.states.get(ENTITY_ID).attributes
+
+    assert attrs.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+
+    # Sound output without volume control reports volume -1
+    client.tv_state.volume = -1
     await client.mock_state_update()
     attrs = hass.states.get(ENTITY_ID).attributes
 
@@ -431,7 +459,7 @@ async def test_play_media(hass: HomeAssistant, client, media_id, ch_id) -> None:
         ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
         ATTR_MEDIA_CONTENT_ID: media_id,
     }
-    await hass.services.async_call(MP_DOMAIN, SERVICE_PLAY_MEDIA, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
 
     client.set_channel.assert_called_once_with(ch_id)
 
@@ -451,7 +479,7 @@ async def test_play_media_channel_name_over_number(hass: HomeAssistant, client) 
         ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
         ATTR_MEDIA_CONTENT_ID: "20",
     }
-    await hass.services.async_call(MP_DOMAIN, SERVICE_PLAY_MEDIA, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
 
     client.set_channel.assert_called_once_with("ch_name_match")
 
@@ -473,7 +501,7 @@ async def test_play_media_duplicate_channel_number_selects_first(
         ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
         ATTR_MEDIA_CONTENT_ID: "5",
     }
-    await hass.services.async_call(MP_DOMAIN, SERVICE_PLAY_MEDIA, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
 
     client.set_channel.assert_called_once_with("ch_first")
 
@@ -606,11 +634,13 @@ async def test_app_id(hass: HomeAssistant, client) -> None:
 @pytest.mark.parametrize(
     "side_effect",
     [
-        pytest.param(TimeoutError(), id="timeout"),
-        pytest.param(ConnectionResetError(), id="connection_reset"),
         pytest.param(
-            aiohttp.ClientOSError(104, "Connection reset by peer"),
-            id="client_os_error",
+            WebOsTvConnectionError("Timed out connecting to ws://1.2.3.4:3000"),
+            id="connection_error",
+        ),
+        pytest.param(
+            WebOsTvRegistrationError("400 prevent registering your device with TV"),
+            id="registration_error",
         ),
     ],
 )
@@ -719,7 +749,9 @@ async def test_control_error_handling(
 
     data = {ATTR_ENTITY_ID: ENTITY_ID}
     with pytest.raises(HomeAssistantError, match=error_message):
-        await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PLAY, data, True)
+        await hass.services.async_call(
+            MP_DOMAIN, MediaPlayerService.MEDIA_PLAY, data, True
+        )
 
     assert client.play.call_count == int(is_on)
 
@@ -731,12 +763,13 @@ async def test_turn_off_when_device_is_off(hass: HomeAssistant, client) -> None:
     await client.mock_state_update()
 
     data = {ATTR_ENTITY_ID: ENTITY_ID}
-    await hass.services.async_call(MP_DOMAIN, SERVICE_TURN_OFF, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.TURN_OFF, data, True)
     assert client.power_off.call_count == 1
 
 
-async def test_supported_features(hass: HomeAssistant, client) -> None:
+async def test_supported_features(hass: HomeAssistant, client: MagicMock) -> None:
     """Test test supported features."""
+    client.mac_addresses = {}
     client.tv_state.sound_output = "lineout"
     await setup_webostv(hass)
     await client.mock_state_update()
@@ -835,6 +868,21 @@ WEBOS_23_TV_SPEAKER_SYNCABLE = {
     "volumeSyncable": True,
     "adjustVolume": True,
 }
+WEBOS_24_TV_AND_OPTICAL_NOT_SYNCABLE = {
+    "volumeLimitable": True,
+    "activeStatus": True,
+    "maxVolume": 100,
+    "ossActivate": False,
+    "volumeLimiter": "none",
+    "soundOutput": "tv_external_speaker",
+    "volume": 1,
+    "dedicatedSpeakerConnected": False,
+    "mode": "normal",
+    "externalDeviceControl": False,
+    "muteStatus": False,
+    "volumeSyncable": False,
+    "adjustVolume": True,
+}
 WEBOS_4_ARC_NO_SUPPORT_VOLUME = {
     "returnValue": True,
     "volumeMax": 100,
@@ -858,6 +906,18 @@ WEBOS_4_TV_SPEAKER_SUPPORT_VOLUME = {
     "slider": False,
     "active": False,
     "mute": False,
+}
+WEBOS_4_OPTICAL_NO_VOLUME_CONTROL = {
+    "returnValue": True,
+    "volumeMax": 100,
+    "scenario": "mastervolume_ext_speaker_optical",
+    "muted": False,
+    "subscribed": True,
+    "volume": -1,
+    "action": "requested",
+    "supportvolume": False,
+    "slider": False,
+    "active": False,
 }
 WEBOS_6_ARC_UNKNOWN = {
     "activeStatus": True,
@@ -895,6 +955,18 @@ SUPPORT_WEBOSTV_VOLUME_SET = (
             id="webos_23_tv_speaker",
         ),
         pytest.param(
+            "tv_external_speaker",
+            WEBOS_24_TV_AND_OPTICAL_NOT_SYNCABLE,
+            SUPPORT_WEBOSTV_VOLUME_SET,
+            id="webos_24_tv_and_optical_not_syncable",
+        ),
+        pytest.param(
+            "tv_speaker",
+            WEBOS_24_ARC_NOT_SYNCABLE,
+            SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME,
+            id="webos_22_not_syncable_stale_sound_output",
+        ),
+        pytest.param(
             "external_arc",
             WEBOS_4_ARC_NO_SUPPORT_VOLUME,
             SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME,
@@ -905,6 +977,12 @@ SUPPORT_WEBOSTV_VOLUME_SET = (
             WEBOS_4_TV_SPEAKER_SUPPORT_VOLUME,
             SUPPORT_WEBOSTV_VOLUME_SET,
             id="webos_4_support_volume",
+        ),
+        pytest.param(
+            "external_optical",
+            WEBOS_4_OPTICAL_NO_VOLUME_CONTROL,
+            SUPPORT_WEBOSTV,
+            id="webos_4_no_volume_control",
         ),
         pytest.param(
             "external_arc",
@@ -934,6 +1012,7 @@ async def test_supported_features_volume_status(
     expected: MediaPlayerEntityFeature,
 ) -> None:
     """Test volume set support follows the volume status reported by the TV."""
+    client.mac_addresses = {}
     client.tv_state.sound_output = sound_output
     client.tv_state.volume_status = volume_status
     await setup_webostv(hass)
@@ -947,6 +1026,7 @@ async def test_supported_features_volume_status_update(
     hass: HomeAssistant, client: MagicMock
 ) -> None:
     """Test volume set support is updated when the volume status changes."""
+    client.mac_addresses = {}
     client.tv_state.sound_output = "external_arc"
     await setup_webostv(hass)
     await client.mock_state_update()
@@ -968,8 +1048,11 @@ async def test_supported_features_volume_status_update(
     assert attrs[ATTR_SUPPORTED_FEATURES] == SUPPORT_WEBOSTV_VOLUME_SET
 
 
-async def test_cached_supported_features(hass: HomeAssistant, client) -> None:
+async def test_cached_supported_features(
+    hass: HomeAssistant, client: MagicMock
+) -> None:
     """Test test supported features."""
+    client.mac_addresses = {}
     client.tv_state.is_on = False
     client.tv_state.sound_output = None
     supported = (
@@ -1073,8 +1156,11 @@ async def test_cached_supported_features(hass: HomeAssistant, client) -> None:
     )
 
 
-async def test_supported_features_no_cache(hass: HomeAssistant, client) -> None:
+async def test_supported_features_no_cache(
+    hass: HomeAssistant, client: MagicMock
+) -> None:
     """Test supported features if device is off and no cache."""
+    client.mac_addresses = {}
     client.tv_state.is_on = False
     client.tv_state.sound_output = None
     await setup_webostv(hass)
@@ -1087,8 +1173,11 @@ async def test_supported_features_no_cache(hass: HomeAssistant, client) -> None:
     assert attrs[ATTR_SUPPORTED_FEATURES] == supported
 
 
-async def test_supported_features_ignore_cache(hass: HomeAssistant, client) -> None:
+async def test_supported_features_ignore_cache(
+    hass: HomeAssistant, client: MagicMock
+) -> None:
     """Test ignore cached supported features if device is on at startup."""
+    client.mac_addresses = {}
     mock_restore_cache(
         hass,
         [
@@ -1253,18 +1342,19 @@ async def test_update_media_state(hass: HomeAssistant, client) -> None:
 
 async def test_availability(
     hass: HomeAssistant,
-    client,
+    client: MagicMock,
     caplog: pytest.LogCaptureFixture,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test that availability status changes are set and logged correctly."""
+    client.mac_addresses = {}
     await setup_webostv(hass)
 
     # Initially available
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.ON
 
     # Make the entity go offline - should log unavailable message
-    client.connect.side_effect = TimeoutError
+    client.connect.side_effect = WebOsTvConnectionError
     client.is_connected.return_value = False
     await mock_scan_interval(hass, freezer)
 
@@ -1295,7 +1385,7 @@ async def test_availability(
     assert available_log not in caplog.text
 
     # Test offline again to ensure the flag resets properly
-    client.connect.side_effect = TimeoutError
+    client.connect.side_effect = WebOsTvConnectionError
     await mock_scan_interval(hass, freezer)
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
@@ -1338,10 +1428,11 @@ async def test_availability_during_startup(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test entity is not marked unavailable before Home Assistant is running."""
+    client.mac_addresses = {}
     hass.set_state(CoreState.starting)
     await setup_webostv(hass)
 
-    client.connect.side_effect = TimeoutError
+    client.connect.side_effect = WebOsTvConnectionError
     client.is_connected.return_value = False
     client.tv_state.is_on = False
     await mock_scan_interval(hass, freezer)
@@ -1355,3 +1446,113 @@ async def test_availability_during_startup(
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
     assert f"{TV_NAME} is unavailable" in caplog.text
+
+
+async def test_wake_after_restart(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Use persisted registry addresses while the TV is unreachable at startup."""
+    entry = await setup_webostv(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, FAKE_UUID), entry.entry_id
+    )
+    assert device is not None
+    device_registry.async_update_device(
+        device.id, new_connections={(dr.CONNECTION_NETWORK_MAC, MAC_ADDRESS)}
+    )
+    client.mac_addresses = {}
+    client.tv_state.is_on = False
+    client.is_connected.return_value = False
+    client.connect.side_effect = WebOsTvConnectionError
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await mock_scan_interval(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.TURN_ON
+    )
+    await hass.services.async_call(
+        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    client.turn_on.assert_awaited_once_with([MAC_ADDRESS])
+
+
+async def test_discover_mac(
+    hass: HomeAssistant, client: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Enable wake-up after a TV without saved MACs connects."""
+    client.mac_addresses = {}
+    client.is_connected.return_value = False
+    await setup_webostv(hass)
+    assert (
+        not hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.TURN_ON
+    )
+    client.mac_addresses = {"wired": MAC_ADDRESS}
+    await mock_scan_interval(hass, freezer)
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.TURN_ON
+    )
+    await hass.services.async_call(
+        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    client.turn_on.assert_awaited_once_with([MAC_ADDRESS])
+
+
+@pytest.mark.parametrize(
+    "macs",
+    [
+        pytest.param({}, id="no-mac"),
+        pytest.param({"wired": MAC_ADDRESS}, id="known-mac"),
+    ],
+)
+async def test_automation_priority(
+    hass: HomeAssistant,
+    client: MagicMock,
+    service_calls: list[ServiceCall],
+    macs: dict[str, str],
+) -> None:
+    """Always prefer the user's turn-on automation."""
+    client.mac_addresses = macs
+    await setup_webostv(hass)
+    client.tv_state.is_on = False
+    await client.mock_state_update()
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: [
+                {
+                    "triggers": [
+                        {"trigger": "webostv.turn_on", "entity_id": ENTITY_ID}
+                    ],
+                    "actions": [{"action": "test.automation"}],
+                }
+            ]
+        },
+    )
+    await hass.services.async_call(
+        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    assert service_calls[-1].service == "automation"
+    client.turn_on.assert_not_awaited()
+
+
+async def test_wake_error(hass: HomeAssistant, client: MagicMock) -> None:
+    """Translate a library wake-up error for the action caller."""
+    client.mac_addresses = {"wired": MAC_ADDRESS}
+    await setup_webostv(hass)
+    client.tv_state.is_on = False
+    client.turn_on.side_effect = WebOsTvWakeError
+    await client.mock_state_update()
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        )
+    assert err.value.translation_key == "wake_failed"
