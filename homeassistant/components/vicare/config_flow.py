@@ -85,6 +85,13 @@ class ViCareFlowHandler(
                 ),
             )
 
+    def _has_legacy_entries(self) -> bool:
+        """Return if an entry needs migration through reconfiguration."""
+        return any(
+            _is_legacy_unique_id(entry.unique_id)
+            for entry in self._async_current_entries(include_ignore=False)
+        )
+
     @override
     async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
         """Create an entry after OAuth or update existing for reauth."""
@@ -104,9 +111,9 @@ class ViCareFlowHandler(
             self.logger.exception("Invalid user data received from Viessmann")
             return self.async_abort(reason="unknown")
 
-        if self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE) and any(
-            _is_legacy_unique_id(entry.unique_id)
-            for entry in self._async_current_entries(include_ignore=False)
+        if (
+            self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE)
+            and self._has_legacy_entries()
         ):
             return self.async_abort(reason="legacy_reconfigure_required")
 
@@ -141,6 +148,18 @@ class ViCareFlowHandler(
             title=account_name,
             data=data,
         )
+
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle a flow start."""
+        if (
+            self.source not in (SOURCE_REAUTH, SOURCE_RECONFIGURE)
+            and self._has_legacy_entries()
+        ):
+            return self.async_abort(reason="legacy_reconfigure_required")
+        return await super().async_step_user(user_input)
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]

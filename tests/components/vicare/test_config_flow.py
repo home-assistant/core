@@ -165,28 +165,22 @@ async def test_duplicate_account_flow(
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
-@pytest.mark.usefixtures("current_request_with_host")
 @pytest.mark.parametrize(
     "legacy_unique_id",
     [None, "ViCare", format_mac(MOCK_MAC)],
     ids=["no_unique_id", "legacy_name", "mac_unique_id"],
 )
-async def test_duplicate_legacy_account_flow(
+async def test_legacy_entry_blocks_new_user_flow(
     hass: HomeAssistant,
-    hass_client_no_auth: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
     mock_config_entry: MockConfigEntry,
     legacy_unique_id: str | None,
 ) -> None:
-    """Test that a legacy entry is detected as a duplicate account."""
+    """Test that a legacy entry blocks a new flow before OAuth starts."""
     _make_legacy_entry(mock_config_entry, legacy_unique_id).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-
-    _mock_user_response(aioclient_mock)
-    result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "legacy_reconfigure_required"
@@ -600,6 +594,22 @@ async def test_dhcp_ignored_gateway_does_not_block_other_gateway(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == USER_ID
+
+
+async def test_dhcp_legacy_entry_blocks_new_flow(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test that DHCP discovery stops before OAuth when a legacy entry exists."""
+    _make_legacy_entry(mock_config_entry, "ViCare").add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_DHCP, "discovery_key": DHCP_DISCOVERY_KEY},
+        data=DHCP_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "legacy_reconfigure_required"
 
 
 @pytest.mark.usefixtures("current_request_with_host")
