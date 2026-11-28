@@ -36,7 +36,7 @@ from homeassistant.helpers.typing import StateType
 
 from .const import DOMAIN
 from .coordinator import BluettiModbusConfigEntry
-from .entity import BluettiModbusEntity
+from .entity import BluettiModbusEntity, built_in_battery_identifier
 
 PARALLEL_UPDATES = 0
 
@@ -509,7 +509,9 @@ class BluettiModbusSensor(BluettiModbusEntity, SensorEntity):
         self.entity_description = description
         if description.key in BUILT_IN_BATTERY_KEYS:
             self._attr_device_info = ChildDeviceInfo(
-                identifiers={(DOMAIN, f"{entry.runtime_data.serial}_battery")},
+                identifiers={
+                    (DOMAIN, built_in_battery_identifier(entry.runtime_data.serial))
+                },
                 parent_device_id=entry.runtime_data.device_id,
                 translation_key="built_in_battery",
             )

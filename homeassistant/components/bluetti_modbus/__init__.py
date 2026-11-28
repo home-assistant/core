@@ -32,7 +32,7 @@ from .coordinator import (
     BluettiModbusRuntimeData,
 )
 from .device import bms_device, expansion_pack, pack_summary, restricted_device
-from .entity import bluetti_modbus_device_info
+from .entity import bluetti_modbus_device_info, built_in_battery_identifier
 
 PLATFORMS = [Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
 
@@ -142,7 +142,10 @@ async def async_remove_config_entry_device(
     if entry.state is not ConfigEntryState.LOADED:
         return False
     runtime_data = entry.runtime_data
-    attached = {runtime_data.serial, f"{runtime_data.serial}_battery"} | {
+    attached = {
+        runtime_data.serial,
+        built_in_battery_identifier(runtime_data.serial),
+    } | {
         str(values["b_serial"])
         for values in runtime_data.coordinator.pack_values.values()
     }
