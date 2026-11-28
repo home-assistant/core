@@ -15,6 +15,7 @@ import uuid
 from xml.etree.ElementTree import ParseError
 
 from freezegun.api import FrozenDateTimeFactory
+from pyhik.constants import CAM_DEVICE
 from pyhik.isapi import (
     ISAPIAuthError,
     ISAPIConnectionError,
@@ -67,6 +68,7 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAs
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
+    ConfigEntryError,
     ConfigEntryNotReady,
     HomeAssistantError,
 )
@@ -172,7 +174,7 @@ async def test_image_settings_client_closed_on_shutdown(
     Home Assistant does not unload the entry when it stops.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
@@ -242,7 +244,7 @@ async def test_image_settings_discovered_while_shutting_down_are_closed(
     await setup_integration(hass, mock_config_entry)
     hass.set_state(CoreState.running)
 
-    assert mock_config_entry.runtime_data.image_coordinator is None
+    assert not mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.close.assert_called_once()
 
 
@@ -266,7 +268,7 @@ async def test_image_settings_read_while_shutting_down_are_closed(
     await setup_integration(hass, mock_config_entry)
     hass.set_state(CoreState.running)
 
-    assert mock_config_entry.runtime_data.image_coordinator is None
+    assert not mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.close.assert_called_once()
     assert not hass.states.async_entity_ids("switch")
 
@@ -397,6 +399,39 @@ async def test_setup_entry_nvr_fetches_events(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_hik_nvr.return_value.get_event_triggers.assert_called_once()
     mock_hik_nvr.return_value.inject_events.assert_called_once()
+
+
+async def test_a_camera_keeps_its_type_and_its_events(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a camera that reports events is not read as an NVR."""
+    camera = mock_hikcamera.return_value
+    camera.device_type = CAM_DEVICE
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert camera.device_type == CAM_DEVICE
+    camera.get_event_triggers.assert_not_called()
+
+
+async def test_a_camera_without_events_reads_them_as_an_nvr_does(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a camera that reports no events gets them from its triggers."""
+    camera = mock_hikcamera.return_value
+    camera.current_event_states = {}
+    camera.get_event_triggers.return_value = {"VMD": [1]}
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    camera.get_event_triggers.assert_called_once()
+    camera.inject_events.assert_called_once()
 
 
 async def test_setup_entry_nvr_skips_videoloss(
@@ -556,19 +591,24 @@ async def test_setup_unreachable_device_is_retried(
     assert not hass.config_entries.flow.async_progress()
 
 
-async def test_image_settings_are_not_read_from_an_nvr(
+async def test_nvr_without_image_settings_still_loads(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_hikcamera: MagicMock,
     mock_isapi_client: MagicMock,
 ) -> None:
-    """Test that no image settings client is created for an NVR."""
+    """Test that an NVR whose cameras have no image settings loads as before."""
     mock_hikcamera.return_value.get_type = "NVR"
 
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    mock_isapi_client.assert_not_called()
+    mock_isapi_client.return_value.get_image_channels.assert_called_once_with(
+        proxy=True
+    )
+    mock_isapi_client.return_value.get_image_settings.assert_not_called()
+    mock_isapi_client.return_value.close.assert_called_once()
+    assert not mock_config_entry.runtime_data.image_coordinators
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -637,7 +677,7 @@ async def test_camera_without_readable_image_settings_still_loads(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.runtime_data.image_coordinator is None
+    assert not mock_config_entry.runtime_data.image_coordinators
     mock_isapi_client.return_value.close.assert_called_once()
     assert [
         record.getMessage()
@@ -660,7 +700,7 @@ async def test_unreadable_image_values_do_not_stop_the_camera_loading(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.runtime_data.image_coordinator is None
+    assert not mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.close.assert_called_once()
     assert "Unable to read the image values" in caplog.text
     assert hass.states.async_entity_ids("binary_sensor")
@@ -679,7 +719,7 @@ async def test_image_settings_are_tried_again_after_a_failure(
     getattr(mock_image_settings, failing).side_effect = ISAPIConnectionError("timeout")
 
     await setup_integration(hass, mock_config_entry)
-    assert mock_config_entry.runtime_data.image_coordinator is None
+    assert not mock_config_entry.runtime_data.image_coordinators
 
     getattr(mock_image_settings, failing).side_effect = None
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
@@ -687,7 +727,7 @@ async def test_image_settings_are_tried_again_after_a_failure(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.runtime_data.image_coordinator is not None
+    assert mock_config_entry.runtime_data.image_coordinators
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -703,7 +743,7 @@ async def test_image_settings_are_tried_again_after_a_server_error(
     mock_image_settings.get_image_settings.side_effect = ISAPIError("busy", status)
 
     await setup_integration(hass, mock_config_entry)
-    assert mock_config_entry.runtime_data.image_coordinator is None
+    assert not mock_config_entry.runtime_data.image_coordinators
 
     mock_image_settings.get_image_settings.side_effect = None
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
@@ -711,7 +751,7 @@ async def test_image_settings_are_tried_again_after_a_server_error(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.runtime_data.image_coordinator is not None
+    assert mock_config_entry.runtime_data.image_coordinators
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -745,7 +785,7 @@ async def test_a_camera_that_stays_offline_is_reloaded_less_and_less_often(
     mock_image_settings.get_image_settings.side_effect = None
     calls = mock_image_settings.get_image_settings.call_count
     assert await _wait(IMAGE_SETTINGS_RETRY_INTERVAL * 4) > calls
-    assert mock_config_entry.runtime_data.image_coordinator is not None
+    assert mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("down")
     assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -815,7 +855,7 @@ async def test_image_values_are_not_retried_when_the_camera_will_not_give_them(
     """Test a camera that refuses the values is not reloaded again and again."""
     mock_image_settings.get_image_values.side_effect = error
     await setup_integration(hass, mock_config_entry)
-    assert mock_config_entry.runtime_data.image_coordinator is None
+    assert not mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.reset_mock()
 
     freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
@@ -940,6 +980,7 @@ async def test_a_setup_whose_settings_are_replaced_while_it_connects_ends(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
 ) -> None:
     """Test a setup ends when settings are saved while it connects.
 
@@ -1254,6 +1295,61 @@ async def test_a_discovery_close_cancelled_before_it_ran_is_tried_again(
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
+async def test_an_unload_whose_client_close_fails_still_unloads(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test a failed close of the image settings client does not fail the unload.
+
+    The platforms are gone, and the client closes itself later: the entry can be
+    set up again without a restart.
+    """
+    await setup_integration(hass, mock_config_entry)
+    mock_image_settings.close.side_effect = [OSError("stuck"), None]
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+    freezer.tick(STOP_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_image_settings.close.call_count == 2
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("mock_hikcamera", "mock_image_settings")
+async def test_a_refusal_while_the_image_platforms_are_set_up_fails_the_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a password refused while the image entities are added stops the setup.
+
+    The stream and the polling stop with the refusal: a setup that goes on would be
+    loaded with nothing running.
+    """
+    setup_switches = switch.async_setup_entry
+
+    async def _refused_meanwhile(
+        hass: HomeAssistant, entry: MockConfigEntry, add_entities: Any
+    ) -> None:
+        await setup_switches(hass, entry, add_entities)
+        # As a worker records a 401, before the event loop marks it.
+        entry.runtime_data.rejected_in_a_worker = True
+
+    with patch.object(switch, "async_setup_entry", _refused_meanwhile):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert any(
+        flow["context"]["source"] == SOURCE_REAUTH
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    )
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
 async def test_image_settings_client_closed_on_unload(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1510,7 +1606,8 @@ async def test_a_setup_that_fails_while_reading_the_image_settings_leaves_nothin
 
     A setup that fails does not call async_unload_entry.
     """
-    mock_image_settings.get_image_settings.side_effect = RuntimeError("boom")
+    # What stops a setup, as new settings saved meanwhile do.
+    mock_image_settings.get_image_settings.side_effect = ConfigEntryError("boom")
 
     await setup_integration(hass, mock_config_entry)
 
@@ -1527,6 +1624,26 @@ async def test_a_setup_that_fails_while_reading_the_image_settings_leaves_nothin
     # The client is closed, and the stream is stopped.
     mock_image_settings.close.assert_called_once()
     mock_hikcamera.return_value.disconnect.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_an_unexpected_error_reading_the_image_settings_leaves_them_out(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a camera whose image settings cannot be parsed is still set up.
+
+    They are optional: the video and the events go on without them.
+    """
+    mock_image_settings.get_image_settings.side_effect = ValueError("bad XML")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not mock_config_entry.runtime_data.image_coordinators
+    assert "Unexpected error reading the image settings" in caplog.text
 
 
 async def test_a_setup_that_fails_after_reading_the_image_settings_leaves_nothing(
@@ -4933,7 +5050,7 @@ async def test_image_values_are_retried_only_when_they_may_work_later(
     """Test the values follow the same rule as the settings: busy or unreachable."""
     mock_image_settings.get_image_values.side_effect = error
     await setup_integration(hass, mock_config_entry)
-    assert mock_config_entry.runtime_data.image_coordinator is None
+    assert not mock_config_entry.runtime_data.image_coordinators
 
     with patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload:
         freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
@@ -5010,6 +5127,30 @@ async def test_image_settings_are_not_retried_while_home_assistant_stops(
     hass.set_state(CoreState.running)
 
     schedule_reload.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_no_retry_of_the_image_settings_once_a_worker_saw_a_refusal(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the retry does not reload with a password a request was just refused.
+
+    The worker records the refusal before the event loop marks it: a reload then
+    would send it again.
+    """
+    mock_image_settings.get_image_settings.side_effect = ISAPIConnectionError("timeout")
+    await setup_integration(hass, mock_config_entry)
+    calls = mock_image_settings.get_image_settings.call_count
+    mock_config_entry.runtime_data.rejected_in_a_worker = True
+
+    freezer.tick(IMAGE_SETTINGS_RETRY_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_image_settings.get_image_settings.call_count == calls
 
 
 @pytest.mark.usefixtures("mock_hikcamera")

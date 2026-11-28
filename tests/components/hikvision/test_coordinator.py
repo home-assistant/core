@@ -140,7 +140,7 @@ async def test_a_write_queued_behind_the_unload_is_refused(
     polling does not stop it, and the client is closed by then.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -190,7 +190,7 @@ async def test_a_cancelled_write_keeps_the_client_until_the_request_ends(
     or the unload closing the client, must not use the client at the same time.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -271,6 +271,48 @@ async def test_a_cancelled_write_that_gets_a_401_still_rejects_the_password(
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
+@pytest.mark.parametrize(("status", "rejected"), [(401, True), (403, False)])
+@pytest.mark.usefixtures("mock_image_settings")
+async def test_a_cancelled_download_that_gets_a_401_still_rejects_the_password(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    status: int,
+    rejected: bool,
+) -> None:
+    """Test a 401 to a diagnostics request is dealt with though it was cancelled.
+
+    A 403 only refuses that request: the password is not rejected.
+    """
+    await setup_integration(hass, mock_config_entry)
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
+    started = threading.Event()
+    finish = threading.Event()
+
+    def _rejected_read() -> str:
+        started.set()
+        finish.wait(5)
+        raise ISAPIAuthError("Refused", status)
+
+    request = hass.async_create_task(
+        coordinator.async_diagnostics_request(_rejected_read)
+    )
+    await _wait_until(started)
+    request.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert coordinator.credentials_rejected is rejected
+    assert mock_hikcamera.return_value.disconnect.call_count == int(rejected)
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == [SOURCE_REAUTH] * rejected
+
+
 @pytest.mark.usefixtures("mock_hikcamera")
 async def test_a_refused_write_shows_what_was_switched_off_for_it(
     hass: HomeAssistant,
@@ -282,7 +324,7 @@ async def test_a_refused_write_shows_what_was_switched_off_for_it(
     The camera refused the change itself, so no poll follows.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     hlc = "switch.front_camera_highlight_compensation"
     assert hass.states.get(hlc).state == STATE_ON
     mock_image_settings.set_image_setting.return_value = ImageWriteResult(
@@ -306,7 +348,7 @@ async def test_each_write_is_logged_with_what_the_camera_answered(
 ) -> None:
     """Test the debug log shows each write, then the camera's answer."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     caplog.set_level(logging.DEBUG, "homeassistant.components.hikvision")
     title = mock_config_entry.title
 
@@ -378,7 +420,7 @@ async def test_a_write_rejected_during_a_reload_does_not_ask_for_credentials(
     is still recorded, so nothing queued sends the old password again.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -412,7 +454,7 @@ async def test_a_poll_rejected_during_a_reload_does_not_ask_for_credentials(
 ) -> None:
     """Test a 401 of a poll that ends once shutdown has started starts no reauth."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -522,7 +564,7 @@ async def test_a_poll_queued_behind_a_rejected_write_during_shutdown_is_skipped(
     which would start a reauthentication while the entry reloads.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -560,7 +602,7 @@ async def test_a_poll_rejected_as_the_unload_begins_does_not_ask_for_credentials
 ) -> None:
     """Test a 401 whose stream stop overlaps the start of an unload starts no reauth."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
 
     def _unload_begins() -> None:
         coordinator.unloading = True
@@ -586,7 +628,7 @@ async def test_a_write_rejected_as_the_unload_begins_does_not_ask_for_credential
 ) -> None:
     """Test a write's 401 whose stream stop overlaps an unload starts no reauth."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
 
     def _unload_begins() -> None:
         coordinator.unloading = True
@@ -644,7 +686,7 @@ async def test_a_rejection_deferred_by_a_failed_unload_is_dealt_with(
     The stream would otherwise keep sending the rejected password.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -748,7 +790,7 @@ async def test_a_write_while_unloading_does_not_poll(
     The poll would only be refused, and make the entities unavailable.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     polls = mock_image_settings.get_image_values.call_count
 
     coordinator.unloading = True
@@ -775,7 +817,7 @@ async def test_refreshes_after_a_rejected_poll_send_nothing(
     The log says so, once.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.get_image_values.side_effect = ISAPIAuthError(
         "Invalid credentials", 401
     )
@@ -850,7 +892,7 @@ async def test_a_poll_after_the_credentials_were_replaced_asks_for_nothing(
     replaces.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.get_image_values.side_effect = ISAPIAuthError(
         "Invalid credentials", 401
     )
@@ -898,7 +940,7 @@ async def test_a_cancelled_write_still_shows_what_it_changed(
     it. An accepted write is followed by a refresh, once the lock is free.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     coordinator.async_set_updated_data(
         {**coordinator.data, HLC_PATH: "false", "WDR/enabled": "true"}
     )
@@ -941,7 +983,7 @@ async def test_a_cancelled_write_that_fails_still_shows_what_it_switched_off(
     state anyway.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     events = async_capture_events(hass, EVENT_IMAGE_SETTING_CHANGED)
     started = threading.Event()
     finish = threading.Event()
@@ -1033,7 +1075,7 @@ async def test_a_poll_queued_when_new_credentials_are_saved_sends_nothing(
 ) -> None:
     """Test a poll that starts after new credentials were saved sends nothing."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.get_image_values.reset_mock()
 
     with _saved_while_queued(hass, mock_config_entry):
@@ -1054,7 +1096,7 @@ async def test_a_write_queued_when_new_credentials_are_saved_sends_nothing(
 ) -> None:
     """Test a write that starts after new credentials were saved sends nothing."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
 
     with (
         _saved_while_queued(hass, mock_config_entry),
@@ -1215,7 +1257,7 @@ async def test_a_rejection_cancelled_while_the_stream_stops_still_completes(
     credentials, while every later write fails.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     error = ISAPIAuthError("Invalid credentials", 401)
     mock_image_settings.set_image_setting.side_effect = error
     mock_image_settings.get_image_values.side_effect = error
@@ -1259,7 +1301,7 @@ async def test_an_unload_cancelled_while_a_request_runs_still_closes_the_client(
 ) -> None:
     """Test the client is closed once the request ends, though the unload is gone."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -1530,7 +1572,7 @@ async def test_an_unload_cancelled_while_the_stream_stops_still_closes_the_clien
     The platforms are gone by then: the client must not stay open.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -1637,7 +1679,7 @@ async def test_an_unload_cancelled_while_the_platforms_unload_still_ends(
     Every cancellation requested meanwhile is withdrawn, also when there are two.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
 
     result = await _async_cancel_an_unload(
         hass, mock_config_entry, platforms_error, cancels
@@ -1780,7 +1822,7 @@ async def test_the_close_keeps_the_client_though_its_future_is_cancelled(
 ) -> None:
     """Test the coordinator's close holds the lock until the client is closed."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -1989,7 +2031,7 @@ async def test_a_close_cancelled_before_it_ran_is_tried_again(
     fail after its platforms are gone, with the client left open.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     close = mock_image_settings.close
     close.reset_mock()
     queued: list[asyncio.Future[Any]] = []
@@ -2016,7 +2058,7 @@ async def test_a_close_cancelled_before_it_ran_is_still_owed(
 ) -> None:
     """Test the client only counts as closed once its close has run."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     close = mock_image_settings.close
     close.reset_mock()
     queued: list[asyncio.Future[Any]] = []
@@ -2109,7 +2151,7 @@ async def test_a_write_rejected_while_home_assistant_stops_asks_for_nothing(
     Home Assistant's stop only stops the stream: the coordinator is not shut down.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -2142,7 +2184,7 @@ async def test_a_poll_rejected_while_home_assistant_stops_asks_for_nothing(
 ) -> None:
     """Test a 401 of a poll that ends while Home Assistant stops starts no reauth."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
 
@@ -2184,7 +2226,7 @@ async def test_a_write_that_ends_while_home_assistant_stops_does_not_poll(
     Also when it was cancelled: the refresh would only send another request.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     polls = mock_image_settings.get_image_values.call_count
     started = threading.Event()
     finish = threading.Event()
@@ -2220,7 +2262,7 @@ async def test_a_write_queued_while_home_assistant_stops_is_refused(
     The one already sent still ends, and shows what it changed.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
     sent: list[str] = []
@@ -2262,7 +2304,7 @@ async def test_a_failed_stream_stop_after_a_rejected_write_still_asks_for_creden
     With polling disabled, nothing else would ask for new credentials.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.set_image_setting.side_effect = ISAPIAuthError(
         "Invalid credentials", 401
     )
@@ -2341,7 +2383,7 @@ async def test_a_conflict_on_another_setting_shows_the_cameras_code(
     A write to anything else did not turn highlight compensation, WDR or defog on.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.set_image_setting.return_value = ImageWriteResult(
         False, 403, sub_status
     )
@@ -2396,7 +2438,7 @@ async def test_a_conflict_message_fits_the_setting_and_its_value(
     camera's code.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.set_image_setting.return_value = ImageWriteResult(
         False, 403, sub_status
     )
@@ -2418,7 +2460,7 @@ async def test_a_conflict_whose_blocker_was_switched_off_shows_the_cameras_code(
     Telling to turn WDR off first would be wrong: it is off already.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.set_image_setting.return_value = ImageWriteResult(
         False, 403, "WDROrDehazeMutexHLC", also_changed={"WDR/mode": "close"}
     )
@@ -2443,7 +2485,7 @@ async def test_a_rejection_after_an_unload_that_closed_the_client_is_dealt_with(
     the rejected password.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.set_image_setting.side_effect = ISAPIAuthError(
         "Invalid credentials", 401
     )
@@ -2660,7 +2702,7 @@ async def test_a_rejection_deferred_by_a_cancelled_unload(
     If it works, the entry is gone, and nothing is asked for.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.set_image_setting.side_effect = ISAPIAuthError(
         "Invalid credentials", 401
     )
@@ -2722,7 +2764,7 @@ async def test_a_rejection_deferred_by_an_unload_as_home_assistant_stops_is_drop
 ) -> None:
     """Test a failed unload while Home Assistant stops asks for no credentials."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.set_image_setting.side_effect = ISAPIAuthError(
         "Invalid credentials", 401
     )
@@ -2822,7 +2864,7 @@ async def test_a_refused_write_after_a_failed_poll_keeps_the_entities_unavailabl
     Only those values are known: the others are stale since the poll failed.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     mock_image_settings.get_image_values.side_effect = ISAPIConnectionError("timeout")
     freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
     async_fire_time_changed(hass)
@@ -2863,7 +2905,7 @@ async def test_a_write_after_a_failed_poll_waits_for_a_poll_to_be_available(
     available again, once a poll works.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     values = dict(mock_image_settings.get_image_values.return_value)
     mock_image_settings.get_image_values.side_effect = ISAPIConnectionError("timeout")
     freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
@@ -3132,7 +3174,7 @@ async def test_a_rejection_after_a_cancelled_poll_makes_the_switches_unavailable
     A cancelled refresh records that it failed without telling the entities.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
     values = mock_image_settings.get_image_values.return_value
@@ -3188,7 +3230,7 @@ async def test_a_retirement_after_a_cancelled_poll_makes_the_switches_unavailabl
     A cancelled refresh records that it failed without telling the entities.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
     values = mock_image_settings.get_image_values.return_value
@@ -3272,7 +3314,7 @@ async def test_an_action_after_a_successful_unload_is_refused_as_closed(
     The unload removed the entry's runtime data meanwhile.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
 
     with pytest.raises(HomeAssistantError) as err:
@@ -3408,7 +3450,7 @@ async def test_a_close_that_fails_is_tried_again(
     What failed, such as the clean-up of a failed setup, may not come back to it.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     close = mock_image_settings.close
     close.reset_mock()
     close.side_effect = [OSError("stuck"), OSError("stuck"), None]
@@ -3439,7 +3481,7 @@ async def test_a_close_that_fails_while_cancelled_is_tried_again(
     The cancellation passes on, and the client is closed by a retry.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
+    [coordinator] = mock_config_entry.runtime_data.image_coordinators
     started = threading.Event()
     finish = threading.Event()
     closes: list[int] = []
@@ -3478,25 +3520,22 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
     """Test the setup's client is closed later if its closes fail as it is cancelled.
 
     A camera without image settings has its client closed by the setup, which is
-    cancelled while it closes, and again while it closes once more.
+    cancelled while it closes.
     """
     mock_config_entry.add_to_hass(hass)
-    started = [threading.Event(), threading.Event()]
-    finish = [threading.Event(), threading.Event()]
+    started = threading.Event()
+    finish = threading.Event()
     closes: list[int] = []
     client = MagicMock()
     client.get_image_settings.side_effect = ISAPINotSupportedError("Not supported")
 
-    def _failing(step: int) -> Callable[[], None]:
-        def _fail() -> None:
-            started[step].set()
-            finish[step].wait(5)
-            raise OSError("stuck")
+    def _fail() -> None:
+        started.set()
+        finish.wait(5)
+        raise OSError("stuck")
 
-        return _fail
-
-    # Two that fail as the setup is cancelled, then one that works.
-    outcomes = [_failing(0), _failing(1), lambda: None]
+    # One that fails as the setup is cancelled, then one that works.
+    outcomes = [_fail, lambda: None]
 
     def _close() -> None:
         closes.append(1)
@@ -3507,17 +3546,16 @@ async def test_a_setup_close_that_fails_while_cancelled_is_tried_again(
         setup = hass.async_create_task(
             hass.config_entries.async_setup(mock_config_entry.entry_id)
         )
-        for step in range(2):
-            await hass.async_add_executor_job(started[step].wait, 5)
-            setup.cancel()
-            await asyncio.sleep(0)
-            finish[step].set()
+        await hass.async_add_executor_job(started.wait, 5)
+        setup.cancel()
+        await asyncio.sleep(0)
+        finish.set()
         with pytest.raises(asyncio.CancelledError):
             await setup
-    assert len(closes) == 2
+    assert len(closes) == 1
 
     freezer.tick(STOP_RETRY_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert len(closes) == 3
+    assert len(closes) == 2

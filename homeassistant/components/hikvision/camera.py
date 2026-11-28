@@ -166,11 +166,17 @@ class _StreamOutput(Protocol):
         """Wake what waits for a segment, for good."""
 
 
+async def _async_never_start() -> None:
+    """Start nothing: what a retired stream does when asked to start."""
+
+
 async def _async_retire_stream(stream: Stream, outputs: list[_StreamOutput]) -> None:
     """Stop a video stream for good, and take the credentials out of it.
 
-    A request that got the stream before can still start it, even twice (an HLS
-    playlist request): it is stopped twice, and keeps no credentials to send.
+    A request that got the stream before can still start it: its start is made a
+    no-op first, and one already waiting on the stream's lock runs before the stop,
+    which ends it. Only for this stream, which the camera no longer uses: one that
+    is stopped otherwise can still be started again.
 
     The outputs are those an earlier attempt found, which its stop dropped: kept
     by the camera, and added to, until an attempt succeeds.
@@ -180,6 +186,9 @@ async def _async_retire_stream(stream: Stream, outputs: list[_StreamOutput]) -> 
     stream.dynamic_stream_settings = replace(
         stream.dynamic_stream_settings, preload_stream=False
     )
+    # Before the stop: a start made after it would contact the device for good, as
+    # the worker tries again on its own, with no credentials to send.
+    stream.start = _async_never_start  # type: ignore[method-assign]
     stream.update_source(str(URL(stream.source, encoded=True).with_user(None)))
     # Stream.stop() drops its outputs without ending them: what waits for a
     # segment, such as a recording, would wait for good. Kept for a stop tried

@@ -32,7 +32,10 @@ from homeassistant.components.camera import (
     async_register_webrtc_provider,
 )
 from homeassistant.components.hikvision import PLATFORMS
-from homeassistant.components.hikvision.camera import SOURCE_USERS_TIMEOUT
+from homeassistant.components.hikvision.camera import (
+    SOURCE_USERS_TIMEOUT,
+    _async_retire_stream,
+)
 from homeassistant.components.hikvision.const import DOMAIN, SIGNAL_CREDENTIALS_REJECTED
 from homeassistant.components.hikvision.coordinator import (
     SCAN_INTERVAL,
@@ -2457,10 +2460,12 @@ async def test_a_rejection_while_the_camera_is_added_unregisters_its_provider(
         await setup
         await hass.async_block_till_done()
 
-    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
-    assert entity is not None
+    # The setup stops: refused, nothing would run.
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    [entity] = provider.registered
     assert entity.webrtc_provider is None
-    assert provider.unregistered == [entity, entity]
+    # At the rejection, missed otherwise, then by the removal of the failed setup.
+    assert provider.unregistered == [entity] * 3
     unregister()
 
 
@@ -2529,10 +2534,11 @@ async def test_requests_during_a_rejection_never_send_the_password_again(
     A start that waits on the stream's lock, joining a worker that ended, makes a
     new one before the stop runs. An HLS playlist request starts the stream, then
     starts it again once it added its output: one whose first start waited on the
-    lock makes its second one after the stop. A request for the stream's URL that
-    waited the same way gives it a new token after the stop. No worker started
-    after the rejection has the credentials, each is stopped, and the new token is
-    cleared.
+    lock would make its second one after the stop, which starts nothing. A request
+    for the stream's URL that waited the same way gives it a new token after the
+    stop. No worker started after the rejection has the credentials, each is
+    stopped, and the new token is cleared. A request that got the stream before
+    starts nothing either once it is retired.
     """
     await setup_integration(hass, mock_config_entry)
     entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
@@ -2587,15 +2593,17 @@ async def test_requests_during_a_rejection_never_send_the_password_again(
             await playlist
             assert await url
             await hass.async_block_till_done()
+            await _playlist_request()
+            await hass.async_block_till_done()
             running = [control for control, _ in workers if not control.is_stopped]
         finally:
             for control, _ in workers:
                 control.stop()
 
-    # The queued playlist request started one before the stop, and one after.
-    assert len(workers) == 3
+    # The queued playlist request started one before the stop, and none after.
+    assert len(workers) == 2
     assert workers[0][1] == SOURCE
-    assert [URL(source).user for _, source in workers[1:]] == [None, None]
+    assert URL(workers[1][1]).user is None
     assert not running
     assert stream.access_token is None
 
@@ -2638,6 +2646,36 @@ async def test_a_reload_stops_a_preloaded_stream(
     assert URL(stream.source).user is None
     # The user's choice is kept for the next camera entity.
     assert preferences.preload_stream
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_stream_stopped_otherwise_can_start_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test only a retired stream refuses to start: other stops leave it usable."""
+    await setup_integration(hass, mock_config_entry)
+    workers: list[Any] = []
+
+    def _run_worker(_stream: Stream, control: Any) -> None:
+        workers.append(control)
+        control.interrupt.wait(timeout=10)
+
+    stream = Stream(hass, SOURCE, {}, MagicMock(), DynamicStreamSettings())
+    retired = Stream(hass, SOURCE, {}, MagicMock(), DynamicStreamSettings())
+    with patch.object(Stream, "_run_worker", _run_worker):
+        try:
+            await _async_retire_stream(retired, [])
+            await stream.start()
+            await stream.stop()
+            await stream.start()
+            await retired.start()
+            await hass.async_block_till_done()
+        finally:
+            for control in workers:
+                control.stop()
+
+    assert len(workers) == 2
 
 
 class _LeakingProvider(_FailingToRegisterAgainProvider):

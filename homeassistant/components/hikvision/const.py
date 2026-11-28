@@ -31,6 +31,7 @@ CONF_DISABLED_FOR_A_MOVE = "disabled_for_a_move"
 # ID, with that device: enabled once it is.
 CONF_DISABLED_WITH = "disabled_with"
 
+
 # Default values
 DEFAULT_PORT = 80
 

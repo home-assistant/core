@@ -43,6 +43,9 @@ _LOGGER = logging.getLogger(__name__)
 SCAN_INTERVAL = timedelta(seconds=30)
 # Seconds before a failed stop that nothing else would try again is tried again.
 STOP_RETRY_INTERVAL = 30
+# The cameras of an NVR share one client and one lock, so they are polled one after
+# the other. A slower poll keeps a write from waiting behind dozens of reads.
+NVR_SCAN_INTERVAL = timedelta(minutes=5)
 
 # The codes of a refusal because highlight compensation cannot be on together with
 # WDR or defog, and for each message the settings whose turning on it explains
@@ -314,6 +317,26 @@ def log_credentials_rejected(entry: HikvisionConfigEntry) -> None:
     )
 
 
+class HikvisionImageClient(ClientCloser):
+    """The image settings client of a setup, and what its coordinators share.
+
+    A standalone camera has one coordinator. An NVR has one per attached camera,
+    all reached with the same client and the same login.
+    """
+
+    lock: asyncio.Lock
+
+    def __init__(self, hass: HomeAssistant, name: str, client: ISAPIClient) -> None:
+        """Initialize, with a lock of its own."""
+        # A write sends back the whole document it read: no other request between.
+        super().__init__(hass, name, client, asyncio.Lock())
+        # Set under the lock, for the life of this client.
+        self.credentials_rejected = False
+        # One poll waits for the lock at a time: a write that comes meanwhile goes
+        # before the polls of the other cameras, which can each wait for a timeout.
+        self.poll_turn = asyncio.Lock()
+
+
 def _describe(updates: dict[str, str]) -> str:
     """Return the settings of a write as the logs give them."""
     return ", ".join(f"{path} to {value}" for path, value in updates.items())
@@ -324,7 +347,12 @@ class _ConnectionReplacedError(Exception):
 
 
 class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
-    """Poll the current image settings and write changes to the camera."""
+    """Poll the current image settings and write changes to the camera.
+
+    A standalone camera has one coordinator (``channel`` is None). An NVR has one
+    per attached camera, reached through the NVR's proxy endpoints, and they share
+    its client.
+    """
 
     config_entry: HikvisionConfigEntry
 
@@ -332,19 +360,34 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         self,
         hass: HomeAssistant,
         config_entry: HikvisionConfigEntry,
-        client: ISAPIClient,
+        client: ISAPIClient | HikvisionImageClient,
         settings: list[ImageSetting],
+        channel: int | None = None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
-            name=f"{DOMAIN} image settings",
-            update_interval=SCAN_INTERVAL,
+            name=(
+                f"{DOMAIN} image settings"
+                if channel is None
+                else f"{DOMAIN} image settings channel {channel}"
+            ),
+            update_interval=SCAN_INTERVAL if channel is None else NVR_SCAN_INTERVAL,
         )
-        self.client = client
+        self.shared = (
+            client
+            if isinstance(client, HikvisionImageClient)
+            else HikvisionImageClient(hass, config_entry.title, client)
+        )
         self.settings = settings
+        self.channel = channel
+        # What to pass to the client to reach this camera: nothing for a
+        # standalone camera, the NVR's channel ID and its proxy for an attached one.
+        self._target: dict[str, Any] = (
+            {} if channel is None else {"channel": channel, "proxy": True}
+        )
         # The camera may spell a path in its values otherwise than in its
         # capabilities, which the entities and the writes use: the values are
         # stored under that spelling, so that each setting has one value.
@@ -353,8 +396,6 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             for path in (setting.path, setting.linked_enabled_path):
                 if path is not None:
                     self._spellings.setdefault(path.lower(), path)
-        # A write sends back the whole document it read: no other request between.
-        self.lock = asyncio.Lock()
         # The settings, in lowercase, that this setup made an entity for, with the
         # entity's platform and unique ID. Not what is left in the entity registry
         # from an earlier setup: a setting that is no longer accepted, or now has
@@ -364,17 +405,53 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         # is in Home Assistant. A disabled entity is not, nor one left in the
         # registry by an earlier setup.
         self.entity_ids: dict[str, str] = {}
-        # Set under the lock, for the life of this client.
-        self.credentials_rejected = False
-        self._closer = ClientCloser(hass, config_entry.title, client, self.lock)
         # Set by the unload before its first await, and cleared if it fails.
         self.unloading = False
+
+    @property
+    def client(self) -> ISAPIClient:
+        """Return the client, shared with the other cameras of an NVR."""
+        return self.shared.client
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Return the lock of the client: one request at a time on it."""
+        return self.shared.lock
+
+    @property
+    def credentials_rejected(self) -> bool:
+        """Return whether the device rejected the password of this client.
+
+        The cameras of an NVR share the login, so they share this too.
+        """
+        return self.shared.credentials_rejected
+
+    @credentials_rejected.setter
+    def credentials_rejected(self, rejected: bool) -> None:
+        self.shared.credentials_rejected = rejected
+
+    @property
+    def closed(self) -> bool:
+        """Return whether the client is closed."""
+        return self.shared.closed
+
+    @closed.setter
+    def closed(self, closed: bool) -> None:
+        self.shared.closed = closed
+
+    @property
+    def unique_id_prefix(self) -> str:
+        """Return what the unique IDs of this camera's entities start with."""
+        device_id = self.config_entry.runtime_data.device_id
+        if self.channel is None:
+            return f"{device_id}_image_"
+        return f"{device_id}_{self.channel}_image_"
 
     @override
     async def _async_update_data(self) -> dict[str, str]:
         """Fetch the current values."""
         try:
-            async with self.lock:
+            async with self.shared.poll_turn, self.lock:
                 # A poll that was queued must not run once the entry is unloading,
                 # nor raise ConfigEntryAuthFailed for a rejection found meanwhile:
                 # that would start a reauthentication during the reload.
@@ -388,7 +465,9 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
                         translation_domain=DOMAIN, translation_key="invalid_auth"
                     )
                 return self._as_settings_spell(
-                    await self._async_send(self.client.get_image_values)
+                    await self._async_send(
+                        partial(self.client.get_image_values, **self._target)
+                    )
                 )
         except ISAPIError as err:
             if (
@@ -516,6 +595,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         await self._async_stop_stream()
         # The unload may have begun while the stream was stopping.
         if not self._stopping:
+            await self._async_stop_the_others()
             # Published here too: a cancelled poll raises nothing.
             self._async_show_rejected()
             log_credentials_rejected(self.config_entry)
@@ -566,10 +646,29 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         if _called_off():
             # The unload began while the stream was stopping.
             return
+        await self._async_stop_the_others()
         await self.async_shutdown()
         self._async_show_rejected()
         log_credentials_rejected(self.config_entry)
         self.config_entry.async_start_reauth(self.hass)
+
+    async def _async_stop_the_others(self) -> None:
+        """Stop the polling of the other cameras of an NVR, which share the login.
+
+        They would send the rejected password again. The reload that applies new
+        credentials starts them again.
+        """
+        for coordinator in self.config_entry.runtime_data.image_coordinators:
+            if coordinator is self:
+                continue
+            await coordinator.async_shutdown()
+            # Told even if its last refresh failed already: one that was cancelled
+            # records that without telling the entities.
+            coordinator.async_show_error(
+                ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="invalid_auth"
+                )
+            )
 
     async def async_unload_failed(self) -> None:
         """Carry on after an unload that failed, and left the entry loaded.
@@ -595,12 +694,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         client: what failed, such as a setup's clean-up, may not come back to it.
         """
         await self.async_shutdown()
-        await self._closer.async_close()
-
-    @property
-    def closed(self) -> bool:
-        """Return whether the client is closed."""
-        return self._closer.closed
+        await self.shared.async_close()
 
     async def _async_stop_stream(self) -> None:
         """Stop the event stream, which would keep using the rejected password.
@@ -656,13 +750,17 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         stale when no entity listens, as the coordinator does not poll then.
         """
         return self._as_settings_spell(
-            await self.async_diagnostics_request(self.client.get_image_values)
+            await self.async_diagnostics_request(
+                partial(self.client.get_image_values, **self._target)
+            )
         )
 
     @property
     def _device_name(self) -> str:
         """Return the name of the camera, as the logs give it."""
-        return self.config_entry.title
+        if self.channel is None:
+            return self.config_entry.title
+        return f"{self.config_entry.title} channel {self.channel}"
 
     async def async_set_setting(
         self, path: str, value: str, context: Context | None = None
@@ -672,7 +770,11 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         The context is that of the action that asked for the change.
         """
         await self._async_write(
-            self.client.set_image_setting, (path, value), path, {path: value}, context
+            partial(self.client.set_image_setting, **self._target),
+            (path, value),
+            path,
+            {path: value},
+            context,
         )
 
     async def async_set_linked_setting(
@@ -688,7 +790,7 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
         if setting.linked_enabled_path:
             updates[setting.linked_enabled_path] = "false" if off else "true"
         await self._async_write(
-            self.client.set_image_linked_setting,
+            partial(self.client.set_image_linked_setting, **self._target),
             (setting, value),
             setting.path,
             updates,
@@ -898,12 +1000,19 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
             data[ATTR_ENTITY_ID] = entity_id
         self.hass.bus.async_fire(EVENT_IMAGE_SETTING_CHANGED, data, context=context)
 
+    def _async_device(self) -> dr.DeviceEntry | None:
+        """Return the camera's device in the device registry."""
+        identifier = self.config_entry.runtime_data.device_id
+        if self.channel is not None:
+            # A camera attached to an NVR is the device of its channel.
+            identifier = f"{identifier}_{self.channel}"
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        return registry.async_get_device_by_identifier((DOMAIN, identifier), entry_id)
+
     def _async_device_id(self) -> str | None:
         """Return the ID of the camera's device in the device registry."""
-        device = dr.async_get(self.hass).async_get_device_by_identifier(
-            (DOMAIN, self.config_entry.runtime_data.device_id),
-            self.config_entry.entry_id,
-        )
+        device = self._async_device()
         return device.id if device else None
 
     def _async_entity_name(self, path: str) -> tuple[str, str | None]:
@@ -946,11 +1055,11 @@ class HikvisionImageCoordinator(DataUpdateCoordinator[dict[str, str]]):
 
     @callback
     def _async_device_name(self) -> str:
-        """Return the name of the camera's device, as its entities are named."""
-        device = dr.async_get(self.hass).async_get_device_by_identifier(
-            (DOMAIN, self.config_entry.runtime_data.device_id),
-            self.config_entry.entry_id,
-        )
+        """Return the name of the camera's device, as its entities are named.
+
+        The device of its channel for a camera attached to an NVR.
+        """
+        device = self._async_device()
         if device is not None and (name := device.name_by_user or device.name):
             return name
         return self.config_entry.runtime_data.device_name
