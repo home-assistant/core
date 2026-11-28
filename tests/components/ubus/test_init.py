@@ -15,9 +15,9 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.device_tracker.const import DEFAULT_CONSIDER_HOME
-from homeassistant.components.ubus import async_unload_entry
+from homeassistant.components.ubus import async_setup, async_unload_entry
 from homeassistant.components.ubus.config_flow import HUB_TITLE
-from homeassistant.components.ubus.const import DOMAIN, SUBENTRY_TYPE_ROUTER
+from homeassistant.components.ubus.const import DATA_UBUS, DOMAIN, SUBENTRY_TYPE_ROUTER
 from homeassistant.components.ubus.coordinator import REQUEST_TIMEOUT
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import (
@@ -216,6 +216,145 @@ async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
     assert {subentry.title for subentry in hub.subentries.values()} == {
         MOCK_HOST,
         MOCK_HOST_B,
+    }
+
+
+async def test_setup_rerun_keeps_hub_reservation(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test a re-run of component setup keeps the hub reservation.
+
+    The consolidator owns the hub's identity, so a re-run must not
+    replace it: a fresh consolidator would let the next setup reserve
+    a second hub instead of merging into the reserved one.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    consolidator = hass.data[DATA_UBUS]
+
+    # A setup re-run is unreachable through the normal pipeline, which
+    # sets a component up once, so the setup is called directly.
+    # pylint: disable-next=home-assistant-tests-direct-async-setup
+    assert await async_setup(hass, {})
+    assert hass.data[DATA_UBUS] is consolidator
+
+    # A legacy entry set up after the re-run still merges into the
+    # reserved hub instead of reserving one of its own.
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(legacy.entry_id)
+    await hass.async_block_till_done()
+
+    assert hub.state is ConfigEntryState.LOADED
+    assert [entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)] == [
+        hub.entry_id
+    ]
+    assert {subentry.title for subentry in hub.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+    }
+
+
+async def test_hub_merge_skips_candidate_reenabled_mid_loop(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test the hub's merge skips a candidate which re-enables mid-loop.
+
+    The candidate list is consumed before the loop runs, so a candidate
+    which is re-enabled while the hub migrates another entry must be
+    skipped on sight: it waits on the hub's setup lock through its own
+    merge, and migrating it in turn would deadlock both setups.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    # Legacy entries which exist before any enabled entry: the startup
+    # consolidation skips them, and a hub set up later merges them in
+    # its entry setup.
+    blocked = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    blocked.add_to_hass(hass)
+    re_enabled = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_C,
+        title=MOCK_HOST_C,
+        entry_id="00000000000000000000000000C",
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    re_enabled.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+
+    # Hold the hub's migration of the first candidate open.
+    original_unload = hass.config_entries.async_unload
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_unload(entry_id: str, _lock: bool = True) -> bool:
+        if entry_id == blocked.entry_id:
+            held.set()
+            await release.wait()
+        return await original_unload(entry_id, _lock=_lock)
+
+    with patch.object(hass.config_entries, "async_unload", hold_unload):
+        setup_task = asyncio.create_task(hass.config_entries.async_setup(hub.entry_id))
+        for _ in range(2000):
+            if held.is_set():
+                break
+            await asyncio.sleep(0)
+        assert held.is_set()
+        reenable_task = asyncio.create_task(
+            hass.config_entries.async_set_disabled_by(re_enabled.entry_id, None)
+        )
+        # The re-enabled entry merges into the hub and waits on its setup
+        # lock; let the hub reach it in its stale candidate list.
+        for _ in range(1000):
+            if re_enabled.state is ConfigEntryState.SETUP_IN_PROGRESS:
+                break
+            await asyncio.sleep(0)
+        assert re_enabled.state is ConfigEntryState.SETUP_IN_PROGRESS
+        release.set()
+        async with asyncio.timeout(10):
+            await asyncio.gather(setup_task, reenable_task)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The hub loaded, merged both routers, and the re-enabled entry was
+    # removed by its own merge: no second coordinator was started.
+    assert hub.state is ConfigEntryState.LOADED
+    assert [entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)] == [
+        hub.entry_id
+    ]
+    assert {subentry.title for subentry in hub.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+        MOCK_HOST_C,
     }
 
 

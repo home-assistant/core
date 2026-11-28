@@ -42,7 +42,10 @@ def _async_consolidator(hass: HomeAssistant) -> HubConsolidator:
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the OpenWrt (ubus) integration."""
-    hass.data[DATA_UBUS] = HubConsolidator(hass)
+    # A re-run of the component setup must not drop a consolidator which
+    # already reserved a hub: the hub's identity is on the entry, and a
+    # fresh consolidator would let another setup reserve a second hub.
+    _async_consolidator(hass)
     # Consolidate one-router-per-entry installs before any entry is set
     # up, so an entry the migration removes is never set up for.
     await _async_migrate(hass)
@@ -70,6 +73,9 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
         )
         return
     coordinator.async_signal_clients_updated()
+    # The keep-home window lives in the options, so its expirations move
+    # with an options change; the expiry signal re-arms on the new ones.
+    coordinator.async_schedule_expiry_signal()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
@@ -105,6 +111,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
         ),
         key=lambda candidate: candidate.entry_id,
     ):
+        # The candidates were listed before the loop ran, so one which is
+        # re-enabled, removed or merging into the hub meanwhile must be
+        # skipped: migrating it would wait on its setup lock, which its
+        # own merge waits on the hub's lock for in turn.
+        if (
+            other.disabled_by is None
+            or other.entry_id in consolidator.merging
+            or hass.config_entries.async_get_entry(other.entry_id) is not other
+        ):
+            continue
         await _async_migrate_other(hass, entry, other)
     coordinator = UbusDataUpdateCoordinator(hass, entry)
     # A coordinator only polls while it has a listener; the entity updates
@@ -588,9 +604,15 @@ def _async_reparent(
         for connection_type, connection in device.connections:
             if connection_type != dr.CONNECTION_NETWORK_MAC:
                 continue
-            target_device = device_registry.async_get_device_by_connection(
-                (dr.CONNECTION_NETWORK_MAC, connection), hub.entry_id
-            )
+            # Keep an earlier match: a connection without a hub match must
+            # not erase it, or the move collides with the matched device
+            # instead of merging into it.
+            if (
+                match := device_registry.async_get_device_by_connection(
+                    (dr.CONNECTION_NETWORK_MAC, connection), hub.entry_id
+                )
+            ) is not None:
+                target_device = match
         if target_device is None:
             device_registry.async_update_device(
                 device.id, new_config_entry_id=hub.entry_id

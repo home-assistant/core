@@ -18,7 +18,7 @@ from homeassistant.components.device_tracker.const import (
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
-from homeassistant.components.ubus import _async_migrate
+from homeassistant.components.ubus import _async_migrate, _async_reparent
 from homeassistant.components.ubus.config_flow import HUB_TITLE
 from homeassistant.components.ubus.const import DATA_UBUS, DOMAIN, SUBENTRY_TYPE_ROUTER
 from homeassistant.components.ubus.coordinator import (
@@ -57,6 +57,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from .conftest import (
     MAC_GUEST,
@@ -1248,11 +1249,11 @@ async def test_source_attribute_loses_removed_reporter(
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test the source attribute is dropped when the reporting subentry is removed.
+    """Test the tracker goes unavailable when the reporting subentry is removed.
 
-    The stamp outlives the subentry until the next tick prunes it; a
-    state write in between must drop the source rather than crash on
-    the missing subentry.
+    The removal's refresh prunes the stamp before its poll yields, so a
+    state write in between sees no grounded sighting; the client's last
+    router is unmonitored, so it is unavailable rather than home.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -1281,16 +1282,15 @@ async def test_source_attribute_loses_removed_reporter(
         sub for sub in entry.subentries.values() if sub.unique_id == MOCK_HOST_B
     )
     hass.config_entries.async_remove_subentry(entry, subentry_b.subentry_id)
-    # The stamp still names the removed subentry until the next tick
-    # prunes it.
+    # The refresh the removal starts prunes the stamp before its poll
+    # yields, so the stamp is already gone when a state write happens.
     coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     coordinator.async_signal_clients_updated()
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.state == STATE_HOME
+    assert state.state == STATE_UNAVAILABLE
     assert "source" not in state.attributes
 
-    # The next tick prunes the stamp and leaves the client ungrounded.
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
@@ -1601,6 +1601,68 @@ async def test_slow_router_does_not_stretch_sighting_times(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_options_update_signals_pruned_presence_mid_tick(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an options update mid-tick signals the pruned presence.
+
+    The replacement tick prunes the removed router's stamps before it
+    yields on its polls, so a signal fired in between must not report a
+    client home under a stamp the prune already dropped.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = two_router_hub
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # Gate router A's read so the replacement tick stays in flight while
+    # the options update signals.
+    poll_started = threading.Event()
+    release = threading.Event()
+
+    def gate_clients(interface: str) -> dict[str, Any]:
+        poll_started.set()
+        release.wait(10)
+        return {"clients": {}}
+
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_clients
+    subentry_b = next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_B
+    )
+    # Removing B starts the replacement tick, which prunes the stamp
+    # before it polls.
+    hass.config_entries.async_remove_subentry(entry, subentry_b.subentry_id)
+    assert await hass.async_add_executor_job(poll_started.wait, 10)
+
+    # The options update signals while the tick is in flight: the pruned
+    # presence stands, so the laptop is unavailable rather than home
+    # under the removed router's stale stamp.
+    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 3600})
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_subentry_removal_keeps_remaining_stamps(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -1653,14 +1715,76 @@ async def test_subentry_removal_keeps_remaining_stamps(
     assert state.state == STATE_HOME
     assert state.attributes["source"] == MOCK_HOST
 
-    # Once the stamp ages out, the device is no longer home.
+    # Once the stamp ages out, the device is ungrounded: its newest
+    # sighting stood on the removed router, so its absence cannot be
+    # verified and the tracker is unavailable, not not home.
     freezer.tick(DEFAULT_CONSIDER_HOME + timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.state == STATE_NOT_HOME
+    assert state.state == STATE_UNAVAILABLE
+    assert "source" not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_ungrounded_client_unavailable_after_newest_reporter_removed(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a client whose newest sighting stood on a removed router.
+
+    The older stamp on the remaining router cannot ground the client
+    once it ages out: the client's absence cannot be verified while its
+    newest sighting's router is unmonitored, so it is unavailable rather
+    than not home.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # The phone roams to router B, so B holds its newest sighting.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    assert state.attributes["source"] == MOCK_HOST_B
+
+    # Removing B leaves only router A's older stamp; the phone is seen
+    # nowhere again, so once the stamp ages out its absence is
+    # unverifiable.
+    subentry_b = next(
+        subentry
+        for subentry in two_router_hub.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_B
+    )
+    hass.config_entries.async_remove_subentry(two_router_hub, subentry_b.subentry_id)
+    freezer.tick(DEFAULT_CONSIDER_HOME + timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
     assert "source" not in state.attributes
 
 
@@ -3437,6 +3561,66 @@ async def test_startup_migration_skips_entry_merging_into_hub(
     assert legacy.entry_id in consolidator.merging
 
 
+def test_reparent_keeps_earlier_device_match() -> None:
+    """Test reparenting keeps a device match a later connection misses.
+
+    The connections are visited in order, so a device which matches the
+    hub on one MAC but not another must keep the match: losing it would
+    move the device on its own, colliding with the hub's device on the
+    matched MAC instead of merging into it.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+    )
+    # The device holds two MACs: the phone's is on the hub's device, the
+    # guest's is not, and they are visited match-first.
+    legacy_device = MagicMock(spec=dr.DeviceEntry)
+    legacy_device.id = "legacy-device"
+    legacy_device.connections = [
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
+        (dr.CONNECTION_NETWORK_MAC, MAC_GUEST),
+    ]
+    legacy_device.name_by_user = None
+    legacy_device.area_id = None
+    legacy_device.disabled_by = None
+    legacy_device.created_at = dt_util.utcnow()
+    hub_device = MagicMock(spec=dr.DeviceEntry)
+    hub_device.id = "hub-device"
+    hub_device.name_by_user = None
+    hub_device.area_id = None
+    hub_device.disabled_by = None
+    hub_device.created_at = dt_util.utcnow()
+    device_registry = MagicMock(spec=dr.DeviceRegistry)
+    device_registry.async_get_device_by_connection.side_effect = (
+        lambda connection, _entry_id: hub_device if connection[1] == MAC_PHONE else None
+    )
+    entity_registry = MagicMock(spec=er.EntityRegistry)
+
+    with (
+        patch.object(
+            dr, "async_entries_for_config_entry", return_value=[legacy_device]
+        ),
+        patch.object(er, "async_entries_for_config_entry", return_value=[]),
+        patch.object(er, "async_entries_for_device", return_value=[]),
+    ):
+        _async_reparent(hub, legacy, device_registry, entity_registry)
+
+    # The device merged into the hub's device instead of moving on its
+    # own, which would collide on the matched MAC.
+    device_registry.async_remove_device.assert_called_once_with("hub-device")
+    device_registry.async_update_device.assert_called_once_with(
+        "legacy-device", new_config_entry_id=hub.entry_id
+    )
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_late_hub_consolidates_disabled_entries(
     hass: HomeAssistant,
@@ -4036,6 +4220,168 @@ async def test_keep_home_expiry_with_polling_disabled(
     assert state is not None
     assert state.state == STATE_NOT_HOME
     assert "source" not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_keep_home_expiry_rearms_for_next_deadline(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the expiry signal re-arms for the next keep-home deadline.
+
+    With polling disabled no later tick re-signals, so each client's
+    deadline must signal on its own: the first deadline's signal must
+    re-arm the timer for the later one, or the later client stays home
+    in the state machine.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    phone = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone is not None
+    assert hass.states.get(phone).state == STATE_HOME
+
+    # A router added later sees the laptop, so its deadline comes after
+    # the phone's; the addition's refresh polls without any periodic
+    # tick following.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    freezer.tick(timedelta(seconds=60))
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(MOCK_HOST_CONFIG_B),
+            subentry_type=SUBENTRY_TYPE_ROUTER,
+            title=MOCK_HOST_B,
+            unique_id=MOCK_HOST_B,
+        ),
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    laptop = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert laptop is not None
+    assert hass.states.get(phone).state == STATE_HOME
+    assert hass.states.get(laptop).state == STATE_HOME
+
+    # The phone's deadline comes first: only it leaves home, and the
+    # signal re-arms for the laptop's later deadline. The tick reaches
+    # the phone's deadline but not the laptop's (60s later).
+    freezer.tick(DEFAULT_CONSIDER_HOME - timedelta(seconds=55))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(phone).state == STATE_NOT_HOME
+    assert hass.states.get(laptop).state == STATE_HOME
+
+    # The re-armed signal leaves the laptop home for its own window.
+    freezer.tick(timedelta(seconds=65))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(laptop).state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_options_change_reschedules_expiry_signal(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test shrinking the keep-home window moves its expiry signal earlier.
+
+    The window lives in the options, so shrinking it must reschedule the
+    expiry on the earlier deadline: the pending signal, armed on the
+    wider window, would expire the client too late.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # Shrink the window to the minimum, so the deadline moves earlier
+    # than the signal armed on the default window.
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 60})
+    await hass.async_block_till_done()
+
+    # Past the shrunk deadline, well before the original one: the
+    # rescheduled signal has expired the client.
+    freezer.tick(timedelta(seconds=100))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_unload_cancels_expiry_signal(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test unloading the entry cancels the keep-home expiry signal.
+
+    The signal's handler belongs to the coordinator, so it must not
+    outlive the entry's unload and fire against a removed coordinator.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
+    assert coordinator._expiry_handle is not None
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert coordinator._expiry_handle is None
 
 
 async def test_unloaded_hub_cancels_subentry_refresh(

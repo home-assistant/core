@@ -41,6 +41,9 @@ LEASE_REREAD_INTERVAL = timedelta(minutes=10)
 # A router that responds slower than this holds up no tick: its requests time
 # out, and the tick period is anchored to the tick start.
 REQUEST_TIMEOUT = UPDATE_INTERVAL - timedelta(seconds=2)
+# The expiry signal fires just after a keep-home deadline, because a stamp
+# counts as present up to and including the deadline itself.
+EXPIRY_SIGNAL_SLACK = timedelta(seconds=1)
 
 type UbusConfigEntry = ConfigEntry["UbusDataUpdateCoordinator"]
 
@@ -327,6 +330,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # client's absence cannot be verified while its last known router
         # is unmonitored, so the set lives until the client is seen again.
         self._ungrounded: set[str] = set()
+        # The pending keep-home expiry signal, re-armed per deadline; with
+        # polling enabled the periodic tick re-signals on its own.
+        self._expiry_handle: asyncio.TimerHandle | None = None
 
     def _subentries_signature(self) -> tuple:
         """Return a signature of the entry's subentries, as polled."""
@@ -361,6 +367,48 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 pruned.setdefault(mac, {})[subentry_id] = stamp
         return pruned
 
+    def _async_ungrounded(
+        self,
+        old: ClientPresence,
+        pre: ClientPresence,
+        final: ClientPresence,
+        fresh_sightings: dict[str, set[str]],
+    ) -> set[str]:
+        """Return the clients ungrounded by the merge.
+
+        `pre` holds every stamp seen before the final prune, `final` the
+        ones which survive it, and `fresh_sightings` the routers which
+        saw each client this tick. A client is ungrounded while its newest
+        sighting stands on a router the merge dropped, and stays so until
+        a fresh sighting on a remaining router restores confidence: its
+        absence cannot be verified while its last known router is
+        unmonitored, whatever older stamps on monitored routers say.
+        """
+        ungrounded: set[str] = set()
+        for mac in set(old) | self._ungrounded | (set(pre) - set(old)):
+            final_stamps = final.get(mac, {})
+            if final_stamps.keys() & fresh_sightings.get(mac, set()):
+                continue
+            if mac in self._ungrounded:
+                ungrounded.add(mac)
+                continue
+            newest: ClientStamp | None = None
+            newest_subentry: str | None = None
+            for subentry_id, stamp in {
+                **old.get(mac, {}),
+                **pre.get(mac, {}),
+            }.items():
+                if newest is None or stamp.seq > newest.seq:
+                    newest = stamp
+                    newest_subentry = subentry_id
+            if (
+                newest is None
+                or newest_subentry is None
+                or newest_subentry not in final_stamps
+            ):
+                ungrounded.add(mac)
+        return ungrounded
+
     @override
     async def _async_update_data(self) -> ClientPresence:
         """Poll every router in parallel and merge their client views.
@@ -386,8 +434,16 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             polls.append(poll)
         old: ClientPresence = self.data_or_none or {}
         presence = self._prune_stamps(old)
+        # Publish the pruned presence and the ungrounded clients before
+        # yielding on the polls: an options update during the replacement
+        # poll would otherwise signal the stamps the prune just dropped,
+        # reporting a client home under a host its stamp was not recorded
+        # on.
+        self.data = presence
+        self._ungrounded = self._async_ungrounded(old, presence, presence, {})
         self._tick_results = {}
         observed_at: dict[str, datetime] = {}
+        fresh_sightings: dict[str, set[str]] = {}
         pending: dict[asyncio.Task[tuple[datetime, Any]], _UbusHost] = {
             asyncio.create_task(_poll_observed(poll)): host
             for host, poll in zip(hosts.values(), polls, strict=True)
@@ -491,12 +547,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                         presence.setdefault(mac, {})[subentry_id] = ClientStamp(
                             observed_at[subentry_id], hostname, self._seq
                         )
+                        fresh_sightings.setdefault(mac, set()).add(subentry_id)
                 # A router removed or rehosted mid-tick loses its stamps in
                 # the same tick the tick-end merge would have dropped them.
-                presence = self._prune_stamps(presence)
-                # A client which loses every stamp in the merge was last seen
-                # on a router which is no longer monitored.
-                self._ungrounded = (self._ungrounded | set(old)) - set(presence)
+                final = self._prune_stamps(presence)
+                self._ungrounded = self._async_ungrounded(
+                    old, presence, final, fresh_sightings
+                )
+                presence = final
                 self.data = presence
                 self.async_signal_clients_updated()
         finally:
@@ -615,35 +673,65 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if subentry_id not in subentries:
                 del self.host_health[subentry_id]
         self.async_signal_clients_updated()
-        if self.config_entry.pref_disable_polling and not self.hass.is_stopping:
-            self._async_schedule_expiry_signal()
+        self.async_schedule_expiry_signal()
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Cancel the keep-home expiry signal, then shut down."""
+        if self._expiry_handle is not None:
+            self._expiry_handle.cancel()
+            self._expiry_handle = None
+        await super().async_shutdown()
 
     @callback
-    def _async_schedule_expiry_signal(self) -> None:
-        """Signal when the freshest stamp leaves the keep-home window.
+    def async_schedule_expiry_signal(self) -> None:
+        """Signal when a stamp leaves the keep-home window, re-arming per deadline.
 
-        With polling disabled no later tick re-signals, so an expired
-        window would otherwise leave the client home in the state
-        machine; the signal re-evaluates the trackers, and a later
-        refresh schedules on its own fresher stamps, a stale signal
-        finding the signature unchanged and sending nothing.
+        With polling disabled no later tick re-signals, so each stamp's
+        expiry must signal on its own: the trackers would otherwise stay
+        home in the state machine once their last healthy stamp ages out.
+        The signal deduplicates on the signature, so a deadline whose
+        change it already reflects sends nothing.
         """
-        earliest = min(
+        if self._expiry_handle is not None:
+            self._expiry_handle.cancel()
+            self._expiry_handle = None
+        if (
+            self._shutdown_requested
+            or self.hass.is_stopping
+            or not self.config_entry.pref_disable_polling
+        ):
+            return
+        consider_home = self._consider_home()
+        now = dt_util.utcnow()
+        # A deadline which arrived while the loop was busy still needs its
+        # signal; the signal re-evaluates the trackers and sends nothing if
+        # an earlier signal already reflects the expiry.
+        next_deadline = min(
             (
-                stamp.last_seen
+                stamp.last_seen + consider_home
                 for per_host in (self.data_or_none or {}).values()
                 for stamp in per_host.values()
+                if stamp.last_seen + consider_home >= now
             ),
             default=None,
         )
-        if earliest is None:
+        if next_deadline is None:
             return
-        delay = (earliest + self._consider_home() - dt_util.utcnow()).total_seconds()
-        if delay > 0:
-            self.hass.loop.call_at(
-                self.hass.loop.time() + delay,
-                self.async_signal_clients_updated,
-            )
+        delay = (
+            next_deadline - now
+        ).total_seconds() + EXPIRY_SIGNAL_SLACK.total_seconds()
+        self._expiry_handle = self.hass.loop.call_at(
+            self.hass.loop.time() + delay,
+            self._async_expiry_signal,
+        )
+
+    @callback
+    def _async_expiry_signal(self) -> None:
+        """Signal one keep-home deadline and re-arm for the next."""
+        self._expiry_handle = None
+        self.async_signal_clients_updated()
+        self.async_schedule_expiry_signal()
 
     @callback
     def _async_create_credentials_issue(self, subentry_id: str) -> None:
@@ -704,6 +792,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             tuple(sorted(self.host_health.items())),
             self._subentries_signature(),
             self._consider_home(),
+            tuple(sorted(self._ungrounded)),
         )
 
     def _consider_home(self) -> timedelta:
@@ -744,7 +833,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         router, or while a healthy router has seen it within consider_home.
         A fresher stamp on a router which no longer updates is unverifiable,
         so once no healthy router has seen the client recently, it is
-        unavailable rather than not home.
+        unavailable rather than not home; an ungrounded client's older
+        stamps on monitored routers are equally unverifiable.
         """
         data = self.data_or_none
         if not data:
@@ -752,6 +842,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         stamps = data.get(mac.lower())
         if not stamps:
             return False
+        if mac.lower() in self._ungrounded:
+            return self.latest_stamp(mac) is not None
         latest = max(stamps, key=lambda sid: stamps[sid].seq)
         return self.host_health.get(latest, True) or self.latest_stamp(mac) is not None
 
