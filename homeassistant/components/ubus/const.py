@@ -5,11 +5,11 @@ from typing import TYPE_CHECKING
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
-    from .hub import HubConsolidator
+    from .hub import HubLifecycleManager
 
 DOMAIN = "ubus"
 
-DATA_UBUS: HassKey[HubConsolidator] = HassKey(DOMAIN)
+DATA_UBUS: HassKey[HubLifecycleManager] = HassKey(DOMAIN)
 
 SUBENTRY_TYPE_ROUTER = "router"
 

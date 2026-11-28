@@ -18,7 +18,6 @@ from homeassistant.components.device_tracker.const import (
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
-from homeassistant.components.ubus import _async_migrate, _async_reparent
 from homeassistant.components.ubus.config_flow import HUB_TITLE
 from homeassistant.components.ubus.const import DATA_UBUS, DOMAIN, SUBENTRY_TYPE_ROUTER
 from homeassistant.components.ubus.coordinator import (
@@ -26,7 +25,7 @@ from homeassistant.components.ubus.coordinator import (
     UbusDataUpdateCoordinator,
 )
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
-from homeassistant.components.ubus.hub import HubConsolidator
+from homeassistant.components.ubus.hub import HubLifecycleManager, _async_reparent
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
     ConfigEntries,
@@ -3548,17 +3547,17 @@ async def test_startup_migration_skips_entry_merging_into_hub(
     legacy.add_to_hass(hass)
     # The legacy entry is set up while the consolidation runs: it found
     # the hub reserved and marked itself merging into it.
-    consolidator = HubConsolidator(hass)
-    consolidator.elect(hub)
-    assert consolidator.enter(legacy) is hub
-    hass.data[DATA_UBUS] = consolidator
-    await _async_migrate(hass)
+    manager = HubLifecycleManager(hass)
+    manager.elect(hub)
+    assert manager.enter(legacy) is hub
+    hass.data[DATA_UBUS] = manager
+    await manager.async_migrate()
 
     # The merging entry is left to its own merge: untouched and in place.
     assert legacy.data == MOCK_HOST_CONFIG_B
     assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
     assert {sub.unique_id for sub in hub.subentries.values()} == {MOCK_HOST}
-    assert legacy.entry_id in consolidator.merging
+    assert legacy.entry_id in manager.merging
 
 
 def test_reparent_keeps_earlier_device_match() -> None:
@@ -5567,7 +5566,7 @@ async def test_late_hub_merge_removal_failure_surfaces_instead_of_repair(
     assert legacy.subentries == {}
     # The bug is not an expected failure: no repair is created, and the
     # error is the deferred task's.
-    task = deferred["_async_deferred_removal"]
+    task = deferred["_deferred_removal"]
     assert isinstance(task.exception(), RuntimeError)
     assert (
         issue_registry.async_get_issue(

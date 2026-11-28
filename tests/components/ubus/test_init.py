@@ -225,9 +225,9 @@ async def test_setup_rerun_keeps_hub_reservation(
 ) -> None:
     """Test a re-run of component setup keeps the hub reservation.
 
-    The consolidator owns the hub's identity, so a re-run must not
-    replace it: a fresh consolidator would let the next setup reserve
-    a second hub instead of merging into the reserved one.
+    The hub lifecycle manager owns the hub's identity, so a re-run must
+    not replace it: a fresh manager would let the next setup reserve a
+    second hub instead of merging into the reserved one.
     """
     _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -240,13 +240,13 @@ async def test_setup_rerun_keeps_hub_reservation(
     hub.add_to_hass(hass)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
-    consolidator = hass.data[DATA_UBUS]
+    manager = hass.data[DATA_UBUS]
 
     # A setup re-run is unreachable through the normal pipeline, which
     # sets a component up once, so the setup is called directly.
     # pylint: disable-next=home-assistant-tests-direct-async-setup
     assert await async_setup(hass, {})
-    assert hass.data[DATA_UBUS] is consolidator
+    assert hass.data[DATA_UBUS] is manager
 
     # A legacy entry set up after the re-run still merges into the
     # reserved hub instead of reserving one of its own.
