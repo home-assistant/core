@@ -393,7 +393,7 @@ async def test_sensor_addon_infos_not_supported(
     entity_registry: er.EntityRegistry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test sensors based on the WAN add-on infos are not created when not supported."""
+    """Test transmission rate and traffic sensors are not created when not supported."""
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
@@ -402,7 +402,6 @@ async def test_sensor_addon_infos_not_supported(
         await hass.async_block_till_done()
 
     for entity_id in (
-        "sensor.mock_title_wan_access_type",
         "sensor.mock_title_upload_throughput",
         "sensor.mock_title_download_throughput",
         "sensor.mock_title_gb_sent",
