@@ -222,9 +222,18 @@ async def test_remove_a_pack_that_is_gone(
         (DOMAIN, SERIAL), mock_config_entry.entry_id
     )
     assert main is not None
+    built_in = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, f"{SERIAL}_battery"), mock_config_entry.entry_id
+    )
+    assert built_in is not None
 
     client = await hass_ws_client(hass)
-    for device, removable in ((gone, True), (attached, False), (main, False)):
+    for device, removable in (
+        (gone, True),
+        (attached, False),
+        (main, False),
+        (built_in, False),
+    ):
         response = await client.remove_device(device.id)
         assert response["success"] is removable
 

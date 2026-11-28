@@ -142,7 +142,7 @@ async def async_remove_config_entry_device(
     if entry.state is not ConfigEntryState.LOADED:
         return False
     runtime_data = entry.runtime_data
-    attached = {runtime_data.serial} | {
+    attached = {runtime_data.serial, f"{runtime_data.serial}_battery"} | {
         str(values["b_serial"])
         for values in runtime_data.coordinator.pack_values.values()
     }
