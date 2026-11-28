@@ -65,9 +65,13 @@ class HusqvarnaAutomowerBleConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             return False
 
-        manufacturer_data = (
-            await async_get_manufacturer_data({discovery_info.address})
-        )[discovery_info.address]
+        try:
+            manufacturer_data = (
+                await async_get_manufacturer_data({discovery_info.address})
+            )[discovery_info.address]
+        except TimeoutError:
+            LOGGER.debug("Timed out reading manufacturer data: %s", discovery_info)
+            return False
 
         if manufacturer_data.product_type is not ProductType.MOWER:
             LOGGER.debug(
