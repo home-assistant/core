@@ -3,7 +3,7 @@
 import logging
 from typing import Any, override
 
-from aiopjlink import PJLink, PJLinkNoConnection, PJLinkPassword
+from aiopjlink2 import PJLink, PJLinkAuthenticationError, PJLinkConnectionError
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
@@ -43,9 +43,9 @@ class PJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
                     user_input[CONF_PORT],
                     user_input.get(CONF_PASSWORD),
                 ).info.projector_name()
-            except PJLinkNoConnection:
+            except PJLinkConnectionError:
                 errors["base"] = "cannot_connect"
-            except PJLinkPassword:
+            except PJLinkAuthenticationError:
                 errors["base"] = "invalid_auth"
             except Exception:
                 _LOGGER.exception("Unexpected exception")

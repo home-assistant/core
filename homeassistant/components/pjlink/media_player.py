@@ -3,11 +3,11 @@
 from collections.abc import Awaitable, Callable
 from typing import override
 
-from aiopjlink import (
+from aiopjlink2 import (
     PJLink,
-    PJLinkERR3,
-    PJLinkException,
-    PJLinkNoConnection,
+    PJLinkConnectionError,
+    PJLinkError,
+    PJLinkNotReadyError,
     Power,
     Sources,
 )
@@ -56,7 +56,7 @@ class PjLinkDevice(MediaPlayerEntity):
     def __init__(self, entry: PJLinkConfigEntry) -> None:
         """Initialize the PJLink device."""
         self._projector = entry.runtime_data
-        self._source_name_mapping: dict[str, tuple[Sources.Mode, int]] = {}
+        self._source_name_mapping: dict[str, tuple[Sources.Mode, str]] = {}
 
         self._attr_name = entry.title
         self._attr_is_volume_muted = False
@@ -76,7 +76,7 @@ class PjLinkDevice(MediaPlayerEntity):
             if not self._attr_name:
                 self._attr_name = await self._projector.info.projector_name()
             inputs = await self._projector.sources.available()
-        except PJLinkNoConnection:
+        except PJLinkConnectionError:
             return False
 
         self._source_name_mapping = {_format_input_source(x): x for x in inputs}
@@ -104,9 +104,9 @@ class PjLinkDevice(MediaPlayerEntity):
                 )
             else:
                 self._force_off()
-        except PJLinkERR3:
+        except PJLinkNotReadyError:
             self._force_off()
-        except PJLinkNoConnection:
+        except PJLinkConnectionError:
             self._attr_available = False
 
     async def _async_run_command(
@@ -115,7 +115,7 @@ class PjLinkDevice(MediaPlayerEntity):
         """Run a projector command and surface failures as HomeAssistantError."""
         try:
             await command(self._projector)
-        except PJLinkException as err:
+        except PJLinkError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_failed",

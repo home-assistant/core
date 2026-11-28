@@ -3,7 +3,7 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiopjlink import Power, Sources
+from aiopjlink2 import Power, Sources
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 

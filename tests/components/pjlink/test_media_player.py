@@ -5,10 +5,11 @@ from operator import attrgetter
 from typing import Any
 from unittest.mock import MagicMock
 
-from aiopjlink import (
-    PJLinkERR3,
-    PJLinkNoConnection,
-    PJLinkPassword,
+from aiopjlink2 import (
+    PJLinkAuthenticationError,
+    PJLinkConnectionClosedError,
+    PJLinkNoConnectionError,
+    PJLinkNotReadyError,
     PJLinkProjectorError,
     Power,
     Sources,
@@ -44,7 +45,7 @@ async def test_offline_initialization(
 ) -> None:
     """Test initialization of a device that is offline."""
 
-    mock_pjlink.power.get.side_effect = PJLinkNoConnection
+    mock_pjlink.power.get.side_effect = PJLinkNoConnectionError
 
     await setup_pjlink_entry(hass)
 
@@ -91,7 +92,7 @@ async def test_update_unavailable(mock_pjlink: MagicMock, hass: HomeAssistant) -
     state = hass.states.get("media_player.test")
     assert state.state == "off"
 
-    mock_pjlink.power.get.side_effect = PJLinkNoConnection
+    mock_pjlink.power.get.side_effect = PJLinkNoConnectionError
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -111,7 +112,7 @@ async def test_unavailable_time(mock_pjlink: MagicMock, hass: HomeAssistant) -> 
     assert state.attributes["source"] is not None
     assert state.attributes["is_volume_muted"] is not False
 
-    mock_pjlink.power.get.side_effect = PJLinkERR3
+    mock_pjlink.power.get.side_effect = PJLinkNotReadyError
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -242,7 +243,7 @@ async def test_service_error_when_projector_unreachable_is_home_assistant_error(
 
     await setup_pjlink_entry(hass)
 
-    mock_pjlink.power.turn_off.side_effect = PJLinkNoConnection
+    mock_pjlink.power.turn_off.side_effect = PJLinkNoConnectionError
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(

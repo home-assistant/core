@@ -2,7 +2,11 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
-from aiopjlink import PJLinkNoConnection, PJLinkPassword
+from aiopjlink2 import (
+    PJLinkAuthenticationError,
+    PJLinkConnectionClosedError,
+    PJLinkNoConnectionError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -61,8 +65,9 @@ async def test_user_flow_aborts_if_already_configured(
 @pytest.mark.parametrize(
     ("side_effect", "error_str"),
     [
-        (PJLinkPassword, "invalid_auth"),
-        (PJLinkNoConnection, "cannot_connect"),
+        (PJLinkAuthenticationError, "invalid_auth"),
+        (PJLinkNoConnectionError, "cannot_connect"),
+        (PJLinkConnectionClosedError, "cannot_connect"),
         (Exception, "unknown"),
     ],
 )
