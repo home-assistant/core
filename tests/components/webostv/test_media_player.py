@@ -1479,9 +1479,7 @@ async def test_wake_after_restart(
     await hass.services.async_call(
         "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
     )
-    client.turn_on.assert_awaited_once_with(
-        [MAC_ADDRESS], broadcast_address="255.255.255.255"
-    )
+    client.turn_on.assert_awaited_once_with([MAC_ADDRESS])
 
 
 async def test_discover_mac(
@@ -1504,9 +1502,7 @@ async def test_discover_mac(
     await hass.services.async_call(
         "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
     )
-    client.turn_on.assert_awaited_once_with(
-        [MAC_ADDRESS], broadcast_address="255.255.255.255"
-    )
+    client.turn_on.assert_awaited_once_with([MAC_ADDRESS])
 
 
 @pytest.mark.parametrize(
@@ -1571,27 +1567,27 @@ async def test_wake_error(hass: HomeAssistant, client: MagicMock) -> None:
 
 
 @pytest.mark.parametrize(
-    ("reported_macs", "wake_options", "expected_macs", "broadcast"),
+    ("reported_macs", "wake_options", "expected_macs", "kwargs"),
     [
         pytest.param(
             {},
             {"mac": "11:22:33:44:55:66"},
             ["11:22:33:44:55:66"],
-            "255.255.255.255",
+            {},
             id="manual-mac",
         ),
         pytest.param(
             {"wired": MAC_ADDRESS},
             {"mac": "11:22:33:44:55:66", "broadcast_address": "192.168.10.255"},
             ["11:22:33:44:55:66"],
-            "192.168.10.255",
+            {"broadcast_address": "192.168.10.255"},
             id="override-both",
         ),
         pytest.param(
             {"wired": MAC_ADDRESS},
             {"broadcast_address": "192.168.10.255"},
             [MAC_ADDRESS],
-            "192.168.10.255",
+            {"broadcast_address": "192.168.10.255"},
             id="broadcast-only",
         ),
     ],
@@ -1602,7 +1598,7 @@ async def test_wake_options(
     reported_macs: dict[str, str],
     wake_options: dict[str, str],
     expected_macs: list[str],
-    broadcast: str,
+    kwargs: dict[str, str],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Use wake overrides even when the TV is unreachable."""
@@ -1616,4 +1612,4 @@ async def test_wake_options(
     await hass.services.async_call(
         "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
     )
-    client.turn_on.assert_awaited_once_with(expected_macs, broadcast_address=broadcast)
+    client.turn_on.assert_awaited_once_with(expected_macs, **kwargs)

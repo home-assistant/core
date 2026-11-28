@@ -96,7 +96,9 @@
   },
   "options": {
     "error": {
-      "cannot_connect": "[%key:component::webostv::config::error::cannot_connect%]"
+      "cannot_connect": "[%key:component::webostv::config::error::cannot_connect%]",
+      "invalid_broadcast_address": "Invalid IPv4 address.",
+      "invalid_mac": "Invalid MAC address."
     },
     "step": {
       "init": {

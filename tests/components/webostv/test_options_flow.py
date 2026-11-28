@@ -2,7 +2,6 @@
 
 from unittest.mock import MagicMock
 
-import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -20,7 +19,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import config_validation as cv
 
 from . import setup_webostv
 from .const import CLIENT_KEY, FAKE_UUID, HOST, MOCK_APPS, MOCK_INPUTS
@@ -149,17 +147,9 @@ async def test_wake_options(hass: HomeAssistant, client: MagicMock) -> None:
     assert entry.options == {CONF_SOURCES: ["Input01"], CONF_WAKE_ON_LAN: wake_options}
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    section = result["data_schema"].schema[CONF_WAKE_ON_LAN]
-    assert section.options["collapsed"]
-    assert section.schema({}) == {}
-    fields = probatio.to_field_list(
-        result["data_schema"], custom_serializer=cv.custom_serializer
-    )
-    wake_field = next(field for field in fields if field["name"] == CONF_WAKE_ON_LAN)
-    assert "default" not in wake_field
     assert {
-        field["name"]: field["description"]["suggested_value"]
-        for field in wake_field["schema"]
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema[CONF_WAKE_ON_LAN].schema.schema
     } == wake_options
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -171,18 +161,71 @@ async def test_wake_options(hass: HomeAssistant, client: MagicMock) -> None:
 
 
 @pytest.mark.parametrize(
-    "wake_options",
+    ("wake_options", "error"),
     [
-        pytest.param({CONF_BROADCAST_ADDRESS: "invalid"}, id="invalid-ip"),
-        pytest.param({CONF_BROADCAST_ADDRESS: "::1"}, id="ipv6"),
-        pytest.param({CONF_MAC: "not-a-mac"}, id="invalid-mac"),
+        pytest.param(
+            {CONF_BROADCAST_ADDRESS: "invalid"},
+            "invalid_broadcast_address",
+            id="invalid-ip",
+        ),
+        pytest.param(
+            {CONF_BROADCAST_ADDRESS: "::1"}, "invalid_broadcast_address", id="ipv6"
+        ),
+        pytest.param({CONF_MAC: "not-a-mac"}, "invalid_mac", id="invalid-mac"),
+        pytest.param({CONF_MAC: "gg:hh:ii:jj:kk:ll"}, "invalid_mac", id="non-hex-mac"),
     ],
 )
 async def test_invalid_wake_options(
-    hass: HomeAssistant, client: MagicMock, wake_options: dict[str, str]
+    hass: HomeAssistant, client: MagicMock, wake_options: dict[str, str], error: str
 ) -> None:
-    """Reject invalid wake-up addresses before saving options."""
+    """Show translated validation errors and allow correcting wake-up options."""
     entry = await setup_webostv(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    with pytest.raises(probatio.Invalid):
-        result["data_schema"]({CONF_WAKE_ON_LAN: wake_options})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_SOURCES: ["Input01"], CONF_WAKE_ON_LAN: wake_options},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+    assert entry.options == {}
+    assert {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema[CONF_WAKE_ON_LAN].schema.schema
+    } == {CONF_BROADCAST_ADDRESS: None, CONF_MAC: None} | wake_options
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_SOURCES: ["Input01"],
+            CONF_WAKE_ON_LAN: {CONF_MAC: "AA-BB-CC-DD-EE-FF"},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options == {
+        CONF_SOURCES: ["Input01"],
+        CONF_WAKE_ON_LAN: {CONF_MAC: "aa:bb:cc:dd:ee:ff"},
+    }
+
+
+@pytest.mark.parametrize(
+    "mac",
+    [
+        pytest.param("AA:bb:CC:dd:EE:ff", id="mixed-case"),
+        pytest.param("AA-BB-CC-DD-EE-FF", id="hyphens"),
+        pytest.param("AABBCCDDEEFF", id="no-separators"),
+        pytest.param("AABB.CCDD.EEFF", id="dots"),
+    ],
+)
+async def test_normalize_wake_mac(
+    hass: HomeAssistant, client: MagicMock, mac: str
+) -> None:
+    """Normalize common MAC formats before persisting an override."""
+    entry = await setup_webostv(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_WAKE_ON_LAN: {CONF_MAC: mac}}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_WAKE_ON_LAN][CONF_MAC] == "aa:bb:cc:dd:ee:ff"

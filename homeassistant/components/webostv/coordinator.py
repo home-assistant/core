@@ -11,7 +11,12 @@ from aiowebostv import (
 )
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import CONF_CLIENT_SECRET, CONF_HOST, CONF_MAC
+from homeassistant.const import (
+    CONF_BROADCAST_ADDRESS,
+    CONF_CLIENT_SECRET,
+    CONF_HOST,
+    CONF_MAC,
+)
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
@@ -64,6 +69,16 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
             for kind, value in (device.connections if device else ())
             if kind == dr.CONNECTION_NETWORK_MAC
         ]
+
+    @property
+    def broadcast_address(self) -> str | None:
+        """Return the configured Wake-on-LAN destination."""
+        return cast(
+            str | None,
+            self.config_entry.options.get(CONF_WAKE_ON_LAN, {}).get(
+                CONF_BROADCAST_ADDRESS
+            ),
+        )
 
     @override
     async def _async_update_data(self) -> None:

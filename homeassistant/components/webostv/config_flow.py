@@ -2,7 +2,8 @@
 
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from ipaddress import IPv4Address
+from ipaddress import AddressValueError, IPv4Address
+import re
 from typing import Any, Self, override
 from urllib.parse import urlparse
 
@@ -23,7 +24,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import SectionConfig, section
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.ssdp import (
     ATTR_UPNP_FRIENDLY_NAME,
@@ -228,30 +229,47 @@ class OptionsFlowHandler(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
-        errors = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
             options_input: dict[str, Any] = {
                 CONF_SOURCES: user_input.get(CONF_SOURCES, []),
             }
-            if wake_options := user_input.get(CONF_WAKE_ON_LAN):
-                options_input[CONF_WAKE_ON_LAN] = wake_options
-            return self.async_create_entry(title="", data=options_input)
+            wake_options = user_input.get(CONF_WAKE_ON_LAN, {}).copy()
+            if broadcast_address := wake_options.get(CONF_BROADCAST_ADDRESS):
+                try:
+                    IPv4Address(broadcast_address)
+                except AddressValueError:
+                    errors["base"] = "invalid_broadcast_address"
+            if mac := wake_options.get(CONF_MAC):
+                mac = dr.format_mac(mac)
+                if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac) is None:
+                    errors["base"] = "invalid_mac"
+                else:
+                    wake_options[CONF_MAC] = mac
+            if not errors:
+                if wake_options:
+                    options_input[CONF_WAKE_ON_LAN] = wake_options
+                return self.async_create_entry(title="", data=options_input)
         entry = self.config_entry
-        option_sources = entry.options.get(CONF_SOURCES, [])
+        option_sources = (user_input if user_input is not None else entry.options).get(
+            CONF_SOURCES, []
+        )
         if (
             entry.state is ConfigEntryState.LOADED
             and (client := entry.runtime_data.client).is_connected()
         ):
             sources_list = get_sources(client.tv_state)
         else:
-            errors["base"] = "cannot_connect"
+            errors.setdefault("base", "cannot_connect")
             sources_list = option_sources
 
         sources = [s for s in option_sources if s in sources_list]
         if not sources:
             sources = sources_list
 
-        wake_options = entry.options.get(CONF_WAKE_ON_LAN, {})
+        wake_options = (user_input if user_input is not None else entry.options).get(
+            CONF_WAKE_ON_LAN, {}
+        )
         options_schema = probatio.Schema(
             {
                 probatio.Optional(
@@ -268,22 +286,13 @@ class OptionsFlowHandler(OptionsFlowWithReload):
                                         CONF_BROADCAST_ADDRESS
                                     )
                                 },
-                            ): probatio.All(
-                                cv.string,
-                                probatio.Coerce(IPv4Address),
-                                probatio.Coerce(str),
-                            ),
+                            ): cv.string,
                             probatio.Optional(
                                 CONF_MAC,
                                 description={
                                     "suggested_value": wake_options.get(CONF_MAC)
                                 },
-                            ): probatio.All(
-                                cv.string,
-                                probatio.Match(
-                                    r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
-                                ),
-                            ),
+                            ): cv.string,
                         }
                     ),
                     SectionConfig(collapsed=True),
