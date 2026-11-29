@@ -120,7 +120,7 @@ async def test_brightness_change(
     ("api_response", "expectation"),
     [
         (True, nullcontext()),
-        (False, pytest.raises(HomeAssistantError, match="no response found")),
+        (False, pytest.raises(HomeAssistantError, match="no response received")),
     ],
 )
 async def test_turn_on_off(
@@ -174,29 +174,29 @@ async def test_partial_attribute_change_holds_device(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    async def fail_color_temp(device, *args) -> bool:
-        device.last_response = Mock(message="color temperature rejected")
-        return False
-
-    async def set_brightness(device, *args) -> bool:
+    async def set_color_temp(device, *args) -> bool:
         device.last_response = Mock(message="request success")
         return True
+
+    async def fail_brightness(device, *args) -> bool:
+        device.last_response = Mock(message="brightness rejected")
+        return False
 
     with (
         patch(
             "pyvesync.devices.vesyncbulb.VeSyncBulbESL100CW.set_color_temp",
             autospec=True,
-            side_effect=fail_color_temp,
+            side_effect=set_color_temp,
         ),
         patch(
             "pyvesync.devices.vesyncbulb.VeSyncBulbESL100CW.set_brightness",
             autospec=True,
-            side_effect=set_brightness,
+            side_effect=fail_brightness,
         ),
         patch(
             "homeassistant.components.vesync.coordinator.VeSyncDataCoordinator.async_mark_command"
         ) as mark_mock,
-        pytest.raises(HomeAssistantError, match="color temperature rejected"),
+        pytest.raises(HomeAssistantError, match="brightness rejected"),
     ):
         await hass.services.async_call(
             LIGHT_DOMAIN,
@@ -630,7 +630,10 @@ async def test_rgb_nightlight_command_failure(
         patch(
             "homeassistant.components.vesync.coordinator.VeSyncDataCoordinator.async_mark_command"
         ) as mark_mock,
-        pytest.raises(HomeAssistantError, match="Failed to control the night light"),
+        pytest.raises(
+            HomeAssistantError,
+            match="Failed to send command to VeSync, no response received",
+        ),
     ):
         await hass.services.async_call(
             LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True

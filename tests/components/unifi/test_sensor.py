@@ -909,13 +909,13 @@ async def test_omitted_client_sensor_stays_unavailable_after_fallback(
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_websocket_fallback_failure_and_push_recovery(
+async def test_websocket_fallback_failure_keeps_pushed_data(
     hass: HomeAssistant,
     config_entry_setup: MockConfigEntry,
     client_payload: list[dict[str, Any]],
     mock_websocket_message: WebsocketMessageMock,
 ) -> None:
-    """A failed handler refresh and a recovering push update all its entities."""
+    """A failed handler refresh keeps entities available for subsequent pushes."""
     entity_ids = (
         "sensor.wired_client_link_speed",
         "sensor.other_wired_client_link_speed",
@@ -932,12 +932,15 @@ async def test_websocket_fallback_failure_and_push_recovery(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     for entity_id in entity_ids:
-        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-
-    mock_websocket_message(message=MessageKey.CLIENT, data=client_payload[0])
-    await hass.async_block_till_done()
-    for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == "1000"
+
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data={**client_payload[0], "wired_rate_mbps": 2500},
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_ids[0]).state == "2500"
+    assert hass.states.get(entity_ids[1]).state == "1000"
 
 
 @pytest.mark.parametrize(

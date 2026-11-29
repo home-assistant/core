@@ -10,12 +10,11 @@ from pyvesync.const import DeviceStatus, NightlightStatus
 
 from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
-from .const import DOMAIN, VS_DEVICES, VS_DISCOVERY
+from .const import VS_DEVICES, VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
 
@@ -106,8 +105,6 @@ class VeSyncBaseLightHA(VeSyncBaseEntity[VeSyncSwitch | VeSyncBulb], LightEntity
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
         attribute_adjustment_only = False
-        succeeded = False
-        errors: list[HomeAssistantError] = []
         # set white temperature
         if (
             self.color_mode == ColorMode.COLOR_TEMP
@@ -129,10 +126,7 @@ class VeSyncBaseLightHA(VeSyncBaseEntity[VeSyncSwitch | VeSyncBulb], LightEntity
             # ensure value between 0-100
             color_temp = max(0, min(color_temp, 100))
             # call pyvesync library api method to set color_temp
-            if await self.device.set_color_temp(color_temp):
-                succeeded = True
-            else:
-                errors.append(self._command_error("set the color temperature"))
+            await self._async_send_command(self.device.set_color_temp(color_temp))
             # flag attribute_adjustment_only, so it doesn't
             # turn_on the device redundantly
             attribute_adjustment_only = True
@@ -150,37 +144,22 @@ class VeSyncBaseLightHA(VeSyncBaseEntity[VeSyncSwitch | VeSyncBulb], LightEntity
             # ensure value between 1-100
             brightness = max(1, min(brightness, 100))
             # call pyvesync library api method to set brightness
-            if await self.device.set_brightness(brightness):
-                succeeded = True
-            else:
-                errors.append(self._command_error("set the brightness"))
+            await self._async_send_command(self.device.set_brightness(brightness))
             # flag attribute_adjustment_only, so it doesn't
             # turn_on the device redundantly
             attribute_adjustment_only = True
         # check flag if should skip sending the turn_on command
         if attribute_adjustment_only:
-            if succeeded:
-                self.coordinator.async_mark_command(self.device)
-            if errors:
-                raise errors[0]
             return
         # send turn_on command to pyvesync api
-        if not await self.device.turn_on():
-            raise self._command_error("turn on the light")
-        self.coordinator.async_mark_command(self.device)
+        await self._async_send_command(self.device.turn_on())
+        self.async_write_ha_state()
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
-        if not await self.device.turn_off():
-            raise self._command_error("turn off the light")
-        self.coordinator.async_mark_command(self.device)
-
-    def _command_error(self, action: str) -> HomeAssistantError:
-        """Return the cloud's error for the light command that just failed."""
-        if self.device.last_response:
-            return HomeAssistantError(self.device.last_response.message)
-        return HomeAssistantError(f"Failed to {action}, no response found.")
+        await self._async_send_command(self.device.turn_off())
+        self.async_write_ha_state()
 
 
 class VeSyncDimmableLightHA(VeSyncBaseLightHA, LightEntity):
@@ -287,22 +266,18 @@ class VeSyncHumidifierRGBNightLightHA(VeSyncBaseEntity[VeSyncHumidifier], LightE
         red, green, blue = kwargs.get(
             LightServiceArgument.RGB_COLOR, (None, None, None)
         )
-        if not await self.device.set_rgb_nightlight(
-            power=True, brightness=brightness, red=red, green=green, blue=blue
-        ):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="nightlight_command_failed"
+        await self._async_send_command(
+            self.device.set_rgb_nightlight(
+                power=True, brightness=brightness, red=red, green=green, blue=blue
             )
-        self.coordinator.async_mark_command(self.device)
+        )
+        self.async_write_ha_state()
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the night light off."""
-        if not await self.device.set_rgb_nightlight(power=False):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="nightlight_command_failed"
-            )
-        self.coordinator.async_mark_command(self.device)
+        await self._async_send_command(self.device.set_rgb_nightlight(power=False))
+        self.async_write_ha_state()
 
     @property
     @override

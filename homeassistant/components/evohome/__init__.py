@@ -6,7 +6,6 @@ others.
 Note that the API used by this integration's client does not support cooling.
 """
 
-from dataclasses import dataclass
 import logging
 from typing import Final
 
@@ -34,7 +33,7 @@ from .const import (
     SCAN_INTERVAL_DEFAULT,
     SCAN_INTERVAL_MINIMUM,
 )
-from .coordinator import EvoAccountCoordinator, EvoLocationCoordinator
+from .coordinator import EvoAccountCoordinator, EvoData, EvoLocationCoordinator
 from .services import async_setup_services
 from .storage import TokenManager
 
@@ -57,16 +56,6 @@ CONFIG_SCHEMA: Final = probatio.Schema(
     },
     extra=probatio.ALLOW_EXTRA,
 )
-
-
-@dataclass
-class EvoData:
-    """Dataclass for storing evohome data."""
-
-    account: EvoAccountCoordinator
-    coordinator: EvoLocationCoordinator
-    loc_idx: int
-    tcs: ec2.ControlSystem
 
 
 async def _async_first_refresh(
@@ -100,6 +89,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     ):
         ir.async_delete_issue(hass, DOMAIN, issue_id)
 
+    async_setup_services(hass)
+
     token_manager = TokenManager(
         hass,
         config[DOMAIN][CONF_USERNAME],
@@ -111,7 +102,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _LOGGER,
         ec2.EvohomeClient(token_manager),
         name=f"{DOMAIN}_account_coordinator",
-        update_interval=config[DOMAIN][CONF_SCAN_INTERVAL],
+        update_interval=SCAN_INTERVAL_DEFAULT,  # scan_interval is only for locations
         client_v1=ec1.EvohomeClient(token_manager),
     )
     if not await _async_first_refresh(account_coord):
@@ -145,24 +136,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     if not await _async_first_refresh(location_coord):
         return False
 
-    hass.data[EVOHOME_DATA] = EvoData(
-        account=account_coord,
-        coordinator=location_coord,
-        loc_idx=loc_idx,
-        tcs=location_coord.tcs,
-    )
+    hass.data[EVOHOME_DATA] = EvoData(account=account_coord, locations=[location_coord])
 
-    hass.async_create_task(
-        async_load_platform(hass, Platform.CLIMATE, DOMAIN, {}, config)
-    )
-    hass.async_create_task(
-        async_load_platform(hass, Platform.BUTTON, DOMAIN, {}, config)
-    )
-    if location_coord.tcs.hotwater:
-        hass.async_create_task(
-            async_load_platform(hass, Platform.WATER_HEATER, DOMAIN, {}, config)
-        )
-
-    async_setup_services(hass)
+    for platform in (Platform.CLIMATE, Platform.BUTTON, Platform.WATER_HEATER):
+        hass.async_create_task(async_load_platform(hass, platform, DOMAIN, {}, config))
 
     return True
