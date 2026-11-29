@@ -81,7 +81,11 @@ class BroadlinkThermostat(BroadlinkEntity, ClimateEntity):
                 self._attr_hvac_mode = HVACMode.HEAT
 
             if data.get("active"):
-                self._attr_hvac_action = HVACAction.HEATING
+                self._attr_hvac_action = (
+                    HVACAction.COOLING
+                    if data.get("heating_cooling") == 1
+                    else HVACAction.HEATING
+                )
             else:
                 self._attr_hvac_action = HVACAction.IDLE
         else:

@@ -78,6 +78,22 @@ from . import get_device
             23,
             HVACAction.OFF,
         ),
+        (
+            {
+                "sensor": SensorMode.INNER_SENSOR_CONTROL.value,
+                "power": 0,
+                "auto_mode": 1,
+                "active": 1,
+                "heating_cooling": 1,
+                "room_temp": 22,
+                "thermostat_temp": 23,
+                "external_temp": 30,
+            },
+            HVACMode.OFF,
+            22,
+            23,
+            HVACAction.OFF,
+        ),
     ],
 )
 async def test_climate(
@@ -261,6 +277,54 @@ async def test_climate_preserves_fresh_power_settings(  # noqa: D103
     mock_api.set_power.assert_awaited_once_with(
         power, remote_lock=remote_lock, heating_cooling=direction
     )
+
+
+@pytest.mark.parametrize(
+    ("direction", "active", "expected_action"),
+    [
+        pytest.param(0, 1, HVACAction.HEATING, id="heating"),
+        pytest.param(1, 1, HVACAction.COOLING, id="cooling"),
+        pytest.param(0, 0, HVACAction.IDLE, id="heating-idle"),
+        pytest.param(1, 0, HVACAction.IDLE, id="cooling-idle"),
+    ],
+)
+async def test_climate_auto_reports_preserved_direction(  # noqa: D103
+    hass: HomeAssistant,
+    direction: int,
+    active: int,
+    expected_action: HVACAction,
+) -> None:
+    device = get_device("Guest room")
+    mock_api = device.get_mock_api()
+    status = {
+        "sensor": 0,
+        "power": 1,
+        "auto_mode": 0,
+        "active": active,
+        "remote_lock": 1,
+        "heating_cooling": direction,
+    }
+    mock_api.get_full_status.return_value = status
+    await device.setup_entry(hass, mock_api=mock_api)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: "climate.guest_room",
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+        },
+        blocking=True,
+    )
+    mock_api.set_power.assert_awaited_once_with(
+        1, remote_lock=1, heating_cooling=direction
+    )
+    mock_api.get_full_status.return_value = {**status, "auto_mode": 1}
+    await async_update_entity(hass, "climate.guest_room")
+
+    state = hass.states.get("climate.guest_room")
+    assert state.state == HVACMode.AUTO
+    assert state.attributes["hvac_action"] == expected_action
 
 
 async def test_climate_read_failure_does_not_write(hass: HomeAssistant) -> None:  # noqa: D103
