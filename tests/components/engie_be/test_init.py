@@ -1315,7 +1315,7 @@ async def test_returning_agreement_gets_entities_again(
         pytest.param(EngieBeCommunicationError("boom"), id="poll_failed"),
     ],
 )
-async def test_poll_without_agreements_keeps_households(
+async def test_empty_or_failed_poll_keeps_households(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
@@ -1332,6 +1332,7 @@ async def test_poll_without_agreements_keeps_households(
     client.async_get_customer_account_relations.side_effect = relations_side_effect
     await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
 
+    assert client.async_get_customer_account_relations.call_count == 2
     assert device_registry.async_get_device_by_identifier(
         (DOMAIN, BAN), mock_config_entry.entry_id
     )
