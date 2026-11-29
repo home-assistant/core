@@ -2589,6 +2589,48 @@ async def test_climate_service_keeps_matching_native_hvac_mode(
     mock_onecta_client.patch_characteristic.assert_not_awaited()
 
 
+async def test_climate_service_preserves_native_heating_mode_when_turning_on(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    mock_onecta_client: MockOnectaClient,
+) -> None:
+    """Turn on without replacing an advertised native heating mode."""
+    (
+        entity_id,
+        gateway_id,
+        management_point,
+        coordinator,
+    ) = await _async_setup_climate_service_fixture(hass, config_entry, entity_registry)
+    assert management_point.climate_control is not None
+    climate_control = management_point.climate_control
+    assert climate_control.on_off_mode is not None
+    assert climate_control.operation_mode is not None
+    climate_control.on_off_mode.value = "off"
+    climate_control.operation_mode.value = "heatingDay"
+    climate_control.operation_mode.values = ["heatingDay", "heatingNight"]
+    coordinator.async_update_listeners()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_HVAC_MODE,
+        {ATTR_ENTITY_ID: entity_id, "hvac_mode": HVACMode.HEAT},
+        blocking=True,
+    )
+
+    mock_onecta_client.patch_characteristic.assert_awaited_once_with(
+        gateway_id,
+        management_point.embedded_id,
+        "onOffMode",
+        "on",
+        path=None,
+    )
+    assert climate_control.operation_mode.value == "heatingDay"
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == HVACMode.HEAT
+
+
 async def test_climate_service_does_not_enable_boost_when_turn_on_fails(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
