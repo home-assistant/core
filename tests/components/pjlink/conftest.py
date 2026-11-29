@@ -35,10 +35,10 @@ def mock_pjlink() -> Generator[MagicMock]:
     """Mock the PJLink Projector in the config flow."""
 
     with (
-        patch("homeassistant.components.pjlink.PJLink") as mock_init,
-        patch("homeassistant.components.pjlink.config_flow.PJLink") as mock_config,
+        patch("homeassistant.components.pjlink.PJLink", autospec=True) as mock_class,
+        patch("homeassistant.components.pjlink.config_flow.PJLink", new=mock_class),
     ):
-        instance = MagicMock()
+        instance = mock_class.return_value
 
         instance.info = MagicMock()
         instance.info.projector_name = AsyncMock(return_value="test name")
@@ -64,6 +64,4 @@ def mock_pjlink() -> Generator[MagicMock]:
         instance.mute.status = AsyncMock(return_value=(False, True))
         instance.mute.audio = AsyncMock()
 
-        mock_init.return_value = instance
-        mock_config.return_value = instance
         yield instance
