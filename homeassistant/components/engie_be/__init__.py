@@ -351,6 +351,8 @@ def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) ->
     async def _async_retry_classification() -> None:
         """Classify the pending households and stop once none is left."""
         async with runtime_data.household_lock:
+            if runtime_data.cancel_tariff_retry is None:
+                return
             pending = [
                 ban
                 for ban, household in households.items()

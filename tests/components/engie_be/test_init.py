@@ -974,6 +974,37 @@ async def test_contracts_retry_resolving_fixed_shuts_down_epex(
     )
 
 
+async def test_queued_contracts_retry_after_stop_does_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a retry queued behind a retry that stops the retries does nothing."""
+    client = mock_engie_client.return_value
+    client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
+    await setup_entry(hass, mock_config_entry)
+
+    release = asyncio.Event()
+
+    async def _slow_fixed_contracts(_ban: str) -> EnergyContractsResponse:
+        await release.wait()
+        return build_contracts()
+
+    client.async_get_energy_contracts.side_effect = _slow_fixed_contracts
+    for _ in range(2):
+        freezer.tick(CONTRACTS_RETRY_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert client.async_get_energy_contracts.call_count == 2
+    assert "Error" not in caplog.text
+
+
 @pytest.mark.usefixtures("frozen_afternoon")
 async def test_pending_household_does_not_release_epex_of_dynamic_household(
     hass: HomeAssistant,
