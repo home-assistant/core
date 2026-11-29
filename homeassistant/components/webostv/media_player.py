@@ -31,7 +31,9 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
     ATTR_SOUND_OUTPUT,
+    CONF_HIDE_SKIPPED_CHANNELS,
     CONF_SOURCES,
+    DEFAULT_HIDE_SKIPPED_CHANNELS,
     DOMAIN,
     LIVE_TV_APP_ID,
     LOGGER,
@@ -64,20 +66,26 @@ type Channel = dict[str, Any]
 
 @dataclass
 class ChannelLookup:
-    """TV channels indexed for matching a query."""
+    """TV channels indexed for matching a query.
+
+    Channels are indexed by id, by lowercase name, and by number.
+    Name and number lookups respect the "hide skipped channels" preference.
+    """
 
     by_id: dict[str, Channel]
     by_name: defaultdict[str, list[Channel]]
     by_number: defaultdict[str, list[Channel]]
 
     @staticmethod
-    def from_channels(channels: list[Channel]) -> ChannelLookup:
+    def from_channels(channels: list[Channel], *, hide_skipped: bool) -> ChannelLookup:
         """Construct from channels from the webostv client."""
         by_id: dict[str, Channel] = {}
         by_name: defaultdict[str, list[Channel]] = defaultdict(list)
         by_number: defaultdict[str, list[Channel]] = defaultdict(list)
         for channel in channels:
             by_id[channel["channelId"]] = channel
+            if hide_skipped and channel.get("skipped"):
+                continue
             by_name[channel["channelName"].lower()].append(channel)
             by_number[channel["channelNumber"]].append(channel)
         return ChannelLookup(
@@ -109,6 +117,9 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
         self._attr_assumed_state = True
         self._attr_unique_id = entry.unique_id
         self._sources = entry.options.get(CONF_SOURCES)
+        self._hide_skipped_channels: bool = entry.options.get(
+            CONF_HIDE_SKIPPED_CHANNELS, DEFAULT_HIDE_SKIPPED_CHANNELS
+        )
 
         # Assume that the TV is not paused
         self._paused = False
@@ -412,7 +423,10 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
             - then id
         .
         """
-        lookup = ChannelLookup.from_channels(self._client.tv_state.channels or [])
+        lookup = ChannelLookup.from_channels(
+            self._client.tv_state.channels or [],
+            hide_skipped=self._hide_skipped_channels,
+        )
         query_lower = query.lower()
         matches = [
             *lookup.by_name[query_lower],
@@ -444,7 +458,11 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
                 translation_placeholders={"device": self.coordinator.name},
             )
 
-        channels = self._client.tv_state.channels
+        channels = [
+            channel
+            for channel in self._client.tv_state.channels
+            if not (self._hide_skipped_channels and channel.get("skipped"))
+        ]
         tv_channels, radio_channels = [
             BrowseMedia(
                 title=title,

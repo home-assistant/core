@@ -109,12 +109,14 @@
     "step": {
       "init": {
         "data": {
+          "hide_skipped_channels": "Hide skipped channels",
           "sources": "Sources list"
         },
         "data_description": {
+          "hide_skipped_channels": "Leave out channels skipped in the TV's channel settings when browsing, searching and playing channels",
           "sources": "List of sources to enable"
         },
-        "description": "Select enabled sources",
+        "description": "Select enabled sources and how channels are shown",
         "sections": {
           "wake_on_lan": {
             "data": {

@@ -6,6 +6,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.webostv.const import (
+    CONF_HIDE_SKIPPED_CHANNELS,
     CONF_SOURCES,
     CONF_WAKE_ON_LAN,
     DOMAIN,
@@ -96,6 +97,31 @@ async def test_options_flow_not_connected(hass: HomeAssistant, client) -> None:
     assert result3["data"][CONF_SOURCES] == ["Input01", "Input02"]
 
 
+async def test_options_flow_hide_skipped_channels(
+    hass: HomeAssistant, client: MagicMock
+) -> None:
+    """Test the hide skipped channels option is saved and shown again."""
+    entry = await setup_webostv(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_SOURCES: ["Input01"], CONF_HIDE_SKIPPED_CHANNELS: False},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {
+        CONF_SOURCES: ["Input01"],
+        CONF_HIDE_SKIPPED_CHANNELS: False,
+    }
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"].schema
+    hide_skipped = next(key for key in schema if key == CONF_HIDE_SKIPPED_CHANNELS)
+    assert hide_skipped.default() is False
+
+
 @pytest.mark.usefixtures("client")
 async def test_options_flow_entry_not_loaded(hass: HomeAssistant) -> None:
     """Test options flow when the config entry is not loaded."""
@@ -126,7 +152,7 @@ async def test_options_flow_no_sources_selected(hass: HomeAssistant, client) -> 
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_SOURCES: []}
+    assert result["data"] == {CONF_SOURCES: [], CONF_HIDE_SKIPPED_CHANNELS: True}
 
 
 async def test_wake_options(hass: HomeAssistant, client: MagicMock) -> None:
@@ -144,7 +170,11 @@ async def test_wake_options(hass: HomeAssistant, client: MagicMock) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.options == {CONF_SOURCES: ["Input01"], CONF_WAKE_ON_LAN: wake_options}
+    assert entry.options == {
+        CONF_SOURCES: ["Input01"],
+        CONF_HIDE_SKIPPED_CHANNELS: True,
+        CONF_WAKE_ON_LAN: wake_options,
+    }
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert {
@@ -157,7 +187,10 @@ async def test_wake_options(hass: HomeAssistant, client: MagicMock) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.options == {CONF_SOURCES: ["Input01"]}
+    assert entry.options == {
+        CONF_SOURCES: ["Input01"],
+        CONF_HIDE_SKIPPED_CHANNELS: True,
+    }
 
 
 @pytest.mark.parametrize(
@@ -204,6 +237,7 @@ async def test_invalid_wake_options(
     await hass.async_block_till_done()
     assert entry.options == {
         CONF_SOURCES: ["Input01"],
+        CONF_HIDE_SKIPPED_CHANNELS: True,
         CONF_WAKE_ON_LAN: {CONF_MAC: "aa:bb:cc:dd:ee:ff"},
     }
 

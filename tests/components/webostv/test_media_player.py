@@ -39,6 +39,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.webostv.const import (
     ATTR_SOUND_OUTPUT,
+    CONF_HIDE_SKIPPED_CHANNELS,
     CONF_SOURCES,
     DOMAIN,
     LIVE_TV_APP_ID,
@@ -728,6 +729,88 @@ async def test_search_media_not_found(
 
     assert not response["success"]
     assert response["error"]["message"] == "Media ch1id not found"
+
+
+SKIPPED_CHANNELS = [
+    {
+        "channelNumber": "7",
+        "channelName": "Seven",
+        "channelId": "ch_skipped",
+        "skipped": True,
+    },
+    {
+        "channelNumber": "70",
+        "channelName": "Seven",
+        "channelId": "ch_shown",
+        "skipped": False,
+    },
+]
+
+
+@pytest.mark.parametrize(
+    ("options", "browse_ids", "played_id"),
+    [
+        pytest.param({}, ["ch_shown"], "ch_shown", id="hidden_by_default"),
+        pytest.param(
+            {CONF_HIDE_SKIPPED_CHANNELS: True}, ["ch_shown"], "ch_shown", id="hidden"
+        ),
+        pytest.param(
+            {CONF_HIDE_SKIPPED_CHANNELS: False},
+            ["ch_skipped", "ch_shown"],
+            "ch_skipped",
+            id="shown",
+        ),
+    ],
+)
+async def test_skipped_channels(
+    hass: HomeAssistant,
+    client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    options: dict[str, Any],
+    browse_ids: list[str],
+    played_id: str,
+) -> None:
+    """Test skipped channels are left out of browse, search and play media."""
+    client.tv_state.channels = SKIPPED_CHANNELS
+    await setup_webostv(hass, options=options)
+    ws_client = await hass_ws_client(hass)
+
+    await ws_client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": ENTITY_ID,
+            "media_content_type": MediaType.CHANNELS,
+            "media_content_id": "tv_channels",
+        }
+    )
+    response = await ws_client.receive_json()
+    assert [c["media_content_id"] for c in response["result"]["children"]] == browse_ids
+
+    await ws_client.send_json_auto_id(
+        {
+            "type": "media_player/search_media",
+            "entity_id": ENTITY_ID,
+            "search_query": "Seven",
+        }
+    )
+    response = await ws_client.receive_json()
+    assert [c["media_content_id"] for c in response["result"]["result"]] == browse_ids
+
+    data = {
+        ATTR_ENTITY_ID: ENTITY_ID,
+        ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+        ATTR_MEDIA_CONTENT_ID: "Seven",
+    }
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
+
+    client.set_channel.assert_called_once_with(played_id)
+
+    # A channel id names one exact channel, so it plays even when skipped
+    client.set_channel.reset_mock()
+    data[ATTR_MEDIA_CONTENT_ID] = "ch_skipped"
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
+
+    client.set_channel.assert_called_once_with("ch_skipped")
 
 
 @pytest.mark.parametrize(

@@ -32,7 +32,14 @@ from homeassistant.helpers.service_info.ssdp import (
     SsdpServiceInfo,
 )
 
-from .const import CONF_SOURCES, CONF_WAKE_ON_LAN, DEFAULT_NAME, DOMAIN
+from .const import (
+    CONF_HIDE_SKIPPED_CHANNELS,
+    CONF_SOURCES,
+    CONF_WAKE_ON_LAN,
+    DEFAULT_HIDE_SKIPPED_CHANNELS,
+    DEFAULT_NAME,
+    DOMAIN,
+)
 from .coordinator import WebOsTvConfigEntry
 from .helpers import get_sources
 
@@ -233,6 +240,7 @@ class OptionsFlowHandler(OptionsFlowWithReload):
         if user_input is not None:
             options_input: dict[str, Any] = {
                 CONF_SOURCES: user_input.get(CONF_SOURCES, []),
+                CONF_HIDE_SKIPPED_CHANNELS: user_input[CONF_HIDE_SKIPPED_CHANNELS],
             }
             wake_options = user_input.get(CONF_WAKE_ON_LAN, {}).copy()
             if broadcast_address := wake_options.get(CONF_BROADCAST_ADDRESS):
@@ -276,6 +284,12 @@ class OptionsFlowHandler(OptionsFlowWithReload):
                     CONF_SOURCES,
                     description={"suggested_value": sources},
                 ): cv.multi_select({source: source for source in sources_list}),
+                probatio.Optional(
+                    CONF_HIDE_SKIPPED_CHANNELS,
+                    default=(
+                        user_input if user_input is not None else entry.options
+                    ).get(CONF_HIDE_SKIPPED_CHANNELS, DEFAULT_HIDE_SKIPPED_CHANNELS),
+                ): bool,
                 probatio.Optional(CONF_WAKE_ON_LAN): section(
                     probatio.Schema(
                         {
