@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from axis.errors import ResponseError, Unauthorized
 import pytest
-from pytest_homeassistant.common import snapshot_platform
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
@@ -82,9 +82,11 @@ async def test_restart_with_restart_cgi(hass: HomeAssistant) -> None:
         pytest.param(ResponseError, "restart_failed", id="failed"),
     ],
 )
-@pytest.mark.usefixtures("config_entry_setup")
 async def test_restart_error(
-    hass: HomeAssistant, side_effect: type[Exception], translation_key: str
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    side_effect: type[Exception],
+    translation_key: str,
 ) -> None:
     """Test errors from the device raise a translated error."""
     with (
@@ -94,3 +96,4 @@ async def test_restart_error(
         await _press(hass)
 
     assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"name": config_entry_setup.title}

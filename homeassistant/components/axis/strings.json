@@ -32,10 +32,10 @@
   },
   "exceptions": {
     "restart_failed": {
-      "message": "Failed to restart the device."
+      "message": "Failed to restart {name}."
     },
     "restart_unauthorized": {
-      "message": "Restarting the device requires an administrator account."
+      "message": "The account Home Assistant uses for {name} is not an administrator on that device, which is required to restart it."
     }
   },
   "options": {

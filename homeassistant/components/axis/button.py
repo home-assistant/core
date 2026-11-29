@@ -41,6 +41,7 @@ class AxisRestartButton(AxisEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Restart the device."""
         vapix = self.hub.api.vapix
+        placeholders = {"name": self.hub.config.entry.title}
         try:
             # Firmware management replaces restart.cgi from AXIS OS 7.40
             if vapix.firmware_management.supported:
@@ -49,9 +50,13 @@ class AxisRestartButton(AxisEntity, ButtonEntity):
                 await vapix.restart_cgi.restart()
         except Unauthorized as err:
             raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="restart_unauthorized"
+                translation_domain=DOMAIN,
+                translation_key="restart_unauthorized",
+                translation_placeholders=placeholders,
             ) from err
         except AxisException as err:
             raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="restart_failed"
+                translation_domain=DOMAIN,
+                translation_key="restart_failed",
+                translation_placeholders=placeholders,
             ) from err
