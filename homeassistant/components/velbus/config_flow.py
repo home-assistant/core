@@ -1,6 +1,6 @@
 """Config flow for the Velbus platform."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from ipaddress import ip_address
 from pathlib import Path
 import shutil
@@ -12,8 +12,10 @@ import velbusaio.controller
 from velbusaio.exceptions import VelbusAuthenticationFailed, VelbusConnectionFailed
 from velbusaio.vlp_reader import VlpFile
 
+from homeassistant import data_entry_flow
 from homeassistant.components import usb
 from homeassistant.components.file_upload import process_uploaded_file
+from homeassistant.components.usb import SerialDevice, USBDevice
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigFlow,
@@ -68,6 +70,21 @@ def _is_serial_port(port: str) -> bool:
     return len(port) > 3 and port[:3].upper() == "COM" and port[3:].isdigit()
 
 
+def _port_paths_match(device: str, port: SerialDevice) -> bool:
+    """Return whether *device* refers to the same port as *port*."""
+    if device == port.device:
+        return True
+    return port.resolved_device is not None and device == port.resolved_device
+
+
+def _port_identity(ports: Sequence[USBDevice | SerialDevice], device: str) -> str:
+    """Return a stable identity path for duplicate-port detection."""
+    for port in ports:
+        if _port_paths_match(device, port):
+            return port.resolved_device or port.device
+    return device
+
+
 class InvalidVlpFile(HomeAssistantError):
     """Error to indicate that the uploaded file is not a valid VLP file."""
 
@@ -115,9 +132,42 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _serial_number_for_device(self, device: str) -> str | None:
         """Return the USB serial number for a local device path, if known."""
         for port in await usb.async_scan_serial_ports(self.hass):
-            if port.device == device and port.serial_number:
+            if _port_paths_match(device, port) and port.serial_number:
                 return port.serial_number
         return None
+
+    async def _async_abort_entries_match_serial_port(self, device: str) -> None:
+        """Abort when another entry uses the same physical serial port."""
+        ports = await usb.async_scan_serial_ports(self.hass)
+        device_identity = _port_identity(ports, device)
+        for entry in self._async_current_entries(include_ignore=False):
+            if entry.entry_id == self.context.get("entry_id"):
+                continue
+            entry_port = entry.data.get(CONF_PORT)
+            if isinstance(entry_port, str) and _port_identity(ports, entry_port) == (
+                device_identity
+            ):
+                raise data_entry_flow.AbortFlow("already_configured")
+
+    async def _async_abort_other_entries_match_serial_port(self, device: str) -> None:
+        """Abort when another entry uses the same port, excluding the unique_id match."""
+        ports = await usb.async_scan_serial_ports(self.hass)
+        device_identity = _port_identity(ports, device)
+        configured = (
+            self.hass.config_entries.async_entry_for_domain_unique_id(
+                self.handler, self.unique_id
+            )
+            if self.unique_id is not None
+            else None
+        )
+        for entry in self._async_current_entries(include_ignore=False):
+            if configured is not None and entry.entry_id == configured.entry_id:
+                continue
+            entry_port = entry.data.get(CONF_PORT)
+            if isinstance(entry_port, str) and _port_identity(ports, entry_port) == (
+                device_identity
+            ):
+                raise data_entry_flow.AbortFlow("already_configured")
 
     @callback
     def _async_abort_other_entries_match(self, match_dict: dict[str, Any]) -> None:
@@ -286,7 +336,7 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
             self._title = "Velbus USB"
             self._access_token = None
             self._device = user_input[CONF_PORT]
-            self._async_abort_entries_match({CONF_PORT: self._device})
+            await self._async_abort_entries_match_serial_port(self._device)
             if self.source == SOURCE_RECONFIGURE:
                 reconfigure_entry = self._get_reconfigure_entry()
                 if (
@@ -323,7 +373,7 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_usb(self, discovery_info: UsbServiceInfo) -> ConfigFlowResult:
         """Handle USB Discovery."""
         await self.async_set_unique_id(discovery_info.serial_number)
-        self._async_abort_other_entries_match({CONF_PORT: discovery_info.device})
+        await self._async_abort_other_entries_match_serial_port(discovery_info.device)
         self._abort_if_unique_id_configured(updates={CONF_PORT: discovery_info.device})
         self._device = discovery_info.device
         self._title = "Velbus USB"

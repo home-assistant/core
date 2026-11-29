@@ -12,9 +12,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from velbusaio.exceptions import VelbusAuthenticationFailed, VelbusConnectionFailed
 
+from homeassistant.components.usb import SerialDevice
 from homeassistant.components.velbus.config_flow import (
     VelbusConfigFlow,
     _is_serial_port,
+    _port_identity,
+    _port_paths_match,
     format_manager_dsn,
 )
 from homeassistant.components.velbus.const import CONF_TLS, CONF_VLP_FILE, DOMAIN
@@ -121,6 +124,43 @@ def test_format_manager_dsn(host: str, port: int, expected_dsn: str) -> None:
 def test_is_serial_port(port: str, expected: bool) -> None:
     """Test serial port classification for reconfiguration routing."""
     assert _is_serial_port(port) is expected
+
+
+def test_port_paths_match_resolved_device_alias() -> None:
+    """Serial scans may advertise a by-id path with a resolved tty path."""
+    port = SerialDevice(
+        device="/dev/serial/by-id/usb-Velbus_VMB1USB-1234",
+        resolved_device="/dev/ttyACME200",
+        serial_number="5678",
+        manufacturer="Velleman",
+        description="Velbus VMB1USB",
+    )
+    assert _port_paths_match("/dev/serial/by-id/usb-Velbus_VMB1USB-1234", port)
+    assert _port_paths_match("/dev/ttyACME200", port)
+    assert not _port_paths_match("/dev/ttyACME999", port)
+
+
+def test_port_identity_merges_aliases() -> None:
+    """Port identity must treat by-id and resolved tty paths as the same device."""
+    ports = [
+        SerialDevice(
+            device="/dev/serial/by-id/usb-Velbus_VMB1USB-1234",
+            resolved_device="/dev/ttyACME101",
+            serial_number="1234",
+            manufacturer="Velleman",
+            description="Velbus VMB1USB",
+        )
+    ]
+    assert _port_identity(ports, "/dev/ttyACME101") == "/dev/ttyACME101"
+    assert (
+        _port_identity(ports, "/dev/serial/by-id/usb-Velbus_VMB1USB-1234")
+        == "/dev/ttyACME101"
+    )
+
+
+def test_port_identity_unknown_scan_path() -> None:
+    """Unknown paths fall back to the configured device string."""
+    assert _port_identity([], "/dev/ttyUNKNOWN") == "/dev/ttyUNKNOWN"
 
 
 @pytest.mark.usefixtures("controller")
@@ -1162,7 +1202,15 @@ async def test_usb_reconfigure_wrong_device(hass: HomeAssistant) -> None:
 
     with patch(
         "homeassistant.components.velbus.config_flow.usb.async_scan_serial_ports",
-        return_value=[MagicMock(device=other_port, serial_number="5678")],
+        return_value=[
+            SerialDevice(
+                device="/dev/serial/by-id/usb-Velbus-other",
+                resolved_device=other_port,
+                serial_number="5678",
+                manufacturer="Velleman",
+                description="Velbus VMB1USB",
+            )
+        ],
     ):
         result = await entry.start_reconfigure_flow(hass)
         result = await hass.config_entries.flow.async_configure(
@@ -1173,6 +1221,107 @@ async def test_usb_reconfigure_wrong_device(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "wrong_device"
     assert entry.data[CONF_PORT] == PORT_SERIAL
+
+
+@pytest.mark.usefixtures("controller")
+async def test_usb_reconfigure_skips_wrong_device_when_serial_unknown(
+    hass: HomeAssistant,
+) -> None:
+    """Reconfigure proceeds when the USB scan cannot resolve a serial number."""
+    new_port = "/dev/ttyACME200"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.velbus.config_flow.usb.async_scan_serial_ports",
+        return_value=[],
+    ):
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PORT: new_port},
+        )
+
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "vlp"
+
+
+@pytest.mark.usefixtures("controller")
+async def test_usb_reconfigure_skips_wrong_device_when_port_lacks_serial(
+    hass: HomeAssistant,
+) -> None:
+    """Reconfigure proceeds when a matching port omits a USB serial number."""
+    new_port = "/dev/ttyACME200"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.velbus.config_flow.usb.async_scan_serial_ports",
+        return_value=[
+            SerialDevice(
+                device=new_port,
+                resolved_device=None,
+                serial_number=None,
+                manufacturer="Velleman",
+                description="Velbus VMB1USB",
+            )
+        ],
+    ):
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PORT: new_port},
+        )
+
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "vlp"
+
+
+@pytest.mark.usefixtures("controller")
+async def test_usb_reconfigure_serial_from_by_id_device_path(
+    hass: HomeAssistant,
+) -> None:
+    """Serial lookup matches the scan's advertised by-id path."""
+    by_id_path = "/dev/serial/by-id/usb-Velbus_VMB1USB-1234"
+    other_port = "/dev/ttyACME200"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.velbus.config_flow.usb.async_scan_serial_ports",
+        return_value=[
+            SerialDevice(
+                device=by_id_path,
+                resolved_device=other_port,
+                serial_number="5678",
+                manufacturer="Velleman",
+                description="Velbus VMB1USB",
+            )
+        ],
+    ):
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PORT: by_id_path},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_device"
 
 
 @pytest.mark.usefixtures("controller")
@@ -1202,6 +1351,86 @@ async def test_flow_usb_rediscovery_aborts_when_port_used_by_other_entry(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert entry.data[CONF_PORT] == PORT_SERIAL
+
+
+@pytest.mark.usefixtures("controller")
+async def test_flow_usb_rediscovery_aborts_when_resolved_port_alias_in_use(
+    hass: HomeAssistant,
+) -> None:
+    """USB rediscovery detects a port collision when paths differ by alias only."""
+    other_port = "/dev/ttyACME101"
+    discovery_path = "/dev/serial/by-id/usb-Velbus_VMB1USB-1234"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Velbus USB manual",
+        data={CONF_PORT: other_port, CONF_VLP_FILE: None},
+    ).add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.velbus.config_flow.usb.async_scan_serial_ports",
+        return_value=[
+            SerialDevice(
+                device=discovery_path,
+                resolved_device=other_port,
+                serial_number="1234",
+                manufacturer="Velleman",
+                description="Velbus VMB1USB",
+            )
+        ],
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={CONF_SOURCE: SOURCE_USB},
+            data=replace(DISCOVERY_INFO, device=discovery_path),
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_PORT] == PORT_SERIAL
+
+
+@pytest.mark.usefixtures("controller")
+async def test_usb_reconfigure_accepts_resolved_device_alias(
+    hass: HomeAssistant,
+) -> None:
+    """Reconfiguring can select the resolved tty path for a known by-id adapter."""
+    by_id_path = "/dev/serial/by-id/usb-Velbus_VMB1USB-1234"
+    tty_path = "/dev/ttyACME200"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.velbus.config_flow.usb.async_scan_serial_ports",
+        return_value=[
+            SerialDevice(
+                device=by_id_path,
+                resolved_device=tty_path,
+                serial_number="1234",
+                manufacturer="Velleman",
+                description="Velbus VMB1USB",
+            )
+        ],
+    ):
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PORT: tty_path},
+        )
+
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "vlp"
 
 
 @pytest.mark.usefixtures("controller")
