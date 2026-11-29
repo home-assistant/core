@@ -42,6 +42,7 @@ from homeassistant.const import (
     EVENT_STATE_CHANGED,
     LIGHT_LUX,
     PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UV_INDEX,
@@ -466,6 +467,28 @@ async def test_numeric_sensor(
             UnitOfPower.WATT,
             id="power_watt",
         ),
+        pytest.param(
+            MultilevelSensorType.TARGET_TEMPERATURE,
+            0,
+            "°C",
+            "Target temperature",
+            "sensor.multisensor_6_target_temperature",
+            SensorDeviceClass.TEMPERATURE,
+            "12.5",
+            UnitOfTemperature.CELSIUS,
+            id="target_temperature_celsius",
+        ),
+        pytest.param(
+            MultilevelSensorType.TARGET_TEMPERATURE,
+            1,
+            "°F",
+            "Target temperature",
+            "sensor.multisensor_6_target_temperature",
+            SensorDeviceClass.TEMPERATURE,
+            "-10.8333333333333",
+            UnitOfTemperature.CELSIUS,
+            id="target_temperature_fahrenheit",
+        ),
     ],
 )
 @pytest.mark.usefixtures("integration")
@@ -509,7 +532,7 @@ async def test_multilevel_sensor_with_device_class(
 
     state = hass.states.get(entity_id)
     assert state
-    # The psi and inHg cases are converted to the metric unit system.
+    # The psi, inHg and °F cases are converted to the metric unit system.
     assert state.state == expected_state
     assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
     assert state.attributes[ATTR_DEVICE_CLASS] == device_class
@@ -519,6 +542,103 @@ async def test_multilevel_sensor_with_device_class(
     assert entity_entry
     assert entity_entry.entity_category is None
     assert entity_entry.disabled_by is None
+
+
+@pytest.mark.usefixtures("integration")
+async def test_multilevel_sensor_signal_strength(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    multisensor_6_state: dict[str, Any],
+) -> None:
+    """Test a multilevel signal strength sensor with the dBm scale."""
+    entity_id = "sensor.multisensor_6_rf_signal_strength"
+    node_state = copy.deepcopy(multisensor_6_state)
+    value = next(
+        value
+        for value in node_state["values"]
+        if value["commandClass"] == 49 and value["property"] == "Air temperature"
+    )
+    value["metadata"]["label"] = "RF signal strength"
+    value["metadata"]["ccSpecific"] = {
+        "sensorType": MultilevelSensorType.RF_SIGNAL_STRENGTH,
+        "scale": 1,
+    }
+    value["metadata"]["unit"] = "dBm"
+    value["value"] = -70
+
+    event = Event(
+        "node added",
+        {
+            "source": "controller",
+            "event": "node added",
+            "node": node_state,
+            "result": {},
+        },
+    )
+    client.driver.controller.receive_event(event)
+    await hass.async_block_till_done()
+    node = client.driver.controller.nodes[node_state["nodeId"]]
+
+    assert hass.states.get(entity_id) is None  # disabled by default
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.unique_id == (
+        f"{client.driver.controller.home_id}.{node.node_id}-49-0-Air temperature"
+    )
+    assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert entity_entry.device_id
+    value_unique_id_prefix = f"{client.driver.controller.home_id}.{node.node_id}-"
+    value_sensor_entries = [
+        entry
+        for entry in er.async_entries_for_device(
+            entity_registry, entity_entry.device_id, include_disabled_entities=True
+        )
+        if entry.domain == Platform.SENSOR
+        and entry.unique_id.startswith(value_unique_id_prefix)
+    ]
+    assert len(value_sensor_entries) == 8
+
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    async_fire_time_changed(
+        hass,
+        dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1),
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "-70.0"
+    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == (
+        SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+    )
+    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.SIGNAL_STRENGTH
+    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+
+    event = Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Multilevel Sensor",
+                "commandClass": 49,
+                "endpoint": 0,
+                "property": "Air temperature",
+                "newValue": -60,
+                "prevValue": -70,
+                "propertyName": "Air temperature",
+            },
+        },
+    )
+    node.receive_event(event)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "-60.0"
 
 
 @pytest.mark.parametrize(
@@ -618,9 +738,33 @@ async def test_multilevel_sensor_with_device_class(
             UnitOfPower.WATT,
             id="power_btu_per_hour_to_watt",
         ),
+        pytest.param(
+            "Air temperature",
+            AIR_TEMPERATURE_SENSOR,
+            MultilevelSensorType.RF_SIGNAL_STRENGTH,
+            0,
+            "%",
+            SensorStateClass.MEASUREMENT,
+            1,
+            "dBm",
+            SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+            id="signal_strength_rssi_to_dbm",
+        ),
+        pytest.param(
+            "Air temperature",
+            AIR_TEMPERATURE_SENSOR,
+            MultilevelSensorType.TARGET_TEMPERATURE,
+            255,
+            None,
+            None,
+            0,
+            "°C",
+            UnitOfTemperature.CELSIUS,
+            id="target_temperature_invalid_scale_to_celsius",
+        ),
     ],
 )
-@pytest.mark.usefixtures("integration")
+@pytest.mark.usefixtures("integration", "entity_registry_enabled_by_default")
 async def test_legacy_multilevel_sensor_scale_change(
     hass: HomeAssistant,
     client: MagicMock,
