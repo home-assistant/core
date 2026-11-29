@@ -366,6 +366,15 @@ threading._shutdown = thread.deadlock_safe_shutdown
             "pool used\n",
             id="idle_executor",
         ),
+        # An idle process pool: without its exit hook the exit never ends.
+        pytest.param(
+            "import concurrent.futures, os\n"
+            "pool = concurrent.futures.ProcessPoolExecutor(max_workers=1)\n"
+            "pool.submit(os.getpid).result()\n"
+            "print('pool used')",
+            "pool used\n",
+            id="idle_process_pool",
+        ),
         # No thread left to join: a hook that waits a moment still finishes.
         pytest.param(
             "import time\n"
