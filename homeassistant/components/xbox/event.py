@@ -160,8 +160,9 @@ class XboxAchievementEventEntity(
     @callback
     @override
     def _handle_coordinator_update(self) -> None:
+        # Triggers ignore changes from unavailable, so write the recovery first.
+        super()._handle_coordinator_update()
         self._async_handle_event()
-        return super()._handle_coordinator_update()
 
     @property
     @override

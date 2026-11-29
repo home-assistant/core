@@ -71,13 +71,15 @@ def xbox360(*names: str) -> Achievement360Response:
 
 
 def unlocked(events: list[Event[EventStateChangedData]]) -> list[str]:
-    """Names of the achievements announced, in order."""
+    """Names of the achievements announced, in order, as triggers see them."""
     return [
         event.data["new_state"].attributes["name"]
         for event in events
         if event.data["entity_id"] == ENTITY_ID
         and event.data["old_state"] is not None
+        and event.data["old_state"].state != STATE_UNAVAILABLE
         and event.data["new_state"] is not None
+        and event.data["new_state"].state != STATE_UNAVAILABLE
     ]
 
 
@@ -468,6 +470,73 @@ async def test_polled_once_after_going_offline(
     await next_update(hass, freezer)
 
     assert {call.args[0] for call in recent_unlocks.call_args_list} == {OWN_XUID}
+
+
+async def test_gone_from_presence_not_polled(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    xbox_live_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test someone gone from presence isn't polled one last time."""
+    recent_unlocks = (
+        xbox_live_client.achievements.get_achievements_xboxone_recent_unlocks
+    )
+
+    await setup_integration(hass, config_entry)
+
+    friends = await async_load_json_object_fixture(
+        hass, "people_friends_own.json", DOMAIN
+    )
+    friends["people"] = [
+        friend for friend in friends["people"] if friend["xuid"] != ONLINE_FRIEND_XUID
+    ]
+    xbox_live_client.people.get_friends_own.return_value = PeopleResponse(**friends)
+
+    recent_unlocks.reset_mock()
+    await next_update(hass, freezer)
+
+    assert {call.args[0] for call in recent_unlocks.call_args_list} == {OWN_XUID}
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.freeze_time("2026-09-13T15:00:00+00:00")
+async def test_unlock_announced_after_recovery(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    xbox_live_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an unlock in the poll that recovers is seen by triggers."""
+    recent_unlocks = (
+        xbox_live_client.achievements.get_achievements_xboxone_recent_unlocks
+    )
+    recent_unlocks.return_value = xboxone("Complete Collection", "Racking Up The Miles")
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    await setup_integration(hass, config_entry)
+
+    def fail_for_own(xuid: str) -> AchievementResponse:
+        if xuid == OWN_XUID:
+            raise ConnectError("Network is unreachable")
+        return recent_unlocks.return_value
+
+    recent_unlocks.side_effect = fail_for_own
+    await next_update(hass, freezer)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    recent_unlocks.side_effect = None
+    recent_unlocks.return_value = xboxone(
+        "Cow Tipper", "Complete Collection", "Racking Up The Miles"
+    )
+    await next_update(hass, freezer)
+
+    assert unlocked(events) == ["Cow Tipper"]
 
 
 @pytest.mark.parametrize(

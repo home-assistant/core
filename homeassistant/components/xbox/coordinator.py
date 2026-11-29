@@ -445,8 +445,8 @@ class XboxAchievementsCoordinator(
             if person.presence_state == "Online"
         }
         # Anyone who just went offline is polled once more, to catch the
-        # unlocks of their last minutes.
-        xuids = online | self.online
+        # unlocks of their last minutes, unless they're gone from presence.
+        xuids = online | (self.online & self.presence.data.presence.keys())
         self.online = online
 
         # People who appear offline look offline to presence too, so everyone
