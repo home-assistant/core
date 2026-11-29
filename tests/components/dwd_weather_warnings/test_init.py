@@ -228,10 +228,15 @@ async def test_load_device_tracker_with_invalid_api_data(
         {ATTR_LATITUDE: 50.180454, ATTR_LONGITUDE: 7.610263},
     )
 
-    await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
-    await hass.async_block_till_done()
+    with patch(
+        "homeassistant.components.dwd_weather_warnings.coordinator.DwdWeatherWarningsAPI",
+        return_value=mock_dwdwfsapi,
+    ) as mock_api:
+        await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
+        await hass.async_block_till_done()
 
     assert mock_tracker_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_api.assert_called_once_with((50.180454, 7.610263))
 
 
 async def test_load_invalid_registry_entry(
