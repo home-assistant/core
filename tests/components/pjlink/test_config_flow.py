@@ -20,12 +20,23 @@ from homeassistant.data_entry_flow import FlowResultType
 from .const import DEFAULT_DATA
 
 
+@pytest.mark.parametrize(
+    ("projector_name", "expected_title"),
+    [
+        pytest.param("test name", "test name", id="named-projector"),
+        pytest.param("", DEFAULT_DATA["host"], id="unnamed-projector"),
+    ],
+)
 async def test_user_flow_creates_entry(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
     mock_pjlink: MagicMock,
+    projector_name: str,
+    expected_title: str,
 ) -> None:
     """Test that the user flow creates an entry."""
+    mock_pjlink.info.projector_name.return_value = projector_name
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
@@ -37,7 +48,7 @@ async def test_user_flow_creates_entry(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "test name"
+    assert result["title"] == expected_title
     assert result["data"] == DEFAULT_DATA
     mock_pjlink.close.assert_awaited_once()
     assert len(mock_setup_entry.mock_calls) == 1

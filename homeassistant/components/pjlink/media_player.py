@@ -66,8 +66,6 @@ class PjLinkDevice(MediaPlayerEntity):
 
     async def _async_setup_projector(self):
         try:
-            if not self._attr_name:
-                self._attr_name = await self._projector.info.projector_name()
             inputs = await self._projector.sources.available()
         except PJLinkError as err:
             _LOGGER.debug("Unable to initialize projector: %r", err)
