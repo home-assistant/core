@@ -21,6 +21,7 @@ from homeassistant.components.thread import (
     async_get_store,
     async_list_managed_networks,
     async_merge_network,
+    async_rotate_network_key,
 )
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -281,6 +282,26 @@ async def test_a_channel_change_waits_for_another_routers_pending_dataset(
     assert exc_info.value.translation_key == "pending_dataset_in_place"
     assert exc_info.value.translation_placeholders == {"router": "Second router"}
     set_channel.assert_not_awaited()
+
+
+async def test_rotate_network_key(hass: HomeAssistant) -> None:
+    """The router gets its own dataset with a new network key."""
+    with (
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs", new_callable=AsyncMock
+        ) as set_pending,
+    ):
+        assert await async_rotate_network_key(hass, XPAN_CH16) == 300
+
+    (tlvs,) = set_pending.call_args.args
+    pending = tlv_parser.parse_tlv(tlvs.hex())
+    active = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    assert str(pending[MeshcopTLVType.EXTPANID]).lower() == XPAN_CH16
+    assert (
+        pending[MeshcopTLVType.NETWORKKEY].data
+        != active[MeshcopTLVType.NETWORKKEY].data
+    )
 
 
 async def test_merge_refused_with_pending_dataset(hass: HomeAssistant) -> None:
