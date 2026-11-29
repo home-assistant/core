@@ -96,6 +96,7 @@ async def test_stored_step_is_restored(
         _stored({"step": "inferred"}),
         _stored("inferred"),
         _stored({"status": "inferred"}, version=2),
+        _stored({"status": "inferred"}, version=0),
         {"data": {"status": "inferred"}},
     ],
 )

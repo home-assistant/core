@@ -52,7 +52,13 @@ class DaikinCoordinator(DataUpdateCoordinator[None]):
         try:
             if stored := await self._step_store.async_load():
                 self.device.target_temperature_step_status = stored["status"]
-        except (HomeAssistantError, KeyError, TypeError, ValueError) as err:
+        except (
+            HomeAssistantError,
+            KeyError,
+            NotImplementedError,
+            TypeError,
+            ValueError,
+        ) as err:
             _LOGGER.warning("Ignoring stored target temperature step: %r", err)
         self._step_status = self.device.target_temperature_step_status
 
