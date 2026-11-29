@@ -39,6 +39,7 @@ async def test_user_flow_creates_entry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "test name"
     assert result["data"] == DEFAULT_DATA
+    mock_pjlink.close.assert_awaited_once()
     assert len(mock_setup_entry.mock_calls) == 1
 
 
@@ -94,6 +95,7 @@ async def test_form_invalid_inputs(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error_str}
+    mock_pjlink.close.assert_awaited_once()
 
     mock_pjlink.info.projector_name.side_effect = None
     result = await hass.config_entries.flow.async_configure(
@@ -103,4 +105,5 @@ async def test_form_invalid_inputs(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "test name"
     assert result["data"] == DEFAULT_DATA
+    assert mock_pjlink.close.await_count == 2
     assert len(mock_setup_entry.mock_calls) == 1

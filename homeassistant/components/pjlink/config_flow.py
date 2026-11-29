@@ -37,12 +37,13 @@ class PJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
             self._async_abort_entries_match(
                 {CONF_HOST: user_input[CONF_HOST], CONF_PORT: user_input[CONF_PORT]}
             )
+            client = PJLink(
+                user_input[CONF_HOST],
+                user_input[CONF_PORT],
+                user_input.get(CONF_PASSWORD),
+            )
             try:
-                projector_name = await PJLink(
-                    user_input[CONF_HOST],
-                    user_input[CONF_PORT],
-                    user_input.get(CONF_PASSWORD),
-                ).info.projector_name()
+                projector_name = await client.info.projector_name()
             except PJLinkConnectionError:
                 errors["base"] = "cannot_connect"
             except PJLinkAuthenticationError:
@@ -52,6 +53,8 @@ class PJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
             else:
                 return self.async_create_entry(title=projector_name, data=user_input)
+            finally:
+                await client.close()
 
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
