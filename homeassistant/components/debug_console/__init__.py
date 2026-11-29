@@ -2,12 +2,14 @@
 
 import asyncio
 
+import probatio
+
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import CONF_CONVERSATION, CONF_MCP, DATA_CONFIG, DOMAIN
 from .safeguards import async_setup_safeguards
 from .session import (
     DATA_LLM_SESSIONS,
@@ -17,7 +19,17 @@ from .session import (
 )
 from .websocket_api import async_register_websocket_commands
 
-CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
+CONFIG_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(DOMAIN, default=dict): probatio.Schema(
+            {
+                probatio.Optional(CONF_MCP, default=False): cv.boolean,
+                probatio.Optional(CONF_CONVERSATION, default=False): cv.boolean,
+            }
+        )
+    },
+    extra=probatio.ALLOW_EXTRA,
+)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -27,6 +39,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     browser of an administrator, like a custom card, could otherwise enable
     the console and run code unnoticed.
     """
+    hass.data[DATA_CONFIG] = config[DOMAIN]
     sessions = hass.data[DATA_SESSIONS] = {}
     mcp_sessions = hass.data[DATA_MCP_SESSIONS] = {}
     llm_sessions = hass.data[DATA_LLM_SESSIONS] = {}

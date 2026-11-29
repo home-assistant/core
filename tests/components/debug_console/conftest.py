@@ -66,8 +66,17 @@ def mcp_request_scope(hass: HomeAssistant) -> MCPRequestScope:
 
 
 @pytest.fixture
+def integration_config() -> dict[str, bool]:
+    """Return the Debug console YAML configuration."""
+    return {}
+
+
+@pytest.fixture
 async def setup_integration(
-    hass: HomeAssistant, hass_storage: dict[str, Any], hass_admin_user: MockUser
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_admin_user: MockUser,
+    integration_config: dict[str, bool],
 ) -> None:
     """Set up the Debug console, with the warning accepted by the admin."""
     hass_storage[DOMAIN] = {
@@ -82,7 +91,7 @@ async def setup_integration(
             }
         },
     }
-    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: integration_config})
 
 
 @pytest.fixture
@@ -102,9 +111,11 @@ def mcp_read_only() -> bool:
 
 
 @pytest.fixture
-async def setup_mcp_server(hass: HomeAssistant, mcp_read_only: bool) -> None:
-    """Expose the Debug console tools over MCP without granting consent."""
-    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+async def setup_mcp_server(
+    hass: HomeAssistant, mcp_read_only: bool, integration_config: dict[str, bool]
+) -> None:
+    """Set up MCP without accepting the browser console warning."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: integration_config})
     assert await async_setup_component(hass, "homeassistant", {})
     entry = MockConfigEntry(
         domain="mcp_server",

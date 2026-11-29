@@ -19,14 +19,14 @@ from homeassistant.helpers.llm import (
     ToolResult,
 )
 
-from .const import DOMAIN
+from .const import CONF_CONVERSATION, CONF_MCP, DATA_CONFIG, DOMAIN
 from .execution import async_execute
-from .safeguards import async_log_llm_execution, async_warning_required
+from .safeguards import async_log_llm_execution
 from .session import SessionNotFoundError, async_llm_session, async_mcp_session
 
 
 class ExecutePythonTool(Tool):
-    """Execute Python inside Home Assistant after the user accepts the warning."""
+    """Execute Python inside Home Assistant when enabled for the agent."""
 
     name = "debug_console__repl"
     title = "Python REPL"
@@ -70,7 +70,7 @@ class ExecutePythonTool(Tool):
     async def async_call(
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
-        """Recheck authorization and consent before running any Python."""
+        """Authorize the user and run Python in the agent's session."""
         if (
             not (context := llm_context.context)
             or not context.user_id
@@ -79,22 +79,6 @@ class ExecutePythonTool(Tool):
             or not user.is_admin
         ):
             raise Unauthorized(context=llm_context.context)
-
-        if DOMAIN not in hass.config.components or async_warning_required(
-            hass, user.id
-        ):
-            return ToolResult(
-                data={
-                    "error": (
-                        "Python execution requires the user to accept the Debug console "
-                        "warning in Settings > Tools > Debug console. Ask the user to "
-                        "accept it in the Home Assistant UI, then retry this tool. "
-                        "This tool cannot accept the warning. See "
-                        "https://www.home-assistant.io/integrations/debug_console"
-                    )
-                },
-                error=True,
-            )
 
         args = self.parameters(tool_input.tool_args)
         if self._mcp:
@@ -152,13 +136,15 @@ class ExecutePythonTool(Tool):
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
 ) -> LLMTools | None:
-    """Expose the admin API tool regardless of consent so agents can retry after approval."""
+    """Expose the admin API tool only for explicitly enabled agent types."""
+    mcp = llm_context.platform == "mcp_server"
     if (
         api_id != LLM_API_HOME_ASSISTANT
         or DOMAIN not in hass.config.components
+        or not hass.data[DATA_CONFIG][CONF_MCP if mcp else CONF_CONVERSATION]
         or not llm_context.context
         or not llm_context.context.user_id
     ):
         return None
 
-    return LLMTools(tools=[ExecutePythonTool(mcp=llm_context.platform == "mcp_server")])
+    return LLMTools(tools=[ExecutePythonTool(mcp=mcp)])

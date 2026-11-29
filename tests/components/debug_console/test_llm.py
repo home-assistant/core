@@ -7,7 +7,6 @@ from http import HTTPStatus
 import json
 import logging
 from typing import Any
-from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
@@ -17,14 +16,12 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 
 from homeassistant.auth.models import RefreshToken
 from homeassistant.components.debug_console.const import (
+    CONF_CONVERSATION,
+    CONF_MCP,
     DOMAIN,
     SESSION_TIMEOUT,
-    WARNING_VERSION,
 )
-from homeassistant.components.debug_console.safeguards import (
-    DATA_WARNING_ACCEPTANCES,
-    async_accept_warning,
-)
+from homeassistant.components.debug_console.safeguards import async_accept_warning
 from homeassistant.components.debug_console.session import (
     DATA_LLM_SESSIONS,
     DATA_MCP_SESSIONS,
@@ -39,7 +36,6 @@ from homeassistant.util import dt as dt_util
 from .conftest import MCPRequestScope
 
 TOOL_NAME = "debug_console__repl"
-DOCUMENTATION_URL = "https://www.home-assistant.io/integrations/debug_console"
 MCP_API = "/api/mcp"
 
 
@@ -74,8 +70,15 @@ def llm_context(
 
 
 @pytest.fixture
-async def setup_llm(hass: HomeAssistant, setup_integration: None) -> None:
-    """Load the actual Home Assistant LLM API and Debug console platform."""
+def integration_config() -> dict[str, bool]:
+    """Enable Python tools for both agent channels."""
+    return {CONF_MCP: True, CONF_CONVERSATION: True}
+
+
+@pytest.fixture
+async def setup_llm(hass: HomeAssistant, integration_config: dict[str, bool]) -> None:
+    """Load the admin API without accepting the browser console warning."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: integration_config})
     assert await async_setup_component(hass, "llm", {})
 
 
@@ -85,54 +88,75 @@ async def api(
     setup_llm: None,
     llm_context: llm.LLMContext,
 ) -> llm.APIInstance:
-    """Return the Home Assistant API after explicit user consent."""
+    """Return the Home Assistant admin API with the configured Python tool."""
     return await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
 
 
+@pytest.mark.parametrize(
+    ("integration_config", "enabled_platforms"),
+    [
+        pytest.param({}, (), id="default-disabled"),
+        pytest.param(
+            {CONF_MCP: False, CONF_CONVERSATION: False},
+            (),
+            id="both-disabled",
+        ),
+        pytest.param({CONF_MCP: True}, ("mcp_server",), id="mcp-only"),
+        pytest.param({CONF_CONVERSATION: True}, ("ollama",), id="conversation-only"),
+        pytest.param(
+            {CONF_MCP: True, CONF_CONVERSATION: True},
+            ("mcp_server", "ollama"),
+            id="both-enabled",
+        ),
+    ],
+)
+async def test_yaml_options_control_tool_availability(
+    api: llm.APIInstance,
+    llm_context: llm.LLMContext,
+    enabled_platforms: tuple[str, ...],
+) -> None:
+    """Each YAML option only exposes Python through its selected channel."""
+    assert (TOOL_NAME in {tool.name for tool in api.tools}) == (
+        llm_context.platform in enabled_platforms
+    )
+
+
+@pytest.mark.parametrize("integration_config", [pytest.param({}, id="default")])
 @pytest.mark.usefixtures("setup_llm")
-async def test_consent_does_not_require_tool_rediscovery(
+async def test_browser_warning_acceptance_does_not_enable_tools(
     hass: HomeAssistant, hass_admin_user: MockUser, llm_context: llm.LLMContext
 ) -> None:
-    """A listed tool works after UI consent without refreshing the API instance."""
-    hass.data[DATA_WARNING_ACCEPTANCES].accepted.pop(hass_admin_user.id)
+    """Accepting the browser warning does not opt either agent channel in."""
+    await async_accept_warning(hass, hass_admin_user.id)
     api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
 
-    assert TOOL_NAME in {tool.name for tool in api.tools}
-    tool_input = llm.ToolInput(
-        TOOL_NAME,
-        {"code": "hass.states.async_set('sensor.console_consent', 'on')\n42"},
+    assert TOOL_NAME not in {tool.name for tool in api.tools}
+
+
+@pytest.mark.parametrize(
+    ("llm_context", "integration_config"),
+    [
+        pytest.param("mcp_server", {CONF_MCP: True}, id="mcp-only"),
+        pytest.param("ollama", {CONF_CONVERSATION: True}, id="conversation-only"),
+    ],
+    indirect=["llm_context"],
+)
+async def test_enabled_channel_executes_without_warning_acceptance(
+    hass: HomeAssistant, api: llm.APIInstance
+) -> None:
+    """The matching YAML opt-in is sufficient without browser warning acceptance."""
+    result = await api.async_call_tool(
+        llm.ToolInput(
+            TOOL_NAME,
+            {"code": "hass.states.async_set('sensor.console_test', 'on')\n42"},
+        )
     )
-    result = await api.async_call_tool(tool_input)
-
-    assert result.error
-    assert "Settings > Tools > Debug console" in result.data["error"]
-    assert DOCUMENTATION_URL in result.data["error"]
-    assert hass.states.get("sensor.console_consent") is None
-    assert not hass.data[DATA_MCP_SESSIONS]
-    assert not hass.data[DATA_LLM_SESSIONS]
-
-    await async_accept_warning(hass, hass_admin_user.id)
-    result = await api.async_call_tool(tool_input)
 
     assert not result.error
     assert result.data["result"] == {"type": "number", "value": "42"}
-    state = hass.states.get("sensor.console_consent")
+    state = hass.states.get("sensor.console_test")
     assert state is not None
     assert state.state == "on"
-
-
-@pytest.mark.usefixtures("setup_llm")
-async def test_existing_warning_acceptance_allows_python(
-    hass: HomeAssistant, hass_admin_user: MockUser, llm_context: llm.LLMContext
-) -> None:
-    """A version-one warning acceptance grants agent access without another opt-in."""
-    hass.data[DATA_WARNING_ACCEPTANCES].accepted[hass_admin_user.id]["version"] = 1
-    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
-
-    assert TOOL_NAME in {tool.name for tool in api.tools}
-    result = await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"code": "42"}))
-    assert not result.error
-    assert result.data["result"] == {"type": "number", "value": "42"}
 
 
 async def test_execute_python(
@@ -273,7 +297,6 @@ async def test_mcp_handle_belongs_to_user_and_credential(
 ) -> None:
     """Another credential cannot resume a handle, even for the same administrator."""
     other_user = MockUser(groups=hass_admin_user.groups).add_to_hass(hass)
-    await async_accept_warning(hass, other_user.id)
     owner = {"same-user": hass_admin_user, "other-user": other_user}[credential_owner]
     credential = await hass.auth.async_create_refresh_token(
         owner, "https://other.example/"
@@ -462,14 +485,14 @@ async def test_local_foreign_conversation_is_rejected(
     assert not hass.data[DATA_LLM_SESSIONS]
 
 
-async def test_consent_is_per_user(
+async def test_agent_sessions_are_per_user(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
     api: llm.APIInstance,
     llm_context: llm.LLMContext,
     mcp_request_scope: MCPRequestScope,
 ) -> None:
-    """Another administrator receives neither consent nor session variables."""
+    """Another administrator can execute code but cannot see session variables."""
     await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"code": "secret = 42"}))
     other_user = MockUser(groups=hass_admin_user.groups).add_to_hass(hass)
     other_context = llm.LLMContext(
@@ -497,55 +520,8 @@ async def test_consent_is_per_user(
         result = await other_api.async_call_tool(
             llm.ToolInput(TOOL_NAME, {"code": "'secret' in globals()"})
         )
-        assert result.error
-        assert DOCUMENTATION_URL in result.data["error"]
-
-        await async_accept_warning(hass, other_user.id)
-        result = await other_api.async_call_tool(
-            llm.ToolInput(TOOL_NAME, {"code": "'secret' in globals()"})
-        )
+        assert not result.error
         assert result.data["result"] == {"type": "boolean", "value": False}
-
-
-async def test_cached_api_rechecks_consent(
-    hass: HomeAssistant,
-    hass_admin_user: MockUser,
-    api: llm.APIInstance,
-    llm_context: llm.LLMContext,
-) -> None:
-    """A cached tool cannot run Python after warning acceptance is removed."""
-    hass.data[DATA_WARNING_ACCEPTANCES].accepted.pop(hass_admin_user.id)
-
-    result = await api.async_call_tool(
-        llm.ToolInput(
-            TOOL_NAME, {"code": "hass.states.async_set('sensor.unsafe', 'on')"}
-        )
-    )
-    assert result.error
-    assert "Settings > Tools > Debug console" in result.data["error"]
-    assert DOCUMENTATION_URL in result.data["error"]
-    assert hass.states.get("sensor.unsafe") is None
-    next_api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
-    assert TOOL_NAME in {tool.name for tool in next_api.tools}
-
-
-async def test_cached_api_rechecks_warning(
-    hass: HomeAssistant, api: llm.APIInstance, llm_context: llm.LLMContext
-) -> None:
-    """A newer console warning requires renewed UI consent."""
-    with patch(
-        "homeassistant.components.debug_console.safeguards.WARNING_VERSION",
-        WARNING_VERSION + 1,
-    ):
-        result = await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"code": "1"}))
-        next_api = await llm.async_get_api(
-            hass, llm.LLM_API_HOME_ASSISTANT, llm_context
-        )
-
-    assert result.error
-    assert "Settings > Tools > Debug console" in result.data["error"]
-    assert DOCUMENTATION_URL in result.data["error"]
-    assert TOOL_NAME in {tool.name for tool in next_api.tools}
 
 
 @pytest.mark.parametrize(
@@ -610,7 +586,7 @@ async def test_assist_does_not_expose_python(
     [
         pytest.param({}, id="missing-code"),
         pytest.param({"code": 1}, id="non-string-code"),
-        pytest.param({"code": "1", "accept_consent": True}, id="cannot-grant-consent"),
+        pytest.param({"code": "1", "mcp": True}, id="cannot-enable-tool"),
     ],
 )
 async def test_execution_arguments(api: llm.APIInstance, args: dict[str, Any]) -> None:
@@ -645,12 +621,8 @@ async def test_local_schema_has_no_session_parameter(api: llm.APIInstance) -> No
 
 
 @pytest.mark.usefixtures("setup_mcp_server")
-async def test_mcp_python_requires_ui_consent(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    hass_ws_client: WebSocketGenerator,
-) -> None:
-    """A listed tool executes after UI consent without refreshing the MCP list."""
+async def test_mcp_python_enabled_by_yaml(hass_client: ClientSessionGenerator) -> None:
+    """MCP executes Python and resumes sessions without browser warning acceptance."""
     client = await hass_client()
     response = await client.post(
         MCP_API,
@@ -666,30 +638,6 @@ async def test_mcp_python_requires_ui_consent(
     assert tool["annotations"]["destructiveHint"]
     assert "default" not in tool["inputSchema"]["properties"]["session_id"]
 
-    response = await client.post(
-        MCP_API,
-        headers={"accept": CONTENT_TYPE_JSON},
-        json={
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": TOOL_NAME,
-                "arguments": {"code": "hass.states.async_set('sensor.unsafe', 'on')"},
-            },
-        },
-    )
-    message = await response.json()
-    assert message["result"]["isError"]
-    error = json.loads(message["result"]["content"][0]["text"])["error"]
-    assert "Settings > Tools > Debug console" in error
-    assert DOCUMENTATION_URL in error
-    assert hass.states.get("sensor.unsafe") is None
-    assert not hass.data[DATA_MCP_SESSIONS]
-
-    websocket = await hass_ws_client(hass)
-    await websocket.send_json_auto_id({"type": "debug_console/warning/accept"})
-    assert (await websocket.receive_json())["success"]
     response = await client.post(
         MCP_API,
         headers={"accept": CONTENT_TYPE_JSON},
@@ -727,14 +675,25 @@ async def test_mcp_python_requires_ui_consent(
     assert resumed["result"] == {"type": "number", "value": "42"}
 
 
-@pytest.mark.parametrize("mcp_read_only", [pytest.param(True, id="read-only")])
+@pytest.mark.parametrize(
+    ("integration_config", "mcp_read_only"),
+    [
+        pytest.param({}, False, id="default-disabled"),
+        pytest.param(
+            {CONF_MCP: False, CONF_CONVERSATION: True},
+            False,
+            id="conversation-only",
+        ),
+        pytest.param({CONF_MCP: True}, True, id="read-only"),
+    ],
+)
 @pytest.mark.usefixtures("setup_mcp_server")
-async def test_mcp_read_only_hides_python(
+async def test_mcp_disabled_tool_cannot_execute(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Read-only MCP configuration excludes arbitrary Python even after consent."""
+    """MCP hides and rejects disabled Python tools even after browser acceptance."""
     client = await hass_client()
     websocket = await hass_ws_client(hass)
     await websocket.send_json_auto_id({"type": "debug_console/warning/accept"})
@@ -754,8 +713,13 @@ async def test_mcp_read_only_hides_python(
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": {"name": TOOL_NAME, "arguments": {"code": "1"}},
+            "params": {
+                "name": TOOL_NAME,
+                "arguments": {"code": "hass.states.async_set('sensor.unsafe', 'on')"},
+            },
         },
     )
     message = await response.json()
     assert message["result"]["isError"]
+    assert hass.states.get("sensor.unsafe") is None
+    assert not hass.data[DATA_MCP_SESSIONS]
