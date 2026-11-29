@@ -76,7 +76,6 @@ class DwdWeatherWarningsCoordinator(DataUpdateCoordinator[None]):
                 translation_key="invalid_config",
             )
 
-        # Finally check whether or not the initialization was successful
         if not self.api.data_valid:
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
@@ -121,7 +120,6 @@ class DwdWeatherWarningsCoordinator(DataUpdateCoordinator[None]):
         else:
             await self.hass.async_add_executor_job(self.api.update)
 
-        # Finally check whether or not the update was successful
         if not self.api.data_valid:
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
