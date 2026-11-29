@@ -33,13 +33,11 @@ class FibaroLock(FibaroEntity, LockEntity):
     def lock(self, **kwargs: Any) -> None:
         """Lock the device."""
         self.action("secure")
-        self._attr_is_locked = True
 
     @override
     def unlock(self, **kwargs: Any) -> None:
         """Unlock the device."""
         self.action("unsecure")  # codespell:ignore unsecure
-        self._attr_is_locked = False
 
     @override
     def _async_update_data(self) -> None:

@@ -41,13 +41,11 @@ class FibaroSwitch(FibaroEntity, SwitchEntity):
     def turn_on(self, **kwargs: Any) -> None:
         """Turn device on."""
         self.call_turn_on()
-        self._attr_is_on = True
 
     @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn device off."""
         self.call_turn_off()
-        self._attr_is_on = False
 
     @override
     def _async_update_data(self) -> None:
