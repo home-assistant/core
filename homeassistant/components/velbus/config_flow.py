@@ -57,6 +57,13 @@ def _host_requires_brackets(host: str) -> bool:
         return False
 
 
+def _is_serial_port(port: str) -> bool:
+    """Return whether *port* is a local serial device path rather than network DSN."""
+    if port.startswith(("manager://", "tls://")) or "://" in port:
+        return False
+    return port.startswith("/") or port.upper().startswith("COM")
+
+
 class InvalidVlpFile(HomeAssistantError):
     """Error to indicate that the uploaded file is not a valid VLP file."""
 
@@ -251,11 +258,16 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
             self._title = "Velbus USB"
             self._access_token = None
             self._device = user_input[CONF_PORT]
-            self._async_abort_entries_match({CONF_PORT: self._device})
+            if self.source != SOURCE_RECONFIGURE:
+                self._async_abort_entries_match({CONF_PORT: self._device})
             if connect_error := await self._test_connection(error_field=CONF_PORT):
                 step_errors[connect_error] = "cannot_connect"
             else:
                 return await self.async_step_vlp()
+        elif self.source == SOURCE_RECONFIGURE:
+            user_input = {
+                CONF_PORT: self._get_reconfigure_entry().data.get(CONF_PORT, ""),
+            }
         else:
             user_input = {}
             user_input[CONF_PORT] = ""
@@ -275,6 +287,7 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_usb(self, discovery_info: UsbServiceInfo) -> ConfigFlowResult:
         """Handle USB Discovery."""
         await self.async_set_unique_id(discovery_info.serial_number)
+        self._abort_if_unique_id_configured(updates={CONF_PORT: discovery_info.device})
         self._device = discovery_info.device
         self._title = "Velbus USB"
         self._async_abort_entries_match({CONF_PORT: self._device})
@@ -406,12 +419,11 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle reconfiguration."""
-        if (
-            self._get_reconfigure_entry()
-            .data.get(CONF_PORT, "")
-            .startswith("manager://")
-        ):
+        port = self._get_reconfigure_entry().data.get(CONF_PORT, "")
+        if port.startswith("manager://"):
             return await self.async_step_manager(user_input)
+        if _is_serial_port(port):
+            return await self.async_step_usbselect(user_input)
         return await self.async_step_network(user_input)
 
 

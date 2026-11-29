@@ -2,6 +2,7 @@
 
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1100,6 +1101,55 @@ async def test_network_abort_if_already_setup(hass: HomeAssistant) -> None:
     assert result
     assert result.get("type") is FlowResultType.ABORT
     assert result.get("reason") == "already_configured"
+
+
+@pytest.mark.usefixtures("controller")
+async def test_usb_reconfigure_flow(hass: HomeAssistant) -> None:
+    """Reconfiguring a USB entry routes through usbselect and can change the serial port."""
+    new_port = "/dev/ttyACME200"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result.get("step_id") == "usbselect"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_PORT: new_port},
+    )
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "vlp"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_PORT] == new_port
+
+
+@pytest.mark.usefixtures("controller")
+async def test_flow_usb_rediscovery_updates_port(hass: HomeAssistant) -> None:
+    """USB rediscovery with a changed device path updates the existing entry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+    discovery = replace(DISCOVERY_INFO, device="/dev/ttyACME101")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={CONF_SOURCE: SOURCE_USB},
+        data=discovery,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_PORT] == "/dev/ttyACME101"
 
 
 @pytest.mark.usefixtures("controller")
