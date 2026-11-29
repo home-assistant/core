@@ -68,6 +68,9 @@
     "preferred_extended_address_required": {
       "message": "Must set preferred extended address with preferred border agent ID"
     },
+    "router_dataset_incomplete": {
+      "message": "The border router's Thread dataset is incomplete, so its network key cannot be rotated."
+    },
     "router_dataset_invalid": {
       "message": "The border router reported a malformed Thread dataset."
     },

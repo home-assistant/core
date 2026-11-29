@@ -24,6 +24,7 @@ from homeassistant.components.thread.network_change import (
     async_list_managed_networks,
     async_merge_network,
     async_move_network,
+    async_rotate_network_key,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -742,6 +743,150 @@ async def test_merge_ends_without_its_caller(
     assert entry.dataset[MeshcopTLVType.ACTIVETIMESTAMP] == stamp
 
 
+def _network_key(
+    dataset: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem],
+) -> bytes:
+    return dataset[MeshcopTLVType.NETWORKKEY].data
+
+
+async def test_rotate_network_key(hass: HomeAssistant, preferred: str) -> None:
+    """The router gets its own dataset with a new key, stamped above the store's."""
+    other = _register(hass, {"a": DATASET_1})
+    manager = _register(hass, {"b": _with_timestamp(DATASET_2, 70)})
+    await async_add_dataset(hass, "test", _with_timestamp(DATASET_2, 70))
+
+    assert await async_rotate_network_key(hass, XPAN_2.upper()) == 300
+
+    assert [name for name, _ in manager.written] == ["b"]
+    assert other.written == []
+    active = tlv_parser.parse_tlv(DATASET_2)
+    pending = _parsed(manager.written[0][1])
+    assert len(_network_key(pending)) == 16
+    assert _network_key(pending) != _network_key(active)
+    stamp = pending[MeshcopTLVType.ACTIVETIMESTAMP]
+    assert isinstance(stamp, tlv_parser.Timestamp)
+    assert stamp.seconds == 71
+    delay = pending[MeshcopTLVType.DELAYTIMER]
+    assert isinstance(delay, tlv_parser.DelayTimer)
+    assert delay.delay == 300_000
+    changed = {
+        MeshcopTLVType.NETWORKKEY,
+        MeshcopTLVType.ACTIVETIMESTAMP,
+        MeshcopTLVType.PENDINGTIMESTAMP,
+        MeshcopTLVType.DELAYTIMER,
+    }
+    assert {tag: item for tag, item in pending.items() if tag not in changed} == {
+        tag: item for tag, item in active.items() if tag not in changed
+    }
+
+    store = await async_get_store(hass)
+    assert store.preferred_dataset == preferred
+    stored = next(
+        entry
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_2
+    )
+    assert _network_key(stored.dataset) == _network_key(pending)
+    assert MeshcopTLVType.DELAYTIMER not in stored.dataset
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left(XPAN_2) == 300
+    assert windows.seconds_left(XPAN_1) == 0
+    assert [_parsed(dataset) for dataset in manager.merged] == [stored.dataset]
+
+
+async def test_rotate_the_preferred_networks_key(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """The preferred network's key rotates too, and it stays preferred."""
+    manager = _register(hass, {"a": DATASET_1})
+
+    await async_rotate_network_key(hass, XPAN_1)
+
+    store = await async_get_store(hass)
+    assert store.preferred_dataset == preferred
+    stored = store.async_get(preferred)
+    assert stored is not None
+    assert _network_key(stored.dataset) == _network_key(_parsed(manager.written[0][1]))
+
+
+async def test_a_new_key_takes_the_leaders_delay(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """The leader delays a new key longer than a change that keeps it."""
+    _register(hass, {"b": DATASET_2})
+    _register(hass, {"c": DATASET_3})
+
+    with patch("homeassistant.components.thread.network_change.CHANGE_DELAY", 60_000):
+        # DATASET_1 and DATASET_2 share their network key.
+        assert await async_merge_network(hass, XPAN_2) == 60
+        assert await async_rotate_network_key(hass, XPAN_3) == 300
+
+
+async def test_rotate_while_propagating(hass: HomeAssistant, preferred: str) -> None:
+    """A change of the network still propagating refuses a new key."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_merge_network(hass, XPAN_2)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_rotate_network_key(hass, XPAN_1)
+
+    assert exc_info.value.translation_key == "dataset_propagating"
+    assert len(manager.written) == 1
+
+
+async def test_rotate_without_a_router(hass: HomeAssistant) -> None:
+    """A network without a managed router is refused."""
+    _register(hass, {"b": DATASET_2})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_rotate_network_key(hass, XPAN_3)
+
+    assert exc_info.value.translation_key == "no_border_router"
+
+
+async def test_rotate_with_pending_dataset(hass: HomeAssistant) -> None:
+    """A router holding a pending dataset gets no new key."""
+    manager = _register(hass, {"b": DATASET_2})
+    manager.pending["b"] = bytes.fromhex(DATASET_3)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_rotate_network_key(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "pending_dataset_in_place"
+    assert manager.written == []
+
+
+async def test_rotate_incomplete_dataset(hass: HomeAssistant) -> None:
+    """A router whose dataset does not name the whole network gets no new key."""
+    tlvs = tlv_parser.parse_tlv(DATASET_2)
+    del tlvs[MeshcopTLVType.PSKC]
+    manager = _register(hass, {"b": tlv_parser.encode_tlv(tlvs)})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_rotate_network_key(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "router_dataset_incomplete"
+    assert manager.written == []
+
+
+async def test_rotate_outcome_unknown(hass: HomeAssistant) -> None:
+    """A write that may have landed keeps the window, and the store its key."""
+    await async_add_dataset(hass, "test", DATASET_2)
+    manager = _register(hass, {"b": DATASET_2})
+    manager.write_error = HomeAssistantError("timed out")
+    manager.in_flight = True
+    store = await async_get_store(hass)
+    before = next(iter(store.datasets.values()))
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_rotate_network_key(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "change_outcome_unknown"
+    assert next(iter(store.datasets.values())) == before
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left(XPAN_2) == 300 + LATE_TAKE_S
+
+
 async def test_unregister(hass: HomeAssistant, preferred: str) -> None:
     """An unregistered manager's routers are gone."""
     unregister = async_register_border_router_manager(
@@ -788,12 +933,38 @@ async def test_websocket(
     assert msg["error"]["code"] == "home_assistant_error"
     assert "still spreading" in msg["error"]["message"]
 
+    await client.send_json_auto_id(
+        {"type": "thread/rotate_network_key", "extended_pan_id": XPAN_1}
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert "still spreading" in msg["error"]["message"]
+
+
+async def test_websocket_rotate_network_key(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """The panel rotates a network's key."""
+    assert await async_setup_component(hass, "thread", {})
+    manager = _register(hass, {"b": DATASET_2})
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {"type": "thread/rotate_network_key", "extended_pan_id": XPAN_2}
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"] == {"delay": 300}
+    assert len(manager.written) == 1
+
 
 @pytest.mark.parametrize(
     "command",
     [
         {"type": "thread/list_managed_networks"},
         {"type": "thread/merge_network", "extended_pan_id": XPAN_2},
+        {"type": "thread/rotate_network_key", "extended_pan_id": XPAN_2},
     ],
 )
 async def test_websocket_requires_admin(
@@ -901,3 +1072,69 @@ async def test_merge_while_devices_move(hass: HomeAssistant, preferred: str) -> 
 
     assert exc_info.value.translation_key == "network_devices_moving"
     assert manager.written == []
+
+
+async def test_rotate_through_an_outdated_router(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A router behind the stored dataset is no base for a new key."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_add_dataset(hass, "test", _with_timestamp(DATASET_2, 9))
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_rotate_network_key(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    assert manager.written == []
+
+
+async def test_rotate_refused_when_the_network_is_stored_meanwhile(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A dataset of the network stored after the router was judged calls it off."""
+    manager = _register(hass, {"b": DATASET_2})
+
+    async def import_newer() -> None:
+        await async_add_dataset(hass, "test", _with_timestamp(DATASET_2, 7))
+
+    manager.write_hook = import_newer
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_rotate_network_key(hass, XPAN_2)
+
+    assert exc_info.value.translation_key == "network_dataset_changed"
+    assert manager.written == []
+
+
+async def test_rotate_ends_without_its_caller(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A rotation the router took is stored, its caller cancelled."""
+    manager = _register(hass, {"b": DATASET_2})
+    original = manager.async_set_pending_dataset
+    accepted = asyncio.Event()
+    release = asyncio.Event()
+
+    async def accept_then_wait(
+        router: ManagedBorderRouter, dataset: bytes, check: Callable[[], None]
+    ) -> None:
+        await original(router, dataset, check)
+        accepted.set()
+        await release.wait()
+
+    manager.async_set_pending_dataset = accept_then_wait  # type: ignore[method-assign]
+    caller = asyncio.create_task(async_rotate_network_key(hass, XPAN_2))
+    await accepted.wait()
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    release.set()
+    await hass.async_block_till_done()
+
+    ((_, written),) = manager.written
+    store = await async_get_store(hass)
+    (entry,) = (
+        entry
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_2
+    )
+    assert _network_key(entry.dataset) == _network_key(_parsed(written))
