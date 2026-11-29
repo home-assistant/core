@@ -27,6 +27,8 @@ class AnovaBLEEntity(CoordinatorEntity[AnovaBLECoordinator]):
             manufacturer="Anova",
             model="Precision Cooker",
             name=coordinator.config_entry.title,
+            serial_number=coordinator.device_details.serial_number,
+            sw_version=coordinator.device_details.firmware_version,
         )
 
     async def _async_command(self, command: Awaitable[None]) -> None:

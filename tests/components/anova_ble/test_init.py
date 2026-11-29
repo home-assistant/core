@@ -2,13 +2,16 @@
 
 from unittest.mock import MagicMock
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.anova_ble.client import AnovaBLEError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 
-from . import setup_integration
+from . import ANOVA_DISCOVERY_INFO, setup_integration
 
 
 async def test_setup_and_unload(
@@ -33,10 +36,29 @@ async def test_setup_device_not_found(
     mock_anova.async_get_state.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "method", ["async_get_device_info", "async_get_state"], ids=["info", "state"]
+)
 async def test_setup_first_poll_fails(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_anova: MagicMock
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_anova: MagicMock,
+    method: str,
 ) -> None:
     """Test setup is retried when the cooker does not answer."""
-    mock_anova.async_get_state.side_effect = AnovaBLEError("boom")
+    getattr(mock_anova, method).side_effect = AnovaBLEError("boom")
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_device(
+    config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the device has the firmware version and serial number."""
+    device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_BLUETOOTH, dr.format_mac(ANOVA_DISCOVERY_INFO.address)),
+        config_entry.entry_id,
+    )
+    assert device == snapshot

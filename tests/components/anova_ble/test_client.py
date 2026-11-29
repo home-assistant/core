@@ -13,6 +13,7 @@ from homeassistant.components.anova_ble.client import (
     AnovaBLE,
     AnovaBLEError,
     AnovaBLETemperatureRejectedError,
+    AnovaDeviceInfo,
     AnovaState,
     TemperatureUnit,
 )
@@ -32,6 +33,8 @@ class FakeCooker:
             "read temp": "55.9",
             "start": "start",
             "stop": "stop",
+            "version": "ver 2.7.6",
+            "get id card": "anova f56-0123456789a",
         }
         self.set_temp_reply: str | None = None
         self.set_unit_reply: str | None = None
@@ -135,6 +138,23 @@ async def test_reply_split_over_notifications(
     state = await anova.async_get_state()
     assert state.running is True
     assert state.target_temperature == 56.5
+
+
+async def test_get_device_info(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test reading the firmware version and serial number."""
+    assert await anova.async_get_device_info() == AnovaDeviceInfo(
+        firmware_version="2.7.6", serial_number="f56-0123456789a"
+    )
+
+
+async def test_get_device_info_unexpected_reply(
+    cooker: FakeCooker, anova: AnovaBLE
+) -> None:
+    """Test an out-of-step reply raises and drops the connection."""
+    cooker.replies["version"] = "stopped"
+    with pytest.raises(AnovaBLEError, match="expected 'ver '"):
+        await anova.async_get_device_info()
+    assert not anova.is_connected
 
 
 async def test_start_stop(cooker: FakeCooker, anova: AnovaBLE) -> None:

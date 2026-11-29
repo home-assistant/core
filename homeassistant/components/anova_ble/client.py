@@ -39,6 +39,8 @@ CMD_READ_CURRENT_TEMP = "read temp"
 CMD_SET_UNIT = "set unit {}"
 CMD_START = "start"
 CMD_STOP = "stop"
+CMD_READ_VERSION = "version"
+CMD_READ_ID_CARD = "get id card"
 
 
 class AnovaBLEError(Exception):
@@ -64,6 +66,14 @@ class AnovaState:
     unit: TemperatureUnit
     target_temperature: float
     current_temperature: float
+
+
+@dataclass(frozen=True, slots=True)
+class AnovaDeviceInfo:
+    """Details of the cooker that do not change."""
+
+    firmware_version: str
+    serial_number: str
 
 
 def _convert(
@@ -96,6 +106,12 @@ def _is_number(reply: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _parse_prefixed(reply: str, prefix: str) -> str:
+    if not reply.startswith(prefix):
+        raise AnovaBLEError(f"Unexpected reply, expected {prefix!r}: {reply!r}")
+    return reply.removeprefix(prefix)
 
 
 def _parse_unit(reply: str) -> TemperatureUnit:
@@ -145,6 +161,17 @@ class AnovaBLE:
             target_temperature=target,
             current_temperature=current,
         )
+
+    async def async_get_device_info(self) -> AnovaDeviceInfo:
+        """Read the firmware version and serial number."""
+        async with self._session():
+            version = _parse_prefixed(
+                await self._async_command(CMD_READ_VERSION), "ver "
+            )
+            serial = _parse_prefixed(
+                await self._async_command(CMD_READ_ID_CARD), "anova "
+            )
+        return AnovaDeviceInfo(firmware_version=version, serial_number=serial)
 
     async def async_start(self) -> None:
         """Start cooking."""

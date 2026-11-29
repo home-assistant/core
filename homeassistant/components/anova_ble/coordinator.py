@@ -10,7 +10,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .client import AnovaBLE, AnovaBLEError, AnovaState, TemperatureUnit
+from .client import (
+    AnovaBLE,
+    AnovaBLEError,
+    AnovaDeviceInfo,
+    AnovaState,
+    TemperatureUnit,
+)
 from .const import DOMAIN, IDLE_UPDATE_INTERVAL, RUNNING_UPDATE_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,6 +33,7 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
     """
 
     config_entry: AnovaBLEConfigEntry
+    device_details: AnovaDeviceInfo
 
     def __init__(
         self, hass: HomeAssistant, config_entry: AnovaBLEConfigEntry, client: AnovaBLE
@@ -83,6 +90,16 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
             await self.async_request_refresh()
         finally:
             self._recovering = False
+
+    @override
+    async def _async_setup(self) -> None:
+        try:
+            self.device_details = await self.client.async_get_device_info()
+        except AnovaBLEError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+            ) from err
 
     @override
     async def _async_update_data(self) -> AnovaState:

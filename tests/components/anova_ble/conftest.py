@@ -6,7 +6,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.anova_ble.client import AnovaState, TemperatureUnit
+from homeassistant.components.anova_ble.client import (
+    AnovaDeviceInfo,
+    AnovaState,
+    TemperatureUnit,
+)
 from homeassistant.components.anova_ble.const import DOMAIN
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
@@ -73,6 +77,9 @@ def mock_anova() -> Generator[MagicMock]:
         client.address = ANOVA_DISCOVERY_INFO.address
         client.is_connected = False
         client.async_get_state.return_value = STOPPED_STATE
+        client.async_get_device_info.return_value = AnovaDeviceInfo(
+            firmware_version="2.7.6", serial_number="f56-0123456789a"
+        )
         yield client
 
 
