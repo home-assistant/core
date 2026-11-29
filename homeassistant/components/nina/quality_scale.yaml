@@ -55,7 +55,10 @@ rules:
       This integration does use a cloud service.
   docs-data-update: done
   docs-examples: done
-  docs-known-limitations: done
+  docs-known-limitations:
+    status: exempt
+    comment: |
+      This integration has no known limitations.
   docs-supported-devices:
     status: exempt
     comment: |
@@ -75,11 +78,7 @@ rules:
     status: exempt
     comment: |
       This integration does not use issues.
-  stale-devices:
-    status: exempt
-    comment: |
-      This integration does not use devices.
-
+  stale-devices: done
   # Platinum
   async-dependency: todo
   inject-websession: todo
