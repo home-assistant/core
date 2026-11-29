@@ -614,6 +614,22 @@ async def test_tts_audio_stream_missing_sentence(
 
 
 @pytest.mark.usefixtures("setup")
+async def test_tts_audio_stream_without_message(hass: HomeAssistant) -> None:
+    """Raise when the message has nothing to synthesize."""
+    stream = tts.async_create_stream(
+        hass,
+        "tts.google_ai_tts",
+        options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
+    )
+    stream.async_set_message("")
+
+    with pytest.raises(
+        HomeAssistantError, match="No content returned from TTS generation"
+    ):
+        _ = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+
+@pytest.mark.usefixtures("setup")
 @pytest.mark.parametrize(
     ("chunks", "expected_error"),
     [

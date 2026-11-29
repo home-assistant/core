@@ -501,3 +501,5 @@ class GoogleGenerativeAITextToSpeechEntity(
 
         if unspoken is not None:
             raise HomeAssistantError(f"No audio returned for: {unspoken}")
+        if first_mime_type is None:
+            raise HomeAssistantError("No content returned from TTS generation")
