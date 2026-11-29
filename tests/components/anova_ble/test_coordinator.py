@@ -4,10 +4,10 @@ from collections.abc import Generator
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from pyanova_ble import AnovaBLEError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.anova_ble.client import AnovaBLEError
 from homeassistant.components.anova_ble.const import (
     IDLE_UPDATE_INTERVAL,
     RUNNING_UPDATE_INTERVAL,

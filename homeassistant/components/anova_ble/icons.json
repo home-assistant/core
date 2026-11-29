@@ -1,11 +1,45 @@
 {
   "entity": {
+    "button": {
+      "clear_alarm": {
+        "default": "mdi:alarm-off"
+      }
+    },
+    "number": {
+      "calibration": {
+        "default": "mdi:thermometer-check"
+      },
+      "timer_duration": {
+        "default": "mdi:timer-cog-outline"
+      }
+    },
     "select": {
       "temperature_unit": {
         "default": "mdi:thermometer",
         "state": {
           "celsius": "mdi:temperature-celsius",
           "fahrenheit": "mdi:temperature-fahrenheit"
+        }
+      }
+    },
+    "sensor": {
+      "status": {
+        "default": "mdi:pot-steam",
+        "state": {
+          "low_water": "mdi:water-alert",
+          "power_loss": "mdi:power-plug-off",
+          "stopped": "mdi:pot"
+        }
+      },
+      "timer_remaining": {
+        "default": "mdi:timer-sand"
+      }
+    },
+    "switch": {
+      "timer": {
+        "default": "mdi:timer-outline",
+        "state": {
+          "off": "mdi:timer-off-outline"
         }
       }
     }

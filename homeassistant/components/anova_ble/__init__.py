@@ -1,16 +1,24 @@
 """The Anova BLE integration."""
 
+from pyanova_ble import AnovaBLE
+
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothReachabilityIntent
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .client import AnovaBLE
 from .const import DOMAIN
 from .coordinator import AnovaBLEConfigEntry, AnovaBLECoordinator
 
-PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SELECT]
+PLATFORMS: list[Platform] = [
+    Platform.BUTTON,
+    Platform.CLIMATE,
+    Platform.NUMBER,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AnovaBLEConfigEntry) -> None:

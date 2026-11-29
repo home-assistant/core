@@ -3,14 +3,10 @@
 from collections.abc import Generator
 from unittest.mock import MagicMock, patch
 
+from pyanova_ble import AnovaDeviceInfo, AnovaState, AnovaStatus, TemperatureUnit
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.anova_ble.client import (
-    AnovaDeviceInfo,
-    AnovaState,
-    TemperatureUnit,
-)
 from homeassistant.components.anova_ble.const import DOMAIN
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
@@ -19,16 +15,22 @@ from homeassistant.helpers.device_registry import format_mac
 from . import ANOVA_DISCOVERY_INFO, setup_integration
 
 STOPPED_STATE = AnovaState(
-    running=False,
+    status=AnovaStatus.STOPPED,
     unit=TemperatureUnit.CELSIUS,
     target_temperature=56.5,
     current_temperature=21.3,
+    timer_minutes=0,
+    timer_running=False,
+    calibration=0.0,
 )
 RUNNING_STATE = AnovaState(
-    running=True,
+    status=AnovaStatus.RUNNING,
     unit=TemperatureUnit.CELSIUS,
     target_temperature=56.5,
     current_temperature=55.9,
+    timer_minutes=42,
+    timer_running=True,
+    calibration=0.0,
 )
 
 
@@ -40,7 +42,14 @@ def mock_bluetooth(enable_bluetooth: None) -> None:
 @pytest.fixture
 def platforms() -> list[Platform]:
     """Return the platforms to set up."""
-    return [Platform.CLIMATE, Platform.SELECT]
+    return [
+        Platform.BUTTON,
+        Platform.CLIMATE,
+        Platform.NUMBER,
+        Platform.SELECT,
+        Platform.SENSOR,
+        Platform.SWITCH,
+    ]
 
 
 @pytest.fixture(autouse=True)

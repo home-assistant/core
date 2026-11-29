@@ -2,12 +2,13 @@
 
 from typing import override
 
+from pyanova_ble import TemperatureUnit
+
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .client import TemperatureUnit
 from .coordinator import AnovaBLEConfigEntry, AnovaBLECoordinator
 from .entity import AnovaBLEEntity
 
@@ -49,4 +50,6 @@ class AnovaUnitSelect(AnovaBLEEntity, SelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Switch the cooker's unit."""
-        await self._async_command(self.coordinator.async_set_unit(OPTIONS[option]))
+        await self._async_command(
+            self.coordinator.client.async_set_unit(OPTIONS[option])
+        )

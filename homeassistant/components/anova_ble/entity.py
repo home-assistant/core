@@ -2,12 +2,13 @@
 
 from collections.abc import Awaitable
 
+from pyanova_ble import AnovaBLEError, AnovaBLENotRunningError, AnovaBLERejectedError
+
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .client import AnovaBLEError, AnovaBLETemperatureRejectedError
 from .const import DOMAIN
 from .coordinator import AnovaBLECoordinator
 
@@ -33,11 +34,16 @@ class AnovaBLEEntity(CoordinatorEntity[AnovaBLECoordinator]):
 
     async def _async_command(self, command: Awaitable[None]) -> None:
         try:
-            await command
-        except AnovaBLETemperatureRejectedError as err:
+            await self.coordinator.async_execute(command)
+        except AnovaBLERejectedError as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
-                translation_key="temperature_rejected",
+                translation_key="value_rejected",
+            ) from err
+        except AnovaBLENotRunningError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="not_cooking",
             ) from err
         except AnovaBLEError as err:
             raise HomeAssistantError(

@@ -9,8 +9,6 @@ IDLE_UPDATE_INTERVAL = timedelta(minutes=5)
 # Keep the connection open and poll this often while cooking.
 RUNNING_UPDATE_INTERVAL = timedelta(seconds=30)
 
-# What the cooker accepts; the °C maximum is lower than 211.8 °F converted.
-MIN_TEMP_C = 0.0
-MAX_TEMP_C = 99.5
-MIN_TEMP_F = 32.0
-MAX_TEMP_F = 211.8
+# The cooker cannot report a timer that has not been started, so the duration
+# to start it with is kept in Home Assistant.
+DEFAULT_TIMER_MINUTES = 60

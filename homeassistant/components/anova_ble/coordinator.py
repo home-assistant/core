@@ -4,20 +4,20 @@ from collections.abc import Awaitable
 import logging
 from typing import override
 
+from pyanova_ble import AnovaBLE, AnovaBLEError, AnovaDeviceInfo, AnovaState
+
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.match import ADDRESS, BluetoothCallbackMatcher
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .client import (
-    AnovaBLE,
-    AnovaBLEError,
-    AnovaDeviceInfo,
-    AnovaState,
-    TemperatureUnit,
+from .const import (
+    DEFAULT_TIMER_MINUTES,
+    DOMAIN,
+    IDLE_UPDATE_INTERVAL,
+    RUNNING_UPDATE_INTERVAL,
 )
-from .const import DOMAIN, IDLE_UPDATE_INTERVAL, RUNNING_UPDATE_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +47,7 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
             update_interval=IDLE_UPDATE_INTERVAL,
         )
         self.client = client
+        self.timer_minutes = DEFAULT_TIMER_MINUTES
         self._recovering = False
 
     @callback
@@ -127,32 +128,13 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
             await self.client.async_disconnect()
         return state
 
-    async def async_start_cooking(self) -> None:
-        """Start the cooker."""
-        await self._async_command(self.client.async_start())
-
-    async def async_stop_cooking(self) -> None:
-        """Stop the cooker."""
-        await self._async_command(self.client.async_stop())
-
-    async def async_set_target_temperature(
-        self, temperature: float, unit: TemperatureUnit
-    ) -> None:
-        """Set the target temperature."""
-        await self._async_command(
-            self.client.async_set_target_temperature(temperature, unit)
-        )
-
-    async def async_set_unit(self, unit: TemperatureUnit) -> None:
-        """Switch the cooker's temperature unit."""
-        await self._async_command(self.client.async_set_unit(unit))
-
-    async def _async_command(self, command: Awaitable[None]) -> None:
+    async def async_execute(self, command: Awaitable[None]) -> None:
+        """Run a command, then read back the new state."""
         try:
             await command
         finally:
-            # Read back the new state; this also opens or closes the
-            # long-lived connection when the cooker starts or stops.
+            # This also opens or closes the long-lived connection when the
+            # cooker starts or stops.
             await self.async_refresh()
 
     @override

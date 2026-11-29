@@ -2,6 +2,8 @@
 
 from typing import Any, override
 
+from pyanova_ble import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F, TemperatureUnit
+
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
@@ -12,8 +14,6 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .client import TemperatureUnit
-from .const import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
 from .coordinator import AnovaBLEConfigEntry, AnovaBLECoordinator
 from .entity import AnovaBLEEntity
 
@@ -77,15 +77,15 @@ class AnovaClimate(AnovaBLEEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Start or stop the cooker."""
         if hvac_mode is HVACMode.HEAT:
-            await self._async_command(self.coordinator.async_start_cooking())
+            await self._async_command(self.coordinator.client.async_start())
         else:
-            await self._async_command(self.coordinator.async_stop_cooking())
+            await self._async_command(self.coordinator.client.async_stop())
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature, then start or stop if a mode was given."""
         await self._async_command(
-            self.coordinator.async_set_target_temperature(
+            self.coordinator.client.async_set_target_temperature(
                 kwargs[ClimateServiceArgument.TEMPERATURE], self.coordinator.data.unit
             )
         )

@@ -2,11 +2,11 @@
 
 from unittest.mock import MagicMock
 
+from pyanova_ble import AnovaBLEError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.anova_ble.client import AnovaBLEError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr

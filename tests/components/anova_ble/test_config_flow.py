@@ -2,11 +2,11 @@
 
 from unittest.mock import MagicMock
 
+from pyanova_ble import AnovaBLEError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 
-from homeassistant.components.anova_ble.client import AnovaBLEError
 from homeassistant.components.anova_ble.const import DOMAIN
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
 from homeassistant.const import CONF_ADDRESS

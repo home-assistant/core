@@ -2,6 +2,7 @@
 
 import time
 
+from pyanova_ble import SERVICE_UUID
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.bluetooth import (
     generate_advertisement_data,
@@ -9,7 +10,6 @@ from pytest_homeassistant.components.bluetooth import (
     inject_bluetooth_service_info,
 )
 
-from homeassistant.components.anova_ble.client import SERVICE_UUID
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.core import HomeAssistant
 

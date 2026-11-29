@@ -26,6 +26,19 @@
     }
   },
   "entity": {
+    "button": {
+      "clear_alarm": {
+        "name": "Clear alarm"
+      }
+    },
+    "number": {
+      "calibration": {
+        "name": "Calibration offset"
+      },
+      "timer_duration": {
+        "name": "Timer duration"
+      }
+    },
     "select": {
       "temperature_unit": {
         "name": "Temperature unit",
@@ -33,6 +46,25 @@
           "celsius": "Celsius",
           "fahrenheit": "Fahrenheit"
         }
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "low_water": "Low water",
+          "power_loss": "Power loss",
+          "running": "Cooking",
+          "stopped": "Stopped"
+        }
+      },
+      "timer_remaining": {
+        "name": "Timer remaining"
+      }
+    },
+    "switch": {
+      "timer": {
+        "name": "Timer"
       }
     }
   },
@@ -46,8 +78,11 @@
     "device_not_in_range": {
       "message": "The Anova with address {address} is not in range of any Bluetooth adapter or proxy"
     },
-    "temperature_rejected": {
-      "message": "The Anova refused the target temperature. It may be outside the range allowed in the unit the cooker is set to."
+    "not_cooking": {
+      "message": "The timer only runs while the Anova is cooking. Start cooking first."
+    },
+    "value_rejected": {
+      "message": "The Anova refused the value. It may be outside the range the cooker accepts."
     }
   }
 }

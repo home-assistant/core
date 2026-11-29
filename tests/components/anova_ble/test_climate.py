@@ -1,18 +1,19 @@
 """Test the Anova BLE climate entity."""
 
+from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
 
+from pyanova_ble import (
+    AnovaBLEError,
+    AnovaBLERejectedError,
+    AnovaState,
+    TemperatureUnit,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.anova_ble.client import (
-    AnovaBLEError,
-    AnovaBLETemperatureRejectedError,
-    AnovaState,
-    TemperatureUnit,
-)
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
@@ -41,8 +42,8 @@ def platforms() -> list[Platform]:
     [
         pytest.param(STOPPED_STATE, id="stopped_celsius"),
         pytest.param(
-            AnovaState(
-                running=True,
+            replace(
+                RUNNING_STATE,
                 unit=TemperatureUnit.FAHRENHEIT,
                 target_temperature=135.0,
                 current_temperature=134.6,
@@ -120,11 +121,8 @@ async def test_set_temperature(
     hass: HomeAssistant, config_entry: MockConfigEntry, mock_anova: MagicMock
 ) -> None:
     """Test setting the target temperature in the cooker's unit."""
-    mock_anova.async_get_state.return_value = AnovaState(
-        running=False,
-        unit=TemperatureUnit.CELSIUS,
-        target_temperature=60.0,
-        current_temperature=21.3,
+    mock_anova.async_get_state.return_value = replace(
+        STOPPED_STATE, target_temperature=60.0
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -171,11 +169,11 @@ async def test_set_temperature_and_mode(
         ),
         pytest.param(
             "async_set_target_temperature",
-            AnovaBLETemperatureRejectedError("kept"),
+            AnovaBLERejectedError("kept"),
             ClimateService.SET_TEMPERATURE,
             {ClimateServiceArgument.TEMPERATURE: 60.0},
             ServiceValidationError,
-            "temperature_rejected",
+            "value_rejected",
             id="rejected",
         ),
     ],

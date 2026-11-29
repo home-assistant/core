@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from bluetooth_data_tools import human_readable_name
 import probatio
+from pyanova_ble import LOCAL_NAME, SERVICE_UUID, AnovaBLE, AnovaBLEError
 
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
@@ -14,7 +15,6 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.helpers.device_registry import format_mac
 
-from .client import LOCAL_NAME_PREFIX, SERVICE_UUID, AnovaBLE, AnovaBLEError
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 def _may_be_anova(discovery_info: BluetoothServiceInfoBleak) -> bool:
     """Return whether a device is worth offering; setup confirms by talking to it."""
     return discovery_info.connectable and (
-        discovery_info.name.startswith(LOCAL_NAME_PREFIX)
+        discovery_info.name.startswith(LOCAL_NAME)
         or SERVICE_UUID in discovery_info.service_uuids
     )
 
