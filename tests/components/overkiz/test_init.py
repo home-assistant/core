@@ -195,7 +195,7 @@ async def test_go_to_alias_button_unique_id_migration(
         "homeassistant.components.overkiz.create_cloud_client",
         return_value=mock_client,
     ):
-        await hass.config_entries.async_setup(mock_entry.entry_id)
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
         await hass.async_block_till_done()
 
     assert entity_registry.async_get(pergola_button.entity_id) is None
@@ -311,7 +311,7 @@ async def test_go_to_alias_button_migration_without_legacy_buttons(
         "homeassistant.components.overkiz.create_cloud_client",
         return_value=mock_client,
     ) as mock_create_cloud_client:
-        await hass.config_entries.async_setup(mock_entry.entry_id)
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
         await hass.async_block_till_done()
 
     assert mock_entry.state is ConfigEntryState.LOADED
