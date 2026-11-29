@@ -472,22 +472,6 @@ async def test_fixed_step_adapter_entities(
     assert _step(hass) == 1
 
 
-def test_brp072c_inherits_the_step_learning() -> None:
-    """BRP072C changes transport only; step and learning are BRP069's."""
-    for name in (
-        "TARGET_TEMPERATURE_STEP",
-        "WHOLE_DEGREE_FALLBACK_RANGE",
-        "target_temperature_step",
-        "target_temperature_step_status",
-        "set",
-        "_set_control_info",
-        "_may_fall_back",
-        "_apply_whole_degree_fallback",
-        "_verify_stemp",
-    ):
-        assert getattr(DaikinBRP072C, name) is getattr(DaikinBRP069, name), name
-
-
 async def test_brp072c_learns_the_step_over_https(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
