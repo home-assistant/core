@@ -25,6 +25,7 @@ from homeassistant.components.sensor import (
 from homeassistant.components.zwave_js.const import (
     ATTR_METER_TYPE,
     ATTR_METER_TYPE_NAME,
+    ATTR_VALUE,
     DOMAIN,
     ZWaveJSService,
     ZWaveJSServiceArgument,
@@ -129,6 +130,32 @@ async def test_battery_sensors(
     assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
     assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
     assert ATTR_STATE_CLASS not in state.attributes
+
+    # a value the metadata has no state for is unknown, not an error
+    ring_keypad.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": ring_keypad.node_id,
+                "args": {
+                    "commandClassName": "Battery",
+                    "commandClass": 128,
+                    "endpoint": 0,
+                    "property": "chargingStatus",
+                    "newValue": 7,
+                    "prevValue": 2,
+                    "propertyName": "chargingStatus",
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.keypad_v2_chargingstatus")
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ATTR_VALUE] == 7
 
     entity_id = "sensor.keypad_v2_maximum_capacity"
     state = hass.states.get(entity_id)
