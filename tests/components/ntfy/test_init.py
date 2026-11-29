@@ -36,6 +36,19 @@ async def test_entry_setup_unload(
 
 
 @pytest.mark.usefixtures("mock_aiontfy")
+async def test_coordinators_poll(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test the ntfy coordinators are scheduled to poll."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.runtime_data.account._update_interval_seconds == 900
+    assert config_entry.runtime_data.version._update_interval_seconds == 10800
+
+
+@pytest.mark.usefixtures("mock_aiontfy")
 async def test_topic_device_via_device(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
