@@ -1636,6 +1636,43 @@ async def test_slow_router_does_not_stretch_refresh_interval(
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 4
 
 
+async def test_overrun_tick_keeps_polling(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test a tick which overruns its interval keeps polling automatically.
+
+    The phase-lock clamps an overrun tick's delay to the time left
+    since the tick started; a zero delay is falsy, which the base
+    coordinator treats as polling disabled, so the delay must stay
+    positive or automatic polling stops until a manual refresh.
+    """
+    _mock, ubus = mock_ubus_by_host
+    reads = 0
+
+    def read(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            time.sleep(0.7)
+        return {"clients": {}}
+
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = read
+    with patch(
+        "homeassistant.components.ubus.coordinator.UPDATE_INTERVAL",
+        timedelta(seconds=0.5),
+    ):
+        mock_config_entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        # The second tick takes longer than the interval; the third
+        # must fire on its own, without a manual refresh.
+        async with asyncio.timeout(5):
+            while reads < 3:
+                await asyncio.sleep(0.05)
+
+
 async def test_lease_reread_does_not_stretch_sighting_time(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1745,24 +1782,6 @@ async def test_late_stale_sighting_loses_to_fresh_one(
         assert await hass.config_entries.async_setup(two_router_hub.entry_id)
         await hass.async_block_till_done()
 
-        # Start the next tick, and hold the routers' reads so the slow
-        # router observes its client table before the fast router does.
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        assert await hass.async_add_executor_job(slow_lease_started.wait, 10)
-        try:
-            freezer.tick(timedelta(seconds=1))
-            fast_read_allowed.set()
-            # Let the fast router settle before the slow one, so the
-            # slow sighting holds the higher sequence.
-            for _ in range(10):
-                await asyncio.sleep(0)
-        finally:
-            slow_lease_release.set()
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-        # The slow router's sighting settled after the fast router's, so
-        # it holds the higher sequence despite the older observation.
         coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
         subentry_slow = next(
             subentry
@@ -1774,6 +1793,36 @@ async def test_late_stale_sighting_loses_to_fresh_one(
             for subentry in two_router_hub.subentries.values()
             if subentry.data[CONF_HOST] == MOCK_HOST_B
         )
+
+        # Start the next tick, and hold the routers' reads so the slow
+        # router observes its client table before the fast router does.
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        assert await hass.async_add_executor_job(slow_lease_started.wait, 10)
+        try:
+            freezer.tick(timedelta(seconds=1))
+            fast_read_allowed.set()
+            # Wait for the fast router's sighting to merge before
+            # releasing the slow one, so the slow sighting settles in
+            # its own batch and holds the higher sequence: both
+            # results settling in one batch would be sequenced by
+            # observation time, with the stale sighting first.
+            fresh_seen = dt_util.utcnow()
+            async with asyncio.timeout(10):
+                stamp = coordinator.data.get(MAC_PHONE, {}).get(
+                    subentry_fast.subentry_id
+                )
+                while stamp is None or stamp.last_seen != fresh_seen:
+                    await asyncio.sleep(0)
+                    stamp = coordinator.data.get(MAC_PHONE, {}).get(
+                        subentry_fast.subentry_id
+                    )
+        finally:
+            slow_lease_release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        # The slow router's sighting settled after the fast router's, so
+        # it holds the higher sequence despite the older observation.
         assert coordinator.data[MAC_PHONE][subentry_slow.subentry_id].seq > (
             coordinator.data[MAC_PHONE][subentry_fast.subentry_id].seq
         )
@@ -2079,6 +2128,7 @@ async def test_merged_entry_removal_does_not_log_platform_unload(
     )
     migrator.add_to_hass(hass)
     caplog.set_level(logging.WARNING, "homeassistant.components.device_tracker")
+    caplog.set_level(logging.WARNING, "homeassistant.components.ubus")
     assert await hass.config_entries.async_setup(migrator.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -2087,6 +2137,9 @@ async def test_merged_entry_removal_does_not_log_platform_unload(
         "Ignored unload request for config entry" in message
         for message in caplog.messages
     )
+    # The merged entry never assigned runtime_data, so the unload must
+    # not raise: a logged exception would leave it failed-unloaded.
+    assert not any("Error unloading entry" in message for message in caplog.messages)
 
 
 @pytest.mark.parametrize(

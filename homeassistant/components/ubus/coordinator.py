@@ -731,10 +731,13 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         if self._tick_start is None or interval is None:
             super()._schedule_refresh()
             return
+        # A zero delay is falsy and disables the base scheduling,
+        # halting polling until a manual refresh; clamp an overrun
+        # tick to a small positive delay so it fires right away.
         self.update_interval = timedelta(
             seconds=max(
                 interval.total_seconds() - (self.hass.loop.time() - self._tick_start),
-                0,
+                0.1,
             )
         )
         try:

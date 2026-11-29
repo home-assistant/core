@@ -95,10 +95,10 @@ def _async_keep_polling() -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
     """Unload a config entry."""
-    if entry.runtime_data is None:
-        # The entry was merged into the hub, which set up no platforms
-        # for it; forwarding an unload would only log spurious
-        # platform-unload warnings.
+    # A merged entry set up no platforms and never assigned
+    # runtime_data; forwarding the unload would only log spurious
+    # platform-unload warnings.
+    if getattr(entry, "runtime_data", None) is None:
         return
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
