@@ -10,17 +10,62 @@
     }
   },
   "exceptions": {
+    "already_preferred": {
+      "message": "This is the preferred Thread network already."
+    },
+    "change_outcome_unknown": {
+      "message": "{router} did not confirm the change, which may still take place. Check the Thread networks in {remaining} seconds."
+    },
+    "channel_conflict": {
+      "message": "The preferred network uses channel {channel}, but a radio on this network shares its channel with another protocol and must stay on {pinned}."
+    },
+    "dataset_discarded": {
+      "message": "The network is changing, but Home Assistant could not record its new dataset: a dataset for the same network, at least as new, was stored meanwhile. Check the Thread networks once the change is done."
+    },
+    "dataset_propagating": {
+      "message": "A change to one of these Thread networks is still spreading to its devices. Try again in {remaining} seconds."
+    },
     "invalid_dataset": {
       "message": "Invalid dataset"
     },
     "invalid_dataset_tlv": {
       "message": "Invalid dataset: {error}"
     },
+    "network_dataset_changed": {
+      "message": "A Thread dataset of this network was stored while the change was being prepared. Try again."
+    },
+    "no_border_router": {
+      "message": "Home Assistant manages no border router on this network."
+    },
+    "no_preferred_network": {
+      "message": "There is no preferred Thread network to merge into."
+    },
+    "pending_dataset_in_place": {
+      "message": "{router} has a change to its network scheduled already. Try again once it has taken place."
+    },
     "pending_dataset_write_timed_out": {
       "message": "The border router did not answer the Thread network change in time. It may still take it."
     },
+    "preferred_dataset_changed": {
+      "message": "The preferred Thread network changed while the merge was being prepared. Try again."
+    },
+    "preferred_dataset_incomplete": {
+      "message": "The preferred Thread network's dataset is incomplete, so no network can be merged into it."
+    },
     "preferred_extended_address_required": {
       "message": "Must set preferred extended address with preferred border agent ID"
+    },
+    "router_dataset_invalid": {
+      "message": "The border router reported a malformed Thread dataset."
+    },
+    "router_dataset_outdated": {
+      "message": "{router} runs an older dataset of this network than the one Home Assistant has stored, or another one with the same timestamp, so it likely missed a change. Try again once it has caught up."
+    },
+    "router_moved": {
+      "message": "{router} is no longer on this network."
+    },
+    "timestamp_exhausted": {
+      "message": "The network's dataset timestamp cannot be increased any further."
     }
   }
 }

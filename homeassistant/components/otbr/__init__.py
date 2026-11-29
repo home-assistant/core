@@ -14,6 +14,7 @@ from homeassistant.components.thread import (
     async_add_dataset,
     async_get_dataset_lock,
     async_get_propagation_windows,
+    async_register_border_router_manager,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -26,6 +27,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from . import homeassistant_hardware, websocket_api
+from .border_router_manager import OTBRBorderRouterManager
 from .const import API_TIMEOUT, DOMAIN
 from .types import OTBRConfigEntry
 from .util import (
@@ -45,6 +47,7 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the OpenThread Border Router component."""
     websocket_api.async_setup(hass)
+    async_register_border_router_manager(hass, OTBRBorderRouterManager(hass))
 
     async_register_firmware_info_provider(hass, DOMAIN, homeassistant_hardware)
 
