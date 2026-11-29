@@ -17,6 +17,7 @@ from homeassistant.components.vesync.const import (
 )
 from homeassistant.components.vesync.coordinator import (
     COMMAND_GRACE_PERIOD,
+    MAX_COMMAND_HOLD,
     VeSyncDataCoordinator,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
@@ -70,6 +71,41 @@ async def test_command_holds_device_out_of_polling(
     await coordinator._async_update_data()
     held.update.assert_called_once()
     assert other.update.call_count == 2
+
+
+async def test_repeated_commands_do_not_stop_polling(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a device is polled at least once per maximum hold despite commands."""
+    device = MagicMock(cid="device", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([device])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+    step = COMMAND_GRACE_PERIOD - 20
+    commands = MAX_COMMAND_HOLD // step + 1
+
+    with patch.object(coordinator, "async_update_listeners"):
+        for command in range(commands):
+            if command:
+                freezer.tick(timedelta(seconds=step))
+            coordinator.async_mark_command(device)
+            await coordinator._async_update_data()
+        device.update.assert_not_called()
+
+        # The last command's own grace period has not ended yet
+        last_command = (commands - 1) * step
+        assert last_command + COMMAND_GRACE_PERIOD > MAX_COMMAND_HOLD
+        freezer.tick(timedelta(seconds=MAX_COMMAND_HOLD - last_command))
+        coordinator.async_mark_command(device)
+        await coordinator._async_update_data()
+        device.update.assert_called_once()
+
+        coordinator.async_mark_command(device)
+        await coordinator._async_update_data()
+        device.update.assert_called_once()
 
 
 async def test_update_fails_only_when_every_device_fails(

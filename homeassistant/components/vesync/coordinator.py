@@ -27,6 +27,8 @@ _LOGGER = logging.getLogger(__name__)
 # The VeSync cloud answers status requests from a copy it refreshes about every
 # 180 s, so a poll in that window after a command would undo the change.
 COMMAND_GRACE_PERIOD = 200
+# Commands that keep arriving must not stop readings and connection status for good
+MAX_COMMAND_HOLD = 600
 
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
 
@@ -50,6 +52,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         """Initialize."""
         self.manager = manager
         self._held_until: dict[str, float] = {}
+        self._polled_at: dict[str, float] = {}
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
 
@@ -71,7 +74,12 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     @callback
     def async_mark_command(self, device: VeSyncBaseDevice) -> None:
         """Hold a device out of polling after a command and refresh its entities."""
-        self._held_until[_device_key(device)] = time.monotonic() + COMMAND_GRACE_PERIOD
+        key = _device_key(device)
+        now = time.monotonic()
+        self._held_until[key] = min(
+            now + COMMAND_GRACE_PERIOD,
+            self._polled_at.setdefault(key, now) + MAX_COMMAND_HOLD,
+        )
         self.async_update_listeners()
 
     def _is_held(self, device: VeSyncBaseDevice) -> bool:
@@ -95,6 +103,9 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         try:
             all_devices = list(self.manager.devices)
             devices = [device for device in all_devices if not self._is_held(device)]
+            now = time.monotonic()
+            for device in devices:
+                self._polled_at[_device_key(device)] = now
             results = await asyncio.gather(
                 *(device.update() for device in devices), return_exceptions=True
             )
