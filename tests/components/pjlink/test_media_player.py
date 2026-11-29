@@ -7,7 +7,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from aiopjlink2 import (
-    PJLinkAuthenticationError,
     PJLinkConnectionClosedError,
     PJLinkMalfunctionError,
     PJLinkNoConnectionError,
@@ -28,20 +27,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import setup_pjlink_entry
-
-from tests.common import async_fire_time_changed
-
-_EXAMPLE_YAML_CONFIG = {
-    Platform.MEDIA_PLAYER: [
-        {
-            CONF_PLATFORM: DOMAIN,
-            CONF_HOST: "1.1.1.1",
-            CONF_PORT: DEFAULT_PORT,
-            CONF_PASSWORD: "test-password",
-            CONF_ENCODING: DEFAULT_ENCODING,
-        }
-    ]
-}
 
 
 async def test_offline_initialization(
