@@ -53,7 +53,7 @@ async def test_offline_initialization(
         PJLinkUnexpectedValueError,
     ],
 )
-async def test_initialization_error_is_retried(
+async def test_source_list_error_does_not_make_projector_unavailable(
     mock_pjlink: MagicMock,
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -69,7 +69,16 @@ async def test_initialization_error_is_retried(
     await setup_pjlink_entry(hass)
 
     state = hass.states.get("media_player.test")
-    assert state.state == "unavailable"
+    assert state.state == "off"
+    mock_pjlink.sources.available.assert_not_awaited()
+
+    mock_pjlink.power.get.return_value = Power.State.ON
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("media_player.test")
+    assert state.state == "on"
+    mock_pjlink.sources.available.assert_awaited_once()
     assert error.__name__ in caplog.text
 
     mock_pjlink.sources.available.side_effect = None
@@ -77,7 +86,7 @@ async def test_initialization_error_is_retried(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get("media_player.test")
-    assert state.state == "off"
+    assert state.state == "on"
     assert state.attributes["source_list"] == [
         "DIGITAL 1",
         "DIGITAL 2",
@@ -93,10 +102,8 @@ async def test_initialization(mock_pjlink: MagicMock, hass: HomeAssistant) -> No
     state = hass.states.get("media_player.test")
     assert state.state == "off"
 
-    assert "source_list" in state.attributes
-    source_list = state.attributes["source_list"]
-
-    assert set(source_list) == {"DIGITAL 1", "DIGITAL 2", "VIDEO 1"}
+    assert "source_list" not in state.attributes
+    mock_pjlink.sources.available.assert_not_awaited()
     assert state.attributes["device_class"] == "projector"
 
 
@@ -284,6 +291,8 @@ async def test_unmute(mock_pjlink: MagicMock, hass: HomeAssistant) -> None:
 async def test_select_source(mock_pjlink: MagicMock, hass: HomeAssistant) -> None:
     """Test selecting source."""
 
+    mock_pjlink.power.get.return_value = Power.State.ON
+
     await setup_pjlink_entry(hass)
 
     await hass.services.async_call(
@@ -322,6 +331,7 @@ async def test_service_command_error_is_home_assistant_error(
     """Projector failures during a service command surface as HomeAssistantError."""
 
     attrgetter(method_name)(mock_pjlink).side_effect = _ERROR
+    mock_pjlink.power.get.return_value = Power.State.ON
 
     await setup_pjlink_entry(hass)
 

@@ -50,6 +50,7 @@ class PjLinkDevice(MediaPlayerEntity):
         """Initialize the PJLink device."""
         self._projector = entry.runtime_data
         self._source_name_mapping: dict[str, tuple[Sources.Mode, str]] = {}
+        self._source_list_loaded = False
 
         self._attr_name = entry.title
         self._attr_is_volume_muted = False
@@ -64,26 +65,23 @@ class PjLinkDevice(MediaPlayerEntity):
         self._attr_is_volume_muted = False
         self._attr_source = None
 
-    async def _async_setup_projector(self):
+    async def _async_update_source_list(self) -> None:
+        """Fetch the source list after the projector is on."""
+        if self._source_list_loaded:
+            return
+
         try:
             inputs = await self._projector.sources.available()
         except PJLinkError as err:
-            _LOGGER.debug("Unable to initialize projector: %r", err)
-            return False
+            _LOGGER.debug("Unable to update projector sources: %r", err)
+            return
 
         self._source_name_mapping = {_format_input_source(x): x for x in inputs}
         self._attr_source_list = sorted(self._source_name_mapping)
-        return True
+        self._source_list_loaded = True
 
     async def async_update(self) -> None:
         """Get the latest state from the device."""
-
-        if not self._attr_available:
-            self._attr_available = await self._async_setup_projector()
-
-        if not self._attr_available:
-            self._force_off()
-            return
 
         try:
             pwstate = await self._projector.power.get()
@@ -95,6 +93,7 @@ class PjLinkDevice(MediaPlayerEntity):
             self._attr_available = False
             return
 
+        self._attr_available = True
         if pwstate not in (Power.State.ON, Power.State.WARMING):
             self._force_off()
             return
@@ -102,6 +101,8 @@ class PjLinkDevice(MediaPlayerEntity):
         self._attr_state = MediaPlayerState.ON
         if pwstate is Power.State.WARMING:
             return
+
+        await self._async_update_source_list()
 
         try:
             mute_status = await self._projector.mute.status()
