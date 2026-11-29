@@ -17,10 +17,5 @@
         }
       }
     }
-  },
-  "exceptions": {
-    "command_failed": {
-      "message": "Sending the command to the projector failed: {error}"
-    }
   }
 }

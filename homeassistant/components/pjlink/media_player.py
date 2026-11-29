@@ -1,7 +1,7 @@
 """Support for controlling projector via the PJLink protocol."""
 
-import logging
 from collections.abc import Awaitable, Callable
+import logging
 from typing import override
 
 from aiopjlink2 import PJLink, PJLinkError, PJLinkNotReadyError, Power, Sources
@@ -17,7 +17,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PJLinkConfigEntry
-from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -112,11 +111,7 @@ class PjLinkDevice(MediaPlayerEntity):
         try:
             await command(self._projector)
         except PJLinkError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="command_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
+            raise HomeAssistantError("PJLink command failed") from err
 
     @override
     async def async_turn_off(self) -> None:
