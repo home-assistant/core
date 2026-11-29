@@ -246,6 +246,39 @@ async def test_new_trackable_added(
     assert hass.states.get(NEW_BATTERY_ENTITY_ID).state == "50"
 
 
+async def test_tracker_replaced_reloads_entry(
+    hass: HomeAssistant,
+    mock_tractive_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the entry is reloaded when a known pet gets a different tracker."""
+    await init_integration(hass, mock_config_entry)
+
+    assert hass.states.get(BATTERY_ENTITY_ID).state == "96"
+
+    existing = mock_tractive_client.async_fetch_trackables.return_value[0]
+    mock_tractive_client.async_fetch_trackables.return_value = [
+        Trackable(
+            pet_id=existing.pet_id,
+            tracker_id=NEW_TRACKER_ID,
+            pet_details=existing.pet_details,
+            tracker_details={**existing.tracker_details, "_id": NEW_TRACKER_ID},
+        )
+    ]
+    mock_tractive_client.status.trackers[NEW_TRACKER_ID] = TrackerStatus(
+        battery_level=50
+    )
+    mock_tractive_client.send_error_event(None)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, NEW_TRACKER_ID), mock_config_entry.entry_id
+    )
+    assert hass.states.get(BATTERY_ENTITY_ID).state == "50"
+
+
 async def test_new_trackable_health_sensors(
     hass: HomeAssistant,
     mock_tractive_client: AsyncMock,

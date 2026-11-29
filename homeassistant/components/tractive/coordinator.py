@@ -142,9 +142,15 @@ class TractiveCoordinator(DataUpdateCoordinator[TractiveStatus]):
             # Retry on a later push update, rate limited by the debouncer
             self._checked_tracker_ids = {t.tracker_id for t in self.trackables}
             return
-        known_pet_ids = {t.pet_id for t in self.trackables}
+        known_trackers = {t.pet_id: t.tracker_id for t in self.trackables}
         self.trackables = trackables
-        if new_trackables := [t for t in trackables if t.pet_id not in known_pet_ids]:
+        if any(
+            t.pet_id in known_trackers and known_trackers[t.pet_id] != t.tracker_id
+            for t in trackables
+        ):
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+            return
+        if new_trackables := [t for t in trackables if t.pet_id not in known_trackers]:
             self._async_register_devices(new_trackables)
             self.async_update_listeners()
 
