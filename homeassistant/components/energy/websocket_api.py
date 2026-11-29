@@ -23,9 +23,11 @@ from .const import DOMAIN
 from .data import (
     DEVICE_CONSUMPTION_SCHEMA,
     ENERGY_SOURCE_SCHEMA,
+    TEMPERATURE_SENSOR_SCHEMA,
     EnergyManager,
     EnergyPreferencesUpdate,
     async_get_manager,
+    validate_temperature_overlays,
 )
 from .types import EnergyPlatform, GetSolarForecastType, SolarForecastType
 from .validate import async_validate
@@ -128,6 +130,14 @@ def ws_get_prefs(
         probatio.Optional("device_consumption"): [DEVICE_CONSUMPTION_SCHEMA],
         probatio.Optional("device_consumption_water"): [DEVICE_CONSUMPTION_SCHEMA],
         probatio.Optional("device_consumption_gas"): [DEVICE_CONSUMPTION_SCHEMA],
+        probatio.Optional("temperature_sensors_electricity"): probatio.All(
+            [TEMPERATURE_SENSOR_SCHEMA],
+            validate_temperature_overlays,
+        ),
+        probatio.Optional("temperature_sensors_gas"): probatio.All(
+            [TEMPERATURE_SENSOR_SCHEMA],
+            validate_temperature_overlays,
+        ),
     }
 )
 @websocket_api.async_response

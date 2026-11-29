@@ -294,6 +294,13 @@ class DeviceConsumption(TypedDict):
     included_in_stat: NotRequired[str]
 
 
+class TemperatureSensor(TypedDict):
+    """Temperature sensor displayed on an energy chart."""
+
+    entity_id: str
+    name: NotRequired[str]
+
+
 class EnergyPreferences(TypedDict):
     """Dictionary holding the energy data."""
 
@@ -301,10 +308,32 @@ class EnergyPreferences(TypedDict):
     device_consumption: list[DeviceConsumption]
     device_consumption_water: NotRequired[list[DeviceConsumption]]
     device_consumption_gas: NotRequired[list[DeviceConsumption]]
+    temperature_sensors_electricity: NotRequired[list[TemperatureSensor]]
+    temperature_sensors_gas: NotRequired[list[TemperatureSensor]]
 
 
 class EnergyPreferencesUpdate(EnergyPreferences, total=False):
     """all types optional."""
+
+
+def validate_temperature_sensors(values: list[str]) -> list[str]:
+    """Validate the temperature overlay entity IDs."""
+    if len(set(values)) != len(values):
+        raise probatio.Invalid("Temperature sensors must be unique")
+    if any(
+        not valid_entity_id(value) or not value.startswith("sensor.")
+        for value in values
+    ):
+        raise probatio.Invalid("Temperature sensors must be sensor entity IDs")
+    return values
+
+
+def validate_temperature_overlays(
+    values: list[TemperatureSensor],
+) -> list[TemperatureSensor]:
+    """Validate a chart's temperature overlay entries."""
+    validate_temperature_sensors([value["entity_id"] for value in values])
+    return values
 
 
 def _reject_price_for_external_stat(
@@ -831,6 +860,13 @@ DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
     }
 )
 
+TEMPERATURE_SENSOR_SCHEMA = probatio.Schema(
+    {
+        probatio.Required("entity_id"): str,
+        probatio.Optional("name"): str,
+    }
+)
+
 
 def _migrate_legacy_grid_to_unified(
     old_grid: dict[str, Any],
@@ -1024,6 +1060,13 @@ class EnergyManager:
         ):
             if key in update:
                 data[key] = update[key]
+
+        if "temperature_sensors_electricity" in update:
+            data["temperature_sensors_electricity"] = update[
+                "temperature_sensors_electricity"
+            ]
+        if "temperature_sensors_gas" in update:
+            data["temperature_sensors_gas"] = update["temperature_sensors_gas"]
 
         # Process energy sources and set stat_rate for power configs
         if "energy_sources" in update:

@@ -83,6 +83,65 @@ async def test_get_preferences_default(
     assert msg["result"] == data.EnergyManager.default_preferences()
 
 
+async def test_per_chart_temperature_preferences(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Keep independent overlay selections and names, including empty lists."""
+    client = await hass_ws_client(hass)
+    electricity = [{"entity_id": "sensor.outdoor", "name": "Outside"}]
+    gas = [{"entity_id": "sensor.outdoor", "name": "Garden"}]
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "temperature_sensors_electricity": electricity,
+            "temperature_sensors_gas": gas,
+        }
+    )
+    result = (await client.receive_json())["result"]
+    assert result["temperature_sensors_electricity"] == electricity
+    assert result["temperature_sensors_gas"] == gas
+    assert not await is_configured(hass)
+    await client.send_json(
+        {"id": 6, "type": "energy/save_prefs", "temperature_sensors_gas": []}
+    )
+    result = (await client.receive_json())["result"]
+    assert result["temperature_sensors_gas"] == []
+    assert result["temperature_sensors_electricity"] == electricity
+    manager = await data.async_get_manager(hass)
+    await flush_store(manager._store)
+    assert hass_storage["energy"]["data"]["temperature_sensors_gas"] == []
+    assert not await is_configured(hass)
+
+
+@pytest.mark.parametrize("chart", ["electricity", "gas"])
+@pytest.mark.parametrize(
+    "sensors",
+    [
+        [{"entity_id": "not-an-entity"}],
+        [{"entity_id": "light.lamp"}],
+        [{"entity_id": "sensor.a"}, {"entity_id": "sensor.a", "name": "A"}],
+        [{"entity_id": "sensor.a", "name": 123}],
+        [{"name": "Missing entity"}],
+        [{"entity_id": 123}],
+    ],
+)
+async def test_invalid_per_chart_temperature_preferences(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    chart: str,
+    sensors: list[Any],
+) -> None:
+    """Reject invalid overlay entries."""
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {"id": 5, "type": "energy/save_prefs", f"temperature_sensors_{chart}": sensors}
+    )
+    assert not (await client.receive_json())["success"]
+
+
 async def test_save_preferences(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

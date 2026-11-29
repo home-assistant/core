@@ -24,7 +24,10 @@ async def is_configured(hass: HomeAssistant) -> bool:
     manager = await async_get_manager(hass)
     if manager.data is None:
         return False
-    return bool(manager.data != manager.default_preferences())
+    preferences = manager.data.copy()
+    preferences.pop("temperature_sensors_electricity", None)
+    preferences.pop("temperature_sensors_gas", None)
+    return bool(preferences != manager.default_preferences())
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
