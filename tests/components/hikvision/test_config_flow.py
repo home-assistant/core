@@ -1,6 +1,10 @@
 """Test the Hikvision config flow."""
 
-from unittest.mock import MagicMock
+import asyncio
+from collections.abc import Callable
+import threading
+from typing import Any
+from unittest.mock import MagicMock, patch
 import uuid
 
 import probatio
@@ -15,7 +19,7 @@ from homeassistant.components.hikvision.const import (
     DOMAIN,
 )
 from homeassistant.components.hikvision.identity import CONF_OWN_IDS
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -320,6 +324,49 @@ async def test_form_invalid_auth(
     assert result["result"].unique_id == TEST_DEVICE_ID
 
 
+@pytest.mark.parametrize(
+    ("stored", "returned"),
+    [
+        pytest.param(TEST_DEVICE_ID, TEST_DEVICE_ID, id="before_the_save"),
+        # Its ID looks made up and nothing shows where it came from: the device
+        # would otherwise be confirmed for an entry that is gone.
+        pytest.param(
+            str(uuid.uuid4()), uuid.uuid4(), id="before_the_device_is_confirmed"
+        ),
+    ],
+)
+async def test_a_reauthentication_of_an_entry_removed_meanwhile_ends(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    stored: str,
+    returned: str | uuid.UUID,
+) -> None:
+    """Test credentials checked for an entry removed meanwhile are not saved."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, unique_id=stored)
+    mock_hikcamera.return_value.get_id = returned
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    def _connect(*args: object) -> MagicMock:
+        # As the user removes the device while it is checked. A mocked job runs
+        # in the event loop.
+        hass.async_create_task(
+            hass.config_entries.async_remove(mock_config_entry.entry_id)
+        )
+        return mock_hikcamera.return_value
+
+    mock_hikcamera.side_effect = _connect
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"},
+    )
+
+    assert hass.config_entries.async_get_entry(mock_config_entry.entry_id) is None
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_removed"
+
+
 async def test_reauth_of_an_older_entry_with_earlier_copies_needs_no_confirmation(
     hass: HomeAssistant,
     mock_hikcamera: MagicMock,
@@ -528,6 +575,30 @@ async def test_reauth_flow_errors(
     assert mock_config_entry.data[CONF_PASSWORD] == "right"
 
 
+async def test_a_device_a_setup_loaded_with_its_own_id_is_reauthenticated(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the camera a setup loaded under its own ID is not refused afterwards.
+
+    It replaced the entry's camera at its address: the setup took it, so its
+    credentials can be given again.
+    """
+    mock_hikcamera.return_value.get_id = "DS-REPLACEMENT"
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "right"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+
+
 _DERIVED_ID = uuid.uuid5(uuid.NAMESPACE_URL, "serialNumber:sn1")
 
 
@@ -658,6 +729,114 @@ async def test_where_a_new_entrys_id_came_from_decides_its_reauth(
     assert result["reason"] == reason
     saved = reason == "reauth_successful"
     assert (entry.data[CONF_PASSWORD] == "new-password") is saved
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_an_earlier_reauth_submission_does_not_overwrite_newer_settings(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test each submission checks against the settings it found itself.
+
+    Another submission made after newer settings were saved would otherwise make
+    the first one's credentials, checked meanwhile, overwrite them.
+    """
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reauth_flow(hass)
+    flow_id = result["flow_id"]
+    releases: list[asyncio.Event] = []
+
+    async def _slow_connect(*args: object, **kwargs: object) -> MagicMock:
+        release = asyncio.Event()
+        releases.append(release)
+        await release.wait()
+        return mock_hikcamera.return_value
+
+    with patch(
+        "homeassistant.components.hikvision.config_flow._async_connect",
+        _slow_connect,
+    ):
+        first = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                flow_id, {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "first"}
+            )
+        )
+        await asyncio.sleep(0)
+        hass.config_entries.async_update_entry(
+            mock_config_entry,
+            data={**mock_config_entry.data, CONF_PASSWORD: "newer-password"},
+        )
+        second = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                flow_id, {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "second"}
+            )
+        )
+        await asyncio.sleep(0)
+        releases[0].set()
+        result = await first
+        releases[1].set()
+        await second
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "credentials_changed"
+    assert mock_config_entry.data[CONF_PASSWORD] != "first"
+
+
+def _end_the_flow(hass: HomeAssistant, entry: MockConfigEntry, flow_id: str) -> None:
+    """End the flow, as a setup that worked does."""
+    hass.config_entries.flow.async_abort(flow_id)
+
+
+def _save_newer_settings(
+    hass: HomeAssistant, entry: MockConfigEntry, flow_id: str
+) -> None:
+    """Save newer settings, as another flow does."""
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_PASSWORD: "newer-password"}
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    ("meanwhile", "password"),
+    [
+        pytest.param(_save_newer_settings, "newer-password", id="saved_elsewhere"),
+        pytest.param(_end_the_flow, TEST_PASSWORD, id="ended"),
+    ],
+)
+async def test_reauth_credentials_overtaken_while_checked_are_not_saved(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    meanwhile: Callable[[HomeAssistant, MockConfigEntry, str], None],
+    password: str,
+) -> None:
+    """Test credentials checked while the flow ended, or others were saved, wait.
+
+    Saved, they would overwrite newer ones and reload the entry again. Nor is what
+    the device showed recorded: it may be another than the newer settings reach.
+    """
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reauth_flow(hass)
+    flow_id = result["flow_id"]
+    camera = mock_hikcamera.return_value
+
+    def _connect(*args: object, **kwargs: object) -> MagicMock:
+        # On the loop: the mocked class is made there.
+        meanwhile(hass, mock_config_entry, flow_id)
+        return camera
+
+    mock_hikcamera.side_effect = _connect
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "credentials_changed"
+    assert mock_config_entry.data[CONF_PASSWORD] == password
+    assert CONF_RANDOM_ID not in mock_config_entry.data
 
 
 _SAME_DERIVED_ID = uuid.uuid5(uuid.NAMESPACE_URL, "macAddress:cc")
@@ -1008,6 +1187,122 @@ async def test_reauth_of_an_entry_without_an_id(
     assert mock_config_entry.unique_id is None
 
 
+@pytest.mark.parametrize(
+    ("recorded", "answer"),
+    [
+        pytest.param({}, uuid.uuid4(), id="origin_unknown"),
+        pytest.param(
+            {CONF_RANDOM_ID: True, CONF_CONFIRMED_ID: str(_DERIVED_ID)},
+            _DERIVED_SN3,
+            id="another_derived_id",
+        ),
+    ],
+)
+async def test_a_confirmation_a_setup_settled_meanwhile_checks_the_device_again(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+    recorded: dict[str, Any],
+    answer: uuid.UUID,
+) -> None:
+    """Test a device confirmed after a setup found the entry's ID is its own.
+
+    Saved as confirmed, the entry would record its ID as made up, and the next
+    reauthentication would take any device. It is checked as a device ID instead.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=TEST_DEVICE_NAME,
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+            **recorded,
+        },
+        unique_id=str(uuid.uuid4()),
+    )
+    entry.add_to_hass(hass)
+    mock_hikcamera.return_value.get_id = answer
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"},
+    )
+    assert result["step_id"] == "reauth_confirm_device"
+    # A setup finds the device gives the entry's ID as its own.
+    data = {key: value for key, value in entry.data.items() if key != CONF_CONFIRMED_ID}
+    hass.config_entries.async_update_entry(entry, data={**data, CONF_RANDOM_ID: False})
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_device"
+    assert entry.data[CONF_RANDOM_ID] is False
+    assert entry.data[CONF_PASSWORD] == TEST_PASSWORD
+
+
+async def test_a_reauthentication_a_setup_settled_meanwhile_checks_the_device_again(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test new credentials wait for a setup that found the entry's ID its own.
+
+    Checked before, against an ID confirmed as made up: they are checked again,
+    as a device ID now, and not saved for another device.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=TEST_DEVICE_NAME,
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+            CONF_RANDOM_ID: True,
+            CONF_CONFIRMED_ID: True,
+        },
+        unique_id=str(uuid.uuid4()),
+    )
+    entry.add_to_hass(hass)
+    camera = mock_hikcamera.return_value
+    camera.get_id = uuid.uuid4()
+    result = await entry.start_reauth_flow(hass)
+    connected = threading.Event()
+
+    def _connect(*args: object) -> MagicMock:
+        connected.set()
+        return camera
+
+    mock_hikcamera.side_effect = _connect
+    async with entry.setup_lock:
+        saving = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"},
+            )
+        )
+        assert await hass.async_add_executor_job(connected.wait, 5)
+        # Checked, then waiting for the lock.
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not saving.done()
+        # A setup finds the device gives the entry's ID as its own.
+        data = {
+            key: value for key, value in entry.data.items() if key != CONF_CONFIRMED_ID
+        }
+        hass.config_entries.async_update_entry(
+            entry, data={**data, CONF_RANDOM_ID: False}
+        )
+    result = await saving
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_device"
+    assert entry.data[CONF_PASSWORD] == TEST_PASSWORD
+
+
 async def test_new_credentials_are_saved_for_an_entry_that_learned_a_derived_id(
     hass: HomeAssistant,
     mock_hikcamera: MagicMock,
@@ -1087,6 +1382,67 @@ async def test_a_device_whose_entry_kept_the_uuid_object_is_already_configured(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_a_reauthentication_a_setup_learned_an_id_for_meanwhile_confirms(
+    hass: HomeAssistant,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test new credentials wait for a setup that learned another derived ID.
+
+    The device that answered the flow gives another one: it is to be confirmed,
+    not saved as the entry's.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=TEST_DEVICE_NAME,
+        data={
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+            CONF_RANDOM_ID: True,
+        },
+        unique_id=str(uuid.uuid4()),
+    )
+    entry.add_to_hass(hass)
+    camera = mock_hikcamera.return_value
+    camera.get_id = uuid.uuid5(uuid.NAMESPACE_URL, "serialNumber:answered")
+    result = await entry.start_reauth_flow(hass)
+    connected = threading.Event()
+
+    def _connect(*args: object) -> MagicMock:
+        connected.set()
+        return camera
+
+    mock_hikcamera.side_effect = _connect
+    async with entry.setup_lock:
+        saving = hass.async_create_task(
+            hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {CONF_USERNAME: TEST_USERNAME, CONF_PASSWORD: "new-password"},
+            )
+        )
+        assert await hass.async_add_executor_job(connected.wait, 5)
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not saving.done()
+        # A setup learns the derived ID of the device it reached.
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_DERIVED_ID: str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, "serialNumber:learned")
+                ),
+            },
+        )
+    result = await saving
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm_device"
+    assert entry.data[CONF_PASSWORD] == TEST_PASSWORD
 
 
 @pytest.mark.parametrize(

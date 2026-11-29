@@ -493,10 +493,9 @@ def _async_has_earlier_made_up_ids(
 
 # The entities a setup disabled itself, rather than their disabled device, as they
 # were about to move to an enabled one, with the device they were on: see
-# async_restore_device_disabled.
-_DISABLED_FOR_A_MOVE: HassKey[dict[str, dict[str, str | None]]] = HassKey(
-    f"{DOMAIN}_disabled_for_a_move"
-)
+# async_restore_device_disabled. In the entry's data, saved as the registries are:
+# Home Assistant can stop before they are given back, and the next setup does it.
+CONF_DISABLED_FOR_A_MOVE = "disabled_for_a_move"
 
 
 # In the entry's data: the entities a move took off their disabled device, still
@@ -526,10 +525,11 @@ def async_keep_disabled_through_a_move(
 
     Moved to an enabled device, it would be enabled too.
     """
+    # Recorded first: nothing would give it back otherwise.
+    _async_track_disabled_for_a_move(hass, entry.entry_id, entity)
     er.async_get(hass).async_update_entity(
         entity.entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION
     )
-    _async_track_disabled_for_a_move(hass, entry.entry_id, entity)
 
 
 @callback
@@ -540,9 +540,17 @@ def _async_track_disabled_for_a_move(
 
     Only the first time: a later move starts from a device it was moved to.
     """
-    hass.data.setdefault(_DISABLED_FOR_A_MOVE, {}).setdefault(entry_id, {}).setdefault(
-        entity.id, entity.device_id
-    )
+    if (entry := hass.config_entries.async_get_entry(entry_id)) is None:
+        return
+    moves: dict[str, str | None] = entry.data.get(CONF_DISABLED_FOR_A_MOVE, {})
+    if entity.id not in moves:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_DISABLED_FOR_A_MOVE: {**moves, entity.id: entity.device_id},
+            },
+        )
 
 
 @callback
@@ -586,13 +594,21 @@ def async_restore_device_disabled(
             ent_reg.async_update_entity(
                 entity.entity_id, device_id=None, disabled_by=None
             )
-    if not (
-        devices := hass.data.get(_DISABLED_FOR_A_MOVE, {}).pop(entry.entry_id, None)
-    ):
+    if not (devices := entry.data.get(CONF_DISABLED_FOR_A_MOVE)):
         return
-    for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            key: value
+            for key, value in entry.data.items()
+            if key != CONF_DISABLED_FOR_A_MOVE
+        },
+    )
+    # By registry ID: another integration's entity moved with a device is tracked
+    # too.
+    for registry_id in devices:
         if (
-            entity.id not in devices
+            (entity := ent_reg.async_get(registry_id)) is None
             or entity.disabled_by is not er.RegistryEntryDisabler.INTEGRATION
             or entity.device_id is None
             or (device := dev_reg.async_get(entity.device_id)) is None
@@ -1094,8 +1110,9 @@ def async_link_entity(
 
     The registry would enable it on a device that is not disabled, or on none.
     Such a move is tracked: async_restore_device_disabled disables it by its device
-    again once it is back on a disabled one. By the Hikvision entry that moves it,
-    also another integration's entity, which that entry's restore forgets.
+    again once it is back on a disabled one. In the data of the Hikvision entry that
+    moves it, also for another integration's entity, which that entry's restore
+    forgets.
     """
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
