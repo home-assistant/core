@@ -1,18 +1,26 @@
 """Support for interface with an LG webOS TV."""
 
 import asyncio
+from collections import defaultdict
 from contextlib import suppress
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, cast, override
 
 from aiowebostv import WebOsTvWakeError
 
 from homeassistant.components.media_player import (
+    BrowseError,
+    BrowseMedia,
+    MediaClass,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    SearchError,
+    SearchMedia,
+    SearchMediaQuery,
 )
 from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant, ServiceResponse, callback
@@ -49,6 +57,34 @@ SUPPORT_WEBOSTV_VOLUME = (
 )
 
 PARALLEL_UPDATES = 0
+
+
+type Channel = dict[str, Any]
+
+
+@dataclass
+class ChannelLookup:
+    """TV channels indexed for matching a query."""
+
+    by_id: dict[str, Channel]
+    by_name: defaultdict[str, list[Channel]]
+    by_number: defaultdict[str, list[Channel]]
+
+    @staticmethod
+    def from_channels(channels: list[Channel]) -> ChannelLookup:
+        """Construct from channels from the webostv client."""
+        by_id: dict[str, Channel] = {}
+        by_name: defaultdict[str, list[Channel]] = defaultdict(list)
+        by_number: defaultdict[str, list[Channel]] = defaultdict(list)
+        for channel in channels:
+            by_id[channel["channelId"]] = channel
+            by_name[channel["channelName"].lower()].append(channel)
+            by_number[channel["channelNumber"]].append(channel)
+        return ChannelLookup(
+            by_id=by_id,
+            by_name=by_name,
+            by_number=by_number,
+        )
 
 
 async def async_setup_entry(
@@ -140,6 +176,13 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
                     "volumeSyncable", volume_status.get("supportvolume", True)
                 ):
                     supported = supported | MediaPlayerEntityFeature.VOLUME_SET
+
+            if tv_state.channels is not None:
+                supported = (
+                    supported
+                    | MediaPlayerEntityFeature.BROWSE_MEDIA
+                    | MediaPlayerEntityFeature.SEARCH_MEDIA
+                )
 
             self._supported_features = supported
 
@@ -350,38 +393,141 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
         """Play a piece of media."""
         LOGGER.debug("Call play media type <%s>, Id <%s>", media_type, media_id)
 
-        if media_type == MediaType.CHANNEL and self._client.tv_state.channels:
-            LOGGER.debug("Searching channel")
-            partial_match_channel_id = None
-            perfect_match_channel_id = None
+        if media_type != MediaType.CHANNEL:
+            return
 
-            for channel in self._client.tv_state.channels:
-                if media_id.lower() == channel["channelName"].lower():
-                    perfect_match_channel_id = channel["channelId"]
-                    break
+        if channels := self._match_channels(media_id):
+            LOGGER.debug("Switching to channel <%s>", channels[0]["channelId"])
+            await self._client.set_channel(channels[0]["channelId"])
+        else:
+            LOGGER.debug("No channel found for <%s>", media_id)
 
-                if (
-                    media_id == channel["channelNumber"]
-                    and perfect_match_channel_id is None
-                ):
-                    perfect_match_channel_id = channel["channelId"]
-                    continue
+    def _match_channels(self, query: str) -> list[Channel]:
+        """Return the channels matching a query, best match first.
 
-                if media_id.lower() in channel["channelName"].lower():
-                    partial_match_channel_id = channel["channelId"]
+        Matches by exact id, exact name, number, then partial name, each in
+        order of first appearance in channel list.
+        """
+        lookup = ChannelLookup.from_channels(self._client.tv_state.channels or [])
+        query_lower = query.lower()
+        matches = [
+            *([lookup.by_id[query]] if query in lookup.by_id else []),
+            *lookup.by_name[query_lower],
+            *lookup.by_number[query],
+            *(
+                channel
+                for candidate_name, channels in lookup.by_name.items()
+                if query_lower in candidate_name
+                for channel in channels
+            ),
+        ]
+        return list({channel["channelId"]: channel for channel in matches}.values())
 
-            if perfect_match_channel_id is not None:
-                LOGGER.debug(
-                    "Switching to channel <%s> with perfect match",
-                    perfect_match_channel_id,
+    @override
+    async def async_browse_media(
+        self,
+        media_content_type: MediaType | str | None = None,
+        media_content_id: str | None = None,
+    ) -> BrowseMedia:
+        """Currently, BROWSE_MEDIA is just used to list channels."""
+
+        if self._client.tv_state.channels is None:
+            raise BrowseError(
+                translation_domain=DOMAIN,
+                translation_key="channels_unavailable",
+                translation_placeholders={"device": self.coordinator.name},
+            )
+
+        channels = self._client.tv_state.channels
+        tv_channels, radio_channels = [
+            BrowseMedia(
+                title=title,
+                media_class=MediaClass.DIRECTORY,
+                media_content_id=content_id,
+                media_content_type=MediaType.CHANNELS,
+                children_media_class=MediaClass.CHANNEL,
+                can_play=False,
+                can_expand=True,
+                children=[
+                    BrowseMedia(
+                        title=channel["channelName"],
+                        media_class=MediaClass.CHANNEL,
+                        media_content_id=channel["channelId"],
+                        media_content_type=MediaType.CHANNEL,
+                        can_play=True,
+                        can_expand=False,
+                    )
+                    for channel in channels
+                    if bool(channel.get("Radio")) == radio
+                ],
+            )
+            for content_id, title, radio in (
+                ("tv_channels", "TV", False),
+                ("radio_channels", "Radio", True),
+            )
+        ]
+
+        match media_content_id:
+            case "channels" | None:
+                return BrowseMedia(
+                    title="Channels",
+                    media_class=MediaClass.DIRECTORY,
+                    media_content_id="channels",
+                    media_content_type=MediaType.CHANNELS,
+                    children_media_class=MediaClass.DIRECTORY,
+                    can_play=False,
+                    can_expand=True,
+                    can_search=True,
+                    search_media_classes=[MediaClass.CHANNEL],
+                    children=[f for f in (tv_channels, radio_channels) if f.children],
                 )
-                await self._client.set_channel(perfect_match_channel_id)
-            elif partial_match_channel_id is not None:
-                LOGGER.debug(
-                    "Switching to channel <%s> with partial match",
-                    partial_match_channel_id,
+            case "tv_channels":
+                return tv_channels
+            case "radio_channels":
+                return radio_channels
+            case _:
+                raise BrowseError(
+                    translation_domain=DOMAIN,
+                    translation_key="media_not_found",
+                    translation_placeholders={"media_content_id": media_content_id},
                 )
-                await self._client.set_channel(partial_match_channel_id)
+
+    @override
+    async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
+        """Search the TV channels."""
+        if query.media_content_id not in (None, "channels"):
+            raise SearchError(
+                translation_domain=DOMAIN,
+                translation_key="media_not_found",
+                translation_placeholders={"media_content_id": query.media_content_id},
+            )
+
+        if (
+            query.media_filter_classes
+            and MediaClass.CHANNEL not in query.media_filter_classes
+        ):
+            return SearchMedia(result=[])
+
+        if self._client.tv_state.channels is None:
+            raise SearchError(
+                translation_domain=DOMAIN,
+                translation_key="channels_unavailable",
+                translation_placeholders={"device": self.coordinator.name},
+            )
+
+        return SearchMedia(
+            result=[
+                BrowseMedia(
+                    title=channel["channelName"],
+                    media_class=MediaClass.CHANNEL,
+                    media_content_id=channel["channelId"],
+                    media_content_type=MediaType.CHANNEL,
+                    can_play=True,
+                    can_expand=False,
+                )
+                for channel in self._match_channels(query.search_query)
+            ]
+        )
 
     @cmd
     @override

@@ -1,4 +1,191 @@
 # serializer version: 1
+# name: test_browse_media[radio]
+  dict({
+    'can_expand': True,
+    'can_play': False,
+    'can_search': False,
+    'children': list([
+      dict({
+        'can_expand': False,
+        'can_play': True,
+        'can_search': False,
+        'children_media_class': None,
+        'media_class': 'channel',
+        'media_content_id': 'radio1id',
+        'media_content_type': 'channel',
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Radio 1',
+      }),
+    ]),
+    'children_media_class': 'channel',
+    'media_class': 'directory',
+    'media_content_id': 'radio_channels',
+    'media_content_type': 'channels',
+    'not_shown': 0,
+    'search_media_classes': None,
+    'thumbnail': None,
+    'title': 'Radio',
+  })
+# ---
+# name: test_browse_media[root]
+  dict({
+    'can_expand': True,
+    'can_play': False,
+    'can_search': True,
+    'children': list([
+      dict({
+        'can_expand': True,
+        'can_play': False,
+        'can_search': False,
+        'children_media_class': 'channel',
+        'media_class': 'directory',
+        'media_content_id': 'tv_channels',
+        'media_content_type': 'channels',
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'TV',
+      }),
+      dict({
+        'can_expand': True,
+        'can_play': False,
+        'can_search': False,
+        'children_media_class': 'channel',
+        'media_class': 'directory',
+        'media_content_id': 'radio_channels',
+        'media_content_type': 'channels',
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Radio',
+      }),
+    ]),
+    'children_media_class': 'directory',
+    'media_class': 'directory',
+    'media_content_id': 'channels',
+    'media_content_type': 'channels',
+    'not_shown': 0,
+    'search_media_classes': list([
+      'channel',
+    ]),
+    'thumbnail': None,
+    'title': 'Channels',
+  })
+# ---
+# name: test_browse_media[root_by_id]
+  dict({
+    'can_expand': True,
+    'can_play': False,
+    'can_search': True,
+    'children': list([
+      dict({
+        'can_expand': True,
+        'can_play': False,
+        'can_search': False,
+        'children_media_class': 'channel',
+        'media_class': 'directory',
+        'media_content_id': 'tv_channels',
+        'media_content_type': 'channels',
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'TV',
+      }),
+      dict({
+        'can_expand': True,
+        'can_play': False,
+        'can_search': False,
+        'children_media_class': 'channel',
+        'media_class': 'directory',
+        'media_content_id': 'radio_channels',
+        'media_content_type': 'channels',
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Radio',
+      }),
+    ]),
+    'children_media_class': 'directory',
+    'media_class': 'directory',
+    'media_content_id': 'channels',
+    'media_content_type': 'channels',
+    'not_shown': 0,
+    'search_media_classes': list([
+      'channel',
+    ]),
+    'thumbnail': None,
+    'title': 'Channels',
+  })
+# ---
+# name: test_browse_media[root_tv_only]
+  dict({
+    'can_expand': True,
+    'can_play': False,
+    'can_search': True,
+    'children': list([
+      dict({
+        'can_expand': True,
+        'can_play': False,
+        'can_search': False,
+        'children_media_class': 'channel',
+        'media_class': 'directory',
+        'media_content_id': 'tv_channels',
+        'media_content_type': 'channels',
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'TV',
+      }),
+    ]),
+    'children_media_class': 'directory',
+    'media_class': 'directory',
+    'media_content_id': 'channels',
+    'media_content_type': 'channels',
+    'not_shown': 0,
+    'search_media_classes': list([
+      'channel',
+    ]),
+    'thumbnail': None,
+    'title': 'Channels',
+  })
+# ---
+# name: test_browse_media[tv]
+  dict({
+    'can_expand': True,
+    'can_play': False,
+    'can_search': False,
+    'children': list([
+      dict({
+        'can_expand': False,
+        'can_play': True,
+        'can_search': False,
+        'children_media_class': None,
+        'media_class': 'channel',
+        'media_content_id': 'ch1id',
+        'media_content_type': 'channel',
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Channel 1',
+      }),
+      dict({
+        'can_expand': False,
+        'can_play': True,
+        'can_search': False,
+        'children_media_class': None,
+        'media_class': 'channel',
+        'media_content_id': 'ch2id',
+        'media_content_type': 'channel',
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Channel Name 2',
+      }),
+    ]),
+    'children_media_class': 'channel',
+    'media_class': 'directory',
+    'media_content_id': 'tv_channels',
+    'media_content_type': 'channels',
+    'not_shown': 0,
+    'search_media_classes': None,
+    'thumbnail': None,
+    'title': 'TV',
+  })
+# ---
 # name: test_command
   dict({
     'media_player.lg_webos_tv_model': dict({
@@ -25,7 +212,7 @@
         'Input02',
         'Live TV',
       ]),
-      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 24509>,
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 4349885>,
       <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.37,
     }),
     'context': <ANY>,
@@ -72,6 +259,111 @@
     'serial_number': '1234567890',
     'sw_version': 'major.minor',
     'via_device_id': None,
+  })
+# ---
+# name: test_search_media[all]
+  dict({
+    'result': list([
+      dict({
+        'can_expand': False,
+        'can_play': True,
+        'can_search': False,
+        'children': list([
+        ]),
+        'children_media_class': None,
+        'media_class': 'channel',
+        'media_content_id': 'ch1id',
+        'media_content_type': 'channel',
+        'not_shown': 0,
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Channel 1',
+      }),
+      dict({
+        'can_expand': False,
+        'can_play': True,
+        'can_search': False,
+        'children': list([
+        ]),
+        'children_media_class': None,
+        'media_class': 'channel',
+        'media_content_id': 'ch2id',
+        'media_content_type': 'channel',
+        'not_shown': 0,
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Channel Name 2',
+      }),
+    ]),
+  })
+# ---
+# name: test_search_media[channel_filter]
+  dict({
+    'result': list([
+      dict({
+        'can_expand': False,
+        'can_play': True,
+        'can_search': False,
+        'children': list([
+        ]),
+        'children_media_class': None,
+        'media_class': 'channel',
+        'media_content_id': 'ch1id',
+        'media_content_type': 'channel',
+        'not_shown': 0,
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Channel 1',
+      }),
+      dict({
+        'can_expand': False,
+        'can_play': True,
+        'can_search': False,
+        'children': list([
+        ]),
+        'children_media_class': None,
+        'media_class': 'channel',
+        'media_content_id': 'ch2id',
+        'media_content_type': 'channel',
+        'not_shown': 0,
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Channel Name 2',
+      }),
+    ]),
+  })
+# ---
+# name: test_search_media[no_match]
+  dict({
+    'result': list([
+    ]),
+  })
+# ---
+# name: test_search_media[number_in_channels]
+  dict({
+    'result': list([
+      dict({
+        'can_expand': False,
+        'can_play': True,
+        'can_search': False,
+        'children': list([
+        ]),
+        'children_media_class': None,
+        'media_class': 'channel',
+        'media_content_id': 'ch2id',
+        'media_content_type': 'channel',
+        'not_shown': 0,
+        'search_media_classes': None,
+        'thumbnail': None,
+        'title': 'Channel Name 2',
+      }),
+    ]),
+  })
+# ---
+# name: test_search_media[other_filter]
+  dict({
+    'result': list([
+    ]),
   })
 # ---
 # name: test_select_sound_output

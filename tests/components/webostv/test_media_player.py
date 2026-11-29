@@ -17,7 +17,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, mock_restore_cache
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
-from pytest_homeassistant.typing import ClientSessionGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
@@ -76,9 +76,16 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_webostv
-from .const import CHANNEL_2, ENTITY_ID, FAKE_UUID, TV_MODEL, TV_NAME
+from .const import CHANNEL_1, CHANNEL_2, ENTITY_ID, FAKE_UUID, TV_MODEL, TV_NAME
 
 MAC_ADDRESS = "aa:bb:cc:dd:ee:ff"
+
+# The client fixture has channels, which adds browse and search media support
+SUPPORT_WEBOSTV_CHANNELS = (
+    SUPPORT_WEBOSTV
+    | MediaPlayerEntityFeature.BROWSE_MEDIA
+    | MediaPlayerEntityFeature.SEARCH_MEDIA
+)
 
 
 async def mock_scan_interval(
@@ -506,6 +513,316 @@ async def test_play_media_duplicate_channel_number_selects_first(
     client.set_channel.assert_called_once_with("ch_first")
 
 
+async def test_play_media_channel_id(hass: HomeAssistant, client: MagicMock) -> None:
+    """Test channel id takes precedence over name matching."""
+    await setup_webostv(hass)
+    await client.mock_state_update()
+
+    client.tv_state.channels = [
+        {
+            "channelNumber": "1",
+            "channelName": "ambiguous_name_id",
+            "channelId": "id_1",
+        },
+        {"channelNumber": "2", "channelName": "Ch 2", "channelId": "ambiguous_name_id"},
+    ]
+
+    data = {
+        ATTR_ENTITY_ID: ENTITY_ID,
+        ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+        ATTR_MEDIA_CONTENT_ID: "ambiguous_name_id",
+    }
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
+
+    # this refers to the id, i.e. Ch 2 above, not Ch 1.
+    client.set_channel.assert_called_once_with("ambiguous_name_id")
+
+
+RADIO_CHANNEL = {
+    "channelNumber": "200",
+    "channelName": "Radio 1",
+    "channelId": "radio1id",
+    "Radio": True,
+}
+
+
+@pytest.mark.parametrize(
+    ("channels", "browse"),
+    [
+        pytest.param([CHANNEL_1, CHANNEL_2], {}, id="root_tv_only"),
+        pytest.param([CHANNEL_1, CHANNEL_2, RADIO_CHANNEL], {}, id="root"),
+        pytest.param(
+            [CHANNEL_1, CHANNEL_2, RADIO_CHANNEL],
+            {"media_content_type": MediaType.CHANNELS, "media_content_id": "channels"},
+            id="root_by_id",
+        ),
+        pytest.param(
+            [CHANNEL_1, CHANNEL_2, RADIO_CHANNEL],
+            {
+                "media_content_type": MediaType.CHANNELS,
+                "media_content_id": "tv_channels",
+            },
+            id="tv",
+        ),
+        pytest.param(
+            [CHANNEL_1, CHANNEL_2, RADIO_CHANNEL],
+            {
+                "media_content_type": MediaType.CHANNELS,
+                "media_content_id": "radio_channels",
+            },
+            id="radio",
+        ),
+    ],
+)
+async def test_browse_media(
+    hass: HomeAssistant,
+    client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    snapshot: SnapshotAssertion,
+    channels: list[dict[str, Any]],
+    browse: dict[str, str],
+) -> None:
+    """Test browsing the TV and radio channel folders."""
+    client.tv_state.channels = channels
+    await setup_webostv(hass)
+    ws_client = await hass_ws_client(hass)
+
+    await ws_client.send_json_auto_id(
+        {"type": "media_player/browse_media", "entity_id": ENTITY_ID, **browse}
+    )
+    response = await ws_client.receive_json()
+
+    assert response["success"]
+    assert response["result"] == snapshot
+
+
+@pytest.mark.usefixtures("client")
+async def test_browse_media_not_found(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test browsing an unknown media content id."""
+    await setup_webostv(hass)
+    ws_client = await hass_ws_client(hass)
+
+    await ws_client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": ENTITY_ID,
+            "media_content_type": MediaType.CHANNEL,
+            "media_content_id": "ch1id",
+        }
+    )
+    response = await ws_client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["message"] == "Media ch1id not found"
+
+
+async def test_play_media_partial_match_list_order(
+    hass: HomeAssistant, client: MagicMock
+) -> None:
+    """Test that the first partial name match in channel list order is played."""
+    await setup_webostv(hass)
+    await client.mock_state_update()
+
+    client.tv_state.channels = [
+        {"channelNumber": "3", "channelName": "SBS ONE", "channelId": "ch_first"},
+        {"channelNumber": "30", "channelName": "SBS ONE HD", "channelId": "ch_hd"},
+        {"channelNumber": "33", "channelName": "SBS ONE", "channelId": "ch_last"},
+    ]
+
+    data = {
+        ATTR_ENTITY_ID: ENTITY_ID,
+        ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+        ATTR_MEDIA_CONTENT_ID: "SBS",
+    }
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
+
+    client.set_channel.assert_called_once_with("ch_first")
+
+
+@pytest.mark.parametrize(
+    ("media_type", "media_id"),
+    [
+        pytest.param(MediaType.CHANNEL, "No such channel", id="no_match"),
+        pytest.param(MediaType.MUSIC, "Channel 1", id="not_a_channel"),
+    ],
+)
+async def test_play_media_no_channel(
+    hass: HomeAssistant, client: MagicMock, media_type: MediaType, media_id: str
+) -> None:
+    """Test play media does not change channel without a matching channel."""
+    await setup_webostv(hass)
+    await client.mock_state_update()
+
+    data = {
+        ATTR_ENTITY_ID: ENTITY_ID,
+        ATTR_MEDIA_CONTENT_TYPE: media_type,
+        ATTR_MEDIA_CONTENT_ID: media_id,
+    }
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
+
+    client.set_channel.assert_not_called()
+
+
+@pytest.mark.usefixtures("client")
+@pytest.mark.parametrize(
+    "search",
+    [
+        pytest.param({"search_query": "channel"}, id="all"),
+        pytest.param(
+            {
+                "search_query": "20",
+                "media_content_type": MediaType.CHANNELS,
+                "media_content_id": "channels",
+            },
+            id="number_in_channels",
+        ),
+        pytest.param(
+            {"search_query": "channel", "media_filter_classes": ["channel"]},
+            id="channel_filter",
+        ),
+        pytest.param(
+            {"search_query": "channel", "media_filter_classes": ["music"]},
+            id="other_filter",
+        ),
+        pytest.param({"search_query": "nothing"}, id="no_match"),
+    ],
+)
+async def test_search_media(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    snapshot: SnapshotAssertion,
+    search: dict[str, Any],
+) -> None:
+    """Test searching the TV channels."""
+    await setup_webostv(hass)
+    ws_client = await hass_ws_client(hass)
+
+    await ws_client.send_json_auto_id(
+        {"type": "media_player/search_media", "entity_id": ENTITY_ID, **search}
+    )
+    response = await ws_client.receive_json()
+
+    assert response["success"]
+    assert response["result"] == snapshot
+
+
+@pytest.mark.usefixtures("client")
+async def test_search_media_not_found(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test searching inside an unknown media content id."""
+    await setup_webostv(hass)
+    ws_client = await hass_ws_client(hass)
+
+    await ws_client.send_json_auto_id(
+        {
+            "type": "media_player/search_media",
+            "entity_id": ENTITY_ID,
+            "search_query": "channel",
+            "media_content_type": MediaType.CHANNEL,
+            "media_content_id": "ch1id",
+        }
+    )
+    response = await ws_client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["message"] == "Media ch1id not found"
+
+
+@pytest.mark.parametrize(
+    "request_type",
+    [
+        pytest.param({"type": "media_player/browse_media"}, id="browse"),
+        pytest.param(
+            {"type": "media_player/search_media", "search_query": "channel"},
+            id="search",
+        ),
+    ],
+)
+async def test_channels_tv_off(
+    hass: HomeAssistant,
+    client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    request_type: dict[str, str],
+) -> None:
+    """Test browsing and searching while the TV is off and has no channel list."""
+    await setup_webostv(hass)
+    ws_client = await hass_ws_client(hass)
+
+    client.tv_state.is_on = False
+    client.tv_state.channels = None
+    await client.mock_state_update()
+
+    await ws_client.send_json_auto_id({"entity_id": ENTITY_ID, **request_type})
+    response = await ws_client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        f"{TV_NAME} is off or still starting, so channels are unavailable. "
+        "Turn it on to search or browse them"
+    )
+
+
+async def test_channels_tv_off_and_on(
+    hass: HomeAssistant, client: MagicMock, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test browse and search follow the channel list as the TV turns off and on."""
+    channels = client.tv_state.channels
+    BROWSE_AND_SEARCH = (
+        MediaPlayerEntityFeature.BROWSE_MEDIA | MediaPlayerEntityFeature.SEARCH_MEDIA
+    )
+    browse = {"type": "media_player/browse_media", "entity_id": ENTITY_ID}
+    client.tv_state.is_on = False
+    client.tv_state.channels = None
+    await setup_webostv(hass)
+    ws_client = await hass_ws_client(hass)
+
+    # Initially, we've never received channels, which disables the features.
+    assert not hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES] & (
+        BROWSE_AND_SEARCH
+    )
+    await ws_client.send_json_auto_id(browse)
+    response = await ws_client.receive_json()
+    assert response["error"]["code"] == "not_supported"
+
+    client.tv_state.is_on = True
+    client.tv_state.channels = channels
+    await client.mock_state_update()
+
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+        & BROWSE_AND_SEARCH
+    )
+    await ws_client.send_json_auto_id(browse)
+    response = await ws_client.receive_json()
+    assert response["success"]
+
+    # Turning off clears the channel list but keeps the features
+    client.tv_state.is_on = False
+    client.tv_state.channels = None
+    await client.mock_state_update()
+
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+        & BROWSE_AND_SEARCH
+    )
+    await ws_client.send_json_auto_id(browse)
+    response = await ws_client.receive_json()
+    assert not response["success"]
+
+    client.tv_state.is_on = True
+    client.tv_state.channels = channels
+    await client.mock_state_update()
+
+    await ws_client.send_json_auto_id(browse)
+    response = await ws_client.receive_json()
+    assert [c["media_content_id"] for c in response["result"]["children"]] == [
+        "tv_channels"
+    ]
+
+
 async def test_update_sources_live_tv_find(hass: HomeAssistant, client) -> None:
     """Test finding live TV app id in update sources."""
     await setup_webostv(hass)
@@ -775,7 +1092,7 @@ async def test_supported_features(hass: HomeAssistant, client: MagicMock) -> Non
     await client.mock_state_update()
 
     # No sound control support
-    supported = SUPPORT_WEBOSTV
+    supported = SUPPORT_WEBOSTV_CHANNELS
     attrs = hass.states.get(ENTITY_ID).attributes
 
     assert attrs[ATTR_SUPPORTED_FEATURES] == supported
@@ -929,7 +1246,9 @@ WEBOS_6_ARC_UNKNOWN = {
     "soundOutput": "external_arc",
 }
 SUPPORT_WEBOSTV_VOLUME_SET = (
-    SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME | MediaPlayerEntityFeature.VOLUME_SET
+    SUPPORT_WEBOSTV_CHANNELS
+    | SUPPORT_WEBOSTV_VOLUME
+    | MediaPlayerEntityFeature.VOLUME_SET
 )
 
 
@@ -939,7 +1258,7 @@ SUPPORT_WEBOSTV_VOLUME_SET = (
         pytest.param(
             "external_arc",
             WEBOS_24_ARC_NOT_SYNCABLE,
-            SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME,
+            SUPPORT_WEBOSTV_CHANNELS | SUPPORT_WEBOSTV_VOLUME,
             id="webos_22_not_syncable",
         ),
         pytest.param(
@@ -963,13 +1282,13 @@ SUPPORT_WEBOSTV_VOLUME_SET = (
         pytest.param(
             "tv_speaker",
             WEBOS_24_ARC_NOT_SYNCABLE,
-            SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME,
+            SUPPORT_WEBOSTV_CHANNELS | SUPPORT_WEBOSTV_VOLUME,
             id="webos_22_not_syncable_stale_sound_output",
         ),
         pytest.param(
             "external_arc",
             WEBOS_4_ARC_NO_SUPPORT_VOLUME,
-            SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME,
+            SUPPORT_WEBOSTV_CHANNELS | SUPPORT_WEBOSTV_VOLUME,
             id="webos_4_no_support_volume",
         ),
         pytest.param(
@@ -981,7 +1300,7 @@ SUPPORT_WEBOSTV_VOLUME_SET = (
         pytest.param(
             "external_optical",
             WEBOS_4_OPTICAL_NO_VOLUME_CONTROL,
-            SUPPORT_WEBOSTV,
+            SUPPORT_WEBOSTV_CHANNELS,
             id="webos_4_no_volume_control",
         ),
         pytest.param(
@@ -993,13 +1312,13 @@ SUPPORT_WEBOSTV_VOLUME_SET = (
         pytest.param(
             "external_speaker",
             WEBOS_22_ARC_SYNCABLE,
-            SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME,
+            SUPPORT_WEBOSTV_CHANNELS | SUPPORT_WEBOSTV_VOLUME,
             id="external_speaker",
         ),
         pytest.param(
             "lineout",
             WEBOS_22_ARC_SYNCABLE,
-            SUPPORT_WEBOSTV,
+            SUPPORT_WEBOSTV_CHANNELS,
             id="lineout",
         ),
     ],
@@ -1038,7 +1357,10 @@ async def test_supported_features_volume_status_update(
     await client.mock_state_update()
 
     attrs = hass.states.get(ENTITY_ID).attributes
-    assert attrs[ATTR_SUPPORTED_FEATURES] == SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME
+    assert (
+        attrs[ATTR_SUPPORTED_FEATURES]
+        == SUPPORT_WEBOSTV_CHANNELS | SUPPORT_WEBOSTV_VOLUME
+    )
 
     client.tv_state.sound_output = "tv_speaker"
     client.tv_state.volume_status = {}
@@ -1056,7 +1378,9 @@ async def test_cached_supported_features(
     client.tv_state.is_on = False
     client.tv_state.sound_output = None
     supported = (
-        SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME | MediaPlayerEntityFeature.TURN_ON
+        SUPPORT_WEBOSTV_CHANNELS
+        | SUPPORT_WEBOSTV_VOLUME
+        | MediaPlayerEntityFeature.TURN_ON
     )
     mock_restore_cache(
         hass,
@@ -1086,7 +1410,7 @@ async def test_cached_supported_features(
     client.tv_state.sound_output = "external_speaker"
     await client.mock_state_update()
 
-    supported = SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME
+    supported = SUPPORT_WEBOSTV_CHANNELS | SUPPORT_WEBOSTV_VOLUME
     attrs = hass.states.get(ENTITY_ID).attributes
 
     assert attrs[ATTR_SUPPORTED_FEATURES] == supported
@@ -1096,7 +1420,7 @@ async def test_cached_supported_features(
     client.tv_state.sound_output = None
     await client.mock_state_update()
 
-    supported = SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME
+    supported = SUPPORT_WEBOSTV_CHANNELS | SUPPORT_WEBOSTV_VOLUME
     attrs = hass.states.get(ENTITY_ID).attributes
 
     assert attrs[ATTR_SUPPORTED_FEATURES] == supported
@@ -1107,7 +1431,9 @@ async def test_cached_supported_features(
     await client.mock_state_update()
 
     supported = (
-        SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME | MediaPlayerEntityFeature.VOLUME_SET
+        SUPPORT_WEBOSTV_CHANNELS
+        | SUPPORT_WEBOSTV_VOLUME
+        | MediaPlayerEntityFeature.VOLUME_SET
     )
     attrs = hass.states.get(ENTITY_ID).attributes
 
@@ -1119,7 +1445,9 @@ async def test_cached_supported_features(
     await client.mock_state_update()
 
     supported = (
-        SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME | MediaPlayerEntityFeature.VOLUME_SET
+        SUPPORT_WEBOSTV_CHANNELS
+        | SUPPORT_WEBOSTV_VOLUME
+        | MediaPlayerEntityFeature.VOLUME_SET
     )
     attrs = hass.states.get(ENTITY_ID).attributes
 
@@ -1166,11 +1494,27 @@ async def test_supported_features_no_cache(
     await setup_webostv(hass)
 
     supported = (
-        SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME | MediaPlayerEntityFeature.VOLUME_SET
+        SUPPORT_WEBOSTV_CHANNELS
+        | SUPPORT_WEBOSTV_VOLUME
+        | MediaPlayerEntityFeature.VOLUME_SET
     )
     attrs = hass.states.get(ENTITY_ID).attributes
 
     assert attrs[ATTR_SUPPORTED_FEATURES] == supported
+
+
+async def test_supported_features_no_channels(
+    hass: HomeAssistant, client: MagicMock
+) -> None:
+    """Test browse media is not supported when the TV has no channels."""
+    client.tv_state.channels = None
+    await setup_webostv(hass)
+
+    attrs = hass.states.get(ENTITY_ID).attributes
+
+    assert not attrs[ATTR_SUPPORTED_FEATURES] & (
+        MediaPlayerEntityFeature.BROWSE_MEDIA | MediaPlayerEntityFeature.SEARCH_MEDIA
+    )
 
 
 async def test_supported_features_ignore_cache(
@@ -1185,7 +1529,8 @@ async def test_supported_features_ignore_cache(
                 ENTITY_ID,
                 STATE_OFF,
                 attributes={
-                    ATTR_SUPPORTED_FEATURES: SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME,
+                    ATTR_SUPPORTED_FEATURES: SUPPORT_WEBOSTV_CHANNELS
+                    | SUPPORT_WEBOSTV_VOLUME,
                 },
             )
         ],
@@ -1193,7 +1538,9 @@ async def test_supported_features_ignore_cache(
     await setup_webostv(hass)
 
     supported = (
-        SUPPORT_WEBOSTV | SUPPORT_WEBOSTV_VOLUME | MediaPlayerEntityFeature.VOLUME_SET
+        SUPPORT_WEBOSTV_CHANNELS
+        | SUPPORT_WEBOSTV_VOLUME
+        | MediaPlayerEntityFeature.VOLUME_SET
     )
     attrs = hass.states.get(ENTITY_ID).attributes
 
