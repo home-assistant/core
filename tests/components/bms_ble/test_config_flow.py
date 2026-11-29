@@ -2,9 +2,12 @@
 
 # pylint: disable=no-name-in-module
 
-from typing import Final
+from typing import Any, Final
+from unittest.mock import AsyncMock
 
+from aiobmsble import BMSConfig
 from aiobmsble.test_data import bms_advertisements
+from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from home_assistant_bluetooth import BluetoothServiceInfoBleak
 from probatio import Schema
@@ -17,8 +20,11 @@ from pytest_homeassistant.components.bluetooth import (
 
 from homeassistant.components.bms_ble.const import (
     BINARY_SENSORS,
+    CONF_ADVANCED_OPTIONS,
+    CONF_KEEP_ALIVE,
     DOMAIN,
     LINK_SENSORS,
+    OPT_SENSORS,
     SENSORS,
 )
 from homeassistant.config_entries import (
@@ -28,9 +34,9 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlowResult,
 )
-from homeassistant.const import CONF_ADDRESS
+from homeassistant.const import CONF_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import mock_config, mock_devinfo_min, mock_update_full, mock_update_min
@@ -65,9 +71,16 @@ def bms_adv(request: pytest.FixtureRequest) -> BluetoothServiceInfoBleak:
 
 @pytest.mark.usefixtures("enable_bluetooth")
 async def test_bluetooth_discovery(
-    hass: HomeAssistant, advertisement: BluetoothServiceInfoBleak
+    monkeypatch: pytest.MonkeyPatch,
+    hass: HomeAssistant,
+    advertisement: BluetoothServiceInfoBleak,
 ) -> None:
     """Test bluetooth device discovery."""
+
+    # Mock coordinator functionality to avoid actual BLE communication during discovery test
+    coordinator: Final = "homeassistant.components.bms_ble.BTBmsCoordinator"
+    monkeypatch.setattr(f"{coordinator}._async_setup", AsyncMock())
+    monkeypatch.setattr(f"{coordinator}._async_update_data", mock_update_min)
 
     inject_bluetooth_service_info_bleak(hass, advertisement)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -106,16 +119,16 @@ async def test_bluetooth_discovery(
         (
             "min",
             (
-                min(BINARY_SENSORS, 1),
-                SENSORS - 3,
-                min(BINARY_SENSORS, 1) + (SENSORS - 1) + LINK_SENSORS,
+                BINARY_SENSORS,
+                SENSORS - LINK_SENSORS - OPT_SENSORS,
+                BINARY_SENSORS + (SENSORS - OPT_SENSORS) + LINK_SENSORS,
             ),
         ),
         (
             "full",
             (
                 max(BINARY_SENSORS - 4, 0),
-                SENSORS - 2,  # link sensors are disabled by default
+                SENSORS - LINK_SENSORS,  # link sensors disabled by default
                 BINARY_SENSORS + SENSORS + LINK_SENSORS,
             ),
         ),
@@ -150,7 +163,7 @@ async def test_device_setup(
     inject_bluetooth_service_info_bleak(hass, bt_discovery)
 
     monkeypatch.setattr(
-        "aiobmsble.bms.ogt_bms.BMS.async_update",
+        "aiobmsble.bms.ogt_bms.BMS.update",
         mock_update_full if sensor_set == "full" else mock_update_min,
     )
 
@@ -181,7 +194,7 @@ async def test_device_setup(
 async def test_device_not_supported(
     bt_discovery_notsupported: BluetoothServiceInfoBleak, hass: HomeAssistant
 ) -> None:
-    """Test discovery via bluetooth with a invalid device."""
+    """Test discovery via bluetooth with an invalid device."""
 
     result: ConfigFlowResult = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -227,7 +240,7 @@ async def test_async_setup_entry(
 
     bms_module: Final[str] = f"aiobmsble.bms.{bms_fixture}"
     monkeypatch.setattr(f"{bms_module}.BMS.device_info", mock_devinfo_min)
-    monkeypatch.setattr(f"{bms_module}.BMS.async_update", mock_update_min)
+    monkeypatch.setattr(f"{bms_module}.BMS.update", mock_update_min)
 
     assert await hass.config_entries.async_setup(cfg.entry_id)
     await hass.async_block_till_done()
@@ -262,7 +275,7 @@ async def test_user_setup(
     """Check config flow for user adding previously discovered device."""
 
     monkeypatch.setattr(
-        "aiobmsble.bms.ogt_bms.BMS.async_update",
+        "aiobmsble.bms.ogt_bms.BMS.update",
         mock_update_full,
     )
 
@@ -345,3 +358,150 @@ async def test_user_setup_double_configure(
         DOMAIN, context={"source": SOURCE_USER}
     )
     assert result.get("type") == FlowResultType.ABORT
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_options_flow(
+    monkeypatch: pytest.MonkeyPatch, hass: HomeAssistant
+) -> None:
+    """Test config options flow."""
+
+    options: Final[dict[str, Any]] = {CONF_PASSWORD: "123456"} | {
+        CONF_ADVANCED_OPTIONS: {CONF_KEEP_ALIVE: True}
+    }
+
+    # pick one BMS type with password option
+    cfg: MockConfigEntry = mock_config(bms="jbd_bms")
+    cfg.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(cfg.entry_id)
+    await hass.async_block_till_done()
+
+    result: ConfigFlowResult = await hass.config_entries.options.async_init(
+        cfg.entry_id
+    )
+
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "init"
+
+    monkeypatch.setattr(
+        "homeassistant.components.bms_ble.async_setup_entry",
+        lambda hass, entry: True,
+    )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input=options,
+    )
+    await hass.async_block_till_done()
+
+    assert result.get("type") is FlowResultType.CREATE_ENTRY
+    assert cfg.options == options
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_options_flow_no_secret(hass: HomeAssistant) -> None:
+    """Test if options flow for BMS without secret."""
+
+    cfg: MockConfigEntry = mock_config()
+    cfg.add_to_hass(hass)
+
+    result: ConfigFlowResult = await hass.config_entries.options.async_init(
+        cfg.entry_id
+    )
+
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "init"
+
+    options: Final[dict[str, Any]] = {CONF_ADVANCED_OPTIONS: {CONF_KEEP_ALIVE: True}}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=options
+    )
+    await hass.async_block_till_done()
+
+    assert result.get("type") is FlowResultType.CREATE_ENTRY
+    assert cfg.options == options
+
+
+@pytest.mark.usefixtures("enable_bluetooth", "patch_default_bleak_client")
+@pytest.mark.parametrize("keep_alive", [True, False])
+async def test_options_effect(
+    monkeypatch: pytest.MonkeyPatch,
+    hass: HomeAssistant,
+    bt_discovery: BluetoothServiceInfoBleak,
+    keep_alive: bool,
+) -> None:
+    """Test if options settings reach BMS class."""
+
+    options: dict[str, Any] = {}
+
+    def mock_bms_init(
+        _self,
+        _ble_device: BLEDevice,
+        config: BMSConfig | None = None,
+        _logger_name: str = "",
+    ) -> None:
+        if config is not None:
+            options[CONF_KEEP_ALIVE] = config.keep_alive
+            options[CONF_PASSWORD] = config.secret
+
+    inject_bluetooth_service_info_bleak(hass, bt_discovery)
+
+    cfg: MockConfigEntry = mock_config()
+    cfg.add_to_hass(hass)
+
+    bms_module: Final[str] = "aiobmsble.bms.dummy_bms"
+    monkeypatch.setattr(f"{bms_module}.BMS.__init__", mock_bms_init)
+    monkeypatch.setattr(f"{bms_module}.BMS.device_info", mock_devinfo_min)
+    monkeypatch.setattr(f"{bms_module}.BMS.update", mock_update_min)
+
+    await hass.async_block_till_done()
+
+    result: ConfigFlowResult = await hass.config_entries.options.async_init(
+        cfg.entry_id
+    )
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "init"
+
+    # check options flow enforces schema
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={"invalid": "option"}
+        )
+
+    adv_options: dict[str, Any] = {
+        CONF_PASSWORD: "123abc",
+        CONF_ADVANCED_OPTIONS: {CONF_KEEP_ALIVE: keep_alive},
+    }
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=adv_options
+    )
+    await hass.async_block_till_done()
+
+    assert cfg in hass.config_entries.async_entries()
+    assert cfg.state is ConfigEntryState.LOADED
+    assert cfg.options == adv_options
+    assert options[CONF_KEEP_ALIVE] == keep_alive, (
+        f"keep_alive value {keep_alive} not set."
+    )
+    assert options.get(CONF_PASSWORD) == "123abc"
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_invalid_options_flow(hass: HomeAssistant) -> None:
+    """Test config options flow for unsupported BMS type."""
+
+    cfg: MockConfigEntry = mock_config(bms="invalid_bms")
+    cfg.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(cfg.entry_id)
+    await hass.async_block_till_done()
+
+    result: ConfigFlowResult = await hass.config_entries.options.async_init(
+        cfg.entry_id
+    )
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "not_supported"

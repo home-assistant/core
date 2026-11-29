@@ -65,5 +65,34 @@
     "missing_unique_id": {
       "message": "Missing unique ID for device."
     }
+  },
+  "options": {
+    "abort": {
+      "device_has_no_options": "This device does not support configuration options.",
+      "not_supported": "Unsupported device configuration."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "password": "Device password"
+        },
+        "data_description": {
+          "password": "Optional password to unlock device."
+        },
+        "description": "The password option is only available if supported by the device.",
+        "sections": {
+          "advanced_options": {
+            "data": {
+              "keep_alive": "Keep connection alive between updates"
+            },
+            "data_description": {
+              "keep_alive": "Keep the Bluetooth connection between update cycles. Disabling this degrades BMS connection reliability and is only recommended as a last resort when sharing a single-connection Bluetooth adapter (e.g. Realtek RTL8761B) with other integrations. Consider using a dedicated Bluetooth adapter instead."
+            },
+            "name": "Advanced settings"
+          }
+        },
+        "title": "Connection options"
+      }
+    }
   }
 }

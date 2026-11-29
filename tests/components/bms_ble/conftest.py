@@ -2,11 +2,12 @@
 
 from collections.abc import Awaitable, Buffer, Callable, Iterable
 import logging
-from typing import Any, Final
+from typing import Final, TypedDict, override
 from uuid import UUID
 
-from aiobmsble import BMSInfo, BMSSample, MatcherPattern
+from aiobmsble import BMSConfig, BMSInfo, BMSSample
 from aiobmsble.basebms import BaseBMS
+from aiobmsble.plugin import MatcherPattern
 from aiobmsble.utils import load_bms_plugins
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -68,7 +69,15 @@ def patch_entity_enabled_default(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def bt_discovery() -> BluetoothServiceInfoBleak:
     """Return a valid Bluetooth object for testing."""
-    DATA: Final[dict[str, Any]] = {
+
+    class _DiscoveryData(TypedDict):
+        name: str
+        address: str
+        service_uuids: list[str]
+        rssi: int
+        tx_power: int
+
+    data: Final[_DiscoveryData] = {
         "name": "SmartBat-B12345",
         "address": "cc:cc:cc:cc:cc:cc",
         "service_uuids": ["0000fff0-0000-1000-8000-00805f9b34fb"],
@@ -77,26 +86,26 @@ def bt_discovery() -> BluetoothServiceInfoBleak:
     }
 
     return BluetoothServiceInfoBleak(
-        name=DATA["name"],
-        address=DATA["address"],
+        name=data["name"],
+        address=data["address"],
         device=generate_ble_device(
-            address=DATA["address"],
-            name=DATA["name"],
+            address=data["address"],
+            name=data["name"],
         ),
-        rssi=DATA["rssi"],
-        service_uuids=DATA["service_uuids"],
+        rssi=data["rssi"],
+        service_uuids=data["service_uuids"],
         manufacturer_data={},
         service_data={},
         advertisement=generate_advertisement_data(
-            local_name=DATA["name"],
-            service_uuids=DATA["service_uuids"],
-            rssi=DATA["rssi"],
-            tx_power=DATA["tx_power"],
+            local_name=data["name"],
+            service_uuids=data["service_uuids"],
+            rssi=data["rssi"],
+            tx_power=data["tx_power"],
         ),
         source=SOURCE_LOCAL,
         connectable=True,
         time=0,
-        tx_power=DATA["tx_power"],
+        tx_power=data["tx_power"],
     )
 
 
@@ -143,17 +152,17 @@ def mock_config(
 class MockBMS(BaseBMS):
     """Mock Battery Management System."""
 
-    INFO: BMSInfo = {
-        "default_manufacturer": "Mock Manufacturer",
-        "default_model": "MockBMS",
-    }
+    INFO: BMSInfo = {"manufacturer": "Mock Manufacturer", "model": "MockBMS"}
 
     def __init__(
         self, exc: Exception | None = None, ret_value: BMSSample | None = None
     ) -> None:
         """Initialize BMS."""
-        super().__init__(generate_ble_device(address="", details={"path": None}), True)
-        LOGGER.debug("%s init(), Test except: %s", MockBMS.bms_id(), str(exc))
+        super().__init__(
+            generate_ble_device(address="", details={"path": None}),
+            BMSConfig(keep_alive=True),
+        )
+        LOGGER.debug("%s init(), Test except: %s", MockBMS.bms_descr(), str(exc))
         self._exception: Exception | None = exc
         self._ret_value: BMSSample = (
             ret_value
@@ -172,9 +181,9 @@ class MockBMS(BaseBMS):
         return [{"local_name": "mock", "connectable": True}]
 
     @staticmethod
-    def uuid_services() -> list[str]:
+    def uuid_services() -> tuple[str, ...]:
         """Return list of services required by BMS."""
-        return [normalize_uuid_str("cafe")]
+        return (normalize_uuid_str("cafe"),)
 
     @staticmethod
     def uuid_rx() -> str:
@@ -191,7 +200,7 @@ class MockBMS(BaseBMS):
     ) -> None:
         """Retrieve BMS data update."""
 
-    async def _async_update(self) -> BMSSample:
+    async def _update(self) -> BMSSample:
         """Update battery status information."""
         await self._connect()
 
@@ -228,26 +237,31 @@ class MockBleakClient(BleakClient):
         self._services: Iterable[str] | None = services
 
     @property
+    @override
     def address(self) -> str:
         """Return device address."""
         return self._ble_device.address
 
     @property
+    @override
     def is_connected(self) -> bool:
         """Mock connected."""
         return self._connected
 
     @property
+    @override
     def services(self) -> BleakGATTServiceCollection:
         """Mock GATT services."""
         return BleakGATTServiceCollection()
 
+    @override
     async def connect(self, *_args, **_kwargs) -> None:
         """Mock connect."""
         assert not self._connected, "connect called, but client already connected."
         LOGGER.debug("MockBleakClient connecting %s", self._ble_device.address)
         self._connected = True
 
+    @override
     async def start_notify(
         self,
         char_specifier: BleakGATTCharacteristic | int | str | UUID,
@@ -261,6 +275,7 @@ class MockBleakClient(BleakClient):
         assert self._connected, "start_notify called, but client not connected."
         self._notify_callback = callback
 
+    @override
     async def write_gatt_char(
         self,
         char_specifier: BleakGATTCharacteristic | int | str | UUID,
@@ -273,6 +288,7 @@ class MockBleakClient(BleakClient):
         )
         assert self._connected, "write_gatt_char called, but client not connected."
 
+    @override
     async def read_gatt_char(
         self,
         char_specifier: BleakGATTCharacteristic | int | str | UUID,
@@ -283,6 +299,7 @@ class MockBleakClient(BleakClient):
         assert self._connected, "read_gatt_char called, but client not connected."
         return bytearray()
 
+    @override
     async def disconnect(self) -> None:
         """Mock disconnect."""
 

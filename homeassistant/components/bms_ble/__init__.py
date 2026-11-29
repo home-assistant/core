@@ -2,14 +2,16 @@
 
 from typing import Final
 
+from aiobmsble import BMSConfig
+
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers.importlib import async_import_module
 
-from .const import DOMAIN, LOGGER
+from .const import CONF_ADVANCED_OPTIONS, CONF_KEEP_ALIVE, DOMAIN, LOGGER
 from .coordinator import BTBmsCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
@@ -27,7 +29,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BTBmsConfigEntry) -> Non
             translation_key="missing_unique_id",
         )
 
-    ble_device = async_ble_device_from_address(hass, entry.unique_id, True)
+    ble_device: Final = async_ble_device_from_address(hass, entry.unique_id, True)
 
     if ble_device is None:
         LOGGER.debug("Failed to discover device %s via Bluetooth", entry.unique_id)
@@ -39,8 +41,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: BTBmsConfigEntry) -> Non
             },
         )
 
-    plugin = await async_import_module(hass, entry.data["type"])
-    coordinator = BTBmsCoordinator(hass, ble_device, plugin.BMS(ble_device), entry)
+    plugin: Final = await async_import_module(hass, entry.data["type"])
+    advanced_options: Final = entry.options.get(CONF_ADVANCED_OPTIONS, {})
+    coordinator = BTBmsCoordinator(
+        hass,
+        ble_device,
+        plugin.BMS(
+            ble_device,
+            BMSConfig(
+                keep_alive=advanced_options.get(CONF_KEEP_ALIVE, True),
+                secret=entry.options.get(CONF_PASSWORD, ""),
+            ),
+        ),
+        entry,
+    )
 
     # Query the device the first time, initialise coordinator.data
     started = False

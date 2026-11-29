@@ -3,7 +3,7 @@
 from datetime import timedelta
 from typing import Final
 
-from aiobmsble import BMSSample
+from aiobmsble import BMSSample, PackSample, TempSensor as TS, TSKind
 from habluetooth import BluetoothServiceInfoBleak
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -47,8 +47,8 @@ async def test_update(
 ) -> None:
     """Test sensor value updates through coordinator."""
 
-    async def patch_async_update(_self) -> BMSSample:
-        """Patch async_update to return a specific value."""
+    async def patch_update(_self) -> BMSSample:
+        """Patch update to return a specific value."""
         return BMSSample(
             {
                 "balance_current": -1.234,
@@ -56,19 +56,30 @@ async def test_update(
                 "voltage": 17.0,
                 "current": 0,
                 "cell_voltages": [3.1, 3, 3.123],
-                "delta_voltage": 0.123,
-                "temperature": 43.86,
+                "delta_cell_voltage": 0.123,
+                "pack_count": 2,
+                "temperature": [TS(t, TSKind.CELL) for t in (73, 31.4, 27.18)],
                 "problem": True,
                 "problem_code": 0x73,
             }
         ) | (
             {
-                "temp_values": [73, 31.4, 27.18],
-                "pack_battery_levels": [1.0, 2.0],
-                "pack_count": 2,
-                "pack_currents": [-3.14, 2.71],
-                "pack_cycles": [0, 1],
-                "pack_voltages": [12.34, 24.56],
+                "packs": [
+                    PackSample(
+                        battery_level=1.0,
+                        current=-3.14,
+                        cycles=0,
+                        temperature=[TS(31.4, TSKind.CELL)],
+                        voltage=12.34,
+                    ),
+                    PackSample(
+                        battery_level=2.0,
+                        current=2.71,
+                        cycles=1,
+                        temperature=[TS(27.18, TSKind.CELL)],
+                        voltage=24.56,
+                    ),
+                ]
             }
             if bool_fixture
             else {}
@@ -92,9 +103,9 @@ async def test_update(
         entity.entity_id: entity.state for entity in hass.states.async_all(["sensor"])
     }
     assert data == {
-        f"{DEV_NAME}_{ATTR_VOLTAGE}": "12",
-        f"{DEV_NAME}_battery": STATE_UNKNOWN,
-        f"{DEV_NAME}_{ATTR_TEMPERATURE}": "27.182",
+        f"{DEV_NAME}_{ATTR_VOLTAGE}": "12.0",
+        f"{DEV_NAME}_battery": "73",
+        f"{DEV_NAME}_{ATTR_TEMPERATURE}": STATE_UNKNOWN,
         f"{DEV_NAME}_{ATTR_CURRENT}": "1.5",
         f"{DEV_NAME}_stored_energy": STATE_UNKNOWN,
         f"{DEV_NAME}_{ATTR_CYCLES}": STATE_UNKNOWN,
@@ -107,7 +118,7 @@ async def test_update(
         f"{DEV_NAME}_{ATTR_RUNTIME}": STATE_UNKNOWN,
     }
 
-    monkeypatch.setattr(f"{bms_class}.async_update", patch_async_update)
+    monkeypatch.setattr(f"{bms_class}.update", patch_update)
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=UPDATE_INTERVAL))
     await hass.async_block_till_done()
@@ -143,23 +154,11 @@ async def test_update(
 
     # check that attributes to sensors were updated
     for sensor, attribute, value in (
-        (
-            ATTR_DELTA_VOLTAGE,
-            ATTR_CELL_VOLTAGES,
-            [3.1, 3, 3.123],
-        ),
+        (ATTR_DELTA_VOLTAGE, ATTR_CELL_VOLTAGES, [3.1, 3, 3.123]),
         ("highest_cell_voltage", "cell_number", [3]),
         ("lowest_cell_voltage", "cell_number", [2]),
-        (
-            ATTR_TEMPERATURE,
-            ATTR_TEMP_SENSORS,
-            [73, 31.4, 27.18] if bool_fixture else [43.86],
-        ),
-        (
-            ATTR_CURRENT,
-            ATTR_BALANCE_CUR,
-            [-1.234],
-        ),
+        (ATTR_TEMPERATURE, ATTR_TEMP_SENSORS, [73, 31.4, 27.18]),
+        (ATTR_CURRENT, ATTR_BALANCE_CUR, [-1.234]),
     ):
         state: State | None = hass.states.get(f"{DEV_NAME}_{sensor}")
         assert state is not None and state.attributes[attribute] == value, (

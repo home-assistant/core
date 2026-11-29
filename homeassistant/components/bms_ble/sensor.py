@@ -1,9 +1,11 @@
 """Platform for sensor integration."""
 
 from collections.abc import Callable
+from statistics import fmean
 from typing import Final, cast, override
 
-from aiobmsble import BMSpackvalue, BMSSample
+from aiobmsble import BMSSample, TSKind
+from aiobmsble.plugin import BMSPackValue
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -38,7 +40,7 @@ from .const import (
     ATTR_CELL_NUMBER,
     ATTR_CELL_VOLTAGES,
     ATTR_CURRENT,
-    ATTR_CYCLE_CAP,
+    ATTR_CYCLE_ENRG,
     ATTR_CYCLES,
     ATTR_DELTA_VOLTAGE,
     ATTR_LQ,
@@ -63,14 +65,17 @@ class BmsEntityDescription(SensorEntityDescription, frozen_or_thawed=True):
     value_fn: Callable[[BMSSample], float | int | None]
 
 
-def _attr_pack(data: BMSSample, key: BMSpackvalue) -> dict[str, list[int | float]]:
+def _attr_pack(data: BMSSample, key: BMSPackValue) -> dict[str, list[int | float]]:
     """Return a dictionary with the given key or an empty dict if key is not in data."""
-    return {str(key): cast("list[int | float]", data.get(key))} if key in data else {}
+    if not (packs := data.get("packs")):
+        return {}
+    dict_key = f"pack_{key!s}" + ("" if str(key).endswith("s") else "s")
+    return {dict_key: [cast("int | float", p.get(key)) for p in packs]}
 
 
 SENSOR_TYPES: Final[list[BmsEntityDescription]] = [
     BmsEntityDescription(
-        attr_fn=lambda data: _attr_pack(data, "pack_voltages"),
+        attr_fn=lambda data: _attr_pack(data, ATTR_VOLTAGE),
         device_class=SensorDeviceClass.VOLTAGE,
         key=ATTR_VOLTAGE,
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
@@ -79,7 +84,7 @@ SENSOR_TYPES: Final[list[BmsEntityDescription]] = [
         value_fn=lambda data: data.get("voltage"),
     ),
     BmsEntityDescription(
-        attr_fn=lambda data: _attr_pack(data, "pack_battery_levels"),
+        attr_fn=lambda data: _attr_pack(data, ATTR_BATTERY_LEVEL),
         device_class=SensorDeviceClass.BATTERY,
         key=ATTR_BATTERY_LEVEL,
         native_unit_of_measurement=PERCENTAGE,
@@ -96,18 +101,20 @@ SENSOR_TYPES: Final[list[BmsEntityDescription]] = [
     ),
     BmsEntityDescription(
         attr_fn=lambda data: (
-            {ATTR_TEMP_SENSORS: data.get("temp_values", [])}
-            if "temp_values" in data
-            else {ATTR_TEMP_SENSORS: [data.get("temperature", 0.0)]}
-            if "temperature" in data
-            else {}
+            {ATTR_TEMP_SENSORS: [t.value for t in data.get("temperature", [])]}
         ),
         device_class=SensorDeviceClass.TEMPERATURE,
         key=ATTR_TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
-        value_fn=lambda data: data.get("temperature"),
+        value_fn=lambda data: (
+            fmean(
+                s.value for s in ([t for t in temps if t.kind == TSKind.CELL] or temps)
+            )
+            if (temps := data.get("temperature"))
+            else None
+        ),
     ),
     BmsEntityDescription(
         attr_fn=lambda data: (
@@ -116,7 +123,7 @@ SENSOR_TYPES: Final[list[BmsEntityDescription]] = [
                 if "balance_current" in data
                 else {}
             )
-            | _attr_pack(data, "pack_currents")
+            | _attr_pack(data, ATTR_CURRENT)
         ),
         device_class=SensorDeviceClass.CURRENT,
         key=ATTR_CURRENT,
@@ -127,14 +134,14 @@ SENSOR_TYPES: Final[list[BmsEntityDescription]] = [
     ),
     BmsEntityDescription(
         device_class=SensorDeviceClass.ENERGY_STORAGE,
-        key=ATTR_CYCLE_CAP,
+        key=ATTR_CYCLE_ENRG,
         native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
-        value_fn=lambda data: data.get("cycle_capacity"),
+        value_fn=lambda data: data.get("cycle_energy"),
     ),
     BmsEntityDescription(
-        attr_fn=lambda data: _attr_pack(data, "pack_cycles"),
+        attr_fn=lambda data: _attr_pack(data, ATTR_CYCLES),
         key=ATTR_CYCLES,
         state_class=SensorStateClass.TOTAL_INCREASING,
         translation_key=ATTR_CYCLES,
@@ -160,7 +167,7 @@ SENSOR_TYPES: Final[list[BmsEntityDescription]] = [
     BmsEntityDescription(
         attr_fn=lambda data: (
             {ATTR_CELL_VOLTAGES: data.get("cell_voltages", [])}
-            if "cell_voltages" in data
+            if ATTR_CELL_VOLTAGES in data
             else {}
         ),
         device_class=SensorDeviceClass.VOLTAGE,
@@ -170,7 +177,7 @@ SENSOR_TYPES: Final[list[BmsEntityDescription]] = [
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=3,
         translation_key=ATTR_DELTA_VOLTAGE,
-        value_fn=lambda data: data.get("delta_voltage"),
+        value_fn=lambda data: data.get("delta_cell_voltage"),
     ),
     BmsEntityDescription(
         attr_fn=lambda data: (

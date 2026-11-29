@@ -230,7 +230,7 @@ aioazuredevops==2.2.2
 aiobafi6==0.9.0
 
 # homeassistant.components.bms_ble
-aiobmsble==0.14.2
+aiobmsble==1.0.0-beta.2
 
 # homeassistant.components.amazon_polly
 # homeassistant.components.aws

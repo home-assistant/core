@@ -3,6 +3,113 @@
   "name": "BLE Battery Management System",
   "bluetooth": [
     {
+      "local_name": "BMS-*"
+    },
+    {
+      "local_name": "DXB-*"
+    },
+    {
+      "local_name": "ECO-WORTHY 02_*"
+    },
+    {
+      "local_name": "Epsilon*"
+    },
+    {
+      "local_name": "F07*"
+    },
+    {
+      "local_name": "F10*"
+    },
+    {
+      "local_name": "G-12V*"
+    },
+    {
+      "local_name": "L-12V???AH-*"
+    },
+    {
+      "local_name": "LT-*"
+    },
+    {
+      "local_name": "PC-????"
+    },
+    {
+      "local_name": "SK12V*"
+    },
+    {
+      "local_name": "SK24V*"
+    },
+    {
+      "local_name": "TBA-*"
+    },
+    {
+      "local_name": "TP_*"
+    },
+    {
+      "local_name": "V-12V???Ah-*"
+    },
+    {
+      "local_name": "RNG*",
+      "manufacturer_id": 57676
+    },
+    {
+      "local_name": "SV12V*",
+      "manufacturer_id": 33384
+    },
+    {
+      "manufacturer_id": 258
+    },
+    {
+      "manufacturer_id": 260
+    },
+    {
+      "manufacturer_id": 263
+    },
+    {
+      "manufacturer_id": 770
+    },
+    {
+      "manufacturer_id": 771
+    },
+    {
+      "manufacturer_id": 1026
+    },
+    {
+      "manufacturer_id": 2117
+    },
+    {
+      "manufacturer_id": 4660
+    },
+    {
+      "manufacturer_id": 17868
+    },
+    {
+      "manufacturer_id": 21320
+    },
+    {
+      "manufacturer_id": 54976
+    },
+    {
+      "manufacturer_data_start": [20, 133],
+      "manufacturer_id": 2117
+    },
+    {
+      "manufacturer_data_start": [78],
+      "manufacturer_id": 65535
+    },
+    {
+      "manufacturer_id": 21330,
+      "service_uuid": "000003c1-0000-1000-8000-00805f9b34fb"
+    },
+    {
+      "service_data_uuid": "0000ffe1-0000-1000-8000-00805f9b34fb"
+    },
+    {
+      "service_uuid": "00001000-0000-1000-8000-00805f9b34fb"
+    },
+    {
+      "service_uuid": "0000180f-0000-1000-8000-00805f9b34fb"
+    },
+    {
       "service_uuid": "0000af30-0000-1000-8000-00805f9b34fb"
     },
     {
@@ -10,6 +117,9 @@
     },
     {
       "service_uuid": "0000ff00-0000-1000-8000-00805f9b34fb"
+    },
+    {
+      "service_uuid": "0000ff06-0000-1000-8000-00805f9b34fb"
     },
     {
       "service_uuid": "0000ffd0-0000-1000-8000-00805f9b34fb"
@@ -24,74 +134,13 @@
       "service_uuid": "0000fff0-0000-1000-8000-00805f9b34fb"
     },
     {
+      "service_uuid": "0000fffa-0000-1000-8000-00805f9b34fb"
+    },
+    {
+      "service_uuid": "00035b03-58e6-07dd-021a-08123a000300"
+    },
+    {
       "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
-    },
-    {
-      "manufacturer_id": 770
-    },
-    {
-      "manufacturer_id": 771
-    },
-    {
-      "manufacturer_id": 258
-    },
-    {
-      "manufacturer_id": 260
-    },
-    {
-      "manufacturer_id": 1026
-    },
-    {
-      "local_name": "ECO-WORTHY 02_*"
-    },
-    {
-      "local_name": "TBA-*"
-    },
-    {
-      "local_name": "DXB-*"
-    },
-    {
-      "local_name": "libatt*",
-      "manufacturer_id": 21320
-    },
-    {
-      "local_name": "LT-*"
-    },
-    {
-      "local_name": "SV12V*",
-      "manufacturer_id": 33384
-    },
-    {
-      "local_name": "L-12V???AH-*"
-    },
-    {
-      "local_name": "V-12V???Ah-*"
-    },
-    {
-      "manufacturer_id": 54976
-    },
-    {
-      "local_name": "F10*"
-    },
-    {
-      "local_name": "F07*"
-    },
-    {
-      "manufacturer_id": 21330,
-      "service_uuid": "000003c1-0000-1000-8000-00805f9b34fb"
-    },
-    {
-      "local_name": "RNG*",
-      "manufacturer_id": 57676
-    },
-    {
-      "local_name": "TP_*"
-    },
-    {
-      "local_name": "Epsilon-*"
-    },
-    {
-      "local_name": "PC-????"
     }
   ],
   "categories": ["energy.solar_batteries", "energy.meters_monitoring"],
@@ -103,5 +152,5 @@
   "iot_class": "local_polling",
   "loggers": ["bleak_retry_connector", "aiobmsble"],
   "quality_scale": "silver",
-  "requirements": ["aiobmsble==0.14.2"]
+  "requirements": ["aiobmsble==1.0.0-beta.2"]
 }
