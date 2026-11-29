@@ -100,9 +100,18 @@ async def test_initialization(mock_pjlink: MagicMock, hass: HomeAssistant) -> No
     assert state.attributes["device_class"] == "projector"
 
 
-@pytest.mark.parametrize("power_state", [Power.State.ON, Power.State.WARMING])
+@pytest.mark.parametrize(
+    ("power_state", "source"),
+    [
+        pytest.param(Power.State.ON, "DIGITAL 1", id="on"),
+        pytest.param(Power.State.WARMING, None, id="warming"),
+    ],
+)
 async def test_on_state_init(
-    mock_pjlink: MagicMock, hass: HomeAssistant, power_state: Power.State
+    mock_pjlink: MagicMock,
+    hass: HomeAssistant,
+    power_state: Power.State,
+    source: str | None,
 ) -> None:
     """Test a device that is available."""
 
@@ -113,7 +122,32 @@ async def test_on_state_init(
     state = hass.states.get("media_player.test")
     assert state.state == "on"
 
-    assert state.attributes["source"] == "DIGITAL 1"
+    assert state.attributes.get("source") == source
+
+
+@pytest.mark.parametrize(
+    ("power_state", "expected_mute_status_calls"),
+    [
+        pytest.param(Power.State.ON, 1, id="on"),
+        pytest.param(Power.State.WARMING, 0, id="warming"),
+    ],
+)
+async def test_not_ready_detail_query_keeps_projector_on(
+    mock_pjlink: MagicMock,
+    hass: HomeAssistant,
+    power_state: Power.State,
+    expected_mute_status_calls: int,
+) -> None:
+    """A not-ready detail query does not turn an on or warming projector off."""
+
+    mock_pjlink.power.get.return_value = power_state
+    mock_pjlink.mute.status.side_effect = PJLinkNotReadyError
+
+    await setup_pjlink_entry(hass)
+
+    state = hass.states.get("media_player.test")
+    assert state.state == "on"
+    assert mock_pjlink.mute.status.await_count == expected_mute_status_calls
 
 
 async def test_update_unavailable(mock_pjlink: MagicMock, hass: HomeAssistant) -> None:

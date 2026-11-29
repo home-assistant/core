@@ -89,17 +89,30 @@ class PjLinkDevice(MediaPlayerEntity):
 
         try:
             pwstate = await self._projector.power.get()
-            if pwstate in (Power.State.ON, Power.State.WARMING):
-                self._attr_state = MediaPlayerState.ON
-                mute_status = await self._projector.mute.status()
-                self._attr_is_volume_muted = mute_status[1]
-                self._attr_source = _format_input_source(
-                    await self._projector.sources.get()
-                )
-            else:
-                self._force_off()
         except PJLinkNotReadyError:
             self._force_off()
+            return
+        except PJLinkError as err:
+            _LOGGER.debug("Unable to update projector: %r", err)
+            self._attr_available = False
+            return
+
+        if pwstate not in (Power.State.ON, Power.State.WARMING):
+            self._force_off()
+            return
+
+        self._attr_state = MediaPlayerState.ON
+        if pwstate is Power.State.WARMING:
+            return
+
+        try:
+            mute_status = await self._projector.mute.status()
+            self._attr_is_volume_muted = mute_status[1]
+            self._attr_source = _format_input_source(
+                await self._projector.sources.get()
+            )
+        except PJLinkNotReadyError:
+            return
         except PJLinkError as err:
             _LOGGER.debug("Unable to update projector: %r", err)
             self._attr_available = False
