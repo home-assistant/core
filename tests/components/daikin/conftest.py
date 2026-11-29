@@ -206,8 +206,12 @@ def brp069_factory() -> Generator[None]:
 
 
 def register_brp069(aioclient_mock: AiohttpClientMocker, fake: FakeBRP069) -> None:
-    """Route all requests to the adapter's address to the fake adapter."""
+    """Route all requests to the adapter's address to the fake adapter.
+
+    HTTPS is routed too, so a BRP072C, which speaks the same protocol over
+    HTTPS, can use the same fake.
+    """
     aioclient_mock.clear_requests()
     aioclient_mock.get(
-        re.compile(rf"http://{re.escape(BRP069_HOST)}/.*"), side_effect=fake.handle
+        re.compile(rf"https?://{re.escape(BRP069_HOST)}/.*"), side_effect=fake.handle
     )

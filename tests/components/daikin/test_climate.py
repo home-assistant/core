@@ -1,10 +1,14 @@
 """Tests for Daikin climate commands and the target temperature step."""
 
 import asyncio
-from unittest.mock import MagicMock
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from aiohttp import ServerDisconnectedError
 from pydaikin.daikin_airbase import DaikinAirBase
+from pydaikin.daikin_base import Appliance
+from pydaikin.daikin_brp069 import DaikinBRP069
+from pydaikin.daikin_brp072c import DaikinBRP072C
 from pydaikin.daikin_brp084 import DaikinBRP084
 from pydaikin.daikin_skyfi import DaikinSkyFi
 from pydaikin.exceptions import (
@@ -29,6 +33,7 @@ from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
+    CONF_API_KEY,
     CONF_HOST,
     SERVICE_TURN_OFF,
 )
@@ -111,14 +116,18 @@ async def test_switch_command_raises_a_clear_error(
 
 
 async def _setup_brp069(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, fake: FakeBRP069
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    fake: FakeBRP069,
+    entry: MockConfigEntry | None = None,
 ) -> MockConfigEntry:
     register_brp069(aioclient_mock, fake)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=BRP069_MAC,
-        data={CONF_HOST: BRP069_HOST, KEY_MAC: BRP069_MAC},
-    )
+    if entry is None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=BRP069_MAC,
+            data={CONF_HOST: BRP069_HOST, KEY_MAC: BRP069_MAC},
+        )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -386,12 +395,94 @@ async def test_fixed_step_entities(
         assert hass.states.get(entity_id).attributes[ATTR_TARGET_TEMP_STEP] == 1
 
 
-def test_fixed_step_adapters_report_whole_degrees() -> None:
-    """Adapters without step learning report 1 °C."""
-    session = MagicMock()
-    for appliance in (
-        DaikinAirBase("192.0.2.30", session),
-        DaikinBRP084("192.0.2.31", session),
-        DaikinSkyFi("192.0.2.32", session, "password"),
+@pytest.mark.parametrize(
+    ("adapter", "args", "mode"),
+    [
+        (DaikinAirBase, (), "1"),
+        (DaikinBRP084, (), "hot"),
+        (DaikinSkyFi, ("password",), "2"),
+    ],
+    ids=["airbase", "brp084", "skyfi"],
+)
+async def test_fixed_step_adapter_entities(
+    hass: HomeAssistant,
+    adapter: type[Appliance],
+    args: tuple[str, ...],
+    mode: str,
+) -> None:
+    """The real AirBase, BRP084 and SkyFi classes keep 1 °C and their commands.
+
+    Only their I/O is replaced; the step comes from the pydaikin class.
+    """
+
+    async def _factory(host: str, session: Any, **kwargs: Any) -> Appliance:
+        device = adapter(host, session, *args)
+        device.values.update(
+            {"mac": BRP069_MAC, "pow": "1", "mode": mode, "stemp": "22", "htemp": "21"}
+        )
+        device.update_status = AsyncMock()
+        device.set = AsyncMock()
+        return device
+
+    # None of them sends setpoints through the learning BRP069.set()
+    assert adapter.set is not DaikinBRP069.set
+    with patch("homeassistant.components.daikin.DaikinFactory", side_effect=_factory):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=BRP069_MAC,
+            data={CONF_HOST: BRP069_HOST, KEY_MAC: BRP069_MAC},
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert _step(hass) == 1
+
+    await _set_temperature(hass, 22.5)
+
+    entry.runtime_data.device.set.assert_awaited_once_with({"stemp": "22.5"})
+    assert _step(hass) == 1
+
+
+def test_brp072c_inherits_the_step_learning() -> None:
+    """BRP072C changes transport only; step and learning are BRP069's."""
+    for name in (
+        "TARGET_TEMPERATURE_STEP",
+        "WHOLE_DEGREE_FALLBACK_RANGE",
+        "target_temperature_step",
+        "target_temperature_step_status",
+        "set",
+        "_set_control_info",
+        "_may_fall_back",
+        "_apply_whole_degree_fallback",
+        "_verify_stemp",
     ):
-        assert appliance.target_temperature_step == 1.0
+        assert getattr(DaikinBRP072C, name) is getattr(DaikinBRP069, name), name
+
+
+async def test_brp072c_learns_the_step_over_https(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A BRP072C found by the real factory learns the step like a BRP069."""
+    fake = FakeBRP069(half_degree=False)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=BRP069_MAC,
+        data={CONF_HOST: BRP069_HOST, KEY_MAC: BRP069_MAC, CONF_API_KEY: "key"},
+    )
+    # The factory's UDP discovery lookup is the only part not routed to the fake
+    with patch("pydaikin.factory.get_name", return_value=None):
+        entry = await _setup_brp069(hass, aioclient_mock, fake, entry)
+    assert isinstance(entry.runtime_data.device, DaikinBRP072C)
+    assert _step(hass) == 0.5
+
+    await _set_temperature(hass, 22.5)
+    assert fake.writes == ["22.5", "23"]
+    assert _step(hass) == 1.0
+
+    fake.half_degree = True
+    await _set_temperature(hass, 21.5)
+    assert entry.runtime_data.device.target_temperature_step_status == "confirmed"
+    assert _step(hass) == 0.5
+    urls = [str(call[1]) for call in aioclient_mock.mock_calls]
+    assert any(url.endswith("/common/register_terminal?key=key") for url in urls)
+    assert all(url.startswith("https://") for url in urls)
