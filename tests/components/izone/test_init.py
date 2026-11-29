@@ -670,7 +670,30 @@ async def test_setup_without_host_finds_it_by_uid(
             ),
             "cannot_connect",
             {"host": "192.0.2.1"},
-            id="verify_error",
+            id="no_reply",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=EndpointVerifyError(
+                    "192.0.2.1", VerifyFailure.UNREADABLE, uid="000000001"
+                )
+            ),
+            "unreadable_reply",
+            {"host": "192.0.2.1"},
+            id="unreadable",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=EndpointVerifyError(
+                    "192.0.2.1",
+                    VerifyFailure.OTHER_UID,
+                    uid="000000001",
+                    answered_uid="000000002",
+                )
+            ),
+            "other_controller",
+            {"host": "192.0.2.1", "answered_uid": "000000002"},
+            id="other_uid",
         ),
         pytest.param(
             AsyncMock(side_effect=OSError("bind failed")),
@@ -722,6 +745,36 @@ async def test_setup_without_host_lookup_failure_retries(
             "cannot_connect",
             {"host": "192.0.2.1"},
             id="connection-error",
+        ),
+        pytest.param(
+            EndpointVerifyError("izone.example", VerifyFailure.UNRESOLVED),
+            ConfigEntryState.SETUP_RETRY,
+            "host_unresolved",
+            {"host": "izone.example"},
+            id="unresolved",
+        ),
+        pytest.param(
+            EndpointVerifyError("192.0.2.1", VerifyFailure.NO_REPLY),
+            ConfigEntryState.SETUP_RETRY,
+            "cannot_connect",
+            {"host": "192.0.2.1"},
+            id="no-reply",
+        ),
+        pytest.param(
+            EndpointVerifyError("192.0.2.1", VerifyFailure.UNREADABLE),
+            ConfigEntryState.SETUP_RETRY,
+            "unreadable_reply",
+            {"host": "192.0.2.1"},
+            id="unreadable",
+        ),
+        pytest.param(
+            EndpointVerifyError(
+                "192.0.2.1", VerifyFailure.OTHER_UID, answered_uid="000000002"
+            ),
+            ConfigEntryState.SETUP_RETRY,
+            "other_controller",
+            {"host": "192.0.2.1", "answered_uid": "000000002"},
+            id="other-uid",
         ),
         pytest.param(
             UnpairedBridgeError("unpaired"),
@@ -859,14 +912,27 @@ async def test_setup_cancelled_closes_controller(
     mock_controller.close.assert_awaited()
 
 
+@pytest.mark.parametrize(
+    ("stored_host", "expected_host"),
+    [
+        pytest.param("192.0.2.1", "192.0.2.99", id="ip-updated"),
+        pytest.param("192.0.2.99", "192.0.2.99", id="same-ip"),
+        pytest.param("izone.example", "izone.example", id="hostname-kept"),
+    ],
+)
+@pytest.mark.usefixtures("mock_create_discovery")
 async def test_address_changed_updates_config_entry_host(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_create_discovery: AsyncMock,
     mock_discovery_service: Mock,
+    stored_host: str,
+    expected_host: str,
 ) -> None:
-    """Library address-change callback persists the new host on the entry."""
+    """Library address-change callback updates a stored IP but keeps a hostname."""
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={CONF_HOST: stored_host}
+    )
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -876,28 +942,7 @@ async def test_address_changed_updates_config_entry_host(
     on_address_changed(ControllerEndpoint(uid="000000001", host="192.0.2.99"))
     await hass.async_block_till_done()
 
-    assert mock_config_entry.data[CONF_HOST] == "192.0.2.99"
-
-
-async def test_address_changed_same_host_is_ignored(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_create_discovery: AsyncMock,
-    mock_discovery_service: Mock,
-) -> None:
-    """Address callback with an unchanged host does not rewrite entry data."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    original = dict(mock_config_entry.data)
-    on_address_changed = mock_discovery_service.create_controller.await_args.kwargs[
-        "on_address_changed"
-    ]
-    on_address_changed(ControllerEndpoint(uid="000000001", host="192.0.2.1"))
-    await hass.async_block_till_done()
-
-    assert dict(mock_config_entry.data) == original
+    assert mock_config_entry.data == {CONF_HOST: expected_host}
 
 
 async def test_last_unload_stops_shared_discovery(
