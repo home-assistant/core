@@ -2,27 +2,33 @@
 
 Legacy installs tracked one router per config entry; the hub-and-subentry
 model polls every router from a single entry, so each entry but the hub
-merges into it and is removed. Every state change of this integration's
-config entries and subentries goes through the hub lifecycle manager in
-this module — the lifecycle hooks' consolidations, and the config
-flows' hub creation and router joins — so the configuration is managed
-from one place: the manager owns the hub's identity, the transfers which
-move an entry's routers and trackers onto the hub, and the repairs which
-record what a transfer could not do.
+merges into it and is removed. The lifecycle hooks and the config flows
+change the configuration between entries only through the methods
+below, so the manager is the sole writer of that structure: which
+entries exist, which entry merges into which, which trackers and
+devices belong to the hub, and the repairs which record what a transfer
+could not do. Subentries are added, reconfigured and removed on the hub
+entry by core's flow machinery, and the invariants the manager keeps
+never depend on who did it. Each repair describes only a state the
+manager itself produced, and nothing outside this module touches one.
 
 Several setups can start at the same time (a re-enabled entry, an import
 joining a late-created hub, a hub reload racing a re-enable), so the
 hub's identity is reserved before the hub is set up and is kept through
 its reloads: a setup which finds the hub already reserved merges into it
 instead of starting a second coordinator, which would track the same
-clients under a second set of ids.
+clients under a second set of ids. The identity is an entry id, never an
+entry object or a loaded state, so it survives a reload and dies only
+with the hub entry.
 
-The identity is an entry id, never an entry object or a loaded state, so
-it survives a reload and dies only with the hub entry. Entrants wait on
-the hub's setup lock to reload it with their routers, and the hub never
-waits on an entrant's lock: the hub's own merges skip the entries marked
-merging below, which are exactly the ones waiting on the hub, so no two
-setups can ever wait on each other.
+No two setups can ever wait on each other. An entrant keeps its own
+setup lock while it waits on the hub's, which the merge holds through
+the hub's lock-free reload, so those waits run one way. The hub waits on
+a setup lock only to consolidate a disabled entry, re-checked quiescent
+immediately before the wait: a disabled entry's lock is taken by a
+re-enable, which clears its disabled state before it can wait on the
+hub, or by a removal, which never does. Entries marked merging are
+owned by a merge in flight, and are never waited on.
 """
 
 import contextlib
