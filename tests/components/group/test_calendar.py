@@ -586,6 +586,56 @@ async def test_subscribe_updates_on_member_report(
     ]
 
 
+async def test_subscribe_updates_on_member_reports_in_one_iteration(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+    calendar_platform: list[MockCalendarEntity],
+) -> None:
+    """Test subscribers get a report the group doesn't pass on again.
+
+    With no member available, the first report's push completes before the
+    second report is made, in the same event loop iteration.
+    """
+    await _setup_groups(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "calendar/event/subscribe",
+            "entity_id": GROUP_ENTITY_ID,
+            "start": dt_util.start_of_local_day().isoformat(),
+            "end": (dt_util.start_of_local_day() + dt.timedelta(days=1)).isoformat(),
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    msg = await client.receive_json()
+    assert len(msg["event"]["events"]) == 3
+
+    work, home = calendar_platform[:2]
+    work._attr_available = False
+    home._attr_available = False
+    home.async_update_event_listeners()
+    home._attr_available = True
+    home.async_update_event_listeners()
+    await hass.async_block_till_done()
+
+    msg = await client.receive_json()
+    assert msg["event"]["events"] == []
+
+    # The second report is pushed after the cooldown
+    freezer.tick(dt.timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    msg = await client.receive_json()
+    assert [event["summary"] for event in msg["event"]["events"]] == [
+        "Holiday",
+        "Dinner",
+    ]
+
+
 @pytest.mark.parametrize(
     "groups",
     [

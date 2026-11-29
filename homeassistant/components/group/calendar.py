@@ -163,6 +163,9 @@ class CalendarGroup(GroupEntity, CalendarEntity):
         # a cycle of nested groups. Pass reports on once per event loop iteration:
         # triggers fetch events after a cooldown, so they still see every change.
         if self._report_passed_on:
+            # The push for the report passed on may already have run
+            if self._event_listener_debouncer:
+                self._event_listener_debouncer.async_schedule_call()
             return
         self._report_passed_on = True
         self.hass.loop.call_soon(self._async_allow_report)
