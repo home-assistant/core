@@ -1,5 +1,7 @@
 """Actions for the Axis integration."""
 
+from enum import StrEnum
+
 import axis
 import probatio
 
@@ -8,17 +10,26 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
-from .const import (
-    ATTR_PORT,
-    DOMAIN,
-    SERVICE_ACTIVATE_VIRTUAL_INPUT,
-    SERVICE_DEACTIVATE_VIRTUAL_INPUT,
-)
+from .const import DOMAIN
+
+
+class AxisService(StrEnum):
+    """Store keys for Axis services."""
+
+    ACTIVATE_VIRTUAL_INPUT = "activate_virtual_input"
+    DEACTIVATE_VIRTUAL_INPUT = "deactivate_virtual_input"
+
+
+class AxisServiceArgument(StrEnum):
+    """Store keys for Axis service arguments."""
+
+    PORT = "port"
+
 
 VIRTUAL_INPUT_SCHEMA = probatio.Schema(
     {
         probatio.Required(ATTR_DEVICE_ID): cv.string,
-        probatio.Required(ATTR_PORT): probatio.All(
+        probatio.Required(AxisServiceArgument.PORT): probatio.All(
             probatio.Coerce(int), probatio.Range(min=1, max=64)
         ),
     }
@@ -38,9 +49,9 @@ async def _async_set_virtual_input(call: ServiceCall) -> None:
             translation_placeholders={"name": config_entry.title},
         )
 
-    port: int = call.data[ATTR_PORT]
+    port: int = call.data[AxisServiceArgument.PORT]
     try:
-        if call.service == SERVICE_ACTIVATE_VIRTUAL_INPUT:
+        if call.service == AxisService.ACTIVATE_VIRTUAL_INPUT:
             await virtual_input.activate(port)
         else:
             await virtual_input.deactivate(port)
@@ -55,10 +66,7 @@ async def _async_set_virtual_input(call: ServiceCall) -> None:
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Set up the Axis actions."""
-    for service_name in (
-        SERVICE_ACTIVATE_VIRTUAL_INPUT,
-        SERVICE_DEACTIVATE_VIRTUAL_INPUT,
-    ):
+    for service_name in AxisService:
         hass.services.async_register(
             DOMAIN,
             service_name,

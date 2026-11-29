@@ -4,11 +4,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.axis.const import (
-    DOMAIN,
-    SERVICE_ACTIVATE_VIRTUAL_INPUT,
-    SERVICE_DEACTIVATE_VIRTUAL_INPUT,
-)
+from homeassistant.components.axis.const import DOMAIN
+from homeassistant.components.axis.services import AxisService, AxisServiceArgument
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -45,8 +42,8 @@ def _device_id(
 @pytest.mark.parametrize(
     ("service", "action"),
     [
-        (SERVICE_ACTIVATE_VIRTUAL_INPUT, "activate"),
-        (SERVICE_DEACTIVATE_VIRTUAL_INPUT, "deactivate"),
+        (AxisService.ACTIVATE_VIRTUAL_INPUT, "activate"),
+        (AxisService.DEACTIVATE_VIRTUAL_INPUT, "deactivate"),
     ],
 )
 async def test_virtual_input(
@@ -70,7 +67,10 @@ async def test_virtual_input(
     await hass.services.async_call(
         DOMAIN,
         service,
-        {ATTR_DEVICE_ID: _device_id(device_registry, config_entry_setup), "port": 3},
+        {
+            ATTR_DEVICE_ID: _device_id(device_registry, config_entry_setup),
+            AxisServiceArgument.PORT: 3,
+        },
         blocking=True,
     )
 
@@ -88,10 +88,10 @@ async def test_virtual_input_not_supported(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_ACTIVATE_VIRTUAL_INPUT,
+            AxisService.ACTIVATE_VIRTUAL_INPUT,
             {
                 ATTR_DEVICE_ID: _device_id(device_registry, config_entry_setup),
-                "port": 1,
+                AxisServiceArgument.PORT: 1,
             },
             blocking=True,
         )
@@ -119,10 +119,10 @@ async def test_virtual_input_device_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_ACTIVATE_VIRTUAL_INPUT,
+            AxisService.ACTIVATE_VIRTUAL_INPUT,
             {
                 ATTR_DEVICE_ID: _device_id(device_registry, config_entry_setup),
-                "port": 40,
+                AxisServiceArgument.PORT: 40,
             },
             blocking=True,
         )
@@ -136,7 +136,7 @@ async def test_virtual_input_unknown_device(hass: HomeAssistant) -> None:
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_ACTIVATE_VIRTUAL_INPUT,
-            {ATTR_DEVICE_ID: "unknown", "port": 1},
+            AxisService.ACTIVATE_VIRTUAL_INPUT,
+            {ATTR_DEVICE_ID: "unknown", AxisServiceArgument.PORT: 1},
             blocking=True,
         )
