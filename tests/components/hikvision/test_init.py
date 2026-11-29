@@ -1,7 +1,10 @@
 """Test Hikvision integration setup and unload."""
 
+import asyncio
+import contextlib
 import logging
-from unittest.mock import MagicMock
+import threading
+from unittest.mock import MagicMock, patch
 import uuid
 from xml.etree.ElementTree import ParseError
 
@@ -11,6 +14,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 import requests
 
+from homeassistant.components.hikvision import (
+    EVENT_PLATFORMS,
+    PLATFORMS,
+    async_retire_replaced_connection,
+)
 from homeassistant.components.hikvision.const import CONF_RANDOM_ID, DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
@@ -21,7 +29,9 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
     EVENT_HOMEASSISTANT_STOP,
+    STATE_ON,
     STATE_UNAVAILABLE,
+    Platform,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
 from homeassistant.helpers import (
@@ -127,8 +137,7 @@ async def test_image_settings_discovered_while_shutting_down_are_closed(
     settings = mock_image_settings.get_image_settings.return_value
 
     def _stop_meanwhile(*args: object, **kwargs: object) -> object:
-        # As the stop begins on the loop meanwhile.
-        hass.set_state(CoreState.stopping)
+        hass.loop.call_soon_threadsafe(hass.set_state, CoreState.stopping)
         return settings if read is None else read(*args, **kwargs)
 
     mock_image_settings.get_image_settings.side_effect = _stop_meanwhile
@@ -152,8 +161,7 @@ async def test_image_settings_read_while_shutting_down_are_closed(
     """
 
     def _stop_meanwhile(*args: object, **kwargs: object) -> dict[str, str]:
-        # As the stop begins on the loop meanwhile.
-        hass.set_state(CoreState.stopping)
+        hass.loop.call_soon_threadsafe(hass.set_state, CoreState.stopping)
         return image_values
 
     mock_image_settings.get_image_values.side_effect = _stop_meanwhile
@@ -580,6 +588,32 @@ async def test_rejected_password_while_reading_image_values_starts_reauth(
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
+async def test_a_failed_stream_stop_after_a_rejected_first_read_still_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an error stopping the stream does not turn a 401 into events-only.
+
+    The clean-up of the failed setup tries the stop again.
+    """
+    mock_image_settings.get_image_values.side_effect = ISAPIAuthError(
+        "Invalid credentials", 401
+    )
+    mock_hikcamera.return_value.disconnect.side_effect = RuntimeError("stuck")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert "Error stopping the event stream after rejected credentials" in caplog.text
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert mock_hikcamera.return_value.disconnect.call_count == 2
+
+
 async def test_rejected_password_while_discovering_image_settings_starts_reauth(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -595,12 +629,176 @@ async def test_rejected_password_while_discovering_image_settings_starts_reauth(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     mock_isapi_client.return_value.close.assert_called_once()
-    # The image settings are read before the stream starts: it never sends the
-    # rejected password.
-    mock_hikcamera.return_value.start_stream.assert_not_called()
+    # The stream would otherwise keep retrying the rejected password.
+    mock_hikcamera.return_value.disconnect.assert_called()
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+def _replace_password(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Save a new password, as a flow does, from a job of the setup.
+
+    The tests run a mocked job in the event loop, others in the executor.
+    """
+
+    async def _update() -> None:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_PASSWORD: "new-password"}
+        )
+
+    if hass.loop_thread_id == threading.get_ident():
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_PASSWORD: "new-password"}
+        )
+    else:
+        asyncio.run_coroutine_threadsafe(_update(), hass.loop).result(5)
+
+
+async def test_the_settings_a_setup_connects_with_are_the_ones_it_read_first(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test settings saved while the setup connects are not taken as its own.
+
+    Otherwise a failed unload would not see that its connection was replaced, and
+    leave it running.
+    """
+    camera = mock_hikcamera.return_value
+
+    def _connect(*args: object) -> MagicMock:
+        _replace_password(hass, mock_config_entry)
+        return camera
+
+    mock_hikcamera.side_effect = _connect
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    data = mock_config_entry.runtime_data
+    assert data.connection[CONF_PASSWORD] == TEST_PASSWORD
+    assert await async_retire_replaced_connection(hass, mock_config_entry)
+    assert data.login_rejected
+    camera.disconnect.assert_called()
+
+
+@pytest.mark.parametrize("where", ["connect", "discovery", "stopping"])
+async def test_a_rejection_of_credentials_replaced_meanwhile_asks_for_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
+    where: str,
+) -> None:
+    """Test a setup rejected after new credentials were saved starts no reauth.
+
+    The reload that applies them aborts the reauthentication flows before it waits
+    for this setup, so a flow started by its failure would stay, asking again. Nor
+    once Home Assistant is stopping.
+    """
+    camera = mock_hikcamera.return_value
+    client = mock_isapi_client.return_value
+    if where == "connect":
+        camera.get_id = None
+        camera.auth_failed = True
+
+        def _connect(*args: object) -> MagicMock:
+            _replace_password(hass, mock_config_entry)
+            return camera
+
+        mock_hikcamera.side_effect = _connect
+    else:
+
+        async def _stop() -> None:
+            hass.set_state(CoreState.stopping)
+
+        def _discover() -> None:
+            if where == "stopping":
+                asyncio.run_coroutine_threadsafe(_stop(), hass.loop).result(5)
+            else:
+                _replace_password(hass, mock_config_entry)
+            raise ISAPIAuthError("Invalid credentials", 401)
+
+        client.get_image_settings.side_effect = _discover
+
+    await setup_integration(hass, mock_config_entry)
+    stopping = hass.is_stopping
+    hass.set_state(CoreState.running)
+
+    assert stopping is (where == "stopping")
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress()
+    if where != "connect":
+        client.close.assert_called_once()
+        camera.disconnect.assert_called()
+
+
+async def test_a_rejection_while_discovering_is_recorded_before_the_clean_up(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
+) -> None:
+    """Test the cameras stop sending the rejected password before anything waits.
+
+    They are set up before the image settings are read: a snapshot while the
+    client closes must not log in again.
+    """
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIAuthError("Invalid credentials", 401)
+    rejected_when_closed: list[bool] = []
+    client.close.side_effect = lambda: rejected_when_closed.append(
+        mock_config_entry.runtime_data.login_rejected
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert rejected_when_closed == [True]
+
+
+@pytest.mark.parametrize("blocked", ["get_image_settings", "close"])
+async def test_a_rejection_while_discovering_asks_for_credentials_when_cancelled(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
+    blocked: str,
+) -> None:
+    """Test a setup cancelled while a rejection is dealt with still asks for credentials.
+
+    Cancelled while the request runs, which then comes back rejected, or while the
+    client closes after it: the setup raises no error that would ask for them.
+    """
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIAuthError("Invalid credentials", 401)
+    started = threading.Event()
+    release = threading.Event()
+    job = getattr(client, blocked)
+    raised = job.side_effect
+
+    def _blocked() -> None:
+        started.set()
+        release.wait(5)
+        if raised is not None:
+            raise raised
+
+    job.side_effect = _blocked
+    mock_config_entry.add_to_hass(hass)
+    setup = hass.async_create_task(
+        hass.config_entries.async_setup(mock_config_entry.entry_id)
+    )
+    await hass.async_add_executor_job(started.wait, 5)
+    setup.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with contextlib.suppress(asyncio.CancelledError):
+        await setup
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+    mock_hikcamera.return_value.disconnect.assert_called()
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -621,6 +819,230 @@ async def test_image_settings_client_closed_on_unload(
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
 
     client.close.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_the_event_platforms_do_not_wait_for_the_image_settings(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the entities of the events exist before the image settings are read."""
+    steps: list[tuple[str, set[Platform]]] = []
+    forward = hass.config_entries.async_forward_entry_setups
+    discover = mock_image_settings.get_image_settings.return_value
+
+    async def _forward(entry: MockConfigEntry, platforms: list[Platform]) -> None:
+        steps.append(("forward", set(platforms)))
+        await forward(entry, platforms)
+
+    def _read(*args: object, **kwargs: object) -> object:
+        steps.append(("read", set()))
+        return discover
+
+    mock_image_settings.get_image_settings.side_effect = _read
+    with patch.object(hass.config_entries, "async_forward_entry_setups", _forward):
+        await setup_integration(hass, mock_config_entry)
+
+    assert steps[:2] == [
+        ("forward", {p for p in PLATFORMS if p in EVENT_PLATFORMS}),
+        ("read", set()),
+    ]
+    assert steps[2] == (
+        "forward",
+        {p for p in PLATFORMS if p not in EVENT_PLATFORMS},
+    )
+    assert len(steps) == 3
+
+
+async def test_a_setup_that_fails_while_reading_the_image_settings_leaves_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test nothing the setup started stays behind when it fails after the events.
+
+    A setup that fails does not call async_unload_entry.
+    """
+    mock_image_settings.get_image_settings.side_effect = RuntimeError("boom")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    # The entities were unloaded: what is left is what Home Assistant shows for
+    # an entry that is not loaded, not entities that are still running.
+    states = [
+        hass.states.get(entity_id)
+        for domain in ("binary_sensor", "camera")
+        for entity_id in hass.states.async_entity_ids(domain)
+    ]
+    assert states
+    assert all(state.state == STATE_UNAVAILABLE for state in states)
+    # The client is closed, and the stream is stopped.
+    mock_image_settings.close.assert_called_once()
+    mock_hikcamera.return_value.disconnect.assert_called_once()
+
+
+async def test_a_setup_that_fails_after_reading_the_image_settings_leaves_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the client and the stream are released when the image platforms fail."""
+    forward = hass.config_entries.async_forward_entry_setups
+    calls = 0
+
+    async def _forward(entry: MockConfigEntry, platforms: list[Platform]) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("boom")
+        await forward(entry, platforms)
+
+    with patch.object(hass.config_entries, "async_forward_entry_setups", _forward):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_image_settings.close.assert_called_once()
+    mock_hikcamera.return_value.disconnect.assert_called_once()
+
+
+async def test_image_platforms_set_up_before_a_failure_are_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the next setup works after one that failed once the switches were set up.
+
+    A failed setup does not remove its entity platforms: one left behind would make
+    the next setup fail with "has already been setup".
+    """
+    forward = hass.config_entries.async_forward_entry_setups
+    calls = 0
+
+    async def _forward(entry: MockConfigEntry, platforms: list[Platform]) -> None:
+        nonlocal calls
+        calls += 1
+        await forward(entry, platforms)
+        if calls == 2:
+            raise RuntimeError("boom")
+
+    with patch.object(hass.config_entries, "async_forward_entry_setups", _forward):
+        await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert hass.states.get(HLC_SWITCH).state == STATE_UNAVAILABLE
+
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(HLC_SWITCH).state == STATE_ON
+
+
+async def test_image_platforms_set_up_before_a_cancel_are_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_image_settings: MagicMock,
+) -> None:
+    """Test the next setup works after one cancelled once the switches were set up.
+
+    A platform left behind would make the next setup fail with "has already been
+    setup", and the client it uses is closed.
+    """
+    forward = hass.config_entries.async_forward_entry_setups
+    calls = 0
+
+    async def _forward(entry: MockConfigEntry, platforms: list[Platform]) -> None:
+        nonlocal calls
+        calls += 1
+        await forward(entry, platforms)
+        if calls == 2:
+            raise asyncio.CancelledError
+
+    with patch.object(hass.config_entries, "async_forward_entry_setups", _forward):
+        await setup_integration(hass, mock_config_entry)
+    # Core reports a setup cancelled from within as failed.
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_image_settings.close.assert_called_once()
+    mock_hikcamera.return_value.disconnect.assert_called_once()
+    assert hass.states.get(HLC_SWITCH).state == STATE_UNAVAILABLE
+
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(HLC_SWITCH).state == STATE_ON
+
+
+async def test_a_setup_cancelled_while_the_stream_starts_stops_it(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test a setup cancelled while the stream starts stops it once it has started.
+
+    Its thread would keep the process from ending, with nothing left to stop it.
+    """
+    camera = mock_hikcamera.return_value
+    started = threading.Event()
+    release = threading.Event()
+
+    def _start_stream() -> None:
+        started.set()
+        release.wait(5)
+
+    camera.start_stream.side_effect = _start_stream
+    mock_config_entry.add_to_hass(hass)
+    setup = hass.async_create_task(
+        hass.config_entries.async_setup(mock_config_entry.entry_id)
+    )
+    await hass.async_add_executor_job(started.wait, 5)
+    setup.cancel()
+    await asyncio.sleep(0)
+    # Not before the start has ended: the disconnect would find no thread.
+    camera.disconnect.assert_not_called()
+    release.set()
+    with contextlib.suppress(asyncio.CancelledError):
+        await setup
+    await hass.async_block_till_done()
+
+    camera.disconnect.assert_called_once()
+
+
+async def test_a_setup_that_fails_while_setting_up_the_event_platforms_leaves_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the event platforms and the stream are stopped when their setup fails.
+
+    A failed setup does not call async_unload_entry, so the stream would keep
+    running, and a platform left behind would make the next setup fail.
+    """
+    forward = hass.config_entries.async_forward_entry_setups
+
+    async def _forward(entry: MockConfigEntry, platforms: list[Platform]) -> None:
+        await forward(entry, platforms)
+        raise RuntimeError("boom")
+
+    with patch.object(hass.config_entries, "async_forward_entry_setups", _forward):
+        await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_hikcamera.return_value.disconnect.assert_called_once()
+    states = [
+        hass.states.get(entity_id)
+        for entity_id in hass.states.async_entity_ids("binary_sensor")
+    ]
+    assert states
+    assert all(state.state == STATE_UNAVAILABLE for state in states)
+
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
 def _identities(
@@ -1389,3 +1811,46 @@ async def test_a_device_with_its_own_id_uses_it(
         for call in mock_hikcamera.return_value.add_update_callback.call_args_list
     }
     assert all(callback.startswith(f"{device_id}.") for callback in callbacks)
+
+
+@pytest.mark.parametrize(
+    ("failing", "closes", "stops"),
+    [
+        # A close that failed is tried again by the clean-up of the setup...
+        ("client_close", 2, 1),
+        # ...and so is a stream stop that failed.
+        ("stream_stop", 1, 2),
+    ],
+)
+async def test_a_failed_close_after_a_rejected_discovery_still_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    mock_isapi_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    failing: str,
+    closes: int,
+    stops: int,
+) -> None:
+    """Test an error while closing after a 401 at discovery does not hide the 401.
+
+    The entry must still ask for new credentials, and the clean-up tries again.
+    """
+    client = mock_isapi_client.return_value
+    client.get_image_settings.side_effect = ISAPIAuthError("Invalid credentials", 401)
+    {
+        "client_close": client.close,
+        "stream_stop": mock_hikcamera.return_value.disconnect,
+    }[failing].side_effect = RuntimeError("close failed")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert "close failed" in caplog.text
+    # The failed one is tried by the 401's teardown, then once more by the clean-up
+    # of the setup; the one that worked is not tried again.
+    assert client.close.call_count == closes
+    assert mock_hikcamera.return_value.disconnect.call_count == stops

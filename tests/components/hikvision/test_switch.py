@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+import threading
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -450,34 +451,36 @@ async def test_requests_queued_behind_a_rejected_password_are_not_sent(
     Each attempt with a wrong password counts towards locking the account.
     """
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data.image_coordinator
-    mock_image_settings.set_image_setting.side_effect = ISAPIAuthError(
-        "Invalid credentials", 401
-    )
+    started = threading.Event()
+    release = threading.Event()
+
+    def _rejected_once_released(*args: object) -> None:
+        started.set()
+        release.wait(5)
+        raise ISAPIAuthError("Invalid credentials", 401)
+
+    mock_image_settings.set_image_setting.side_effect = _rejected_once_released
     polls = mock_image_settings.get_image_values.call_count
 
-    # Queue two actions and a poll behind a request that is still running.
-    async with coordinator.lock:
-        actions = [
-            hass.async_create_task(
-                hass.services.async_call(
-                    SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
-                )
+    # The first action's request runs until released; the second action and a
+    # poll are queued behind it meanwhile.
+    actions = [
+        hass.async_create_task(
+            hass.services.async_call(
+                SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
             )
-            for service, entity_id in (
-                (SERVICE_TURN_OFF, HLC),
-                (SERVICE_TURN_OFF, SMART_LIGHT),
-            )
-        ]
-        freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
-        async_fire_time_changed(hass)
-        # The first action and the poll wait for the lock; the second action waits
-        # for the first, as the platform runs one action at a time.
-        for _ in range(100):
-            if len(coordinator.lock._waiters or ()) == 2:
-                break
-            await asyncio.sleep(0)
-        assert len(coordinator.lock._waiters or ()) == 2
+        )
+        for service, entity_id in (
+            (SERVICE_TURN_OFF, HLC),
+            (SERVICE_TURN_OFF, SMART_LIGHT),
+        )
+    ]
+    await hass.async_add_executor_job(started.wait, 5)
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    for _ in range(10):
+        await asyncio.sleep(0)
+    release.set()
     results = await asyncio.gather(*actions, return_exceptions=True)
     await hass.async_block_till_done(wait_background_tasks=True)
 
