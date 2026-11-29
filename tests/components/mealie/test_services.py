@@ -355,6 +355,13 @@ async def test_service_recipe(
             MealieServiceArgument.SEARCH_TERMS: "pasta",
             MealieServiceArgument.RESULT_LIMIT: 5,
         },
+        # With search terms and result limit and page
+        {
+            CommonServiceArgument.CONFIG_ENTRY_ID: "mock_entry_id",
+            MealieServiceArgument.SEARCH_TERMS: "pasta",
+            MealieServiceArgument.RESULT_LIMIT: 5,
+            MealieServiceArgument.PAGE: 2,
+        },
     ],
 )
 async def test_service_get_recipes(
@@ -379,6 +386,11 @@ async def test_service_get_recipes(
         service_data,
         blocking=True,
         return_response=True,
+    )
+    mock_mealie_client.get_recipes.assert_awaited_once_with(
+        search=service_data.get(MealieServiceArgument.SEARCH_TERMS),
+        per_page=service_data.get(MealieServiceArgument.RESULT_LIMIT, 10),
+        page=service_data.get(MealieServiceArgument.PAGE),
     )
     assert response == snapshot
 
