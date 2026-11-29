@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import pairwise
 from typing import TYPE_CHECKING, override
@@ -107,11 +107,11 @@ class EngieBePricesData:
 
     slots: dict[tuple[str, str, str], PriceSlot]
     eans: tuple[str, ...]
-    gas_conversion_coefficients: dict[str, float] = field(default_factory=dict)
+    gas_conversion_coefficients: dict[str, float]
 
 
 class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreement]]):
-    """Coordinator that tracks the account's active business agreements."""
+    """Coordinator that tracks the active business agreements and whether the account lists any."""
 
     config_entry: EngieBeConfigEntry
 
@@ -129,6 +129,7 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
             name=f"{DOMAIN}_relations",
         )
         self.client = client
+        self.any_agreements = False
 
     @override
     async def _async_update_data(self) -> dict[str, BusinessAgreement]:
@@ -136,10 +137,15 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
         with _raise_update_errors():
             relations = await self.client.async_get_customer_account_relations()
 
-        agreements = {
-            agreement.business_agreement_number: agreement
+        all_agreements = [
+            agreement
             for account in relations.accounts
             for agreement in account.customer_account.business_agreements
+        ]
+        self.any_agreements = bool(all_agreements)
+        agreements = {
+            agreement.business_agreement_number: agreement
+            for agreement in all_agreements
             if agreement.active
         }
         if not agreements:
