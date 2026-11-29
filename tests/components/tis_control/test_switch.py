@@ -20,6 +20,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
@@ -34,6 +35,20 @@ MOCK_RAW_API_RESPONSE = [
         "gateway": "mock_gateway",
     }
 ]
+
+
+async def _async_call_expecting_error(
+    hass: HomeAssistant, service: str
+) -> HomeAssistantError:
+    """Call a switch service that must fail because the command did not succeed.
+
+    Returns the raised error so the caller can inspect its translation data.
+    """
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            SWITCH_DOMAIN, service, {"entity_id": ENTITY_ID}, blocking=True
+        )
+    return exc_info.value
 
 
 @pytest.fixture
@@ -191,15 +206,17 @@ async def test_turn_on_service(hass: HomeAssistant, tis_switch: MagicMock) -> No
     tis_switch.turn_switch_on.assert_awaited_once()
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
-    # Failed turn_on
+    # Failed turn_on: the missing ack is reported to the caller as an error and
+    # the entity is marked unavailable.
     tis_switch.turn_switch_on.reset_mock()
     tis_switch.turn_switch_on.return_value = False
 
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {"entity_id": ENTITY_ID}, blocking=True
-    )
+    error = await _async_call_expecting_error(hass, SERVICE_TURN_ON)
 
     tis_switch.turn_switch_on.assert_awaited_once()
+    assert error.translation_domain == DOMAIN
+    assert error.translation_key == "command_not_acknowledged"
+    assert error.translation_placeholders == {"entity": ENTITY_ID}
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
@@ -215,15 +232,43 @@ async def test_turn_off_service(hass: HomeAssistant, tis_switch: MagicMock) -> N
     tis_switch.turn_switch_off.assert_awaited_once()
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
-    # Failed turn_off
+    # Failed turn_off: the missing ack is reported to the caller as an error and
+    # the entity is marked unavailable.
     tis_switch.turn_switch_off.reset_mock()
     tis_switch.turn_switch_off.return_value = False
 
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_OFF, {"entity_id": ENTITY_ID}, blocking=True
-    )
+    error = await _async_call_expecting_error(hass, SERVICE_TURN_OFF)
 
     tis_switch.turn_switch_off.assert_awaited_once()
+    assert error.translation_domain == DOMAIN
+    assert error.translation_key == "command_not_acknowledged"
+    assert error.translation_placeholders == {"entity": ENTITY_ID}
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("service", "method"),
+    [
+        (SERVICE_TURN_ON, "turn_switch_on"),
+        (SERVICE_TURN_OFF, "turn_switch_off"),
+    ],
+)
+async def test_send_error_raises_translated_error(
+    hass: HomeAssistant, tis_switch: MagicMock, service: str, method: str
+) -> None:
+    """Test a socket-level failure while sending is reported as a translated error."""
+    getattr(tis_switch, method).side_effect = OSError("Network unreachable")
+
+    error = await _async_call_expecting_error(hass, service)
+
+    getattr(tis_switch, method).assert_awaited_once()
+    assert error.translation_domain == DOMAIN
+    assert error.translation_key == "command_send_failed"
+    assert error.translation_placeholders == {
+        "entity": ENTITY_ID,
+        "error": "Network unreachable",
+    }
+    # Nothing reached the device, so the entity is marked unavailable.
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
@@ -241,6 +286,7 @@ async def test_turn_on_debounced_is_noop(
     # The sender returns None when the command was debounced or superseded.
     tis_switch.turn_switch_on.return_value = None
 
+    # No error must be raised for a command that was never sent.
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_ON, {"entity_id": ENTITY_ID}, blocking=True
     )
@@ -264,6 +310,7 @@ async def test_turn_off_debounced_is_noop(
     # The sender returns None when the command was debounced or superseded.
     tis_switch.turn_switch_off.return_value = None
 
+    # No error must be raised for a command that was never sent.
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_OFF, {"entity_id": ENTITY_ID}, blocking=True
     )
@@ -479,9 +526,7 @@ async def test_availability_restored_on_unchanged_feedback(
     # A failed action marks only the entity unavailable; the wrapper still
     # reports available=True because it never saw an offline event.
     tis_switch.turn_switch_on.return_value = False
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {"entity_id": ENTITY_ID}, blocking=True
-    )
+    await _async_call_expecting_error(hass, SERVICE_TURN_ON)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     # Valid feedback arrives with an unchanged on/off state, so the wrapper does
@@ -507,9 +552,7 @@ async def test_availability_not_restored_by_unrelated_feedback(
     signal = f"{DOMAIN}_{mock_config_entry.entry_id}_event"
 
     tis_switch.turn_switch_on.return_value = False
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {"entity_id": ENTITY_ID}, blocking=True
-    )
+    await _async_call_expecting_error(hass, SERVICE_TURN_ON)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     async_dispatcher_send(
@@ -531,9 +574,7 @@ async def test_unavailable_switch_is_probed(
 ) -> None:
     """Test an unavailable switch periodically requests its status."""
     tis_switch.turn_switch_on.return_value = False
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {"entity_id": ENTITY_ID}, blocking=True
-    )
+    await _async_call_expecting_error(hass, SERVICE_TURN_ON)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     # Ignore the refresh that happened during setup.
@@ -564,9 +605,7 @@ async def test_probe_error_is_handled(
 ) -> None:
     """Test a failing probe is logged and retried instead of raising."""
     tis_switch.turn_switch_on.return_value = False
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {"entity_id": ENTITY_ID}, blocking=True
-    )
+    await _async_call_expecting_error(hass, SERVICE_TURN_ON)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     # Ignore the refresh that happened during setup, then make probes fail.
@@ -603,9 +642,7 @@ async def test_probe_stops_after_recovery(
     signal = f"{DOMAIN}_{mock_config_entry.entry_id}_event"
 
     tis_switch.turn_switch_on.return_value = False
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {"entity_id": ENTITY_ID}, blocking=True
-    )
+    await _async_call_expecting_error(hass, SERVICE_TURN_ON)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     # The device comes back and answers the status request.
