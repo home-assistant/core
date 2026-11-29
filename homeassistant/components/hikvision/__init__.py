@@ -1,6 +1,7 @@
 """The Hikvision integration."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import logging
 import uuid
@@ -23,17 +24,24 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import CONF_RANDOM_ID, DOMAIN
 from .coordinator import (
     HikvisionImageCoordinator,
+    async_complete,
     async_mark_login_rejected,
+    async_run_to_end,
     async_stop_stream,
 )
 from .identity import (
@@ -52,6 +60,9 @@ from .identity import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# What the event stream feeds. These are set up before the image settings are
+# read: a camera that is slow to answer must not hold back the events of its stream.
+EVENT_PLATFORMS = [Platform.BINARY_SENSOR, Platform.CAMERA, Platform.EVENT]
 PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.CAMERA,
@@ -78,7 +89,9 @@ class HikvisionData:
     channels: dict[int, VideoChannel] = field(default_factory=dict)
     image_coordinator: HikvisionImageCoordinator | None = None
     # The stop of the event stream, shared by everything that stops it
-    stream_stop: asyncio.Future[None] | None = None
+    stream_stop: asyncio.Task[None] | None = None
+    # The settings of the entry this setup connected with
+    connection: dict[str, object] = field(default_factory=dict)
     # Set once the device rejected the credentials of this setup: nothing more is
     # sent with them, as repeated failed logins can lock the account.
     login_rejected: bool = False
@@ -217,6 +230,9 @@ def _async_ask_which_identities_to_keep(
 
 async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
     """Set up Hikvision from a config entry."""
+    # Before the first await: a flow can save new settings while this setup still
+    # connects with these, which are the ones it must be compared with.
+    connection = _connection_settings(entry)
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
     username = entry.data[CONF_USERNAME]
@@ -237,9 +253,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     if (camera_id := camera.get_id) is None:
         if camera.auth_failed:
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN, translation_key="invalid_auth"
-            )
+            raise _auth_failed_error(hass, entry, connection)
         raise ConfigEntryNotReady(f"Unable to get device ID from {host}")
     stream_id = str(camera_id)
     device_id = stream_id
@@ -276,6 +290,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         username=username,
         password=password,
         channels=channels,
+        connection=connection,
     )
 
     _LOGGER.debug(
@@ -327,17 +342,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
         await hass.async_add_executor_job(fetch_and_inject_nvr_events)
 
-    # Image settings are only read from standalone cameras. Before the event
-    # stream starts: nothing needs stopping if the camera rejects the credentials.
-    if device_type != "NVR":
-        entry.runtime_data.image_coordinator = await _async_setup_image_settings(
-            hass, entry, host, port, username, password, ssl, verify_ssl
-        )
+    await _async_start_stream(hass, entry, host)
 
-    # Start the event stream
-    await hass.async_add_executor_job(camera.start_stream)
-
-    async def _async_stop() -> None:
+    async def _async_stop_stream(event: Event) -> None:
         # Home Assistant does not unload the entry when it stops: the image settings
         # client is closed here too.
         try:
@@ -345,17 +352,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         finally:
             await _async_close_image_settings(entry.runtime_data)
 
-    async def _async_stop_stream(event: Event) -> None:
-        await _async_stop()
-
     # pyHik's stream thread is non-daemonic and publishes straight into hass, so
     # it has to be joined before the event loop closes. Starting it yields, so
     # the stop event may already have been fired by the time we get here, and
     # listening for it now would never hear it.
     if hass.is_stopping:
-        await _async_stop()
-        # Closed, and set up again with the next start.
-        entry.runtime_data.image_coordinator = None
+        await async_stop_stream(hass, entry.runtime_data)
         raise ConfigEntryNotReady("Home Assistant is stopping")
 
     # The entry can be unloaded after the stop, when a one-time listener is gone.
@@ -375,10 +377,80 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     if made_up:
         async_link_to_kept_devices(hass, entry, device_id)
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    if made_up:
-        # The platforms registered the devices of channels none was kept for.
-        async_link_to_kept_devices(hass, entry, device_id)
+    # Without waiting for the image settings: the stream is already running, and
+    # an event that arrives before its entities exist would be lost.
+    event_platforms = [p for p in PLATFORMS if p in EVENT_PLATFORMS]
+    image_platforms = [p for p in PLATFORMS if p not in EVENT_PLATFORMS]
+    # Every platform whose setup was started: a setup that is cancelled, or fails,
+    # halfway through forwarding can leave some of them set up.
+    forwarded = list(event_platforms)
+
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, event_platforms)
+
+        # Image settings are only read from standalone cameras.
+        if device_type != "NVR":
+            entry.runtime_data.image_coordinator = await _async_setup_image_settings(
+                hass, entry, host, port, username, password, ssl, verify_ssl
+            )
+            if hass.is_stopping:
+                # The stop closed what it found before the discovery ended: the
+                # client is closed here instead, and has no entities.
+                await _async_close_image_settings(entry.runtime_data)
+                entry.runtime_data.image_coordinator = None
+
+        if image_platforms:
+            forwarded.extend(image_platforms)
+            await hass.config_entries.async_forward_entry_setups(entry, image_platforms)
+        if made_up:
+            # The platforms registered the devices of channels none was kept for.
+            async_link_to_kept_devices(hass, entry, device_id)
+    except BaseException:
+
+        async def _async_clean_up() -> None:
+            # A setup that fails, or is cancelled, does not call async_unload_entry,
+            # so what it started is stopped here, each step even if one before it
+            # failed: the platforms it forwarded, or else the next setup would find
+            # them already set up...
+            try:
+                await hass.config_entries.async_unload_platforms(entry, forwarded)
+            finally:
+                try:
+                    # ...the image settings client, if the image platforms failed
+                    # after it...
+                    await _async_close_image_settings(entry.runtime_data)
+                finally:
+                    # ...and the thread of the stream, which would keep the process
+                    # from ending, unless a rejected password stopped it already.
+                    await async_stop_stream(hass, entry.runtime_data)
+
+        try:
+            # To its end, even if the setup is cancelled again meanwhile.
+            await async_complete(_async_clean_up())
+        except Exception:
+            # Why the setup failed is what matters (a retry, or reauth): an error
+            # while cleaning up does not replace it.
+            _LOGGER.exception("Error while cleaning up after a failed setup")
+        raise
+
+
+async def _async_start_stream(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, host: str
+) -> None:
+    """Start the event stream, to its end even if the setup is cancelled meanwhile.
+
+    A setup that is cancelled, or fails, while it starts stops it again: its
+    thread keeps the process from ending.
+    """
+    try:
+        await async_run_to_end(hass, entry.runtime_data.camera.start_stream)
+    except BaseException:
+        try:
+            await async_complete(async_stop_stream(hass, entry.runtime_data))
+        except Exception:
+            # Why the setup failed is what matters.
+            _LOGGER.exception("Error stopping the event stream of %s", host)
+        raise
 
 
 async def _async_setup_image_settings(
@@ -396,20 +468,103 @@ async def _async_setup_image_settings(
     Image settings are an optional extra: a camera that does not offer them, or
     does not allow reading them, simply gets no image entities.
     """
-    client = await hass.async_add_executor_job(
-        ISAPIClient, host, port, username, password, ssl, verify_ssl
+
+    async def _async_close_unused(unused: ISAPIClient) -> None:
+        """Close a client made for a setup that was cancelled meanwhile."""
+        await async_run_to_end(hass, unused.close)
+
+    client = await async_run_to_end(
+        hass,
+        ISAPIClient,
+        host,
+        port,
+        username,
+        password,
+        ssl,
+        verify_ssl,
+        on_result=_async_close_unused,
     )
+    closed = False
+
+    async def _async_close() -> None:
+        """Close the client, once and to its end, whatever path asks first."""
+        nonlocal closed
+        if closed:
+            return
+
+        async def _async_close_now() -> None:
+            nonlocal closed
+            await async_run_to_end(hass, client.close)
+            closed = True
+
+        try:
+            await async_complete(_async_close_now())
+        except Exception:
+            # Why the client is closed (no image settings, a rejected password, a
+            # failed setup) matters more than the close: it is not replaced. Not
+            # marked closed, so a later path can try again.
+            _LOGGER.exception("Error closing the image settings client of %s", host)
+
     try:
-        settings = await hass.async_add_executor_job(client.get_image_settings)
+        return await _async_discover_image_settings(
+            hass, entry, host, client, _async_close
+        )
+    except BaseException:
+        # Anything unexpected, or a cancelled setup, must not leave it open. Not
+        # closed twice: a path that already closed it is not repeated.
+        await _async_close()
+        raise
+
+
+async def _async_discover_image_settings(
+    hass: HomeAssistant,
+    entry: HikvisionConfigEntry,
+    host: str,
+    client: ISAPIClient,
+    close: Callable[[], Awaitable[None]],
+) -> HikvisionImageCoordinator | None:
+    """Read the image settings with the client, and close it if there are none."""
+
+    async def _async_rejected() -> None:
+        """Stop what uses the rejected credentials, and ask for new ones.
+
+        To its end even if the setup is cancelled meanwhile, and asked for here:
+        a cancelled setup raises no error that would ask for them.
+        """
+        # The device rejects the credentials, not just this request.
+        async_mark_login_rejected(hass, entry)
+
+        async def _async_recover() -> None:
+            await close()
+            try:
+                # The event stream would keep using them.
+                await async_stop_stream(hass, entry.runtime_data)
+            except Exception:
+                # Still ask for new credentials: the clean-up of the failed setup
+                # tries to stop the stream again.
+                _LOGGER.exception("Error stopping the event stream of %s", host)
+            if _reauth_wanted(hass, entry, entry.runtime_data.connection):
+                entry.async_start_reauth(hass)
+
+        await async_complete(_async_recover())
+
+    async def _async_request_failed(err: BaseException) -> None:
+        """Deal with a rejection that came back once the setup was cancelled."""
+        if isinstance(err, ISAPIAuthError) and err.status_code == 401:
+            await _async_rejected()
+
+    try:
+        # To its end even if the setup is cancelled: the client is closed after it.
+        settings = await async_run_to_end(
+            hass, client.get_image_settings, on_error=_async_request_failed
+        )
     except ISAPINotSupportedError:
         _LOGGER.debug("%s does not support image settings", host)
     except ISAPIAuthError as err:
         if err.status_code == 401:
-            # The device rejects the credentials, not just this request.
-            async_mark_login_rejected(hass, entry)
-            await hass.async_add_executor_job(client.close)
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN, translation_key="invalid_auth"
+            await _async_rejected()
+            raise _auth_failed_error(
+                hass, entry, entry.runtime_data.connection
             ) from err
         _LOGGER.warning("Not allowed to read the image settings of %s: %s", host, err)
     except ISAPIError as err:
@@ -422,25 +577,115 @@ async def _async_setup_image_settings(
             # The events work without the image settings, so do not hold them back.
             _LOGGER.warning("Unable to read the image values of %s: %s", host, err)
         except ConfigEntryAuthFailed:
-            await coordinator.async_close()
+            await close()
             raise
         else:
             return coordinator
-    await hass.async_add_executor_job(client.close)
+    await close()
     return None
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
-    """Unload a config entry."""
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    # Now that the platforms are gone, each step even if the one before failed.
+    """Unload a config entry.
+
+    One operation, run to its end even if the unload is cancelled meanwhile: the
+    client must not stay open once its platforms are gone, and Home Assistant only
+    finishes an unload that returns or raises an Exception. A CancelledError would
+    leave the entry unloading, unable to load again, until a restart. So once it is
+    cancelled, the unload reports what the operation did.
+    """
+    task = asyncio.current_task()
+    # The cancellations requested before the unload are not its to withdraw.
+    cancelling = task.cancelling() if task is not None else 0
+    coordinator = entry.runtime_data.image_coordinator
+    if coordinator is not None:
+        # Before the first await: a request that ends while the platforms unload must
+        # not start reauthentication. Not a shutdown yet, as the unload can fail and
+        # leave the entry loaded, polling.
+        coordinator.unloading = True
+
+    async def _async_unload_failed() -> None:
+        """Deal with what the unload deferred, the entry staying loaded."""
+        await async_retire_replaced_connection(hass, entry)
+        if coordinator is None:
+            return
+        # Without hiding why the unload failed.
+        try:
+            await coordinator.async_unload_failed()
+        except Exception:
+            _LOGGER.exception(
+                "Error while resuming %s after a failed unload", entry.title
+            )
+
+    unload_error: BaseException | None = None
+
+    async def _async_unload() -> None:
+        nonlocal unload_error
+        try:
+            await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+            # Now that the platforms are gone, each step even if the one before
+            # failed.
+            try:
+                # Unless a rejected password stopped it already.
+                await async_stop_stream(hass, entry.runtime_data)
+            finally:
+                # Stop the polling, then wait for a request that is still running
+                # before the client is closed under it. A request queued after that
+                # is refused.
+                await _async_close_image_settings(entry.runtime_data)
+        except BaseException as err:
+            # Home Assistant marks the entry as failed to unload, until a restart;
+            # what the unload deferred is dealt with meanwhile.
+            unload_error = err
+            await _async_unload_failed()
+            raise
+
     try:
-        # Unless a rejected password stopped it already.
-        await async_stop_stream(hass, entry.runtime_data)
-    finally:
-        # Stop the polling, then wait for a request that is still running before
-        # the client is closed under it.
-        await _async_close_image_settings(entry.runtime_data)
+        await async_complete(_async_unload())
+    except asyncio.CancelledError:
+        # Not passed on: Home Assistant would leave the entry unloading, unable to
+        # load again until a restart. So it is withdrawn from the task too, every
+        # time it was requested while the unload ran: a request left counted would
+        # make what runs next in the task think it is being cancelled.
+        if task is not None:
+            while task.cancelling() > cancelling:
+                task.uncancel()
+        if unload_error is None:
+            # The platforms are gone, the stream stopped and the client closed.
+            return
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="unload_failed"
+        ) from unload_error
+
+
+def _reauth_wanted(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, connection: dict[str, object]
+) -> bool:
+    """Return whether a setup whose credentials were rejected should ask for new ones.
+
+    Not once Home Assistant is stopping, nor for credentials already replaced: the
+    reload that applies them aborts the reauthentication flows before it waits for
+    this setup to end, so a flow started now would stay, asking again for
+    credentials the entry already has.
+    """
+    return not hass.is_stopping and _connection_settings(entry) == connection
+
+
+def _auth_failed_error(
+    hass: HomeAssistant, entry: HikvisionConfigEntry, connection: dict[str, object]
+) -> HomeAssistantError:
+    """Return the error a setup raises when the device rejects its credentials.
+
+    ConfigEntryAuthFailed makes Home Assistant start a reauthentication, so only
+    when one is wanted: otherwise the setup is only not ready.
+    """
+    if _reauth_wanted(hass, entry, connection):
+        return ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="invalid_auth"
+        )
+    return ConfigEntryNotReady(
+        translation_domain=DOMAIN, translation_key="connection_replaced"
+    )
 
 
 async def _async_close_image_settings(data: HikvisionData) -> None:
@@ -450,3 +695,91 @@ async def _async_close_image_settings(data: HikvisionData) -> None:
     """
     if (coordinator := data.image_coordinator) is not None:
         await coordinator.async_close()
+
+
+def _connection_settings(entry: HikvisionConfigEntry) -> dict[str, object]:
+    """Return the settings of the entry that a setup connects with."""
+    return {
+        key: entry.data.get(key)
+        for key in (
+            CONF_HOST,
+            CONF_PORT,
+            CONF_USERNAME,
+            CONF_PASSWORD,
+            CONF_SSL,
+            CONF_VERIFY_SSL,
+        )
+    }
+
+
+async def async_retire_replaced_connection(
+    hass: HomeAssistant, entry: HikvisionConfigEntry
+) -> bool:
+    """Stop what still connects with settings the entry no longer has.
+
+    A flow saves new credentials or connection settings, then reloads the entry,
+    unless its unload failed already: Home Assistant does not set up an entry whose
+    unload failed, so they only take effect after a restart, which a repair issue
+    asks for. Meanwhile nothing connects with the old ones, which the device may
+    reject now: the cameras send no more snapshot requests and stop their video,
+    and the event stream and the image settings are stopped, as repeated failed
+    logins can lock the account. Run to its end even if the caller is cancelled.
+
+    Return whether the settings were replaced.
+    """
+    data = entry.runtime_data
+    if _connection_settings(entry) == data.connection:
+        return False
+    _async_ask_for_a_restart(hass, entry)
+    async_mark_login_rejected(hass, entry)
+    if hass.is_stopping:
+        # Its stop stops them.
+        return True
+
+    async def _async_retire() -> None:
+        try:
+            await async_stop_stream(hass, data)
+        finally:
+            try:
+                await _async_close_image_settings(data)
+            finally:
+                # The image entities stay until the restart, and their writes are
+                # refused: they are shown unavailable. Once the client is closed, so
+                # that no request still running can mark them available again.
+                _async_set_image_settings_retired(data)
+
+    try:
+        await async_complete(_async_retire())
+    except Exception:
+        _LOGGER.exception("Error stopping the old connection of %s", entry.title)
+    return True
+
+
+@callback
+def _async_set_image_settings_retired(data: HikvisionData) -> None:
+    """Show the image entities of a connection that was retired as unavailable."""
+    if (coordinator := data.image_coordinator) is not None:
+        coordinator.async_set_update_error(
+            UpdateFailed(
+                translation_domain=DOMAIN, translation_key="image_settings_retired"
+            )
+        )
+
+
+@callback
+def _async_ask_for_a_restart(hass: HomeAssistant, entry: HikvisionConfigEntry) -> None:
+    """Tell the user to restart: the saved settings wait for an unload that failed.
+
+    The flow that saved them already said it worked.
+    """
+    # Not persistent: the restart it asks for clears it.
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"restart_required_{entry.entry_id}",
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="restart_required",
+        translation_placeholders={"name": entry.title},
+    )
