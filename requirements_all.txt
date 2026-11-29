@@ -368,7 +368,7 @@ aiolookin==1.0.0
 aiolyric==2.2.1
 
 # homeassistant.components.mealie
-aiomealie==2.1.4
+aiomealie==2.1.5
 
 # homeassistant.components.melcloud_home
 aiomelcloudhome==0.3.2
