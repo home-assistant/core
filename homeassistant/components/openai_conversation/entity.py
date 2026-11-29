@@ -645,19 +645,16 @@ class OpenAIBaseLLMEntity(Entity):
                 model=image_model,
                 output_format="png",
             )
-            complexity = None
             if image_model.startswith("gpt-image-2.6"):
                 match reasoning.get("effort"):
                     case "none" | "minimal":
-                        complexity = "low"
+                        image_tool["complexity"] = "low"
                     case "xhigh" | "max":
-                        complexity = "high"
+                        image_tool["complexity"] = "high"
             else:
                 # Older image models reject inherited complexity.
                 # More details: https://community.openai.com/t/responses-api-with-gpt-image-2-gives-complexity-low-is-not-supported-after-gpt-image-2-6-launch-with-temporary-hack/1412952/8
                 reasoning.pop("effort", None)
-            if complexity is not None:
-                image_tool["complexity"] = complexity  # type: ignore[typeddict-unknown-key]
             if image_model in ("gpt-image-1", "gpt-image-1.5"):
                 image_tool["input_fidelity"] = "high"
             tools.append(image_tool)
