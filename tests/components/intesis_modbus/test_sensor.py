@@ -14,7 +14,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.intesis_modbus.coordinator import SCAN_INTERVAL
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -121,9 +121,9 @@ async def test_initialising_gateway_reports_no_setpoint_reference_or_lock(
     hass: HomeAssistant,
 ) -> None:
     """While the gateway starts up none of the three has a value."""
-    assert hass.states.get(SETPOINT).state == STATE_UNKNOWN
-    assert hass.states.get(REFERENCE).state == STATE_UNKNOWN
-    assert hass.states.get(LOCK).state == STATE_UNKNOWN
+    assert hass.states.get(SETPOINT).state == STATE_UNAVAILABLE
+    assert hass.states.get(REFERENCE).state == STATE_UNAVAILABLE
+    assert hass.states.get(LOCK).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.parametrize("registers", [INITIALISING_REGISTERS])
