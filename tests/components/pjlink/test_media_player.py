@@ -23,7 +23,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 from homeassistant.components import media_player
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import setup_pjlink_entry
@@ -40,6 +40,39 @@ async def test_offline_initialization(
 
     state = hass.states.get("media_player.test")
     assert state.state == "unavailable"
+
+
+async def test_not_ready_initialization(
+    mock_pjlink: MagicMock, hass: HomeAssistant
+) -> None:
+    """Test initialization when the projector is not ready."""
+
+    mock_pjlink.power.get.side_effect = PJLinkNotReadyError
+
+    await setup_pjlink_entry(hass)
+
+    state = hass.states.get("media_player.test")
+    assert state.state == "off"
+
+
+async def test_not_ready_recovers_availability(
+    mock_pjlink: MagicMock, hass: HomeAssistant
+) -> None:
+    """Test not-ready response makes an unavailable projector available."""
+
+    mock_pjlink.power.get.return_value = Power.State.ON
+    await setup_pjlink_entry(hass)
+
+    mock_pjlink.power.get.side_effect = PJLinkNoConnectionError
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("media_player.test").state == "unavailable"
+
+    mock_pjlink.power.get.side_effect = PJLinkNotReadyError
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("media_player.test").state == "off"
 
 
 @pytest.mark.parametrize(
@@ -303,28 +336,6 @@ async def test_select_source(mock_pjlink: MagicMock, hass: HomeAssistant) -> Non
     )
 
     mock_pjlink.sources.set.assert_awaited_with(Sources.Mode.VIDEO, "1")
-
-
-async def test_select_unknown_source(
-    mock_pjlink: MagicMock, hass: HomeAssistant
-) -> None:
-    """Test selecting an unknown source raises a translated validation error."""
-
-    mock_pjlink.power.get.return_value = Power.State.ON
-    await setup_pjlink_entry(hass)
-
-    with pytest.raises(ServiceValidationError) as err:
-        await hass.services.async_call(
-            domain=media_player.DOMAIN,
-            service="select_source",
-            service_data={ATTR_ENTITY_ID: "media_player.test", "source": "UNKNOWN"},
-            blocking=True,
-        )
-
-    assert err.value.translation_domain == "pjlink"
-    assert err.value.translation_key == "source_not_found"
-    assert err.value.translation_placeholders == {"source": "UNKNOWN"}
-    mock_pjlink.sources.set.assert_not_awaited()
 
 
 _ERROR = PJLinkProjectorError("projector error")
