@@ -4,7 +4,10 @@ from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
 from matter_server.client.models.node import MatterNode
-from matter_server.common.custom_clusters import HeimanCluster
+from matter_server.common.custom_clusters import (
+    AqaraAmbientSensingConfigurationCluster,
+    HeimanCluster,
+)
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
@@ -147,4 +150,29 @@ async def test_smoke_detector_self_test(
         node_id=matter_node.node_id,
         endpoint_id=1,
         command=clusters.SmokeCoAlarm.Commands.SelfTestRequest(),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])
+async def test_aqara_presence_fp400_buttons(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test AI spatial learning button on Aqara Spatial Multi-Sensor FP400."""
+    entity_id = "button.aqara_spatial_multi_sensor_fp400_ai_spatial_learning"
+    assert hass.states.get(entity_id)
+
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=AqaraAmbientSensingConfigurationCluster.Commands.EnableAiSpaceBackgroundLearning(),
     )

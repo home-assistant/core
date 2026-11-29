@@ -61,6 +61,47 @@ NIGHT_VISION_MAP = {
 }
 NIGHT_VISION_MAP_REVERSE = {v: k for k, v in NIGHT_VISION_MAP.items()}
 
+AQARA_INSTALL_MODE_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kUnknown: "unknown",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kSideMount: "wall",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kTopMount: "ceiling",
+}
+AQARA_INSTALL_MODE_MAP_REVERSE = {v: k for k, v in AQARA_INSTALL_MODE_MAP.items()}
+
+AQARA_SIDE_INSTALL_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kUnknown: "unknown",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kWall: "wall",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kLeftCorner: "left_corner",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kRightCorner: "right_corner",
+}
+AQARA_SIDE_INSTALL_MAP_REVERSE = {v: k for k, v in AQARA_SIDE_INSTALL_MAP.items()}
+
+AQARA_COORDINATE_REVERSE_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kDisabled: "disabled",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kEnabled: "enabled",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kAuto: "auto",
+}
+AQARA_COORDINATE_REVERSE_MAP_REVERSE = {
+    v: k for k, v in AQARA_COORDINATE_REVERSE_MAP.items()
+}
+
+AQARA_DETECTION_DIRECTION_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.DetectionDirectionEnum.kOmniDirectional: "omnidirectional",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.DetectionDirectionEnum.kLeftRight: "left_right",
+}
+AQARA_DETECTION_DIRECTION_MAP_REVERSE = {
+    v: k for k, v in AQARA_DETECTION_DIRECTION_MAP.items()
+}
+
+AQARA_PROXIMITY_DISTANCE_LEVEL_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kFar: "far",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kMedium: "medium",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kNear: "near",
+}
+AQARA_PROXIMITY_DISTANCE_LEVEL_MAP_REVERSE = {
+    v: k for k, v in AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.items()
+}
+
 type SelectCluster = (
     clusters.ModeSelect
     | clusters.OvenMode
@@ -848,6 +889,94 @@ DISCOVERY_SCHEMAS = [
         entity_class=MatterAttributeSelectEntity,
         required_attributes=(
             custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEffect,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterMapSelectEntityDescription(
+            key="AqaraAmbientSensingInstallMode",
+            translation_key="mounting_location",
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=AQARA_INSTALL_MODE_MAP.get,
+            ha_to_device=AQARA_INSTALL_MODE_MAP_REVERSE.get,
+            list_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedInstallModes
+            ),
+        ),
+        entity_class=MatterMapSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallModeSelection,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedInstallModes,
+        ),
+        secondary_value_is_not=[],
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterMapSelectEntityDescription(
+            key="AqaraAmbientSensingSideInstall",
+            translation_key="wall_mounting_position",
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=AQARA_SIDE_INSTALL_MAP.get,
+            ha_to_device=AQARA_SIDE_INSTALL_MAP_REVERSE.get,
+            list_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedSideInstallModes
+            ),
+        ),
+        entity_class=MatterMapSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SideInstallSelection,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedSideInstallModes,
+        ),
+        secondary_value_is_not=[],
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingCoordinateReverse",
+            translation_key="invert_coordinates",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_COORDINATE_REVERSE_MAP.values()),
+            device_to_ha=AQARA_COORDINATE_REVERSE_MAP.get,
+            ha_to_device=AQARA_COORDINATE_REVERSE_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.CoordinateReverseSetting,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingDetectionDirection",
+            translation_key="direction_detection",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_DETECTION_DIRECTION_MAP.values()),
+            device_to_ha=AQARA_DETECTION_DIRECTION_MAP.get,
+            ha_to_device=AQARA_DETECTION_DIRECTION_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.DetectionDirectionSetting,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingProximityDistanceLevel",
+            translation_key="approach_distance",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.values()),
+            device_to_ha=AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.get,
+            ha_to_device=AQARA_PROXIMITY_DISTANCE_LEVEL_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.ProximityDistanceLevelSetting,
         ),
         vendor_id=(4447,),
     ),

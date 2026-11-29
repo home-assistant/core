@@ -1487,3 +1487,67 @@ async def test_commodity_price_sensor_real_device(
     assert state
     assert state.state == "0.1807"
     assert state.attributes["unit_of_measurement"] == "EUR/kWh"
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])
+async def test_aqara_presence_fp400_sensors(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test custom sensors on Aqara Spatial Multi-Sensor FP400."""
+    human_count = "sensor.aqara_spatial_multi_sensor_fp400_human_count_1"
+    state = hass.states.get(human_count)
+    assert state
+    assert state.state == "0"
+    assert (
+        hass.states.get("sensor.aqara_spatial_multi_sensor_fp400_human_count_3") is None
+    )
+
+    set_node_attribute(matter_node, 1, 291503115, 2, 3)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(human_count)
+    assert state
+    assert state.state == "3"
+
+    # 255 represents unknown on the device
+    set_node_attribute(matter_node, 1, 291503115, 2, 255)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(human_count)
+    assert state
+    assert state.state == "unknown"
+
+    mounting_angle = "sensor.aqara_spatial_multi_sensor_fp400_mounting_angle"
+    state = hass.states.get(mounting_angle)
+    assert state
+    assert state.state == "24"
+
+    set_node_attribute(matter_node, 1, 291503114, 8, 15)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(mounting_angle)
+    assert state
+    assert state.state == "15"
+
+    mounting_orientation = (
+        "sensor.aqara_spatial_multi_sensor_fp400_mounting_orientation"
+    )
+    state = hass.states.get(mounting_orientation)
+    assert state
+    assert state.state == "reverse_tilted_facing_down"
+
+    set_node_attribute(matter_node, 1, 291503114, 7, 3)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(mounting_orientation)
+    assert state
+    assert state.state == "side_facing_forward"
+
+    detection_zones = "sensor.aqara_spatial_multi_sensor_fp400_detection_zones"
+    state = hass.states.get(detection_zones)
+    assert state
+    assert state.state == "8"
+
+    set_node_attribute(matter_node, 1, 291503114, 16, [])
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(detection_zones)
+    assert state
+    assert state.state == "0"
