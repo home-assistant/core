@@ -188,6 +188,23 @@ async def test_setup_retries_on_connection_failure(
     assert hass.states.get(SENSOR_ENTITY_ID) is None
 
 
+@pytest.mark.usefixtures("malformed_host_resolution")
+async def test_setup_retries_on_malformed_host(hass: HomeAssistant) -> None:
+    """Test a malformed host schedules a retry instead of crashing setup."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "example..com", CONF_PORT: PORT},
+        unique_id=f"example..com:{PORT}",
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.reason == "Cannot resolve hostname example..com"
+
+
 @pytest.mark.freeze_time(static_datetime())
 @pytest.mark.usefixtures("cert_verified")
 async def test_coordinator_refresh_fails_then_recovers(

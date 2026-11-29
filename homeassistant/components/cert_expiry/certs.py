@@ -118,10 +118,13 @@ async def async_get_cert(
         if not cert:
             raise NoCertificate(host, port)
 
-        fullchain = [
-            x509.load_der_x509_certificate(der)
-            for der in ssl_object.get_unverified_chain()
-        ]
+        try:
+            fullchain = [
+                x509.load_der_x509_certificate(der)
+                for der in ssl_object.get_unverified_chain()
+            ]
+        except ValueError as err:
+            raise InvalidCertificate(host, port) from err
 
         cipher_name, cipher_protocol, _ = ssl_object.cipher() or (None,) * 3
         return HandshakeResult(
@@ -131,7 +134,7 @@ async def async_get_cert(
             cipher_name=cipher_name,
             cipher_protocol=cipher_protocol,
         )
-    except socket.gaierror as err:
+    except (socket.gaierror, UnicodeError) as err:
         raise ResolveFailed(host, port) from err
     except TimeoutError as err:
         raise ConnectionTimeout(host, port) from err
@@ -139,8 +142,6 @@ async def async_get_cert(
         raise ConnectionRefused(host, port) from err
     except ConnectionResetError as err:
         raise ConnectionReset(host, port) from err
-    except ValueError as err:
-        raise InvalidCertificate(host, port) from err
     except ssl.SSLError as err:
         raise HandshakeFailed(host, port, str(err)) from err
     except OSError as err:
@@ -168,7 +169,12 @@ class HandshakePolicyVerifier:
     def __init__(self, context: ssl.SSLContext, host: str) -> None:
         """Store the context and host; defer parsing the trust roots until needed."""
         self._context = context
-        self._subject = _subject_name(host)
+        self._host = host
+
+    @cached_property
+    def _subject(self) -> DNSName | x509.IPAddress:
+        """Build the subject lazily: a malformed host must not fail construction."""
+        return _subject_name(self._host)
 
     @cached_property
     def _policy_builder(self) -> PolicyBuilder:

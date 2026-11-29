@@ -128,6 +128,19 @@ async def test_async_get_cert_resolve_failed(
         await async_get_cert(hass, "cert-expiry-test.example", 443, timeout=0.2)
 
 
+@pytest.mark.usefixtures("malformed_host_resolution")
+async def test_async_get_cert_malformed_host(hass: HomeAssistant) -> None:
+    """A host that is not a valid IDNA name is translated into ResolveFailed."""
+    with pytest.raises(ResolveFailed):
+        await async_get_cert(hass, "example..com", 443, timeout=0.2)
+
+
+def test_verifier_malformed_host() -> None:
+    """A host that is not a valid IDNA name does not break verifier construction."""
+    verifier = HandshakePolicyVerifier(ssl.create_default_context(), "example..com")
+    assert verifier.verify_tls_version("TLSv1.3") is None
+
+
 async def test_async_get_cert_connection_failed(
     hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
 ) -> None:

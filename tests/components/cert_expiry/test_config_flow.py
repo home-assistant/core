@@ -130,6 +130,25 @@ async def test_abort_on_socket_failed(
     assert result["result"].unique_id == f"{HOST}:{PORT}"
 
 
+@pytest.mark.usefixtures("malformed_host_resolution")
+async def test_user_malformed_host(hass: HomeAssistant) -> None:
+    """Test a host that cannot be resolved is rejected instead of creating an entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_HOST: "example..com"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_HOST: "resolve_failed"}
+
+    with patch("homeassistant.components.cert_expiry.config_flow.async_get_cert"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_HOST: HOST}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_reconfigure_successful(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:

@@ -25,6 +25,24 @@ def cert_verified() -> Generator[None]:
 
 
 @pytest.fixture
+def malformed_host_resolution(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make name resolution fail the way getaddrinfo does for a malformed hostname.
+
+    The test harness blocks DNS before the IDNA encoding step that raises this
+    error, so it is injected at hass.loop.
+    """
+    monkeypatch.setattr(
+        hass.loop,
+        "getaddrinfo",
+        AsyncMock(
+            side_effect=UnicodeError("encoding with 'idna' codec failed (label empty)")
+        ),
+    )
+
+
+@pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
