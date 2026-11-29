@@ -145,6 +145,8 @@ _TOPIC_COLOR_SET_STATE = "cloudapp/QBUSMQTTGW/UL1/UL100/setState"
 _TOPIC_WWCW_STATE = "cloudapp/QBUSMQTTGW/UL1/UL102/state"
 _TOPIC_WWCW_SET_STATE = "cloudapp/QBUSMQTTGW/UL1/UL102/setState"
 
+_TOPIC_GET_STATE = "cloudapp/QBUSMQTTGW/getState"
+
 _DIMMER_ENTITY_ID = "light.media_room_media_room"
 _COLOR_ENTITY_ID = "light.media_room_tv"
 _WWCW_ENTITY_ID = "light.living_spots"
@@ -542,6 +544,57 @@ async def test_wwcw(
     )
 
     assert hass.states.get(_WWCW_ENTITY_ID).state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "output_id", "topic", "payload_on"),
+    [
+        pytest.param(
+            _COLOR_ENTITY_ID,
+            "UL100",
+            _TOPIC_COLOR_STATE,
+            _PAYLOAD_COLOR_STATE_ON,
+            id="multicolor",
+        ),
+        pytest.param(
+            _WWCW_ENTITY_ID,
+            "UL102",
+            _TOPIC_WWCW_STATE,
+            _PAYLOAD_WWCW_STATE_ON,
+            id="wwcw",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_color_light_event_requests_full_state(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_id: str,
+    output_id: str,
+    topic: str,
+    payload_on: str,
+) -> None:
+    """Test an event requests the full state instead of updating the entity."""
+    await _async_simulate_qbus_response(hass, topic, payload_on)
+
+    entity = hass.states.get(entity_id)
+    brightness = entity.attributes.get(ATTR_BRIGHTNESS)
+    assert entity.state == STATE_ON
+
+    mqtt_mock.reset_mock()
+    await _async_simulate_qbus_response(
+        hass,
+        topic,
+        '{"id": "'
+        + output_id
+        + '", "properties": {"brightness": 10}, "type": "event"}',
+    )
+
+    _assert_set_state(mqtt_mock, _TOPIC_GET_STATE, '["' + output_id + '"]')
+
+    entity = hass.states.get(entity_id)
+    assert entity.state == STATE_ON
+    assert entity.attributes.get(ATTR_BRIGHTNESS) == brightness
 
 
 @pytest.mark.parametrize(
