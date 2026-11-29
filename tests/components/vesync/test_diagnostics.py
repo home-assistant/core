@@ -15,14 +15,12 @@ from homeassistant.components.vesync.const import DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.typing import ConfigType
 
 
 async def test_async_get_config_entry_diagnostics__no_devices(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     config_entry: ConfigEntry,
-    config: ConfigType,
     snapshot: SnapshotAssertion,
     manager,
 ) -> None:
@@ -40,7 +38,6 @@ async def test_async_get_config_entry_diagnostics__single_humidifier(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     config_entry: ConfigEntry,
-    config: ConfigType,
     snapshot: SnapshotAssertion,
     manager,
     humidifier,
@@ -62,7 +59,6 @@ async def test_async_get_device_diagnostics__single_fan(
     device_registry: dr.DeviceRegistry,
     hass_client: ClientSessionGenerator,
     config_entry: ConfigEntry,
-    config: ConfigType,
     snapshot: SnapshotAssertion,
     manager,
     fan,
@@ -101,7 +97,6 @@ async def test_async_get_device_diagnostics__subdevice_redacts_values(
     device_registry: dr.DeviceRegistry,
     hass_client: ClientSessionGenerator,
     config_entry: ConfigEntry,
-    config: ConfigType,
     manager,
     fan,
 ) -> None:
