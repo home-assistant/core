@@ -57,6 +57,7 @@ async def test_all_entities(
         Fixture({"type:boiler"}, "vicare/Vitoligno300C.json"),
         Fixture({"type:virtual;smartRoomControl"}, "vicare/RoomControl.json"),
         Fixture({"type:waterTreatment"}, "vicare/VitosetAqua.json"),
+        Fixture({"type:heatpump"}, "vicare/Vitocal262A.json"),
     ]
     with (
         patch(

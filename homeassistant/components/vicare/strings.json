@@ -615,6 +615,9 @@
           "ready": "[%key:common::state::standby%]"
         }
       },
+      "power_consumption_current": {
+        "name": "Power consumption"
+      },
       "power_consumption_this_month": {
         "name": "Electricity consumption this month"
       },
