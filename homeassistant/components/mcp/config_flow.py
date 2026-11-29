@@ -545,11 +545,13 @@ def _matches_resource(resource: Any, mcp_server_url: str) -> bool:
         return False
     try:
         parsed_resource = URL(resource)
+        canonical_resource = canonical_resource_uri(resource)
     except ValueError:
         return False
-    return not parsed_resource.fragment and canonical_resource_uri(
-        resource
-    ) == canonical_resource_uri(mcp_server_url)
+    return (
+        not parsed_resource.fragment
+        and canonical_resource == canonical_resource_uri(mcp_server_url)
+    )
 
 
 def _resource_metadata_from_response(

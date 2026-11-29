@@ -746,6 +746,14 @@ async def test_authentication_discovery_via_header(
             "scopes_supported": SCOPES_SUPPORTED,
             "bearer_methods_supported": ["header"],
         },
+        {
+            "resource": "/mcp",
+            "authorization_servers": [
+                AUTHORIZATION_SERVER,
+            ],
+            "scopes_supported": SCOPES_SUPPORTED,
+            "bearer_methods_supported": ["header"],
+        },
     ],
     ids=[
         "missing_resource",
@@ -753,6 +761,7 @@ async def test_authentication_discovery_via_header(
         "no_authorization_servers",
         "invalid_resource_url",
         "resource_with_fragment",
+        "relative_resource",
     ],
 )
 async def test_invalid_protected_resource_metadata(
