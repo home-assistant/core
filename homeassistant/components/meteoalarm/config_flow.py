@@ -5,7 +5,12 @@ from typing import Any, override
 from meteoalarmapi import Meteoalert, ServerError, UnexpectedError, WrongCountry
 import probatio
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -62,9 +67,13 @@ def apply_province(hass: HomeAssistant, entry: ConfigEntry, province: str) -> bo
             entry,
             data={**data, CONF_PROVINCE_CONFIRMED: True},
             unique_id=unique_id,
-            # A UI entry is titled with its region; an imported one keeps its
-            # YAML name, which its entity ID comes from.
-            title=province if entry.title == old else entry.title,
+            # A UI entry titled with its region follows it; an imported one
+            # keeps its YAML name, which its entity ID comes from.
+            title=(
+                province
+                if entry.source != SOURCE_IMPORT and entry.title == old
+                else entry.title
+            ),
         )
     else:
         hass.config_entries.async_update_entry(

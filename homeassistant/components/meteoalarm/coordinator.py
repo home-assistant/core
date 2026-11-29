@@ -95,7 +95,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Raise or update the repair issue, with every area seen so far.
 
         The feed only lists areas with a warning, so the areas are kept from
-        one update to the next.
+        one update to the next, and across restarts.
         """
         entry = self.config_entry
         issue_id = partial_province_issue_id(entry.entry_id)
@@ -116,7 +116,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             breaks_in_ha_version=PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION,
             data={"entry_id": entry.entry_id, "areas": AREA_SEPARATOR.join(areas)},
             is_fixable=True,
-            is_persistent=False,
+            is_persistent=True,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_PARTIAL_PROVINCE,
             translation_placeholders={"province": entry.data[CONF_PROVINCE]},

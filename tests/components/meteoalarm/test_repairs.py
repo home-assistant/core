@@ -123,6 +123,24 @@ async def test_partial_name_keeps_areas_seen(
     }
 
 
+async def test_partial_name_issue_kept_across_restarts(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test the issue and its areas are saved, as the area's warning may be gone after a restart."""
+    await _setup(hass, partial_entry)
+
+    issue = issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
+    assert issue is not None
+    assert issue.is_persistent
+    assert issue.to_json()["data"] == {
+        "entry_id": partial_entry.entry_id,
+        "areas": AREA,
+    }
+
+
 async def test_no_issue_without_partial_areas(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
@@ -260,6 +278,29 @@ async def test_repair_keeps_yaml_title(
 
     assert partial_entry.title == "meteoalarm"
     assert partial_entry.data[CONF_PROVINCE] == AREA
+
+
+async def test_repair_keeps_yaml_title_of_region(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test an imported entry keeps its YAML name when it is the region's name."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="Rogaland",
+        unique_id="norway_rogaland_en",
+        data={CONF_COUNTRY: "norway", CONF_PROVINCE: "Rogaland", CONF_LANGUAGE: "en"},
+    )
+    await _setup(hass, entry)
+
+    client, data = await _start_fix_flow(hass, hass_client, entry)
+    await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
+    await hass.async_block_till_done()
+
+    assert entry.title == "Rogaland"
+    assert entry.data[CONF_PROVINCE] == AREA
 
 
 async def test_repair_area_already_configured(
