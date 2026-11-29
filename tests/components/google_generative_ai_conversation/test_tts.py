@@ -533,11 +533,11 @@ async def test_tts_audio_stream(
 ) -> None:
     """Synthesize each sentence as it arrives instead of buffering the message."""
     generate = mock_genai_client.return_value.aio.models.generate_content_stream
-    audio_chunks = iter([b"\x00\x00\x01\x00", b"\xff\x7f\x00\x80"])
+    audio_chunks = [b"\x00\x00\x01\x00", b"\xff\x7f\x00\x80"]
     rest_of_message = asyncio.Event()
 
     async def _stream() -> AsyncGenerator[types.GenerateContentResponse]:
-        yield _stream_chunk(next(audio_chunks), "audio/L16;rate=24000")
+        yield _stream_chunk(audio_chunks.pop(0), "audio/L16;rate=24000")
 
     generate.side_effect = lambda **kwargs: _stream()
 
