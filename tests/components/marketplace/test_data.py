@@ -142,6 +142,42 @@ async def test_restore(
     assert "Loading base repository information" not in caplog.text
 
 
+@pytest.mark.usefixtures("init_integration")
+async def test_restore_names_the_repository_of_an_invalid_manifest_value(
+    marketplace: MarketplaceManager,
+    config_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a stored hacs.json value that is left out names its repository.
+
+    Every repository in the catalog is stored, so the warning can be for one
+    that is not installed.
+    """
+    create_install_folders(config_dir, RESTORED_REPOSITORIES)
+    data = MarketplaceData(marketplace)
+    stored = {
+        entry: dict(repo_data) for entry, repo_data in RESTORED_REPOSITORIES.items()
+    }
+    assert stored["1296267"].get("installed", False) is False
+    stored["1296267"]["manifest"] = {"zip_release": "yes"}
+
+    async def mocked_load(hass: HomeAssistant, storage_key: str) -> Any:
+        """Return the stored repositories."""
+        return stored if storage_key == "repositories" else {}
+
+    with patch(
+        "homeassistant.components.marketplace.utils.data.async_load_from_storage",
+        side_effect=mocked_load,
+    ):
+        assert await data.restore()
+
+    full_name = stored["1296267"]["full_name"]
+    assert (
+        f"Ignoring zip_release in hacs.json of {full_name}, 'yes' is not valid"
+        in caplog.text
+    )
+
+
 @pytest.mark.parametrize(
     ("stored_categories", "expected"),
     [
@@ -367,6 +403,75 @@ async def test_restore_unreadable_data(
         assert not await data.restore()
 
     assert "Not valid JSON" in caplog.text
+
+
+@pytest.mark.parametrize("corrupt", ["common", "repositories"])
+@pytest.mark.usefixtures("init_integration")
+async def test_restore_file_moved_aside_as_corrupt(
+    marketplace: MarketplaceManager,
+    config_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+    corrupt: str,
+) -> None:
+    """Test a storage file renamed as corrupt fails the restore.
+
+    The helper loads nothing for a renamed file, which would otherwise look
+    like a first setup, and the first save would make the loss permanent.
+    """
+    storage = config_dir / ".storage"
+    storage.mkdir(exist_ok=True)
+    corrupt_copy = storage / f"{DOMAIN}.{corrupt}.corrupt.2026-11-02T10:00:00+00:00"
+    corrupt_copy.write_text("{")
+    data = MarketplaceData(marketplace)
+
+    with patch(
+        "homeassistant.components.marketplace.utils.data.async_load_from_storage",
+        return_value={},
+    ):
+        assert not await data.restore()
+
+    assert str(corrupt_copy) in caplog.text
+    assert marketplace.status.new is False
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_restore_ignores_a_stale_corrupt_copy(
+    marketplace: MarketplaceManager,
+    config_dir: Path,
+) -> None:
+    """Test a corrupt copy only counts while the original file is missing."""
+    storage = config_dir / ".storage"
+    storage.mkdir(exist_ok=True)
+    for key in ("common", "repositories"):
+        (storage / f"{DOMAIN}.{key}").write_text("{}")
+        (storage / f"{DOMAIN}.{key}.corrupt.2026-11-02T10:00:00+00:00").write_text("{")
+    data = MarketplaceData(marketplace)
+
+    with patch(
+        "homeassistant.components.marketplace.utils.data.async_load_from_storage",
+        return_value={},
+    ):
+        assert await data.restore()
+
+    assert marketplace.status.new is True
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_restore_without_stored_data_is_a_first_setup(
+    marketplace: MarketplaceManager,
+    config_dir: Path,
+) -> None:
+    """Test no stored data and no corrupt copy is a first setup."""
+    (config_dir / ".storage").mkdir(exist_ok=True)
+    data = MarketplaceData(marketplace)
+
+    with patch(
+        "homeassistant.components.marketplace.utils.data.async_load_from_storage",
+        return_value={},
+    ):
+        assert await data.restore()
+
+    assert marketplace.status.new is True
 
 
 @pytest.mark.usefixtures("init_integration")
