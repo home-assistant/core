@@ -80,7 +80,7 @@ async def test_device_observations(
 async def test_reconnect_rebuilds_observations(
     hass: HomeAssistant, registered_backend: RegisterBackend
 ) -> None:
-    """Rebuild observations from the backend after a disconnect."""
+    """Preserve observations across disconnects and reject older backend data."""
     second = replace(DESCRIPTOR, dev_eui="0000000000000001")
     backend, _ = await registered_backend("network", [DESCRIPTOR, second])
     now = dt_util.utcnow()
@@ -102,16 +102,16 @@ async def test_reconnect_rebuilds_observations(
     replacement, _ = await registered_backend("network", [DESCRIPTOR])
     states = _snapshot(hass)["devices"]
     assert len(states) == 1
-    assert states[0]["last_uplink"] is None
-    assert states[0]["last_join"] is None
-    assert states[0]["last_status"] is None
-    assert states[0]["battery_level"] is None
-    assert states[0]["downlink_margin"] is None
+    assert states[0]["last_uplink"] == now.isoformat()
+    assert states[0]["last_join"] == now.isoformat()
+    assert states[0]["last_status"] == now.isoformat()
+    assert states[0]["battery_level"] == 70
+    assert states[0]["downlink_margin"] == 2
     observed_at = now - timedelta(hours=1)
     replacement.emit(
         UplinkEvent(descriptor=DESCRIPTOR, received_at=observed_at, data=b"history")
     )
-    assert _snapshot(hass)["devices"][0]["last_uplink"] == observed_at.isoformat()
+    assert _snapshot(hass)["devices"][0]["last_uplink"] == now.isoformat()
     replacement.emit(RemovedEvent(descriptor=DESCRIPTOR))
     assert _snapshot(hass)["devices"] == []
     replacement.emit(AddedEvent(descriptor=DESCRIPTOR))

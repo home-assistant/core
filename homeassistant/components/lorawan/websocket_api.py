@@ -106,11 +106,7 @@ def _snapshot(hass: HomeAssistant) -> dict[str, Any]:
                     ]
                     if state.uplink
                     else [],
-                    "battery_level": status.battery_level
-                    if status
-                    and not status.battery_level_unavailable
-                    and not status.external_power_source
-                    else None,
+                    "battery_level": status.battery_level if status else None,
                     "external_power_source": status.external_power_source
                     if status
                     else None,

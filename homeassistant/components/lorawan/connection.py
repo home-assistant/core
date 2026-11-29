@@ -21,9 +21,17 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import discovery_flow
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.service_info.lorawan import LoRaWANDiscoveryInfo
+from homeassistant.util.async_ import wait_shared_future
 from homeassistant.util.hass_dict import HassKey
 
 from .const import SIGNAL_DEVICES_CHANGED
+from .metadata import (
+    JoinObservation,
+    MetadataStore,
+    StatusObservation,
+    UplinkObservation,
+    restore_observation,
+)
 
 type ConnectionChange = tuple[str, Connection | None]
 
@@ -33,9 +41,9 @@ class DeviceState:
     """Keep the latest observations independently of a device integration."""
 
     descriptor: DeviceDescriptor
-    uplink: UplinkEvent | None = None
-    join: JoinEvent | None = None
-    status: StatusEvent | None = None
+    uplink: UplinkObservation | None = None
+    join: JoinObservation | None = None
+    status: StatusObservation | None = None
 
     def receive(self, event: DeviceEvent) -> bool:
         """Update device metadata and the latest observations."""
@@ -44,15 +52,15 @@ class DeviceState:
         elif isinstance(event, UplinkEvent):
             if self.uplink is not None and event.received_at < self.uplink.received_at:
                 return False
-            self.uplink = event
+            self.uplink = UplinkObservation.from_event(event)
         elif isinstance(event, JoinEvent):
             if self.join is not None and event.received_at < self.join.received_at:
                 return False
-            self.join = event
+            self.join = JoinObservation.from_event(event)
         elif isinstance(event, StatusEvent):
             if self.status is not None and event.received_at < self.status.received_at:
                 return False
-            self.status = event
+            self.status = StatusObservation.from_event(event)
         else:
             return False
         return True
@@ -73,6 +81,7 @@ class RegisteredConnection:
         self._hass = hass
         self._entry_id = entry_id
         self._registry = hass.data[DATA_REGISTRY]
+        self._metadata = self._registry.metadata
         self.configuration_url = configuration_url
         self.devices: dict[str, DeviceState] = {}
         self._active = False
@@ -100,6 +109,8 @@ class RegisteredConnection:
                     listener=self._handle_event,
                 )
             )
+            # Collect live observations while the shared store is being read.
+            await wait_shared_future(self._metadata.loaded)
         except BaseException:
             self.unsubscribe()
             raise
@@ -109,6 +120,20 @@ class RegisteredConnection:
         if self._disconnected:
             self.unsubscribe()
             raise ConnectionUnavailable("Connection lost during registration")
+        saved = self._metadata.data.setdefault(self._entry_id, {})
+        for eui in tuple(saved):
+            if eui not in self.devices:
+                del saved[eui]
+                self._metadata.async_schedule_save()
+        for eui, state in self.devices.items():
+            for kind, raw in saved.get(eui, {}).items():
+                restored = restore_observation(kind, raw)
+                current = getattr(state, kind)
+                if restored is not None and (
+                    current is None or restored.received_at > current.received_at
+                ):
+                    setattr(state, kind, restored)
+            self._save_state(eui, state)
         self._registry.connections[self._entry_id] = self
         self._active = True
         async_dispatcher_send(self._hass, SIGNAL_DEVICES_CHANGED)
@@ -140,6 +165,7 @@ class RegisteredConnection:
             return
         if event.type == EventType.REMOVED:
             self.devices.pop(event.dev_eui, None)
+            self._metadata.async_remove_device(self._entry_id, event.dev_eui)
         elif (state := self.devices.get(event.dev_eui)) is not None:
             if not state.receive(event):
                 return
@@ -148,6 +174,8 @@ class RegisteredConnection:
         else:
             return
         if self._active:
+            if (state := self.devices.get(event.dev_eui)) is not None:
+                self._save_state(event.dev_eui, state)
             async_dispatcher_send(self._hass, SIGNAL_DEVICES_CHANGED)
         if event.type != EventType.ADDED:
             return
@@ -158,6 +186,19 @@ class RegisteredConnection:
                     self._discover(domain)
                 else:
                     self._pending_discoveries.add(domain)
+
+    @callback
+    def _save_state(self, eui: str, state: DeviceState) -> None:
+        """Store snapshots, never emit them back through the connection."""
+        device = {
+            kind: observation.as_dict()
+            for kind in ("uplink", "join", "status")
+            if (observation := getattr(state, kind)) is not None
+        }
+        saved = self._metadata.data.setdefault(self._entry_id, {})
+        if device and saved.get(eui) != device:
+            saved[eui] = device
+            self._metadata.async_schedule_save()
 
     @callback
     def _discover(self, domain: str) -> None:
@@ -176,6 +217,7 @@ class ConnectionRegistry:
 
     integrations: dict[str, list[tuple[str, int | str]]]
     """Discovery matchers keyed by device integration domain."""
+    metadata: MetadataStore
     connections: dict[str, RegisteredConnection] = field(default_factory=dict)
     """Registered connections keyed by provider config entry ID."""
     connection_change_listeners: list[Callable[[ConnectionChange], None]] = field(
