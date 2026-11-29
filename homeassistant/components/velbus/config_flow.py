@@ -1,7 +1,9 @@
 """Config flow for the Velbus platform."""
 
 from collections.abc import Mapping, Sequence
+import contextlib
 from ipaddress import ip_address
+import os
 from pathlib import Path
 import shutil
 from typing import Any, Final, override
@@ -33,6 +35,21 @@ from homeassistant.helpers.service_info.usb import UsbServiceInfo
 from .const import CONF_TLS, CONF_VLP_FILE, DOMAIN, MANAGER_DEFAULT_PORT
 
 STORAGE_PATH: Final = ".storage/velbus.{key}.vlp"
+ESPHOME_SERIAL_PROXY_SCHEME: Final = "esphome-hass://"
+
+
+def _is_plain_network_dsn(port: str) -> bool:
+    """Return whether *port* is a non-TLS Velbus TCP DSN (host:port or password@host:port)."""
+    if "@" in port:
+        _, host_port = port.split("@", 1)
+        _, _, port_num = host_port.rpartition(":")
+        return bool(host_port) and port_num.isdigit()
+    if port.startswith("/"):
+        return False
+    if "://" in port:
+        return False
+    _, _, port_num = port.rpartition(":")
+    return ":" in port and port_num.isdigit()
 
 
 def format_manager_dsn(host: str, port: int) -> str:
@@ -63,7 +80,13 @@ def _host_requires_brackets(host: str) -> bool:
 
 def _is_serial_port(port: str) -> bool:
     """Return whether *port* is a local serial device path rather than network DSN."""
-    if port.startswith(("manager://", "tls://")) or "://" in port:
+    if port.startswith(("manager://", "tls://")):
+        return False
+    if port.startswith(ESPHOME_SERIAL_PROXY_SCHEME):
+        return True
+    if _is_plain_network_dsn(port):
+        return False
+    if "://" in port:
         return False
     if port.startswith("/"):
         return True
@@ -131,8 +154,15 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _serial_number_for_device(self, device: str) -> str | None:
         """Return the USB serial number for a local device path, if known."""
-        for port in await usb.async_scan_serial_ports(self.hass):
-            if _port_paths_match(device, port) and port.serial_number:
+        if device.startswith("/"):
+            with contextlib.suppress(OSError):
+                device = await self.hass.async_add_executor_job(
+                    os.path.realpath, device
+                )
+        ports = await usb.async_scan_serial_ports(self.hass)
+        identity = _port_identity(ports, device)
+        for port in ports:
+            if _port_identity(ports, port.device) == identity and port.serial_number:
                 return port.serial_number
         return None
 
