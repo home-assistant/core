@@ -395,6 +395,38 @@ async def test_service_get_recipes(
     assert response == snapshot
 
 
+@pytest.mark.parametrize(
+    "page",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param(-1, id="negative"),
+        pytest.param(1.5, id="non-integer"),
+    ],
+)
+async def test_service_get_recipes_invalid_page(
+    hass: HomeAssistant,
+    mock_mealie_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    page: float,
+) -> None:
+    """Test that invalid page values are rejected before calling Mealie."""
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            MealieService.GET_RECIPES,
+            {
+                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                MealieServiceArgument.PAGE: page,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    mock_mealie_client.get_recipes.assert_not_awaited()
+
+
 async def test_service_import_recipe(
     hass: HomeAssistant,
     mock_mealie_client: AsyncMock,
