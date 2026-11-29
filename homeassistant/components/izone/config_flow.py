@@ -298,6 +298,40 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         return await self._async_update_entry_host(entry, host)
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the host of a configured controller."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        placeholders = {"controller_uid": str(entry.unique_id)}
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            endpoint, errors = await self._async_probe_host(host)
+            if endpoint is not None and endpoint.uid == entry.unique_id:
+                return await self._async_update_entry_host(
+                    entry, host, reason="reconfigure_successful"
+                )
+            if endpoint is not None:
+                found = await self._async_route_found(endpoint, host)
+                if found is _FoundController.CONFIGURED:
+                    other = self.hass.config_entries.async_entry_for_domain_unique_id(
+                        DOMAIN, endpoint.uid
+                    )
+                    assert other is not None
+                    if other.data[CONF_HOST] != host:
+                        return await self._async_update_entry_host(other, host)
+                errors = {"base": f"wrong_controller_{found}"}
+                placeholders |= {"host": host, "found_uid": endpoint.uid}
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_MANUAL_HOST_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
     @override
     async def async_step_homekit(
         self, discovery_info: ZeroconfServiceInfo
@@ -502,7 +536,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         return _FoundController.NEW
 
     async def _async_update_entry_host(
-        self, entry: ConfigEntry, host: str
+        self, entry: ConfigEntry, host: str, *, reason: str = "host_updated"
     ) -> ConfigFlowResult:
         """Save *host* for a configured controller without reloading it.
 
@@ -520,7 +554,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         else:
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_abort(
-            reason="host_updated", description_placeholders={"title": entry.title}
+            reason=reason, description_placeholders={"title": entry.title}
         )
 
     async def _async_shelve_integration_discovery_flow(
