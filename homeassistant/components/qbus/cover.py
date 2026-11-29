@@ -2,12 +2,9 @@
 
 from typing import Any, override
 
-from qbusmqttapi.const import (
-    KEY_PROPERTIES_SHUTTER_POSITION,
-    KEY_PROPERTIES_SLAT_POSITION,
-)
 from qbusmqttapi.discovery import QbusMqttOutput
-from qbusmqttapi.state import QbusMqttShutterState, StateType
+from qbusmqttapi.state import StateType
+from qbusmqttapi.state.shutter import QbusMqttShutterState, ShutterStateProperty
 
 from homeassistant.components.cover import (
     CoverDeviceClass,
@@ -78,10 +75,10 @@ class QbusCover(QbusEntity, CoverEntity):
             self._attr_supported_features |= CoverEntityFeature.STOP
             self._attr_assumed_state = True
 
-        if KEY_PROPERTIES_SHUTTER_POSITION in mqtt_output.properties:
+        if ShutterStateProperty.SHUTTER_POSITION in mqtt_output.properties:
             self._attr_supported_features |= CoverEntityFeature.SET_POSITION
 
-        if KEY_PROPERTIES_SLAT_POSITION in mqtt_output.properties:
+        if ShutterStateProperty.SLAT_POSITION in mqtt_output.properties:
             self._attr_supported_features |= CoverEntityFeature.SET_TILT_POSITION
             self._attr_supported_features |= CoverEntityFeature.OPEN_TILT
             self._attr_supported_features |= CoverEntityFeature.CLOSE_TILT
