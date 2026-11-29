@@ -135,20 +135,88 @@ def _strong_etag(todo: CalendarObjectResource) -> str | None:
     return None
 
 
+# RFC 5545 section 3.3.11 allows no control characters in TEXT but HTAB and line breaks
+_NOT_IN_TEXT = dict.fromkeys([*range(0x09), *range(0x0B, 0x20), 0x7F])
+
+
+def _text(value: str) -> str:
+    """Return a text as an iCalendar TEXT value can hold it."""
+    return value.replace("\r\n", "\n").replace("\r", "\n").translate(_NOT_IN_TEXT)
+
+
+def _comparable(value: Any) -> Any:
+    """Return a property value to compare, a text with its parameters."""
+    # icalendar compares a text without its parameters
+    if isinstance(value, icalendar.vText):
+        return value, value.params
+    return value
+
+
 def _written_values(data: str) -> dict[Any, list[Any]]:
-    """Return the values of the properties an update writes, by occurrence."""
+    """Return the values of the properties an update writes, by occurrence in order."""
     return {
-        todo.get("RECURRENCE-ID"): [todo.get(name) for name in WRITTEN_PROPERTIES]
+        todo.get("RECURRENCE-ID"): [
+            _comparable(todo.get(name)) for name in WRITTEN_PROPERTIES
+        ]
         for todo in icalendar.Calendar.from_ical(data).walk("VTODO")
     }
 
 
 def _written_values_changed(shown: list[str], todos: list[Todo]) -> bool:
-    """Return whether a property an update writes changed in any of the todos."""
-    return any(
-        _written_values(data) != _written_values(todo.data)
-        for data, todo in zip(shown, todos, strict=True)
+    """Return whether a property an update writes changed in any of the todos.
+
+    The list is read with vobject, which reads some data icalendar can't. Such
+    a todo changed if its data did.
+    """
+    for data, todo in zip(shown, todos, strict=True):
+        if data == todo.data:
+            continue
+        try:
+            if _written_values(data) != _written_values(todo.data):
+                return True
+        except ValueError:
+            return True
+    return False
+
+
+def _prepare_update(shown: str, todo: Todo) -> bool:
+    """Return whether no property an update writes changed in the todo.
+
+    If none did, the occurrence the list shows is moved to the front, where
+    the update writes.
+    """
+    shown_values = _written_values(shown)
+    if shown_values != _written_values(todo.data):
+        return False
+    # vobject, which the list is read with, shows the first occurrence
+    _shown_first(next(iter(shown_values)), todo)
+    return True
+
+
+def _shown_first(shown_id: Any, todo: Todo) -> None:
+    """Move the occurrence with this RECURRENCE-ID to the front."""
+    components = todo.icalendar_instance.subcomponents
+    indexes = [
+        index
+        for index, component in enumerate(components)
+        if isinstance(component, icalendar.Todo)
+    ]
+    for index in indexes:
+        if components[index].get("RECURRENCE-ID") == shown_id:
+            components.insert(indexes[0], components.pop(index))
+            return
+
+
+def _save_todo(todo: Todo) -> tuple[str, TodoItem | None]:
+    """Save a todo, and return its data as caldav reads it and its item."""
+    todo.save(
+        no_create=True,
+        obj_type="todo",
+        only_this_recurrence=False,
+        precondition="etag",
     )
+    # caldav passes the data of every lookup through vcal.fix()
+    return vcal.fix(todo.data), _todo_item(todo)
 
 
 def _changed_elsewhere_error() -> HomeAssistantError:
@@ -231,7 +299,7 @@ def _move_todo(
 def _save_todos(todos: list[CalendarObjectResource]) -> None:
     """Save todos in order, stopping at the first that fails."""
     for todo in todos:
-        todo.save(increase_seqno=False, only_this_recurrence=False)
+        todo.save(increase_seqno=False, only_this_recurrence=False, precondition="etag")
 
 
 def _todo_item(resource: CalendarObjectResource) -> TodoItem | None:
@@ -299,40 +367,40 @@ class WebDavTodoListEntity(TodoListEntity):
     async def async_update(self) -> None:
         """Update To-do list entity state.
 
-        A write during the full read had its refresh dropped while this update
-        ran, so another refresh follows once it is done. The items of that read
-        may be from before the write and are not kept.
+        A write during the update had its refresh dropped while this update
+        ran, so another refresh follows once it is done, unless the full read
+        came after the write. The items of a full read during a write may be
+        from before the write and are not kept.
         """
-        changed, sync_token = await self.hass.async_add_executor_job(
-            _get_changes, self._calendar, self._sync_token
-        )
-        writes = self._writes
-        if not changed and self._skips_left and writes == self._writes_seen:
-            self._skips_left -= 1
-            return
-        todos = await self.hass.async_add_executor_job(_get_todos, self._calendar)
-        todo_items = [todo.item for todo in todos]
-        if not changed and todo_items != self._attr_todo_items:
-            # The report missed a change
-            sync_token = None
-        if self._writes == writes:
-            self._attr_todo_items = todo_items
-            self._shown = {todo.item.uid: todo.data for todo in todos}
-        self._sync_token = sync_token
-        self._skips_left = MAX_SKIPPED_UPDATES
-        self._writes_seen = writes
-        if self._writes != writes:
-            self.hass.async_create_task(
-                self.async_update_ha_state(force_refresh=True), eager_start=False
+        started = self._writes
+        try:
+            changed, sync_token = await self.hass.async_add_executor_job(
+                _get_changes, self._calendar, self._sync_token
             )
+            writes = self._writes
+            if not changed and self._skips_left and writes == self._writes_seen:
+                self._skips_left -= 1
+                return
+            todos = await self.hass.async_add_executor_job(_get_todos, self._calendar)
+            todo_items = [todo.item for todo in todos]
+            if not changed and todo_items != self._attr_todo_items:
+                # The report missed a change
+                sync_token = None
+            if self._writes == writes:
+                self._attr_todo_items = todo_items
+                self._shown = {todo.item.uid: todo.data for todo in todos}
+            self._sync_token = sync_token
+            self._skips_left = MAX_SKIPPED_UPDATES
+            self._writes_seen = writes
+        finally:
+            if self._writes > max(started, self._writes_seen):
+                self.hass.async_create_task(
+                    self.async_update_ha_state(force_refresh=True), eager_start=False
+                )
 
-    def _replace_listed(self, todo: CalendarObjectResource) -> None:
+    def _replace_listed(self, data: str, saved: TodoItem | None) -> None:
         """Show a todo as saved until the list is read again."""
-        # caldav passes the data of every lookup through vcal.fix()
-        data = vcal.fix(todo.data)
-        if (
-            saved := _todo_item(todo)
-        ) is not None and self._attr_todo_items is not None:
+        if saved is not None and self._attr_todo_items is not None:
             self._shown[saved.uid] = data
             self._attr_todo_items = [
                 saved if item.uid == saved.uid else item
@@ -392,13 +460,11 @@ class WebDavTodoListEntity(TodoListEntity):
                 DAVError,
             ) as err:
                 raise HomeAssistantError(f"CalDAV lookup error: {err}") from err
-            if await self.hass.async_add_executor_job(
-                _written_values_changed, [shown], [todo]
-            ):
+            if not await self.hass.async_add_executor_job(_prepare_update, shown, todo):
                 self._read_again()
                 raise _changed_elsewhere_error()
             vtodo = todo.icalendar_component
-            vtodo["SUMMARY"] = item.summary or ""
+            vtodo["SUMMARY"] = _text(item.summary or "")
             if status := item.status:
                 previous = TODO_STATUS_MAP.get(
                     vtodo.get("STATUS", ""), TodoItemStatus.NEEDS_ACTION
@@ -413,20 +479,12 @@ class WebDavTodoListEntity(TodoListEntity):
                 todo.set_due(due)
             else:
                 vtodo.pop("DUE", None)
-            if description := item.description:
+            if description := _text(item.description or ""):
                 vtodo["DESCRIPTION"] = description
             else:
                 vtodo.pop("DESCRIPTION", None)
             try:
-                await self.hass.async_add_executor_job(
-                    partial(
-                        todo.save,
-                        no_create=True,
-                        obj_type="todo",
-                        only_this_recurrence=False,
-                        precondition="etag",
-                    ),
-                )
+                data, saved = await self.hass.async_add_executor_job(_save_todo, todo)
             # caldav raises ConsistencyError for a todo that is gone by then
             except (
                 ConsistencyError,
@@ -444,7 +502,7 @@ class WebDavTodoListEntity(TodoListEntity):
                 self._read_again()
                 raise HomeAssistantError(f"CalDAV save error: {err}") from err
             self._writes += 1
-            self._replace_listed(todo)
+            self._replace_listed(data, saved)
             self.async_write_ha_state()
             # refreshing async otherwise it would take too much time
             self.hass.async_create_task(self.async_update_ha_state(force_refresh=True))
@@ -513,10 +571,14 @@ class WebDavTodoListEntity(TodoListEntity):
 
         A list read for the move that is not the one shown, for example without
         an item deleted elsewhere, counts as changed, so the refresh reads it in
-        full even if the sync report missed that change.
+        full even if the sync report missed that change. An item the list shows
+        that the server no longer has counts as changed elsewhere.
         """
         if uid == previous_uid:
             return
+        listed = all(
+            wanted is None or wanted in self._shown for wanted in (uid, previous_uid)
+        )
         async with self._write_lock:
             try:
                 items, todos = await self.hass.async_add_executor_job(
@@ -529,11 +591,13 @@ class WebDavTodoListEntity(TodoListEntity):
                 ValueError,
             ) as err:
                 raise HomeAssistantError(f"CalDAV lookup error: {err}") from err
-            except HomeAssistantError:
+            except HomeAssistantError as err:
                 self._writes += 1
                 self.hass.async_create_task(
                     self.async_update_ha_state(force_refresh=True)
                 )
+                if listed:
+                    raise _changed_elsewhere_error() from err
                 raise
             if items != self._attr_todo_items:
                 self._writes += 1
@@ -541,6 +605,9 @@ class WebDavTodoListEntity(TodoListEntity):
                 await self.hass.async_add_executor_job(_save_todos, todos)
                 if todos:
                     self._writes += 1
+            except (ETagMismatchError, ScheduleTagMismatchError) as err:
+                self._writes += 1
+                raise _changed_elsewhere_error() from err
             except (
                 caldav_requests.exceptions.ConnectionError,
                 caldav_requests.exceptions.Timeout,

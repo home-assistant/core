@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
+import re
 import threading
 import time
 from typing import Any, Literal
@@ -14,6 +15,7 @@ from caldav.elements import cdav, dav
 from caldav.lib.error import DAVError, NotFoundError
 from caldav.lib.http_sync import requests as caldav_requests
 from caldav.lib.url import URL
+import icalendar
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -1230,16 +1232,20 @@ async def test_update_after_write_during_report(
     def write_during_report(
         sync_token: str | None, disable_fallback: bool
     ) -> SynchronizableCalendarObjectCollection:
+        calendar.get_objects_by_sync_token.side_effect = None
         add_item_from_executor(hass)
         return sync_report("token-1")
 
     calendar.get_objects_by_sync_token.side_effect = write_during_report
     calendar.search.return_value = [create_todo(calendar, "1", TODO_NEEDS_ACTION)]
+    reports = calendar.get_objects_by_sync_token.call_count
     await async_update_entity(hass, TEST_ENTITY)
 
     state = hass.states.get(TEST_ENTITY)
     assert state
     assert state.state == "1"
+    await hass.async_block_till_done()
+    assert calendar.get_objects_by_sync_token.call_count == reports + 1
 
 
 async def test_update_after_write_during_read(
@@ -1271,6 +1277,74 @@ async def test_update_after_write_during_read(
     calendar.get_objects_by_sync_token.assert_called_with(
         "token-2", disable_fallback=True
     )
+
+
+def no_write(_hass: HomeAssistant) -> None:
+    """Write nothing."""
+
+
+@pytest.mark.parametrize(
+    ("write_during_report", "write_during_read"),
+    [
+        pytest.param(add_item_from_executor, no_write, id="report"),
+        pytest.param(no_write, add_item_from_executor, id="read"),
+    ],
+)
+async def test_update_after_write_during_failed_read(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    write_during_report: Callable[[HomeAssistant], None],
+    write_during_read: Callable[[HomeAssistant], None],
+) -> None:
+    """Test a write during an update whose full read fails is read right after it."""
+    calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    def report(
+        sync_token: str | None, disable_fallback: bool
+    ) -> SynchronizableCalendarObjectCollection:
+        calendar.get_objects_by_sync_token.side_effect = None
+        write_during_report(hass)
+        return sync_report("token-2")
+
+    def failed_search(**kwargs: Any) -> list[Todo]:
+        write_during_read(hass)
+        calendar.search.side_effect = None
+        calendar.search.return_value = [create_todo(calendar, "1", TODO_NEEDS_ACTION)]
+        raise DAVError
+
+    calendar.get_objects_by_sync_token.side_effect = report
+    calendar.search.side_effect = failed_search
+    await async_update_entity(hass, TEST_ENTITY)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(TEST_ENTITY)
+    assert state
+    assert state.state == "1"
+
+
+async def test_reads_after_write_not_repeated_while_they_fail(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+) -> None:
+    """Test the write's own read and at most one from the service call aren't repeated while they fail."""
+    calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    reads = calendar.search.call_count
+    calendar.search.side_effect = [DAVError, DAVError, [], []]
+
+    await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoServices.ADD_ITEM,
+        {ATTR_ITEM: "Cheese"},
+        target={TargetKey.ENTITY_ID: TEST_ENTITY},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert reads < calendar.search.call_count <= reads + 2
 
 
 async def test_update_after_partial_delete(
@@ -1975,14 +2049,20 @@ async def test_update_after_failed_move(
     assert calendar.search.call_count == reads + 2
 
 
+@pytest.mark.parametrize(
+    "move",
+    [{"uid": "b"}, {"uid": "a", "previous_uid": "b"}],
+    ids=["item", "previous_item"],
+)
 async def test_move_item_removed_elsewhere(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     dav_client: Mock,
     calendar: Mock,
     hass_ws_client: WebSocketGenerator,
+    move: dict[str, str],
 ) -> None:
-    """Test a move of an item removed elsewhere shows the list without it."""
+    """Test a move of or behind an item removed elsewhere shows the list without it."""
     calendar.search.return_value = [
         Todo(dav_client, None, sorted_todo(uid), calendar) for uid in ("a", "b")
     ]
@@ -1992,15 +2072,36 @@ async def test_move_item_removed_elsewhere(
 
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
-        {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
+        {"type": "todo/item/move", "entity_id": TEST_ENTITY, **move}
     )
     resp = await client.receive_json()
-    assert resp["error"]["message"] == "Could not find To-do item b"
+    assert resp["error"]["message"] == ITEM_CHANGED
     await hass.async_block_till_done()
 
     state = hass.states.get(TEST_ENTITY)
     assert state
     assert state.state == "1"
+
+
+async def test_move_item_dropped_from_list(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    server: FakeServer,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a move of an item a refresh dropped from the list isn't found."""
+    server.store("a", "X-APPLE-SORT-ORDER:100")
+    server.store("b", "X-APPLE-SORT-ORDER:200")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    del server.todos["b"]
+    await async_update_entity(hass, TEST_ENTITY)
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
+    )
+    resp = await client.receive_json()
+    assert resp["error"]["message"] == "Could not find To-do item b"
 
 
 @pytest.mark.parametrize(
@@ -2177,9 +2278,9 @@ class FakeServer:
             props[dav.GetEtag.tag] = weak + self.etags[uid]
         if self.schedule_tags:
             props[cdav.ScheduleTag.tag] = self.schedule_tag(uid)
-        return Todo(
-            self._dav_client, f"{uid}.ics", self.todos[uid], self._calendar, uid, props
-        )
+        # A report is XML, which can't hold most control characters
+        data = re.sub("[\x00-\x08\x0b\x0c\x0e-\x1f]", "", self.todos[uid])
+        return Todo(self._dav_client, f"{uid}.ics", data, self._calendar, props=props)
 
     def search(self, **kwargs: Any) -> list[Todo]:
         """Return all todos with their ETags."""
@@ -2329,6 +2430,16 @@ CHANGED_ELSEWHERE = {
             id="description",
         ),
         pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a").replace("SUMMARY:a", "SUMMARY;LANGUAGE=de:a"),
+            id="summary_language",
+        ),
+        pytest.param(
+            sorted_todo("a", "DESCRIPTION:d"),
+            sorted_todo("a", 'DESCRIPTION;ALTREP="cid:d":d'),
+            id="description_altrep",
+        ),
+        pytest.param(
             sorted_todo("a", "DTSTART:20010101T090000Z", "RRULE:FREQ=WEEKLY"),
             TODO_OVERRIDE_FIRST.replace("UID:b", "UID:a").replace(
                 "SUMMARY:b", "SUMMARY:a"
@@ -2388,51 +2499,137 @@ async def test_write_item_changed_elsewhere(
     assert server.todos == stored
 
 
+TEXT_PARAMETERS = 'SUMMARY;LANGUAGE=de;ALTREP="cid:a":a'
+TEXT_PARAMETERS_REORDERED = 'SUMMARY;ALTREP="cid:a";LANGUAGE=de:a'
+
+
 @pytest.mark.parametrize(
-    "other_change", ["CATEGORIES:Errands", "PRIORITY:1", "X-APPLE-SORT-ORDER:5"]
+    ("listed", "changed", "kept"),
+    [
+        pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a", "CATEGORIES:Errands"),
+            ["CATEGORIES:Errands"],
+            id="categories",
+        ),
+        pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a", "PRIORITY:1"),
+            ["PRIORITY:1"],
+            id="priority",
+        ),
+        pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a", "X-APPLE-SORT-ORDER:5"),
+            ["X-APPLE-SORT-ORDER:5"],
+            id="sort_order",
+        ),
+        pytest.param(
+            sorted_todo("a").replace("SUMMARY:a", TEXT_PARAMETERS),
+            sorted_todo("a").replace("SUMMARY:a", TEXT_PARAMETERS_REORDERED),
+            [],
+            id="text_parameters_in_another_order",
+        ),
+    ],
 )
-async def test_update_item_changed_elsewhere_in_other_properties(
+async def test_update_item_goes_through(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     server: FakeServer,
-    other_change: str,
+    listed: str,
+    changed: str,
+    kept: list[str],
 ) -> None:
-    """Test an update goes through and keeps a change to properties it doesn't write."""
-    server.store("a")
+    """Test an update goes through if nothing it writes changed, keeping other changes."""
+    server.store_ics("a", listed)
     await hass.config_entries.async_setup(config_entry.entry_id)
-    server.store("a", other_change)
+    server.store_ics("a", changed)
 
     await update_item(hass, "a", **{ATTR_STATUS: "completed"})
 
     lines = server.todos["a"].splitlines()
     assert "STATUS:COMPLETED" in lines
-    assert other_change in lines
+    assert set(kept) <= set(lines)
+
+
+ONLY_VOBJECT_READS = sorted_todo("a", "DTSTAMP:20010101T000000Z").replace(
+    "PRODID", "X-WR-CALNAME;Lists:a\nPRODID"
+)
 
 
 @pytest.mark.parametrize(
-    "other_change", ["CATEGORIES:Errands", "PRIORITY:1", "X-APPLE-SORT-ORDER:5"]
+    ("listed", "changed", "items"),
+    [
+        pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a", "CATEGORIES:Errands"),
+            ["a"],
+            id="categories",
+        ),
+        pytest.param(
+            sorted_todo("a"), sorted_todo("a", "PRIORITY:1"), ["a"], id="priority"
+        ),
+        pytest.param(
+            sorted_todo("a"),
+            sorted_todo("a", "X-APPLE-SORT-ORDER:5"),
+            ["a"],
+            id="sort_order",
+        ),
+        pytest.param(
+            ONLY_VOBJECT_READS, ONLY_VOBJECT_READS, ["a"], id="only_vobject_reads"
+        ),
+        pytest.param(
+            sorted_todo("a"), sorted_todo("a"), ["a", "a"], id="same_uid_twice"
+        ),
+    ],
 )
-async def test_remove_item_changed_elsewhere_in_other_properties(
+async def test_remove_item_goes_through(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     server: FakeServer,
-    other_change: str,
+    listed: str,
+    changed: str,
+    items: list[str],
 ) -> None:
-    """Test a delete goes through after a change to properties an update doesn't write."""
-    server.store("a")
+    """Test a delete goes through if nothing an update writes changed."""
+    server.store_ics("a", listed)
     server.store("b")
     await hass.config_entries.async_setup(config_entry.entry_id)
-    server.store("a", other_change)
+    server.store_ics("a", changed)
 
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ["a"]},
+        {ATTR_ITEM: items},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
 
     assert list(server.todos) == ["b"]
+
+
+async def test_remove_item_only_vobject_reads_changed_elsewhere(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    server: FakeServer,
+) -> None:
+    """Test an item icalendar can't read is kept if it changed since the list was read."""
+    server.store_ics("a", ONLY_VOBJECT_READS)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    server.store_ics("a", ONLY_VOBJECT_READS.replace("SUMMARY:a", "SUMMARY:b"))
+    stored = dict(server.todos)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            TODO_DOMAIN,
+            TodoServices.REMOVE_ITEM,
+            {ATTR_ITEM: ["a"]},
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "item_changed"
+    assert server.todos == stored
 
 
 @pytest.mark.parametrize("etag_kind", ["weak", None], ids=["weak_etag", "no_etag"])
@@ -2464,18 +2661,33 @@ async def test_update_item_found_with_occurrences_in_another_order(
         "BEGIN:VTODO\nUID:b\nRECURRENCE-ID:20010108T090000Z\nSUMMARY:Once\nEND:VTODO"
     )
     series = "BEGIN:VTODO\nUID:b\nDTSTART:20010101T090000Z\nRRULE:FREQ=WEEKLY\nSUMMARY:b\nEND:VTODO"
-    server.store_ics("b", f"BEGIN:VCALENDAR\n{occurrence}\n{series}\nEND:VCALENDAR")
+    zone = (
+        "BEGIN:VTIMEZONE\nTZID:Europe/Berlin\nBEGIN:STANDARD\n"
+        "DTSTART:19701025T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\n"
+        "END:STANDARD\nEND:VTIMEZONE"
+    )
+    server.store_ics(
+        "b", f"BEGIN:VCALENDAR\n{zone}\n{occurrence}\n{series}\nEND:VCALENDAR"
+    )
     await hass.config_entries.async_setup(config_entry.entry_id)
 
     def reordered(uid: str) -> Todo:
         todo = server.lookup(uid)
-        todo.data = f"BEGIN:VCALENDAR\n{series}\n{occurrence}\nEND:VCALENDAR"
+        todo.data = f"BEGIN:VCALENDAR\n{zone}\n{series}\n{occurrence}\nEND:VCALENDAR"
         return todo
 
     calendar.get_todo_by_uid.side_effect = reordered
     await update_item(hass, "b", **{ATTR_STATUS: "completed"})
 
-    assert "STATUS:COMPLETED" in server.todos["b"].splitlines()
+    stored = icalendar.Calendar.from_ical(server.todos["b"]).subcomponents
+    assert [
+        (component.name, component.get("SUMMARY"), component.get("STATUS"))
+        for component in stored
+    ] == [
+        ("VTIMEZONE", None, None),
+        ("VTODO", "Once", "COMPLETED"),
+        ("VTODO", "b", None),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -2587,27 +2799,6 @@ async def test_remove_item_removed_elsewhere_during_delete(
     assert await get_items(hass) == []
 
 
-async def test_remove_items_with_the_same_uid(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    server: FakeServer,
-) -> None:
-    """Test an item named twice in one delete is deleted once."""
-    server.store("a")
-    server.store("b")
-    await hass.config_entries.async_setup(config_entry.entry_id)
-
-    await hass.services.async_call(
-        TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ["a", "a"]},
-        target={TargetKey.ENTITY_ID: TEST_ENTITY},
-        blocking=True,
-    )
-
-    assert list(server.todos) == ["b"]
-
-
 async def test_move_item_changed_elsewhere_keeps_that_change(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -2641,6 +2832,61 @@ async def test_move_item_changed_elsewhere_keeps_that_change(
         {**CHANGED_ELSEWHERE, "uid": "c", "summary": "c"},
         {"uid": "b", "summary": "b", "status": "needs_action"},
     ]
+
+
+@pytest.mark.parametrize(
+    ("etag", "fixed_schedule_tag"),
+    [(None, None), ('W/"1"', None), (None, '"s"')],
+    ids=["strong_etag", "weak_etag", "schedule_tag_kept_on_change"],
+)
+@pytest.mark.parametrize(
+    "sync_token", ["token-2", "token-1"], ids=["report_changed", "report_missed"]
+)
+async def test_move_item_changed_elsewhere_during_move(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+    hass_ws_client: WebSocketGenerator,
+    etag: str | None,
+    fixed_schedule_tag: str | None,
+    sync_token: str,
+) -> None:
+    """Test a move of an item changed after the move read the list is refused."""
+    server.schedule_tags = True
+    server.fixed_schedule_tag = fixed_schedule_tag
+    server.store("a", "X-APPLE-SORT-ORDER:100")
+    server.store("b", "X-APPLE-SORT-ORDER:200")
+    server.store("c", "X-APPLE-SORT-ORDER:300", etag=etag)
+    calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    def search_then_change(**kwargs: Any) -> list[Todo]:
+        todos = server.search()
+        calendar.search.side_effect = server.search
+        server.store("c", "X-APPLE-SORT-ORDER:300", "DESCRIPTION:Added elsewhere")
+        calendar.get_objects_by_sync_token.return_value = sync_report(sync_token)
+        return todos
+
+    calendar.search.side_effect = search_then_change
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "todo/item/move",
+            "entity_id": TEST_ENTITY,
+            "uid": "c",
+            "previous_uid": "a",
+        }
+    )
+    resp = await client.receive_json()
+    await hass.async_block_till_done()
+
+    assert resp["error"]["message"] == ITEM_CHANGED
+    lines = server.todos["c"].splitlines()
+    assert "DESCRIPTION:Added elsewhere" in lines
+    assert "X-APPLE-SORT-ORDER:300" in lines
+    assert {**CHANGED_ELSEWHERE, "uid": "c", "summary": "c"} in await get_items(hass)
 
 
 type OwnWrite = Callable[
@@ -2772,6 +3018,12 @@ async def test_update_item_after_own_update(
             {ATTR_DESCRIPTION: 'Say \\"hi\\"'}, id="description_backslash_quote"
         ),
         pytest.param({ATTR_RENAME: 'Say \\"hi\\"'}, id="summary_backslash_quote"),
+        pytest.param(
+            {ATTR_DESCRIPTION: "Ring\x00\x08\x0b\x0c\x0e\x1f"},
+            id="description_control_characters",
+        ),
+        pytest.param({ATTR_RENAME: "Line\rtwo"}, id="summary_carriage_return"),
+        pytest.param({ATTR_DESCRIPTION: "Line\rtwo"}, id="description_carriage_return"),
     ],
 )
 async def test_update_item_after_own_update_read_back_cleaned_up(
@@ -2781,7 +3033,7 @@ async def test_update_item_after_own_update_read_back_cleaned_up(
     server: FakeServer,
     first: dict[str, Any],
 ) -> None:
-    """Test an update after an own update that caldav reads back cleaned up."""
+    """Test an update after an own update whose text doesn't come back as given."""
     server.store("a")
     await hass.config_entries.async_setup(config_entry.entry_id)
     calendar.search.side_effect = DAVError
@@ -2790,6 +3042,47 @@ async def test_update_item_after_own_update_read_back_cleaned_up(
     await update_item(hass, "a", **{ATTR_STATUS: "completed"})
 
     assert "STATUS:COMPLETED" in server.todos["a"].splitlines()
+
+
+@pytest.mark.parametrize(
+    ("data", "line"),
+    [
+        pytest.param(
+            {ATTR_RENAME: "Line\rtwo"},
+            "SUMMARY:Line\\ntwo",
+            id="summary_carriage_return",
+        ),
+        pytest.param(
+            {ATTR_DESCRIPTION: "Line\r\ntwo"},
+            "DESCRIPTION:Line\\ntwo",
+            id="description_crlf",
+        ),
+        pytest.param(
+            {ATTR_DESCRIPTION: "Line\rtwo"},
+            "DESCRIPTION:Line\\ntwo",
+            id="description_carriage_return",
+        ),
+        pytest.param(
+            {ATTR_DESCRIPTION: "Tab\there\x00\x08\x0b\x0c\x0e\x1f\x7f"},
+            "DESCRIPTION:Tab\there",
+            id="description_control_characters",
+        ),
+    ],
+)
+async def test_update_item_writes_text_as_icalendar_allows(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    server: FakeServer,
+    data: dict[str, Any],
+    line: str,
+) -> None:
+    """Test an update writes line breaks as LF and drops other control characters."""
+    server.store("a")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+
+    await update_item(hass, "a", **data)
+
+    assert line in server.todos["a"].splitlines()
 
 
 @pytest.mark.parametrize(
@@ -3160,6 +3453,33 @@ async def test_write_item_changed_elsewhere_and_read_while_waiting(
         await waiting
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos["a"]
+
+
+async def test_move_item_removed_elsewhere_and_read_while_waiting(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    server: FakeServer,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a refresh while a move waits for a write doesn't hide that its item is gone."""
+    server.store("a", "X-APPLE-SORT-ORDER:100")
+    server.store("b", "X-APPLE-SORT-ORDER:200")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    saving, release = server.hold_next_put()
+    rename = hass.async_create_task(update_item(hass, "a", **{ATTR_RENAME: "renamed"}))
+    await hass.async_add_executor_job(saving.wait, 5)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "todo/item/move", "entity_id": TEST_ENTITY, "uid": "b"}
+    )
+    await client.send_json_auto_id({"type": "ping"})
+    assert (await client.receive_json())["type"] == "pong"
+    del server.todos["b"]
+    await async_update_entity(hass, TEST_ENTITY)
+    release.set()
+    await rename
+
+    assert (await client.receive_json())["error"]["message"] == ITEM_CHANGED
 
 
 async def test_remove_item_changed_elsewhere_after_lookup(
