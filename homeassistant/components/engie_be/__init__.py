@@ -320,8 +320,10 @@ async def _async_add_households(
         return
     if entry.state is not ConfigEntryState.LOADED:
         return
-    if runtime_data.epex is None and _needs_epex(households.values()):
-        epex = EngieBeEpexCoordinator(hass, entry, runtime_data.client)
+    if _needs_epex(households.values()):
+        epex = runtime_data.epex or EngieBeEpexCoordinator(
+            hass, entry, runtime_data.client
+        )
         await epex.async_refresh()
         if entry.state is not ConfigEntryState.LOADED:
             return  # type: ignore[unreachable]

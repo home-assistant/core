@@ -1454,6 +1454,27 @@ async def test_new_dynamic_agreement_adds_epex_entities(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
+async def test_dynamic_agreement_joining_later_refreshes_kept_epex(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a dynamic agreement that joins after the last one left gets fresh EPEX prices."""
+    client = mock_engie_client.return_value
+    await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
+    await _change_agreements(
+        hass, freezer, client, build_relations(inactive_bans=(BAN,))
+    )
+    await advance_time(hass, freezer, timedelta(days=2))
+
+    await _change_agreements(hass, freezer, client, build_relations(BAN_2))
+
+    assert _current_hour_price(hass, entity_registry, BAN_2) == pytest.approx(0.17)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
 async def test_new_agreement_tariff_lookup_is_retried(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
