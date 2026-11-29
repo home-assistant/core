@@ -99,6 +99,7 @@ class StorageProxyView(HomeAssistantView):
         }
         async with entry.runtime_data.storage_semaphore:
             try:
+                # pylint: disable-next=home-assistant-direct-http-request
                 upstream = await async_get_clientsession(self.hass).get(
                     url,
                     headers=headers,
