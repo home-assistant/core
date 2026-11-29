@@ -76,7 +76,13 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailedUnreachable(
                 f"Error fetching MeteoAlarm data: {err}"
             ) from err
-        if self.api.partial and self.api.partial_areas:
+        # A fetch that was running when the repair confirmed the name still
+        # used partial matching
+        if (
+            self.api.partial
+            and self.api.partial_areas
+            and not self.config_entry.data.get(CONF_PROVINCE_CONFIRMED, False)
+        ):
             self._async_raise_partial_province_issue()
         return alert
 
@@ -114,6 +120,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             DOMAIN,
             issue_id,
             breaks_in_ha_version=PARTIAL_PROVINCE_BREAKS_IN_HA_VERSION,
+            config_entry_id=entry.entry_id,
             data={"entry_id": entry.entry_id, "areas": AREA_SEPARATOR.join(areas)},
             is_fixable=True,
             is_persistent=True,

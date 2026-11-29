@@ -1,6 +1,6 @@
 """Repairs for the MeteoAlarm integration."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio
 
@@ -70,7 +70,8 @@ async def async_create_fix_flow(
     data: dict[str, Any] | None,
 ) -> RepairsFlow:
     """Create a fix flow for a MeteoAlarm issue."""
-    assert data is not None
+    if TYPE_CHECKING:
+        assert data is not None
     return PartialProvinceRepairFlow(
         str(data["entry_id"]), str(data["areas"]).split(AREA_SEPARATOR)
     )

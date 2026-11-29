@@ -4,14 +4,9 @@ from meteoalarmapi import Meteoalert
 
 from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
 
-from .const import CONF_PROVINCE, CONF_PROVINCE_CONFIRMED, DOMAIN, PLATFORMS
-from .coordinator import (
-    MeteoAlarmConfigEntry,
-    MeteoAlarmCoordinator,
-    partial_province_issue_id,
-)
+from .const import CONF_PROVINCE, CONF_PROVINCE_CONFIRMED, PLATFORMS
+from .coordinator import MeteoAlarmConfigEntry, MeteoAlarmCoordinator
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -> None:
@@ -36,8 +31,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -
 async def async_unload_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def async_remove_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -> None:
-    """Remove the entry's repair issue, if any."""
-    ir.async_delete_issue(hass, DOMAIN, partial_province_issue_id(entry.entry_id))

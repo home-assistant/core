@@ -47,7 +47,12 @@ def partial_entry() -> MockConfigEntry:
 def partial_meteoalert(mock_meteoalert: MagicMock) -> MagicMock:
     """Mock a client that matches the region only as part of an area name."""
     api = mock_meteoalert.return_value
-    api.partial = True
+
+    def create(*args: str, partial: bool = False) -> MagicMock:
+        api.partial = partial
+        return api
+
+    mock_meteoalert.side_effect = create
     api.province_matched = False
     api.partial_areas = [AREA]
     return mock_meteoalert
@@ -88,6 +93,7 @@ async def test_partial_name_raises_issue(
     issue = issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
     assert issue is not None
     assert issue.is_fixable
+    assert issue.config_entry_id == partial_entry.entry_id
     assert issue.breaks_in_ha_version == "2027.7.0"
     assert issue.translation_placeholders == {"province": "Rogaland"}
     assert issue.data == {"entry_id": partial_entry.entry_id, "areas": AREA}
@@ -108,12 +114,12 @@ async def test_partial_name_keeps_areas_seen(
     api.partial_areas = [OTHER_AREA, AREA.upper()]
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     api.partial_areas = []
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     issue = issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry))
     assert issue is not None
@@ -171,12 +177,33 @@ async def test_whole_name_confirmed(
     api.get_alert.reset_mock()
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # Fetched again without the areas containing the name
     assert api.get_alert.call_count == 2
     assert api.partial is False
     assert partial_entry.data[CONF_PROVINCE_CONFIRMED] is True
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+
+
+async def test_fetch_after_confirmed_raises_no_issue(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    partial_entry: MockConfigEntry,
+    partial_meteoalert: MagicMock,
+) -> None:
+    """Test a fetch by the old client after the repair confirmed the name raises no issue."""
+    await _setup(hass, partial_entry)
+    issue_registry.async_delete(DOMAIN, _issue_id(partial_entry))
+    hass.config_entries.async_update_entry(
+        partial_entry, data={**partial_entry.data, CONF_PROVINCE_CONFIRMED: True}
+    )
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
 
 
@@ -216,7 +243,6 @@ async def test_repair_picks_area(
         "version": "2027.7",
     }
 
-    partial_meteoalert.return_value.partial = False
     data = await process_repair_fix_flow(client, data["flow_id"], {CONF_PROVINCE: AREA})
     await hass.async_block_till_done()
 
@@ -238,6 +264,7 @@ async def test_repair_picks_area(
 
 async def test_repair_keeps_name(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
     partial_entry: MockConfigEntry,
@@ -257,6 +284,12 @@ async def test_repair_keeps_name(
     assert partial_entry.data[CONF_PROVINCE_CONFIRMED] is True
     assert CONF_PREVIOUS_PROVINCES not in partial_entry.data
     assert partial_meteoalert.call_args.kwargs == {"partial": False}
+    assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
+
+    # The reloaded client doesn't raise the issue again
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert issue_registry.async_get_issue(DOMAIN, _issue_id(partial_entry)) is None
 
 
