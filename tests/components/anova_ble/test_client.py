@@ -21,7 +21,7 @@ from . import ANOVA_DISCOVERY_INFO
 
 
 class FakeCooker:
-    """Answer commands the way the cooker does, one notification per reply."""
+    """Answer commands the way the cooker does, in notifications of 20 bytes."""
 
     def __init__(self) -> None:
         """Initialize the fake cooker."""
@@ -35,6 +35,7 @@ class FakeCooker:
         }
         self.set_temp_reply: str | None = None
         self.set_unit_reply: str | None = None
+        self.chunk_size = 20
         self.written: list[str] = []
         self.notify: Callable[[object, bytearray], None] | None = None
         self.disconnected: Callable[[object], None] | None = None
@@ -66,9 +67,11 @@ class FakeCooker:
             reply = self.replies[command]
         if reply is not None:
             assert self.notify is not None
-            asyncio.get_running_loop().call_soon(
-                self.notify, None, bytearray(f"{reply}\r".encode())
-            )
+            data = f"{reply}\r".encode()
+            for start in range(0, len(data), self.chunk_size):
+                asyncio.get_running_loop().call_soon(
+                    self.notify, None, bytearray(data[start : start + self.chunk_size])
+                )
 
     async def _disconnect(self) -> None:
         self.client.is_connected = False
@@ -122,6 +125,16 @@ async def test_get_state(cooker: FakeCooker, anova: AnovaBLE) -> None:
     assert cooker.connect.call_count == 1
     assert anova.is_connected
     assert anova.address == ANOVA_DISCOVERY_INFO.address
+
+
+async def test_reply_split_over_notifications(
+    cooker: FakeCooker, anova: AnovaBLE
+) -> None:
+    """Test a reply split over several notifications is joined."""
+    cooker.chunk_size = 3
+    state = await anova.async_get_state()
+    assert state.running is True
+    assert state.target_temperature == 56.5
 
 
 async def test_start_stop(cooker: FakeCooker, anova: AnovaBLE) -> None:

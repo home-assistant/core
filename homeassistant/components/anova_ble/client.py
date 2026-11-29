@@ -1,9 +1,9 @@
 """Bluetooth client for the original Anova Precision Cooker.
 
 The cooker exposes one characteristic: ASCII commands ending in a carriage
-return are written to it, and each reply arrives as a single notification.
-Replies do not name the command they answer, so commands are sent one at a
-time under a lock.
+return are written to it, and replies end in a carriage return too. A reply
+longer than 20 bytes is split over several notifications. Replies do not name
+the command they answer, so commands are sent one at a time under a lock.
 """
 
 import asyncio
@@ -114,6 +114,7 @@ class AnovaBLE:
         self._client: BleakClientWithServiceCache | None = None
         self._lock = asyncio.Lock()
         self._reply: asyncio.Future[str] | None = None
+        self._reply_buffer = bytearray()
 
     @property
     def address(self) -> str:
@@ -236,6 +237,7 @@ class AnovaBLE:
     async def _async_command(self, command: str) -> str:
         client = await self._async_ensure_connected()
         reply = self._reply = asyncio.get_running_loop().create_future()
+        self._reply_buffer.clear()
         try:
             await client.write_gatt_char(
                 CHARACTERISTIC_UUID, f"{command}\r".encode(), response=False
@@ -255,7 +257,9 @@ class AnovaBLE:
         if self._reply is None or self._reply.done():
             _LOGGER.debug("%s: unexpected notification %r", self.address, data)
             return
-        self._reply.set_result(data.decode(errors="replace").strip())
+        self._reply_buffer += data
+        if self._reply_buffer.endswith(b"\r"):
+            self._reply.set_result(self._reply_buffer.decode(errors="replace").strip())
 
     def _handle_disconnect(self, _client: object) -> None:
         _LOGGER.debug("%s: disconnected", self.address)
