@@ -249,7 +249,7 @@ async def _async_get_recipes(call: ServiceCall) -> ServiceResponse:
             translation_domain=DOMAIN,
             translation_key="no_recipes_found",
         ) from err
-    return {"recipes": asdict(recipes)}
+    return {"recipes": {"items": [asdict(recipe) for recipe in recipes.items]}}
 
 
 async def _async_import_recipe(call: ServiceCall) -> ServiceResponse:
