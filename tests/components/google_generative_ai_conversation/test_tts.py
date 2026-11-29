@@ -608,7 +608,7 @@ async def test_tts_audio_stream_missing_sentence(
     stream.async_set_message_stream(_message())
 
     with pytest.raises(
-        HomeAssistantError, match="No audio returned for: Second sentence."
+        HomeAssistantError, match="No audio was returned for one sentence"
     ):
         _ = b"".join([chunk async for chunk in stream.async_stream_result()])
 
@@ -635,12 +635,12 @@ async def test_tts_audio_stream_without_message(hass: HomeAssistant) -> None:
     [
         pytest.param(
             [types.GenerateContentResponse(candidates=())],
-            "No audio returned for: Hello",
+            "No audio was returned for one sentence",
             id="no_candidates",
         ),
         pytest.param(
             [_stream_chunk(b"", "audio/L16;rate=24000")],
-            "No audio returned for: Hello",
+            "No audio was returned for one sentence",
             id="empty_payload",
         ),
         pytest.param(
