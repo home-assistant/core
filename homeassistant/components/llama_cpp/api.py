@@ -67,6 +67,8 @@ async def async_create_client(
     # Cache current platform data which gets added to each request
     # (caching done by library)
     _ = await hass.async_add_executor_job(client.platform_headers)
+    # Resolve the SDK's lazy chat imports before the first conversation.
+    _ = await hass.async_add_executor_job(lambda: client.chat.completions)
     return client
 
 
