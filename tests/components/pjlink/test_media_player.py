@@ -23,7 +23,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 from homeassistant.components import media_player
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from . import setup_pjlink_entry
@@ -303,6 +303,28 @@ async def test_select_source(mock_pjlink: MagicMock, hass: HomeAssistant) -> Non
     )
 
     mock_pjlink.sources.set.assert_awaited_with(Sources.Mode.VIDEO, "1")
+
+
+async def test_select_unknown_source(
+    mock_pjlink: MagicMock, hass: HomeAssistant
+) -> None:
+    """Test selecting an unknown source raises a translated validation error."""
+
+    mock_pjlink.power.get.return_value = Power.State.ON
+    await setup_pjlink_entry(hass)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            domain=media_player.DOMAIN,
+            service="select_source",
+            service_data={ATTR_ENTITY_ID: "media_player.test", "source": "UNKNOWN"},
+            blocking=True,
+        )
+
+    assert err.value.translation_domain == "pjlink"
+    assert err.value.translation_key == "source_not_found"
+    assert err.value.translation_placeholders == {"source": "UNKNOWN"}
+    mock_pjlink.sources.set.assert_not_awaited()
 
 
 _ERROR = PJLinkProjectorError("projector error")

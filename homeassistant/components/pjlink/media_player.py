@@ -13,10 +13,11 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PJLinkConfigEntry
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -143,7 +144,15 @@ class PjLinkDevice(MediaPlayerEntity):
     @override
     async def async_select_source(self, source: str) -> None:
         """Set the input source."""
-        mode, index = self._source_name_mapping[source]
+        try:
+            mode, index = self._source_name_mapping[source]
+        except KeyError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="source_not_found",
+                translation_placeholders={"source": source},
+            ) from err
+
         await self._async_run_command(
             lambda projector: projector.sources.set(mode, index)
         )

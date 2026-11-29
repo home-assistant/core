@@ -17,5 +17,10 @@
         }
       }
     }
+  },
+  "exceptions": {
+    "source_not_found": {
+      "message": "Input source {source} is not available."
+    }
   }
 }
