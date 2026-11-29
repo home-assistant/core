@@ -1325,7 +1325,11 @@ async def test_concurrent_control_writes_keep_both_changes(
         new_data: dict[str, Any], refresh: bool = False
     ) -> dict[str, Any]:
         """Write with a suspension point, which a real link has and a mock lacks."""
+        exercise_day = mock_envoy.data.generator_schedule.exercise_day
+        exercise_duration = mock_envoy.data.generator_schedule.exercise_duration
         await asyncio.sleep(0)
+        mock_envoy.data.generator_schedule.exercise_day = exercise_day
+        mock_envoy.data.generator_schedule.exercise_duration = exercise_duration
         # update raw to force coordinator data update
         mock_envoy.data.raw.update({randint(1, 100): {"target": new_data}})
         # mock the new values
