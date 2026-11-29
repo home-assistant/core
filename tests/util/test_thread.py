@@ -2,8 +2,11 @@
 
 import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 import math
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -342,6 +345,29 @@ def test_start_threading_atexits_reads_pythons_hook_list() -> None:
     assert called.is_set()
 
 
+def _run_child(code: str) -> str:
+    """Run code in a child interpreter and return what it printed.
+
+    The child gets its own process group, which is killed afterwards, so a
+    test that fails on a hanging exit leaves no pool worker behind.
+    """
+    with subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=Path(thread.__file__).parents[2],
+        start_new_session=True,
+    ) as child:
+        try:
+            stdout, _ = child.communicate(timeout=30)
+        finally:
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+
+    assert child.returncode == 0
+    return stdout
+
+
 # The child waits up to 60 s for threads at exit; the test allows 30 s, so a
 # wait for the shutdown timeout fails the test.
 _EXIT_CHILD = """
@@ -386,16 +412,7 @@ threading._shutdown = thread.deadlock_safe_shutdown
 )
 def test_deadlock_safe_shutdown_interpreter_exit(body: str, expected: str) -> None:
     """Test a real interpreter exit ends well before the shutdown timeout."""
-    result = subprocess.run(
-        [sys.executable, "-c", _EXIT_CHILD.format(body=body)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=True,
-        cwd=Path(thread.__file__).parents[2],
-    )
-
-    assert result.stdout == expected
+    assert _run_child(_EXIT_CHILD.format(body=body)) == expected
 
 
 _BLOCKED_CHILD = """
@@ -416,13 +433,4 @@ def test_deadlock_safe_shutdown_interpreter_exit_with_blocked_worker() -> None:
     The worker never ends, so the executor's exit hook, which joins it without
     a timeout, never ends either; both must be given up on at the deadline.
     """
-    result = subprocess.run(
-        [sys.executable, "-c", _BLOCKED_CHILD],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=True,
-        cwd=Path(thread.__file__).parents[2],
-    )
-
-    assert result.stdout == "worker blocked\n"
+    assert _run_child(_BLOCKED_CHILD) == "worker blocked\n"
