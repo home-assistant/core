@@ -287,20 +287,35 @@ async def test_confirmed_step_never_falls_back(
     ("mode", "hvac_mode"),
     [("6", HVACMode.FAN_ONLY), ("2", HVACMode.DRY)],
 )
+@pytest.mark.parametrize("echo_stemp", [False, True])
+@pytest.mark.parametrize("half_degree", [True, False])
 async def test_half_degree_in_mode_without_setpoint_learns_nothing(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     mode: str,
     hvac_mode: HVACMode,
+    echo_stemp: bool,
+    half_degree: bool,
 ) -> None:
-    """Fan and dry mode accept any setpoint, so they prove no resolution."""
-    fake = FakeBRP069(half_degree=True)
+    """Fan and dry mode prove no resolution and never fall back to whole degrees.
+
+    Adapters report stemp as M or -- there; echo_stemp covers a number.
+    """
+    fake = FakeBRP069(half_degree=half_degree)
+    fake.echo_stemp = echo_stemp
     entry = await _setup_brp069(hass, aioclient_mock, fake)
     await _set_hvac_mode(hass, hvac_mode)
     assert fake.mode == mode
+    fake.writes.clear()
 
-    await _set_temperature(hass, 22.5)
+    if half_degree:
+        await _set_temperature(hass, 22.5)
+    else:
+        with pytest.raises(HomeAssistantError) as err:
+            await _set_temperature(hass, 22.5)
+        assert isinstance(err.value.__cause__, DaikinCommandRejected)
 
+    assert fake.writes == ["22.5"]
     assert entry.runtime_data.device.target_temperature_step_status == "unknown"
     assert _step(hass) == 0.5
 
@@ -313,7 +328,7 @@ async def test_half_degree_with_mode_change_never_falls_back(
     fake = FakeBRP069(half_degree=False)
     entry = await _setup_brp069(hass, aioclient_mock, fake)
 
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             SERVICE_SET_TEMPERATURE,
@@ -325,6 +340,7 @@ async def test_half_degree_with_mode_change_never_falls_back(
             blocking=True,
         )
 
+    assert isinstance(err.value.__cause__, DaikinCommandRejected)
     assert fake.writes == ["22.5"]
     assert entry.runtime_data.device.target_temperature_step_status == "unknown"
 
@@ -333,7 +349,7 @@ async def test_half_degree_with_mode_change_never_falls_back(
 async def test_concurrent_half_degree_requests(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Two half degrees at once are both sent; the first one already learns."""
+    """Two half degrees requested at once are serialized and both fall back."""
     fake = FakeBRP069(half_degree=False)
     entry = await _setup_brp069(hass, aioclient_mock, fake)
 
@@ -346,20 +362,30 @@ async def test_concurrent_half_degree_requests(
 
 
 @pytest.mark.usefixtures("brp069_factory")
-async def test_concurrent_temperature_and_mode_change(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+@pytest.mark.parametrize(
+    ("mode_first", "writes"),
+    [(False, ["22.5", "25.0"]), (True, ["25.0", "22.5"])],
+)
+async def test_temperature_and_mode_change_in_either_order(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mode_first: bool,
+    writes: list[str],
 ) -> None:
-    """A mode change next to a half degree neither fails nor mislearns."""
+    """A half degree before or after a mode change is confirmed.
+
+    pydaikin serializes commands, so these two orders are the only outcomes.
+    """
     fake = FakeBRP069(half_degree=True)
     entry = await _setup_brp069(hass, aioclient_mock, fake)
+    commands = [_set_temperature(hass, 22.5), _set_hvac_mode(hass, HVACMode.COOL)]
 
-    await asyncio.gather(
-        _set_temperature(hass, 22.5), _set_hvac_mode(hass, HVACMode.COOL)
-    )
+    for command in reversed(commands) if mode_first else commands:
+        await command
 
     # The mode change sends the cool setpoint the adapter remembers (dt3)
+    assert fake.writes == writes
     assert fake.mode == "3"
-    assert "22.5" in fake.writes
     assert entry.runtime_data.device.target_temperature_step_status == "confirmed"
 
 

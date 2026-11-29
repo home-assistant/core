@@ -120,12 +120,15 @@ BRP069_HOST = "192.0.2.20"
 BRP069_MAC = "aabbccddeeff"
 
 _BRP069_CONTROL = (
-    "ret=OK,pow=1,mode={mode},adv=,stemp={stemp},shum=0,dt1=25.0,dt2=M,"
+    "ret=OK,pow=1,mode={mode},adv=,stemp={shown},shum=0,dt1=25.0,dt2=M,"
     "dt3=25.0,dt4={stemp},dt5={stemp},dt7=25.0,dh1=0,dh2=50,dh3=0,dh4=0,dh5=0,"
-    "dh7=0,dhh=50,b_mode={mode},b_stemp={stemp},b_shum=0,alert=255,f_rate=A,"
+    "dh7=0,dhh=50,b_mode={mode},b_stemp={shown},b_shum=0,alert=255,f_rate=A,"
     "b_f_rate=A,dfr1=A,dfr2=A,dfr3=A,dfr4=A,dfr5=A,dfr6=A,dfr7=A,dfrh=A,"
     "f_dir=0,b_f_dir=0,dfd1=0,dfd2=0,dfd3=0,dfd4=0,dfd5=0,dfd6=0,dfd7=0,dfdh=0"
 )
+
+# What adapters report as stemp in dry and fan mode, which have no setpoint
+_NO_SETPOINT_STEMP = {"2": "M", "6": "--"}
 
 
 class FakeBRP069:
@@ -133,20 +136,20 @@ class FakeBRP069:
 
     It answers like a real adapter: a unit without half-degree support
     rejects a half degree with PARAM NG, and an optional range is clamped
-    silently, as BRP069 adapters do.
+    silently, as BRP069 adapters do. In dry and fan mode it reports stemp
+    as M or --, unless echo_stemp is set.
     """
 
     def __init__(
         self,
         *,
         half_degree: bool,
-        ver: str | None = "1_14_88",
         clamp: tuple[int, int] | None = None,
     ) -> None:
         """Initialize the fake adapter."""
         self.half_degree = half_degree
-        self.ver = ver
         self.clamp = clamp
+        self.echo_stemp = False
         self.mode = "4"
         self.stemp = "22.0"
         self.writes: list[str] = []
@@ -161,9 +164,9 @@ class FakeBRP069:
     def _reply(self, url: URL) -> str:
         path = url.path
         if path == "/common/basic_info":
-            ver = f"ver={self.ver}," if self.ver is not None else ""
             return (
-                f"ret=OK,type=aircon,reg=eu,{ver}pow=1,err=0,name=%44%61%69%6b%69%6e,"
+                "ret=OK,type=aircon,reg=eu,ver=1_14_88,pow=1,err=0,"
+                "name=%44%61%69%6b%69%6e,"
                 f"method=home only,adp_kind=3,mac={BRP069_MAC},adp_mode=run,en_hol=0"
             )
         if path == "/aircon/get_model_info":
@@ -175,7 +178,10 @@ class FakeBRP069:
         if path == "/common/get_datetime":
             return "ret=OK,sta=1,cur=2026/11/5 10:00:00,reg=eu,dst=1,zone=0"
         if path == "/aircon/get_control_info":
-            return _BRP069_CONTROL.format(mode=self.mode, stemp=self.stemp)
+            shown = self.stemp
+            if not self.echo_stemp:
+                shown = _NO_SETPOINT_STEMP.get(self.mode, shown)
+            return _BRP069_CONTROL.format(mode=self.mode, stemp=self.stemp, shown=shown)
         if path == "/aircon/set_control_info":
             if self.fail_writes is not None:
                 raise self.fail_writes
