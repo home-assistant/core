@@ -22,10 +22,9 @@ from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigFlow,
     ConfigFlowResult,
-    _async_abort_entries_match,
 )
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_HOST, CONF_PASSWORD, CONF_PORT
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -198,23 +197,6 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
                 device_identity
             ):
                 raise data_entry_flow.AbortFlow("already_configured")
-
-    @callback
-    def _async_abort_other_entries_match(self, match_dict: dict[str, Any]) -> None:
-        """Abort when another entry matches, excluding the configured unique_id entry."""
-        configured = (
-            self.hass.config_entries.async_entry_for_domain_unique_id(
-                self.handler, self.unique_id
-            )
-            if self.unique_id is not None
-            else None
-        )
-        entries = [
-            entry
-            for entry in self._async_current_entries(include_ignore=False)
-            if configured is None or entry.entry_id != configured.entry_id
-        ]
-        _async_abort_entries_match(entries, match_dict)
 
     @override
     async def async_step_user(

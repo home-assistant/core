@@ -121,6 +121,7 @@ def test_format_manager_dsn(host: str, port: int, expected_dsn: str) -> None:
         ("tls://secret@192.168.0.1:27015", False),
         ("/secret@192.168.0.1:27015", False),
         ("esphome-hass://esphome/abc123", True),
+        ("rfc2217://192.168.0.1:23", False),
     ],
 )
 def test_is_serial_port(port: str, expected: bool) -> None:
