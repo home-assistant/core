@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import CLIENT_RESTORE_MAX_AGE, LOGGER, UNIFI_WIRELESS_CLIENTS
 from ..coordinator import (
+    FIREWALL_POLICY_POLL_INTERVAL,
     UPDATE_TIMEOUT,
     UnifiDataUpdateCoordinator,
     UnifiDeviceDataUpdateCoordinator,
@@ -60,6 +61,7 @@ class UnifiEntityLoader:
                 hub,
                 hub.api.firewall_policies,
                 disable_polling_on_endpoint_not_found=True,
+                poll_interval=FIREWALL_POLICY_POLL_INTERVAL,
             ),
             id(hub.api.object_oriented_network_configs): UnifiDataUpdateCoordinator(
                 hub,
