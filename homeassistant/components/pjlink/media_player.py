@@ -144,7 +144,12 @@ class PjLinkDevice(MediaPlayerEntity):
     @override
     async def async_select_source(self, source: str) -> None:
         """Set the input source."""
-        mode, index = self._source_name_mapping[source]
+        if not self._source_list_loaded:
+            await self._async_update_source_list()
+        try:
+            mode, index = self._source_name_mapping[source]
+        except KeyError as err:
+            raise HomeAssistantError("PJLink source is not available") from err
         await self._async_run_command(
             lambda projector: projector.sources.set(mode, index)
         )
