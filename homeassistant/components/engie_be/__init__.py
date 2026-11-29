@@ -274,6 +274,7 @@ async def _async_sync_households(
         agreements = dict(runtime_data.relations.data)
         if removed_bans := runtime_data.households.keys() - agreements.keys():
             await _async_remove_households(hass, entry, removed_bans)
+        _async_remove_stale_devices(dr.async_get(hass), entry, set(agreements))
         if new_agreements := {
             ban: agreement
             for ban, agreement in agreements.items()

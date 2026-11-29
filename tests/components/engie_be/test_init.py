@@ -1393,6 +1393,33 @@ async def test_inactive_agreement_after_empty_poll_removes_household(
     assert not _unique_ids(entity_registry, mock_config_entry, BAN)
 
 
+async def test_poll_after_empty_setup_removes_stale_devices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a poll that lists agreements removes the devices kept by a setup without any."""
+    client = mock_engie_client.return_value
+    mock_config_entry.add_to_hass(hass)
+    for ban in (BAN, BAN_2):
+        device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, ban)}
+        )
+    client.async_get_customer_account_relations.return_value = build_relations()
+    await setup_entry(hass, mock_config_entry)
+
+    await _change_agreements(hass, freezer, client, build_relations(BAN))
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN), mock_config_entry.entry_id
+    )
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN_2), mock_config_entry.entry_id
+    )
+
+
 async def test_remove_device_of_tracked_household(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
