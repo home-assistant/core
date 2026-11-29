@@ -63,12 +63,6 @@ STATUS:NEEDS-ACTION
 END:VTODO
 END:VCALENDAR"""
 
-RESULT_ITEM = {
-    "uid": "2",
-    "summary": "Cheese",
-    "status": "needs_action",
-}
-
 TODO_COMPLETED = """BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//E-Corp.//CalDAV Client//EN
@@ -324,17 +318,15 @@ async def test_supported_components(
 
 
 @pytest.mark.parametrize(
-    ("item_data", "expcted_save_args", "expected_item"),
+    ("item_data", "expected_save_args"),
     [
         (
             {},
             {"status": "NEEDS-ACTION", "summary": "Cheese"},
-            RESULT_ITEM,
         ),
         (
             {ATTR_DUE_DATE: "2023-11-18"},
             {"status": "NEEDS-ACTION", "summary": "Cheese", "due": date(2023, 11, 18)},
-            {**RESULT_ITEM, "due": "2023-11-18"},
         ),
         (
             {ATTR_DUE_DATETIME: "2023-11-18T08:30:00-06:00"},
@@ -343,7 +335,6 @@ async def test_supported_components(
                 "summary": "Cheese",
                 "due": datetime(2023, 11, 18, 14, 30, 00, tzinfo=UTC),
             },
-            {**RESULT_ITEM, "due": "2023-11-18T08:30:00-06:00"},
         ),
         (
             {ATTR_DESCRIPTION: "Make sure to get Swiss"},
@@ -352,7 +343,22 @@ async def test_supported_components(
                 "summary": "Cheese",
                 "description": "Make sure to get Swiss",
             },
-            {**RESULT_ITEM, "description": "Make sure to get Swiss"},
+        ),
+        (
+            {ATTR_ITEM: "Line\rtwo\x00"},
+            {"status": "NEEDS-ACTION", "summary": "Line\ntwo"},
+        ),
+        (
+            {ATTR_DESCRIPTION: "Line\r\ntwo\x7f"},
+            {"status": "NEEDS-ACTION", "summary": "Cheese", "description": "Line\ntwo"},
+        ),
+        (
+            {ATTR_ITEM: "\x00"},
+            {"status": "NEEDS-ACTION", "summary": ""},
+        ),
+        (
+            {ATTR_DESCRIPTION: "\x00"},
+            {"status": "NEEDS-ACTION", "summary": "Cheese"},
         ),
     ],
     ids=[
@@ -360,17 +366,19 @@ async def test_supported_components(
         "due_date",
         "due_datetime",
         "description",
+        "summary_control_characters",
+        "description_control_characters",
+        "summary_only_control_characters",
+        "description_only_control_characters",
     ],
 )
 @pytest.mark.freeze_time("2023-11-25 12:00:00+00:00")
 async def test_add_item(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    dav_client: Mock,
     calendar: Mock,
     item_data: dict[str, Any],
-    expcted_save_args: dict[str, Any],
-    expected_item: dict[str, Any],
+    expected_save_args: dict[str, Any],
 ) -> None:
     """Test adding an item to the list."""
     calendar.search.return_value = []
@@ -396,7 +404,7 @@ async def test_add_item(
     assert calendar.add_todo.call_args
     assert calendar.add_todo.call_args.kwargs == {
         "created": datetime(2023, 11, 25, 12, tzinfo=UTC),
-        **expcted_save_args,
+        **expected_save_args,
     }
     assert calendar.add_todo.call_args.kwargs["created"].tzinfo is UTC
 
@@ -2051,8 +2059,10 @@ async def test_update_after_failed_move(
 
 @pytest.mark.parametrize(
     "move",
-    [{"uid": "b"}, {"uid": "a", "previous_uid": "b"}],
-    ids=["item", "previous_item"],
+    [
+        pytest.param({"uid": "b"}, id="item"),
+        pytest.param({"uid": "a", "previous_uid": "b"}, id="previous_item"),
+    ],
 )
 async def test_move_item_removed_elsewhere(
     hass: HomeAssistant,
@@ -2391,6 +2401,14 @@ CHANGED_ELSEWHERE = {
 }
 
 
+ONLY_VOBJECT_READS = sorted_todo("a", "DTSTAMP:20010101T000000Z").replace(
+    "PRODID", "X-WR-CALNAME;Lists:a\nPRODID"
+)
+
+
+READ_BY_ICALENDAR = sorted_todo("a", "DTSTAMP:20010101T000000Z")
+
+
 @pytest.mark.parametrize(
     ("listed", "changed"),
     [
@@ -2453,6 +2471,13 @@ CHANGED_ELSEWHERE = {
             TODO_OVERRIDE_FIRST.replace("UID:b", "UID:a"),
             id="summary_with_occurrence_first",
         ),
+        pytest.param(
+            ONLY_VOBJECT_READS,
+            ONLY_VOBJECT_READS.replace("SUMMARY:a", "SUMMARY:b"),
+            id="summary_only_vobject_reads",
+        ),
+        pytest.param(ONLY_VOBJECT_READS, READ_BY_ICALENDAR, id="repaired"),
+        pytest.param(READ_BY_ICALENDAR, ONLY_VOBJECT_READS, id="made_unreadable"),
     ],
 )
 @pytest.mark.parametrize(
@@ -2482,6 +2507,7 @@ async def test_write_item_changed_elsewhere(
     server.store_ics("a", listed)
     server.store("c")
     await hass.config_entries.async_setup(config_entry.entry_id)
+    server.store("b", "CATEGORIES:Errands")
     server.store_ics("a", changed)
     stored = dict(server.todos)
 
@@ -2552,11 +2578,6 @@ async def test_update_item_goes_through(
     assert set(kept) <= set(lines)
 
 
-ONLY_VOBJECT_READS = sorted_todo("a", "DTSTAMP:20010101T000000Z").replace(
-    "PRODID", "X-WR-CALNAME;Lists:a\nPRODID"
-)
-
-
 @pytest.mark.parametrize(
     ("listed", "changed", "items"),
     [
@@ -2608,31 +2629,43 @@ async def test_remove_item_goes_through(
     assert list(server.todos) == ["b"]
 
 
-async def test_remove_item_only_vobject_reads_changed_elsewhere(
+async def test_update_item_icalendar_cant_read_isnt_refused_as_changed(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     server: FakeServer,
 ) -> None:
-    """Test an item icalendar can't read is kept if it changed since the list was read."""
+    """Test an update of an unchanged item icalendar can't read isn't refused as changed."""
     server.store_ics("a", ONLY_VOBJECT_READS)
     await hass.config_entries.async_setup(config_entry.entry_id)
-    server.store_ics("a", ONLY_VOBJECT_READS.replace("SUMMARY:a", "SUMMARY:b"))
-    stored = dict(server.todos)
 
-    with pytest.raises(HomeAssistantError) as err:
-        await hass.services.async_call(
-            TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["a"]},
-            target={TargetKey.ENTITY_ID: TEST_ENTITY},
-            blocking=True,
-        )
+    with pytest.raises(ValueError):
+        await update_item(hass, "a", **{ATTR_STATUS: "completed"})
 
-    assert err.value.translation_key == "item_changed"
-    assert server.todos == stored
+    assert server.todos["a"] == ONLY_VOBJECT_READS
 
 
-@pytest.mark.parametrize("etag_kind", ["weak", None], ids=["weak_etag", "no_etag"])
+async def test_update_item_repaired_elsewhere_goes_through_once_read(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    server: FakeServer,
+) -> None:
+    """Test an item icalendar can read again is updated after the refused update."""
+    server.store_ics("a", ONLY_VOBJECT_READS)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    server.store_ics("a", READ_BY_ICALENDAR)
+    with pytest.raises(HomeAssistantError):
+        await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+    await hass.async_block_till_done()
+
+    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+
+    assert "STATUS:COMPLETED" in server.todos["a"].splitlines()
+
+
+@pytest.mark.parametrize(
+    "etag_kind",
+    [pytest.param("weak", id="weak_etag"), pytest.param(None, id="no_etag")],
+)
 async def test_update_item_found_without_strong_etag(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -2836,11 +2869,18 @@ async def test_move_item_changed_elsewhere_keeps_that_change(
 
 @pytest.mark.parametrize(
     ("etag", "fixed_schedule_tag"),
-    [(None, None), ('W/"1"', None), (None, '"s"')],
-    ids=["strong_etag", "weak_etag", "schedule_tag_kept_on_change"],
+    [
+        pytest.param(None, None, id="strong_etag"),
+        pytest.param('W/"1"', None, id="weak_etag"),
+        pytest.param(None, '"s"', id="schedule_tag_kept_on_change"),
+    ],
 )
 @pytest.mark.parametrize(
-    "sync_token", ["token-2", "token-1"], ids=["report_changed", "report_missed"]
+    "sync_token",
+    [
+        pytest.param("token-2", id="report_changed"),
+        pytest.param("token-1", id="report_missed"),
+    ],
 )
 async def test_move_item_changed_elsewhere_during_move(
     hass: HomeAssistant,
@@ -3261,8 +3301,11 @@ async def test_update_item_spread_out_by_move(
 
 @pytest.mark.parametrize(
     ("etag", "fixed_schedule_tag"),
-    [(None, None), ('W/"1"', None), (None, '"s"')],
-    ids=["strong_etag", "weak_etag", "schedule_tag_kept_on_change"],
+    [
+        pytest.param(None, None, id="strong_etag"),
+        pytest.param('W/"1"', None, id="weak_etag"),
+        pytest.param(None, '"s"', id="schedule_tag_kept_on_change"),
+    ],
 )
 async def test_update_item_changed_elsewhere_after_lookup_with_schedule_tag(
     hass: HomeAssistant,
@@ -3330,10 +3373,13 @@ async def test_update_item_changed_elsewhere_after_own_save_failed(
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        (TodoServices.UPDATE_ITEM, {ATTR_ITEM: "a", ATTR_RENAME: "renamed"}),
-        (TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}),
+        pytest.param(
+            TodoServices.UPDATE_ITEM,
+            {ATTR_ITEM: "a", ATTR_RENAME: "renamed"},
+            id="update",
+        ),
+        pytest.param(TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}, id="remove"),
     ],
-    ids=["update", "remove"],
 )
 async def test_write_item_removed_elsewhere(
     hass: HomeAssistant,
@@ -3416,10 +3462,13 @@ async def test_update_item_again_while_it_is_saved(
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        (TodoServices.UPDATE_ITEM, {ATTR_ITEM: "a", ATTR_STATUS: "completed"}),
-        (TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}),
+        pytest.param(
+            TodoServices.UPDATE_ITEM,
+            {ATTR_ITEM: "a", ATTR_STATUS: "completed"},
+            id="update",
+        ),
+        pytest.param(TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}, id="remove"),
     ],
-    ids=["update", "remove"],
 )
 async def test_write_item_changed_elsewhere_and_read_while_waiting(
     hass: HomeAssistant,

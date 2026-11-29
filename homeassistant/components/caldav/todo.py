@@ -166,15 +166,17 @@ def _written_values_changed(shown: list[str], todos: list[Todo]) -> bool:
     """Return whether a property an update writes changed in any of the todos.
 
     The list is read with vobject, which reads some data icalendar can't. Such
-    a todo changed if its data did.
+    a todo counts as changed if its data differs.
     """
     for data, todo in zip(shown, todos, strict=True):
         if data == todo.data:
             continue
         try:
-            if _written_values(data) != _written_values(todo.data):
-                return True
+            shown_values = _written_values(data)
+            values = _written_values(todo.data)
         except ValueError:
+            return True
+        if shown_values != values:
             return True
     return False
 
@@ -182,11 +184,16 @@ def _written_values_changed(shown: list[str], todos: list[Todo]) -> bool:
 def _prepare_update(shown: str, todo: Todo) -> bool:
     """Return whether no property an update writes changed in the todo.
 
-    If none did, the occurrence the list shows is moved to the front, where
-    the update writes.
+    If none did and icalendar can read the todo, the occurrence the list
+    shows is moved to the front, where the update writes. A todo icalendar
+    can't read counts as changed if its data differs.
     """
-    shown_values = _written_values(shown)
-    if shown_values != _written_values(todo.data):
+    try:
+        shown_values = _written_values(shown)
+        values = _written_values(todo.data)
+    except ValueError:
+        return shown == todo.data
+    if shown_values != values:
         return False
     # vobject, which the list is read with, shows the first occurrence
     _shown_first(next(iter(shown_values)), todo)
@@ -417,12 +424,12 @@ class WebDavTodoListEntity(TodoListEntity):
         """Add an item to the To-do list."""
         item_data: dict[str, Any] = {"created": dt_util.utcnow()}
         if summary := item.summary:
-            item_data["summary"] = summary
+            item_data["summary"] = _text(summary)
         if status := item.status:
             item_data["status"] = TODO_STATUS_MAP_INV.get(status, "NEEDS-ACTION")
         if due := item.due:
             item_data["due"] = due
-        if description := item.description:
+        if description := _text(item.description or ""):
             item_data["description"] = description
         try:
             await self.hass.async_add_executor_job(
