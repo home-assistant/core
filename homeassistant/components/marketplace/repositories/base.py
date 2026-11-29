@@ -87,9 +87,10 @@ README_FILENAMES = (
 )
 
 # A README in another language next to README.md, such as README.de.md or
-# README.pt-BR.md, named with the language tags of the translations
+# README.pt-BR.md or README.pt_BR.md, named with the language tags of the
+# translations
 TRANSLATED_README = re.compile(
-    r"readme\.([a-z]{2,3}(?:-[a-z0-9]+)*)\.md", re.IGNORECASE
+    r"readme\.([a-z]{2,3}(?:[-_][a-z0-9]+)*)\.md", re.IGNORECASE
 )
 
 TOPIC_FILTER = (
@@ -507,6 +508,9 @@ class Repository:
         self._installed_treefiles: tuple[str, list[str] | None] | None = None
         # Pages asked for at once fetch the installed files only once
         self._installed_treefiles_lock = Lock()
+        # The READMEs in other languages of one version, by filename
+        self._translated_readmes: tuple[str, dict[str, str]] | None = None
+        self._translated_readmes_lock = Lock()
         self.ref: str | None = None
         self.logger = LOGGER
         # Two installs of one repository would write over each other's files
@@ -1014,11 +1018,13 @@ class Repository:
         costs no request. An installed version that is not the one of the tree
         costs one request for its files, once per version. The best match of the
         language wins, as for the languages of conversation agents. It is fetched
-        for every page, like the README after a restart, so it always matches the
-        version to install.
+        once per version and filename, for the default branch once per commit.
         """
         treefiles = self.treefiles
         installed = self.data.installed_version or self.data.installed_commit
+        if installed == self.data.default_branch:
+            # Stored data can name the installed branch instead of its commit
+            installed = self.data.installed_commit or installed
         version = installed if self.data.installed else self.tree_ref
         # An installed repository shows the README of the installed version,
         # which can name its translations differently than the version of the tree
@@ -1039,10 +1045,34 @@ class Repository:
             return ""
 
         filename = readmes[languages[0]]
+        if version is not None and version == self.data.default_branch:
+            # The branch moves with every commit, its commit does not
+            version = self.data.last_commit or version
+        if version is None:
+            return await self._async_download_translated_readme(filename, None) or ""
+
+        async with self._translated_readmes_lock:
+            if (
+                self._translated_readmes is None
+                or self._translated_readmes[0] != version
+            ):
+                self._translated_readmes = (version, {})
+            cached = self._translated_readmes[1]
+            if (content := cached.get(filename)) is None:
+                content = await self._async_download_translated_readme(
+                    filename, version
+                )
+                # A failed download is tried again on the next page
+                if content is not None:
+                    cached[filename] = content
+        return content or ""
+
+    async def _async_download_translated_readme(
+        self, filename: str, version: str | None
+    ) -> str | None:
+        """Download a translated README, None when the download failed."""
         try:
-            return (
-                await self.get_documentation(filename=filename, version=version) or ""
-            )
+            return await self.get_documentation(filename=filename, version=version)
         except UnicodeDecodeError:
             # README.md is still there to show
             self.logger.warning("%s %s is not UTF-8", self.string, filename)
@@ -1286,13 +1316,14 @@ class Repository:
         self._async_dispatch_install_progress(False)
 
     def _clear_readme_cache(self) -> None:
-        """Clear the cached README, so the next info request fetches it again.
+        """Clear the cached READMEs, so the next info request fetches them again.
 
         The cached README is of the version installed before, whose addresses
         can point at files the version installed now no longer has.
         """
         self.additional_info = ""
         self.updated_info = False
+        self._translated_readmes = None
 
     async def async_post_installation(self) -> None:
         """Run post install steps."""

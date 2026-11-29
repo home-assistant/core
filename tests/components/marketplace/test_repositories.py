@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 import zipfile
 
 from aiogithubapi import GitHubAuthenticationException, GitHubReleaseAssetModel
@@ -926,6 +926,7 @@ async def test_repository_page_ignores_info_file(
         pytest.param("de-CH", "README.de.md", id="region"),
         pytest.param("pt-BR", "README.pt-BR.md", id="region_file"),
         pytest.param("pt", "README.pt-BR.md", id="language_of_region_file"),
+        pytest.param("zh-TW", "README.zh_TW.md", id="underscore_file"),
     ],
 )
 async def test_translated_readme(
@@ -940,6 +941,7 @@ async def test_translated_readme(
         "README.md",
         "README.de.md",
         "README.pt-BR.md",
+        "README.zh_TW.md",
         "docs/README.fr.md",
     ]
 
@@ -968,6 +970,192 @@ async def test_translated_readme_from_the_version_of_the_tree(
     response_mocker.add(url, mocked_response(url, content=b"1.0.0"))
 
     assert await repository.async_get_translated_readme("de") == "1.0.0"
+
+
+async def test_translated_readme_fetched_once_per_version(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a translated README is downloaded once per version and filename."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md", "README.fr.md"]
+    repository.tree_ref = "1.0.0"
+
+    with patch.object(
+        repository, "get_documentation", return_value="Translated"
+    ) as get_documentation:
+        assert await repository.async_get_translated_readme("de") == "Translated"
+        assert await repository.async_get_translated_readme("de") == "Translated"
+        assert await repository.async_get_translated_readme("fr") == "Translated"
+        repository.tree_ref = "2.0.0"
+        assert await repository.async_get_translated_readme("de") == "Translated"
+        assert await repository.async_get_translated_readme("de") == "Translated"
+        repository.tree_ref = "1.0.0"
+        assert await repository.async_get_translated_readme("de") == "Translated"
+
+    # Only the READMEs of the version shown are kept
+    assert get_documentation.call_args_list == [
+        call(filename="README.de.md", version="1.0.0"),
+        call(filename="README.fr.md", version="1.0.0"),
+        call(filename="README.de.md", version="2.0.0"),
+        call(filename="README.de.md", version="1.0.0"),
+    ]
+
+
+async def test_translated_readme_of_a_branch_fetched_again_after_install(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a translated README is downloaded again after an install, as README.md."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md"]
+    # A branch other than the default branch, which has no known commit
+    repository.data.installed = True
+    repository.data.installed_version = "dev"
+
+    with patch.object(
+        repository, "get_documentation", side_effect=["First", "Second"]
+    ) as get_documentation:
+        assert await repository.async_get_translated_readme("de") == "First"
+        assert await repository.async_get_translated_readme("de") == "First"
+        # The branch was installed again at its newest commit
+        repository._end_install()
+        assert await repository.async_get_translated_readme("de") == "Second"
+
+    assert get_documentation.call_args_list == [
+        call(filename="README.de.md", version="dev"),
+        call(filename="README.de.md", version="dev"),
+    ]
+
+
+async def test_translated_readme_fetched_once_at_a_time(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test pages asked for at once download a translated README once."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md"]
+    repository.tree_ref = "1.0.0"
+    content: Future[str] = Future()
+
+    async def get_documentation_later(**_: str) -> str:
+        return await content
+
+    with patch.object(
+        repository, "get_documentation", side_effect=get_documentation_later
+    ) as get_documentation:
+        pages = gather(
+            repository.async_get_translated_readme("de"),
+            repository.async_get_translated_readme("de"),
+        )
+        await sleep(0)
+        content.set_result("Translated")
+        assert await pages == ["Translated", "Translated"]
+
+    get_documentation.assert_called_once_with(filename="README.de.md", version="1.0.0")
+
+
+async def test_translated_readme_of_the_default_branch_per_commit(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a translated README of the default branch is downloaded per commit."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md"]
+    repository.tree_ref = "main"
+    repository.data.default_branch = "main"
+    repository.data.last_commit = "1234567"
+
+    with patch.object(
+        repository, "get_documentation", side_effect=["First", "Second"]
+    ) as get_documentation:
+        assert await repository.async_get_translated_readme("de") == "First"
+        assert await repository.async_get_translated_readme("de") == "First"
+        # A new commit, found by the refresh of the repository
+        repository.data.last_commit = "89abcde"
+        assert await repository.async_get_translated_readme("de") == "Second"
+
+    assert get_documentation.call_args_list == [
+        call(filename="README.de.md", version="1234567"),
+        call(filename="README.de.md", version="89abcde"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "installed_version",
+    [
+        pytest.param(None, id="commit"),
+        pytest.param("main", id="branch_name"),
+    ],
+)
+async def test_translated_readme_of_an_installed_default_branch(
+    marketplace: MarketplaceManager, installed_version: str | None
+) -> None:
+    """Test a translated README of an installed branch is the one of its commit."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    # A newer commit renamed the translation of the installed commit
+    repository.treefiles = ["README.md", "README.de-DE.md"]
+    repository.tree_ref = "main"
+    repository.data.default_branch = "main"
+    repository.data.last_commit = "89abcde"
+    repository.data.installed = True
+    repository.data.installed_version = installed_version
+    repository.data.installed_commit = "1234567"
+
+    with (
+        patch.object(
+            repository,
+            "get_tree",
+            return_value=_tree(("README.md", False), ("README.de.md", False)),
+        ) as get_tree,
+        patch.object(
+            repository, "get_documentation", return_value="Installed"
+        ) as get_documentation,
+    ):
+        assert await repository.async_get_translated_readme("de") == "Installed"
+        assert await repository.async_get_translated_readme("de") == "Installed"
+
+    get_tree.assert_called_once_with("1234567")
+    get_documentation.assert_called_once_with(
+        filename="README.de.md", version="1234567"
+    )
+
+
+@pytest.mark.parametrize(
+    ("downloaded", "expected", "downloads"),
+    [
+        pytest.param(
+            [None, "Translated"], ["", "Translated", "Translated"], 2, id="failed"
+        ),
+        pytest.param(
+            UnicodeDecodeError("utf-8", b"\xf6", 0, 1, "invalid start byte"),
+            ["", "", ""],
+            1,
+            id="not_utf8",
+        ),
+    ],
+)
+async def test_translated_readme_failed_download_not_kept(
+    marketplace: MarketplaceManager,
+    downloaded: list[str | None] | Exception,
+    expected: list[str],
+    downloads: int,
+) -> None:
+    """Test a failed download is tried again, a README that is not UTF-8 is not."""
+    repository = Repository(marketplace)
+    repository.data.full_name = REPOSITORY_INTEGRATION
+    repository.treefiles = ["README.md", "README.de.md"]
+    repository.tree_ref = "1.0.0"
+
+    with patch.object(
+        repository, "get_documentation", side_effect=downloaded
+    ) as get_documentation:
+        assert [
+            await repository.async_get_translated_readme("de") for _ in expected
+        ] == expected
+
+    assert get_documentation.call_count == downloads
 
 
 async def test_translated_readme_not_utf8(
