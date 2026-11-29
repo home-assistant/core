@@ -20,7 +20,7 @@ def _redact_port_credentials(port: str) -> str:
     rest = port.removeprefix("tls://")
     if "@" not in rest:
         return port
-    _, host_port = rest.split("@", 1)
+    _, host_port = rest.rsplit("@", 1)
     return f"{'tls://' if tls else ''}{REDACTED}@{host_port}"
 
 
