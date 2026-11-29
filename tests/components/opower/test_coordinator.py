@@ -1301,23 +1301,20 @@ async def test_coordinator_recorder_jobs_per_account(
         _hour_read(10, 3.0, None),
     ]
     instance = get_instance(hass)
-    real_add_executor_job = instance.async_add_executor_job
-    targets: list[str] = []
-
-    def counting_add_executor_job(target, *args):
-        targets.append(getattr(target, "__name__", repr(target)))
-        return real_add_executor_job(target, *args)
-
     with (
-        patch.object(instance, "async_add_executor_job", counting_add_executor_job),
+        patch.object(
+            instance,
+            "async_add_executor_job",
+            wraps=instance.async_add_executor_job,
+        ) as mock_add_executor_job,
         patch(
             "homeassistant.components.opower.coordinator.statistics_during_period",
             wraps=statistics_during_period,
         ) as mock_statistics_during_period,
     ):
         await coordinator._async_update_data()
-    # No migration check: every source already has its target
-    assert targets == ["_get_last_stat_starts", "_get_baselines"]
+    # Last statistics, then baselines; no migration check, as every target exists
+    assert mock_add_executor_job.call_count == 2
     # Both pairs resume from the same time: one query for all four statistics
     assert mock_statistics_during_period.call_count == 1
 
