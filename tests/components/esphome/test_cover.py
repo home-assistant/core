@@ -4,6 +4,7 @@ from unittest.mock import call
 
 from aioesphomeapi import (
     APIClient,
+    APIVersion,
     CoverInfo,
     CoverOperation,
     CoverState as ESPHomeCoverState,
@@ -13,14 +14,15 @@ from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityFeature,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import TargetKey
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, TargetKey
 from homeassistant.core import HomeAssistant
 
-from .conftest import MockESPHomeDeviceType
+from .conftest import MockESPHomeDeviceType, reconnect_with_updated_entity_info
 
 
 async def test_cover_entity(
@@ -189,3 +191,29 @@ async def test_cover_entity_without_position(
     assert state.state == CoverState.OPENING
     assert ATTR_CURRENT_TILT_POSITION not in state.attributes
     assert ATTR_CURRENT_POSITION not in state.attributes
+
+
+async def test_cover_stop_support_on_api_upgrade(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Use the new API version to calculate cover capabilities on reconnect."""
+    mock_client.api_version = APIVersion(1, 7)
+    info = [CoverInfo(key=1, name="Blind", supports_stop=False)]
+    device = await mock_esphome_device(
+        mock_client=mock_client, entity_info=info, states=[ESPHomeCoverState(key=1)]
+    )
+    entity_id = "cover.test_blind"
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.STOP
+
+    mock_client.api_version = APIVersion(1, 8)
+    await reconnect_with_updated_entity_info(hass, device, info)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+        CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
+    )
