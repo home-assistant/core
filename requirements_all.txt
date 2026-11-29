@@ -2408,7 +2408,7 @@ pyintesishome==2.5.0
 pyipma==3.0.10
 
 # homeassistant.components.iqvia
-pyiqvia==2022.04.0
+pyiqvia==2023.12.0
 
 # homeassistant.components.irish_rail_transport
 pyirishrail==0.0.2
