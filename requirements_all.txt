@@ -2662,7 +2662,7 @@ pyrejseplan==1.0.9
 pyrepetierng==0.1.0
 
 # homeassistant.components.risco
-pyrisco==0.8.1
+pyrisco==0.9.0
 
 # homeassistant.components.thread
 pyroute2==0.9.6
