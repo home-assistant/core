@@ -15,7 +15,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.device_tracker.const import DEFAULT_CONSIDER_HOME
-from homeassistant.components.ubus import async_setup, async_unload_entry
+from homeassistant.components.ubus import async_unload_entry
 from homeassistant.components.ubus.const import (
     DATA_UBUS,
     DOMAIN,
@@ -226,57 +226,6 @@ async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
     }
 
 
-async def test_setup_rerun_keeps_hub_reservation(
-    hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
-) -> None:
-    """Test a re-run of component setup keeps the hub reservation.
-
-    The hub lifecycle manager owns the hub's identity, so a re-run must
-    not replace it: a fresh manager would let the next setup reserve a
-    second hub instead of merging into the reserved one.
-    """
-    _mock, _ubus = mock_ubus_by_host
-    hub = MockConfigEntry(
-        domain=DOMAIN,
-        data={},
-        title=HUB_TITLE,
-        entry_id="00000000000000000000000000A",
-        subentries_data=[router_subentry_data(MOCK_CONFIG)],
-    )
-    hub.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
-    manager = hass.data[DATA_UBUS]
-
-    # A setup re-run is unreachable through the normal pipeline, which
-    # sets a component up once, so the setup is called directly.
-    # pylint: disable-next=home-assistant-tests-direct-async-setup
-    assert await async_setup(hass, {})
-    assert hass.data[DATA_UBUS] is manager
-
-    # A legacy entry set up after the re-run still merges into the
-    # reserved hub instead of reserving one of its own.
-    legacy = MockConfigEntry(
-        domain=DOMAIN,
-        data=MOCK_HOST_CONFIG_B,
-        title=MOCK_HOST_B,
-        entry_id="00000000000000000000000000B",
-    )
-    legacy.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(legacy.entry_id)
-    await hass.async_block_till_done()
-
-    assert hub.state is ConfigEntryState.LOADED
-    assert [entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)] == [
-        hub.entry_id
-    ]
-    assert {subentry.title for subentry in hub.subentries.values()} == {
-        MOCK_HOST,
-        MOCK_HOST_B,
-    }
-
-
 async def test_hub_merge_skips_candidate_reenabled_mid_loop(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -360,6 +309,97 @@ async def test_hub_merge_skips_candidate_reenabled_mid_loop(
     }
 
 
+async def test_late_merge_hub_disabled_mid_merge_keeps_entrant(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the merge finds the hub disabled by a recheck under its lock.
+
+    The hub is disabled while the entrant waits on the hub's setup lock
+    to merge into it: the merge re-checks the hub under the lock, finds
+    it disabled, and leaves the entrant in place instead of merging its
+    routers into a hub which polls nothing. The entrant then takes the
+    hub and consolidates the disabled one.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert hub.state is ConfigEntryState.LOADED
+
+    # An unloaded hub keeps its reservation, so the entrant's setup is a
+    # late merge which queues on the hub's setup lock.
+    assert await hass.config_entries.async_unload(hub.entry_id)
+    await hass.async_block_till_done()
+    entrant = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    entrant.add_to_hass(hass)
+
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_lock() -> None:
+        async with hub.setup_lock:
+            held.set()
+            await release.wait()
+
+    holder = hass.async_create_task(hold_lock())
+    await held.wait()
+    setup_task = hass.async_create_task(
+        hass.config_entries.async_setup(entrant.entry_id)
+    )
+    async with asyncio.timeout(10):
+        while entrant.state is not ConfigEntryState.SETUP_IN_PROGRESS:
+            await asyncio.sleep(0)
+    disable = hass.async_create_task(
+        hass.config_entries.async_set_disabled_by(
+            hub.entry_id, ConfigEntryDisabler.USER
+        )
+    )
+    # The flag flips before the disable touches the hub's lock, so
+    # waiting on it guarantees the merge's recheck under the lock sees it.
+    async with asyncio.timeout(10):
+        while hub.disabled_by is None:
+            await asyncio.sleep(0)
+    release.set()
+    async with asyncio.timeout(10):
+        await asyncio.gather(holder, disable, setup_task)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The merge found the hub disabled and left the entrant in place: it
+    # took the hub, kept its own router, and consolidated the disabled
+    # hub's router with the warning which clears when its subentry goes.
+    assert entrant.state is ConfigEntryState.LOADED
+    assert hass.config_entries.async_entries(DOMAIN) == [entrant]
+    assert {subentry.unique_id for subentry in entrant.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+    }
+    subentry = next(
+        subentry
+        for subentry in entrant.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"migration_disabled_entry_{subentry.subentry_id}"
+        )
+        is not None
+    )
+
+
 async def test_migration_survives_candidate_removal_winning_lock_queue(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -408,23 +448,24 @@ async def test_migration_survives_candidate_removal_winning_lock_queue(
     # migration reaches the candidate, so the candidate is still
     # registered when the migration lists the entries; the migration must
     # cope with it disappearing before it wins the lock itself.
-    migrated = asyncio.Event()
-    real_migrate = HubLifecycleManager._async_migrate_other
+    listed = asyncio.Event()
+    real_entries = ConfigEntries.async_entries
 
-    async def spy_migrate(
-        self,
-        hub_entry: ConfigEntry,
-        entry: ConfigEntry,
-        holding_setup_lock: bool = False,
-    ) -> bool:
-        if entry is candidate:
-            migrated.set()
-        return await real_migrate(self, hub_entry, entry, holding_setup_lock)
+    def gate_entries(
+        domain: str | None = None,
+        include_ignore: bool = True,
+        include_disabled: bool = True,
+    ) -> list[ConfigEntry]:
+        if domain == DOMAIN:
+            listed.set()
+        return real_entries(
+            hass.config_entries, domain, include_ignore, include_disabled
+        )
 
-    with patch.object(HubLifecycleManager, "_async_migrate_other", spy_migrate):
+    with patch.object(ConfigEntries, "async_entries", side_effect=gate_entries):
         setup_task = hass.async_create_task(async_setup_component(hass, DOMAIN, {}))
         async with asyncio.timeout(10):
-            await migrated.wait()
+            await listed.wait()
         release.set()
         async with asyncio.timeout(10):
             await asyncio.gather(holder, removal, setup_task)
@@ -518,6 +559,12 @@ async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
         subentries_data=[router_subentry_data(MOCK_CONFIG)],
     )
     hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert hub.state is ConfigEntryState.LOADED
+
+    # The entrant appears only after the hub is set up, so the startup
+    # consolidation has nothing to merge: its setup is a late merge.
     entrant = MockConfigEntry(
         domain=DOMAIN,
         data=MOCK_HOST_CONFIG_B,
@@ -525,9 +572,6 @@ async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
         entry_id="00000000000000000000000000B",
     )
     entrant.add_to_hass(hass)
-    manager = HubLifecycleManager(hass)
-    hass.data[DATA_UBUS] = manager
-    assert await manager.async_entry_setup(hub) is False
 
     # Hold the hub's setup lock so both the removal and the merge queue
     # on it; the removal was created first, so it wins.
@@ -542,28 +586,17 @@ async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
     holder = hass.async_create_task(hold_lock())
     await held.wait()
     removal = hass.async_create_task(hass.config_entries.async_remove(hub.entry_id))
-    merging = asyncio.Event()
-    real_migrate = HubLifecycleManager._async_migrate_other
-
-    async def spy_migrate(
-        self,
-        hub_entry: ConfigEntry,
-        entry: ConfigEntry,
-        holding_setup_lock: bool = False,
-    ) -> bool:
-        if entry is entrant:
-            merging.set()
-        return await real_migrate(self, hub_entry, entry, holding_setup_lock)
-
-    with patch.object(HubLifecycleManager, "_async_migrate_other", spy_migrate):
-        setup_task = hass.async_create_task(
-            hass.config_entries.async_setup(entrant.entry_id)
-        )
-        async with asyncio.timeout(10):
-            await merging.wait()
-        release.set()
-        async with asyncio.timeout(10):
-            await asyncio.gather(holder, removal, setup_task)
+    setup_task = hass.async_create_task(
+        hass.config_entries.async_setup(entrant.entry_id)
+    )
+    # The entrant merges into the hub and waits on its setup lock; let
+    # the merge queue behind the removal before the release.
+    async with asyncio.timeout(10):
+        while entrant.state is not ConfigEntryState.SETUP_IN_PROGRESS:
+            await asyncio.sleep(0)
+    release.set()
+    async with asyncio.timeout(10):
+        await asyncio.gather(holder, removal, setup_task)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # The removal won the lock, so the merge found no hub: the entrant
@@ -571,8 +604,7 @@ async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
     # own coordinator.
     assert hass.config_entries.async_get_entry(hub.entry_id) is None
     assert entrant.state is ConfigEntryState.LOADED
-    assert manager.hub is entrant
-    assert manager._merging == set()
+    assert hass.data[DATA_UBUS].hub is entrant
     assert issue_registry.issues == {}
 
 
@@ -630,27 +662,80 @@ async def test_consolidation_skips_disabled_entry_in_failed_unload(
     assert issue_registry.issues == {}
 
 
-async def test_hub_property_excludes_merging_entries(hass: HomeAssistant) -> None:
-    """Test the hub property ignores an entry which is merging into the hub.
+async def test_hub_property_excludes_merging_entries(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test the hub election ignores an entry which is merging into the hub.
 
-    An entry marked merging is owned by the merge in flight, so an
-    import or a late consolidation must not elect it as the hub and
-    merge it into itself.
+    The hub's removal clears the reservation while the entrant is still
+    waiting on the hub's lock to merge, so the election which runs then
+    must not pick the entrant: it is owned by the merge in flight, and
+    merging it into itself would wait on its own setup lock.
     """
-    manager = HubLifecycleManager(hass)
-    hass.data[DATA_UBUS] = manager
-    legacy = MockConfigEntry(
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert hub.state is ConfigEntryState.LOADED
+    entrant = MockConfigEntry(
         domain=DOMAIN,
         data=MOCK_HOST_CONFIG_B,
         title=MOCK_HOST_B,
         entry_id="00000000000000000000000000B",
     )
-    legacy.add_to_hass(hass)
-    assert manager.hub is legacy
-    manager._merging.add(legacy.entry_id)
-    assert manager.hub is None
-    manager._merging.discard(legacy.entry_id)
-    assert manager.hub is legacy
+    entrant.add_to_hass(hass)
+
+    # Hold the hub's setup lock so the entrant's merge queues on it,
+    # with a removal queued ahead of the merge.
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_lock() -> None:
+        async with hub.setup_lock:
+            held.set()
+            await release.wait()
+
+    holder = hass.async_create_task(hold_lock())
+    await held.wait()
+    real_remove = ConfigEntries.async_remove
+    elected: list[ConfigEntry | None] = []
+
+    async def remove_and_evaluate(entry_id: str) -> dict[str, Any]:
+        if entry_id == hub.entry_id:
+            # The removal holds the hub's lock, so the entrant is still
+            # mid-merge when the reservation clears.
+            result = await real_remove(hass.config_entries, entry_id)
+            elected.append(hass.data[DATA_UBUS].hub)
+            return result
+        return await real_remove(hass.config_entries, entry_id)
+
+    with patch.object(ConfigEntries, "async_remove", side_effect=remove_and_evaluate):
+        removal = hass.async_create_task(hass.config_entries.async_remove(hub.entry_id))
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(entrant.entry_id)
+        )
+        async with asyncio.timeout(10):
+            while entrant.state is not ConfigEntryState.SETUP_IN_PROGRESS:
+                await asyncio.sleep(0)
+        release.set()
+        async with asyncio.timeout(10):
+            await asyncio.gather(holder, removal, setup_task)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The election saw only the merging entrant, so it returned no hub
+    # instead of it; the entrant then took the hub for itself.
+    assert elected == [None]
+    assert hass.config_entries.async_get_entry(hub.entry_id) is None
+    assert entrant.state is ConfigEntryState.LOADED
+    assert hass.data[DATA_UBUS].hub is entrant
 
 
 async def test_entry_setup_refuses_newer_schema_entries(
@@ -696,15 +781,17 @@ async def test_entry_setup_refuses_newer_schema_entries(
     await hass.async_block_till_done()
 
 
-async def test_collision_repair_survives_hub_removal(
+async def test_collision_notice_survives_hub_removal(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test the collision repair does not link to a removed hub.
+    """Test the collision notice is a log line which survives the hub's removal.
 
-    The hub can be removed between the transfer and the repair: the
+    The hub can be removed between the transfer and the notice: the
     merge removes the colliding entry last, and a removal which takes
-    the hub with it leaves no entry to link the notice to.
+    the hub with it leaves no entry to link a repair to, so the notice
+    is logged instead, which is safe without the hub.
     """
     hub = MockConfigEntry(
         domain=DOMAIN,
@@ -735,10 +822,15 @@ async def test_collision_repair_survives_hub_removal(
     await hass.async_block_till_done()
 
     # The hub went with its routers, so the colliding entry was
-    # removed and there is nothing left to repair.
+    # removed and nothing was left to repair; the log still records
+    # the host the hub kept.
     assert hass.config_entries.async_get_entry(hub.entry_id) is None
     assert hass.config_entries.async_get_entry(legacy.entry_id) is None
     assert issue_registry.issues == {}
+    assert any(
+        f"Host {MOCK_HOST} already exists on the hub" in record.message
+        for record in caplog.records
+    )
 
 
 @pytest.mark.parametrize(

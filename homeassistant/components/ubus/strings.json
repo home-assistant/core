@@ -87,10 +87,6 @@
       "description": "The OpenWrt (ubus) entry for `{host}` could not be migrated to the main entry, so it was left in place. To retry the migration:\n\n1. Check the Home Assistant log for the migration error and address its cause.\n2. Restart Home Assistant to retry the migration.",
       "title": "Failed to migrate router {host}"
     },
-    "migration_host_collision": {
-      "description": "The OpenWrt (ubus) entry for `{host}` was removed because the main entry already tracks a router with the same host, so the router continues to be tracked through the `{host}` subentry on the main entry, with its settings. To track the router with different settings, update that subentry; to stop tracking it, delete the subentry, which also clears this notice.",
-      "title": "Duplicate router {host} was removed"
-    },
     "migration_hub_reload_failed": {
       "description": "The OpenWrt (ubus) entry for `{host}` was moved to the main entry, but the main entry could not be reloaded afterwards. Its routers may be untracked and the moved tracker ids may not be normalized. Restart Home Assistant to finish the migration.",
       "title": "Failed to reload main entry for router {host}"

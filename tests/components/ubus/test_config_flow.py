@@ -572,6 +572,43 @@ async def test_subentry_reconfigure_host_collision_form_error(
     assert result["reason"] == "reconfigure_successful"
 
 
+async def test_subentry_reconfigure_refuses_data_host_form_error(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test reconfiguring a router to the host in the entry's data is refused.
+
+    An entry which still carries its router in data converts it into a
+    subentry on setup, so reconfiguring another subentry to that host
+    would collide with the converted one.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_CONFIG,
+        title=MOCK_HOST,
+        subentries_data=[router_subentry_data(MOCK_HOST_CONFIG_B)],
+    )
+    entry.add_to_hass(hass)
+    subentry = next(iter(entry.subentries.values()))
+
+    result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input=MOCK_CONFIG
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "already_configured"}
+    assert entry.subentries[subentry.subentry_id].data[CONF_HOST] == MOCK_HOST_B
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input=MOCK_HOST_CONFIG_C
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.subentries[subentry.subentry_id].data[CONF_HOST] == MOCK_HOST_C
+
+
 async def test_import_flow_creates_hub(
     hass: HomeAssistant, mock_setup_entry: AsyncMock, mock_ubus: MagicMock
 ) -> None:

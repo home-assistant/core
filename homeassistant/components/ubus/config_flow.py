@@ -247,6 +247,11 @@ class RouterSubentryFlow(ConfigSubentryFlow):
                 other.unique_id == user_input[CONF_HOST]
                 for other in entry.subentries.values()
                 if other is not subentry
+            ) or (
+                # An entry which still carries its router in data will
+                # convert it into a subentry on setup, so changing to
+                # that host now would collide with the converted one.
+                entry.data.get(CONF_HOST) == user_input[CONF_HOST]
             ):
                 errors["base"] = "already_configured"
             else:

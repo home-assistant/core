@@ -415,7 +415,36 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         ungrounded: set[str] = set()
         for mac in set(old) | self._ungrounded | (set(pre) - set(old)):
             final_stamps = final.get(mac, {})
-            if final_stamps.keys() & fresh_sightings.get(mac, set()):
+            # A fresh sighting restores confidence only when it stands
+            # at least as new as the newest stamp the merge dropped; an
+            # older one leaves the absence newest on the dropped router.
+            dropped = [
+                stamp
+                for subentry_id, stamp in {
+                    **old.get(mac, {}),
+                    **pre.get(mac, {}),
+                }.items()
+                if subentry_id not in final_stamps
+            ]
+            dropped_newest = max(
+                dropped,
+                key=lambda stamp: (stamp.last_seen, stamp.seq),
+                default=None,
+            )
+            if any(
+                sid in final_stamps
+                and (
+                    dropped_newest is None
+                    or (
+                        (
+                            final_stamps[sid].last_seen,
+                            final_stamps[sid].seq,
+                        )
+                        >= (dropped_newest.last_seen, dropped_newest.seq)
+                    )
+                )
+                for sid in fresh_sightings.get(mac, set())
+            ):
                 continue
             if mac in self._ungrounded:
                 ungrounded.add(mac)
@@ -795,12 +824,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         sighting stood on the dropped router is ungrounded, as its
         absence cannot be verified while its last router is unmonitored.
         The in-flight tick converges on the same state through its own
-        prune, which reads the current subentries.
+        prune, which reads the current subentries. The publish and the
+        signal run even when the prune drops nothing, as the router set
+        is part of the signature the trackers signal on.
         """
         old = self.data_or_none or {}
         pruned = self._prune_stamps(old)
-        if pruned == old:
-            return
         self.data = pruned
         self._ungrounded = self._async_ungrounded(old, pruned, pruned, {})
         self.async_signal_clients_updated()
@@ -919,13 +948,16 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
         A client no router reports is known to be away only when every
         configured router answers and it was not last seen on a router
-        which is no longer monitored.
+        which is no longer monitored. The live subentries, not the
+        polled hosts, decide: a removed router lingers in the hosts
+        until the next tick reconciles them.
         """
         return (
-            bool(self.hosts)
+            bool(self.config_entry.subentries)
             and mac.lower() not in self._ungrounded
             and all(
-                self.host_health.get(subentry_id, False) for subentry_id in self.hosts
+                self.host_health.get(subentry_id, False)
+                for subentry_id in self.config_entry.subentries
             )
         )
 

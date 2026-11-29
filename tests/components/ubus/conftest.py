@@ -195,4 +195,5 @@ def mock_ubus_by_host() -> Generator[tuple[MagicMock, dict[str, MagicMock]]]:
         # before the entry is set up.
         _create(f"http://{MOCK_HOST}/ubus", "root", "password", verify=True)
         _create(f"http://{MOCK_HOST_B}/ubus", "root", "password", verify=True)
+        _create(f"http://{MOCK_HOST_C}/ubus", "root", "password", verify=True)
         yield mock, instances

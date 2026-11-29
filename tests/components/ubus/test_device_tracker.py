@@ -1721,6 +1721,69 @@ async def test_options_update_signals_pruned_presence_mid_tick(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_options_update_signals_shortened_window_mid_tick(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a shortened keep-home window applies while a refresh is pending.
+
+    A reconfigured router keeps subentries_changed true until its
+    replacement tick polls, so the options update which lands in between
+    must signal on its own: the refresh it schedules is queued behind
+    the in-flight tick, which may hang.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        options={CONF_CONSIDER_HOME: 60},
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # Start the next tick and hold the router in flight.
+    release = threading.Event()
+
+    def gate_clients(interface: str) -> dict[str, Any]:
+        release.wait(10)
+        return {"clients": {}}
+
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_clients
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    # The sighting still stands within the old window.
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # The reconfigure keeps subentries_changed true, so the options
+    # update must signal without waiting on the queued refresh; under
+    # the shortened window the sighting is already expired.
+    subentry = next(iter(entry.subentries.values()))
+    hass.config_entries.async_update_subentry(entry, subentry, title="reconfigured")
+    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 5})
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_NOT_HOME
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_subentry_removal_keeps_remaining_stamps(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -2978,6 +3041,221 @@ async def test_restored_tracker_adopted_on_entity_add(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_last_router_removal_reports_restored_tracker_away_mid_tick(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the last router's removal leaves a restored tracker unverified.
+
+    The router never saw the client, so its removal drops no stamp: the
+    prune still signals the router-set change while its replacement
+    refresh is queued behind the in-flight tick, and the absence is
+    evaluated against the live subentries, which are now empty, so the
+    tracker is unavailable rather than away.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # A restored tracker for a client the router never saw is away: its
+    # absence is established by the one configured router.
+    entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        unique_id=MAC_PHONE,
+        config_entry=entry,
+    )
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_NOT_HOME
+
+    # Start the next tick and hold the router in flight, so the removal
+    # lands between ticks.
+    release = threading.Event()
+
+    def gate_clients(interface: str) -> dict[str, Any]:
+        release.wait(10)
+        return {"clients": {}}
+
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_clients
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # Removing the last router drops no stamp: the prune still signals,
+    # and with no live router the client's absence is unverified.
+    subentry = next(iter(entry.subentries.values()))
+    hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_ungrounded_not_cleared_by_older_sighting(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an older fresh sighting cannot clear a client's ungrounded state.
+
+    A and then B saw the client in the same tick, and B was removed while
+    C was still polling: the client's newest sighting stands on the
+    removed router, so A's older sighting must not clear its ungrounded
+    state when C settles without seeing the client; once A's stamp
+    leaves the keep-home window the client is unverified, not home on
+    the older sighting.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+            router_subentry_data(MOCK_HOST_CONFIG_C),
+        ],
+        options={CONF_CONSIDER_HOME: 60},
+    )
+    entry.add_to_hass(hass)
+    for host in (MOCK_HOST, MOCK_HOST_B, MOCK_HOST_C):
+        ubus[host].get_hostapd_clients.return_value = {
+            "clients": {MAC_PHONE: {"authorized": True}}
+        }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # The next tick settles the routers one at a time, B after A, and
+    # B is removed while C is still polling, which sees nothing.
+    release_a = threading.Event()
+    release_b = threading.Event()
+    release_c = threading.Event()
+    release_a2 = threading.Event()
+    release_c2 = threading.Event()
+
+    def gate_a(interface: str) -> dict[str, Any]:
+        release_a.wait(10)
+        return {"clients": {MAC_PHONE: {"authorized": True}}}
+
+    def gate_b(interface: str) -> dict[str, Any]:
+        release_b.wait(10)
+        return {"clients": {MAC_PHONE: {"authorized": True}}}
+
+    def gate_c(interface: str) -> dict[str, Any]:
+        release_c.wait(10)
+        return {"clients": {}}
+
+    def gate_a2(interface: str) -> dict[str, Any]:
+        release_a2.wait(10)
+        return {"clients": {}}
+
+    def gate_c2(interface: str) -> dict[str, Any]:
+        release_c2.wait(10)
+        return {"clients": {}}
+
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
+    subentry_a = next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST
+    )
+    subentry_b = next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_B
+    )
+    subentry_c = next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_C
+    )
+    stamp_a = coordinator.data[MAC_PHONE][subentry_a.subentry_id].last_seen
+    stamp_b = coordinator.data[MAC_PHONE][subentry_b.subentry_id].last_seen
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_a
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = gate_b
+    ubus[MOCK_HOST_C].get_hostapd_clients.side_effect = gate_c
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    release_a.set()
+    # Wait for A's settlement to publish, so the clock can advance only
+    # before B stamps its newer sighting.
+    for _ in range(1000):
+        if coordinator.data[MAC_PHONE][subentry_a.subentry_id].last_seen != stamp_a:
+            break
+        await asyncio.sleep(0)
+    assert coordinator.data[MAC_PHONE][subentry_a.subentry_id].last_seen != stamp_a
+    freezer.tick(timedelta(seconds=1))
+    release_b.set()
+    for _ in range(1000):
+        if coordinator.data[MAC_PHONE][subentry_b.subentry_id].last_seen != stamp_b:
+            break
+        await asyncio.sleep(0)
+    assert coordinator.data[MAC_PHONE][subentry_b.subentry_id].last_seen != stamp_b
+    # The refresh which the removal schedules polls after B's answer, so
+    # gate A and C again to keep the window open; shortening the window
+    # moves A's deadline in front of the next tick.
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_a2
+    ubus[MOCK_HOST_C].get_hostapd_clients.side_effect = gate_c2
+    hass.config_entries.async_remove_subentry(entry, subentry_b.subentry_id)
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 31})
+    await hass.async_block_till_done()
+    release_c.set()
+    # Wait for C's settlement to finish the tick, as the removal of B's
+    # stamp from the published data only happens in the tick-end merge.
+    for _ in range(1000):
+        if coordinator.latest_views[subentry_c.subentry_id] == {}:
+            break
+        await asyncio.sleep(0)
+    assert coordinator.latest_views[subentry_c.subentry_id] == {}
+    await hass.async_block_till_done()
+
+    # The tracker is home on A's fresh sighting, but the client's newest
+    # one stood on the removed B.
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # Once A's sighting leaves the keep-home window, the client is
+    # unverified, not home on the older sighting.
+    freezer.tick(timedelta(seconds=32))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    release_a2.set()
+    release_c2.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_unavailable_while_all_routers_unreachable(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -3929,12 +4207,12 @@ async def test_startup_migration_skips_entry_merging_into_hub(
 
 
 def test_reparent_keeps_earlier_device_match() -> None:
-    """Test reparenting keeps a device match a later connection misses.
+    """Test reparenting consolidates a device the hub matches on one connection.
 
-    The connections are visited in order, so a device which matches the
-    hub on one MAC but not another must keep the match: losing it would
-    move the device on its own, colliding with the hub's device on the
-    matched MAC instead of merging into it.
+    The device shares one MAC with the hub's device and holds another
+    connection nothing else has: the two devices are consolidated into
+    one before anything is claimed, so the match is kept and no member is
+    left behind to collide with the survivor's claim.
     """
     hub = MockConfigEntry(
         domain=DOMAIN,
@@ -3948,9 +4226,10 @@ def test_reparent_keeps_earlier_device_match() -> None:
         title=MOCK_HOST_B,
     )
     # The device holds two MACs: the phone's is on the hub's device, the
-    # guest's is not, and they are visited match-first.
+    # guest's is on nothing else.
     legacy_device = MagicMock(spec=dr.DeviceEntry)
     legacy_device.id = "legacy-device"
+    legacy_device.config_entry_id = legacy.entry_id
     legacy_device.connections = {
         (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
         (dr.CONNECTION_NETWORK_MAC, MAC_GUEST),
@@ -3959,9 +4238,10 @@ def test_reparent_keeps_earlier_device_match() -> None:
     legacy_device.name_by_user = None
     legacy_device.area_id = None
     legacy_device.disabled_by = None
-    legacy_device.created_at = dt_util.utcnow()
+    legacy_device.created_at = dt_util.utcnow() - timedelta(seconds=1)
     hub_device = MagicMock(spec=dr.DeviceEntry)
     hub_device.id = "hub-device"
+    hub_device.config_entry_id = hub.entry_id
     hub_device.connections = {(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)}
     hub_device.identifiers = {(DOMAIN, MAC_PHONE)}
     hub_device.name_by_user = None
@@ -3970,11 +4250,9 @@ def test_reparent_keeps_earlier_device_match() -> None:
     hub_device.created_at = dt_util.utcnow()
     device_registry = MagicMock(spec=dr.DeviceRegistry)
     devices = {"legacy-device": legacy_device, "hub-device": hub_device}
+    device_registry.devices = list(devices.values())
     device_registry.async_get.side_effect = lambda device_id, **kwargs: devices.get(
         device_id
-    )
-    device_registry.async_get_device_by_connection.side_effect = (
-        lambda connection, _entry_id: hub_device if connection[1] == MAC_PHONE else None
     )
     entity_registry = MagicMock(spec=er.EntityRegistry)
 
@@ -3985,11 +4263,17 @@ def test_reparent_keeps_earlier_device_match() -> None:
         patch.object(er, "async_entries_for_config_entry", return_value=[]),
         patch.object(er, "async_entries_for_device", return_value=[]),
     ):
-        _async_reparent(hub, legacy, device_registry, entity_registry)
+        _async_reparent(
+            hub,
+            legacy,
+            device_registry,
+            entity_registry,
+            {hub.entry_id, legacy.entry_id},
+        )
 
-    # The device merged into the hub's device instead of moving on its
-    # own, which would collide on the matched MAC; the hub device's
-    # identifiers are claimed by the survivor along the way.
+    # The older device survives with the hub device's identity and moves
+    # to the hub; the hub device is removed before the claim, so nothing
+    # collides.
     device_registry.async_remove_device.assert_called_once_with("hub-device")
     device_registry.async_update_device.assert_has_calls(
         [
@@ -4024,6 +4308,7 @@ def test_reparent_consolidates_multiple_device_matches() -> None:
     # The device holds two MACs, each on its own hub device.
     legacy_device = MagicMock(spec=dr.DeviceEntry)
     legacy_device.id = "legacy-device"
+    legacy_device.config_entry_id = legacy.entry_id
     legacy_device.connections = {
         (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
         (dr.CONNECTION_NETWORK_MAC, MAC_GUEST),
@@ -4035,6 +4320,7 @@ def test_reparent_consolidates_multiple_device_matches() -> None:
     legacy_device.created_at = dt_util.utcnow() - timedelta(minutes=1)
     hub_device_a = MagicMock(spec=dr.DeviceEntry)
     hub_device_a.id = "hub-device-a"
+    hub_device_a.config_entry_id = hub.entry_id
     hub_device_a.connections = {(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)}
     hub_device_a.identifiers = {(DOMAIN, MAC_PHONE)}
     hub_device_a.name_by_user = None
@@ -4043,6 +4329,7 @@ def test_reparent_consolidates_multiple_device_matches() -> None:
     hub_device_a.created_at = dt_util.utcnow()
     hub_device_b = MagicMock(spec=dr.DeviceEntry)
     hub_device_b.id = "hub-device-b"
+    hub_device_b.config_entry_id = hub.entry_id
     hub_device_b.connections = {(dr.CONNECTION_NETWORK_MAC, MAC_GUEST)}
     hub_device_b.identifiers = {(DOMAIN, MAC_GUEST)}
     hub_device_b.name_by_user = None
@@ -4055,13 +4342,9 @@ def test_reparent_consolidates_multiple_device_matches() -> None:
         "hub-device-a": hub_device_a,
         "hub-device-b": hub_device_b,
     }
+    device_registry.devices = list(devices.values())
     device_registry.async_get.side_effect = lambda device_id, **kwargs: devices.get(
         device_id
-    )
-    device_registry.async_get_device_by_connection.side_effect = (
-        lambda connection, _entry_id: (
-            hub_device_a if connection[1] == MAC_PHONE else hub_device_b
-        )
     )
     entity_registry = MagicMock(spec=er.EntityRegistry)
 
@@ -4072,21 +4355,97 @@ def test_reparent_consolidates_multiple_device_matches() -> None:
         patch.object(er, "async_entries_for_config_entry", return_value=[]),
         patch.object(er, "async_entries_for_device", return_value=[]),
     ):
-        _async_reparent(hub, legacy, device_registry, entity_registry)
+        _async_reparent(
+            hub,
+            legacy,
+            device_registry,
+            entity_registry,
+            {hub.entry_id, legacy.entry_id},
+        )
 
     # Both hub devices were consolidated into the legacy device, which
-    # survived as the older device and moved to the hub with the matches'
-    # identities.
+    # survived as the older device and moved to the hub with the group's
+    # identities, claimed only after the members were removed.
     device_registry.async_remove_device.assert_any_call("hub-device-a")
     device_registry.async_remove_device.assert_any_call("hub-device-b")
     device_registry.async_update_device.assert_any_call(
         "legacy-device",
-        new_connections=legacy_device.connections | hub_device_b.connections,
-        new_identifiers=legacy_device.identifiers | hub_device_b.identifiers,
+        new_connections=(
+            legacy_device.connections
+            | hub_device_a.connections
+            | hub_device_b.connections
+        ),
+        new_identifiers=(
+            legacy_device.identifiers
+            | hub_device_a.identifiers
+            | hub_device_b.identifiers
+        ),
     )
     device_registry.async_update_device.assert_any_call(
         "legacy-device", new_config_entry_id=hub.entry_id
     )
+
+
+def test_reparent_consolidates_sibling_devices_on_migrated_entry(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test reparenting merges a sibling device the group reaches through the hub's.
+
+    The entry's two devices each share a different connection with the
+    hub's device, so the group spans all three; a member left behind on
+    the entry would collide with the survivor's claim, which is made
+    only after every member is removed.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+    )
+    hub.add_to_hass(hass)
+    legacy.add_to_hass(hass)
+    # The entry's two devices each share one connection with the hub's
+    # device, which holds both.
+    device_registry.async_get_or_create(
+        config_entry_id=hub.entry_id,
+        connections={
+            (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
+            (dr.CONNECTION_NETWORK_MAC, MAC_LAPTOP),
+        },
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_LAPTOP)},
+    )
+
+    _async_reparent(
+        hub,
+        legacy,
+        device_registry,
+        entity_registry,
+        {hub.entry_id, legacy.entry_id},
+    )
+
+    # The group merged into one device on the hub with both connections,
+    # so nothing is left on the entry to collide with the claim.
+    assert len(device_registry.devices) == 1
+    survivor = next(iter(device_registry.devices))
+    assert survivor.config_entry_id == hub.entry_id
+    assert survivor.connections == {
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
+        (dr.CONNECTION_NETWORK_MAC, MAC_LAPTOP),
+    }
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -5874,6 +6233,7 @@ async def test_migration_all_routers_polling_disabled_stays_off(
 
 async def test_migration_disabled_entry_collision_skips_warning(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     mock_config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
@@ -5903,18 +6263,12 @@ async def test_migration_disabled_entry_collision_skips_warning(
         for issue in issue_registry.issues.values()
         if issue.translation_key == "migration_disabled_entry"
     ]
-    # The collision itself is still reported.
-    subentry = next(
-        subentry
-        for subentry in mock_config_entry.subentries.values()
-        if subentry.unique_id == MOCK_HOST
+    # The collision itself is a log line, which needs no hub to link a
+    # repair to.
+    assert any(
+        f"Host {MOCK_HOST} already exists on the hub" in record.message
+        for record in caplog.records
     )
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"migration_host_collision_{subentry.subentry_id}"
-    )
-    assert issue is not None
-    assert issue.translation_key == "migration_host_collision"
-    assert issue.translation_placeholders == {"host": MOCK_HOST}
 
 
 async def test_migration_idempotent_on_second_setup(
@@ -6232,11 +6586,12 @@ async def test_late_hub_merge_removal_of_removed_entry_is_silent(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_migration_host_collision(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     entity_registry: er.EntityRegistry,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a duplicate host is removed with a repair issue on collision."""
+    """Test a duplicate host is removed, logged on collision."""
     _mock, ubus = mock_ubus_by_host
     first = MockConfigEntry(
         domain=DOMAIN,
@@ -6261,18 +6616,13 @@ async def test_migration_host_collision(
     # The duplicate entry was removed; the hub keeps a single router.
     assert hass.config_entries.async_entries(DOMAIN) == [first]
     assert len(first.subentries) == 1
-    subentry = next(iter(first.subentries.values()))
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"migration_host_collision_{subentry.subentry_id}"
+    # The collision is a one-time notice, not an error: it is logged
+    # instead of an issue, so nothing lingers to clear.
+    assert issue_registry.issues == {}
+    assert any(
+        f"Host {MOCK_HOST} already exists on the hub" in record.message
+        for record in caplog.records
     )
-    assert issue is not None
-    assert issue.translation_key == "migration_host_collision"
-    # The collision is a one-time notice, not an error: it is shown in
-    # the session the migration ran and goes away after a restart, and
-    # deleting the subentry which keeps the router clears it sooner.
-    assert issue.severity is ir.IssueSeverity.WARNING
-    assert not issue.is_persistent
-    assert issue.config_subentry_id == subentry.subentry_id
     # The tracker was re-parented to the hub before the entry was removed.
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -6282,106 +6632,6 @@ async def test_migration_host_collision(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_HOME
-
-
-async def test_migration_host_collision_issue_clears_with_hub(
-    hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test the collision issue is cleared when the hub entry is removed.
-
-    The duplicate entry is already gone when the issue is created, so
-    it is tied to the hub and the subentry which keeps the router;
-    removing the hub (e.g. by uninstalling the integration) must clear
-    it, not leave it behind.
-    """
-    _mock, ubus = mock_ubus_by_host
-    first = MockConfigEntry(
-        domain=DOMAIN,
-        data=MOCK_CONFIG,
-        title=MOCK_HOST,
-        entry_id="00000000000000000000000000A",
-    )
-    duplicate = MockConfigEntry(
-        domain=DOMAIN,
-        data=MOCK_CONFIG,
-        title=MOCK_HOST,
-        entry_id="00000000000000000000000000B",
-    )
-    duplicate.add_to_hass(hass)
-    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
-        "clients": {MAC_PHONE: {"authorized": True}}
-    }
-    first.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(first.entry_id)
-    await hass.async_block_till_done()
-
-    subentry = next(iter(first.subentries.values()))
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"migration_host_collision_{subentry.subentry_id}"
-    )
-    assert issue is not None
-    assert issue.config_entry_id == first.entry_id
-
-    # Removing the hub clears the collision issue tied to it.
-    assert await hass.config_entries.async_remove(first.entry_id)
-    await hass.async_block_till_done()
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"migration_host_collision_{subentry.subentry_id}"
-        )
-        is None
-    )
-
-
-async def test_migration_host_collision_issue_clears_with_subentry(
-    hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test deleting the kept router's subentry clears the collision issue.
-
-    The issue is the record that a duplicate entry was removed; once the
-    user deletes the subentry which keeps the router, the record has
-    nothing to point at and must clear with it.
-    """
-    _mock, ubus = mock_ubus_by_host
-    first = MockConfigEntry(
-        domain=DOMAIN,
-        data=MOCK_CONFIG,
-        title=MOCK_HOST,
-        entry_id="00000000000000000000000000A",
-    )
-    duplicate = MockConfigEntry(
-        domain=DOMAIN,
-        data=MOCK_CONFIG,
-        title=MOCK_HOST,
-        entry_id="00000000000000000000000000B",
-    )
-    duplicate.add_to_hass(hass)
-    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
-        "clients": {MAC_PHONE: {"authorized": True}}
-    }
-    first.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(first.entry_id)
-    await hass.async_block_till_done()
-
-    subentry = next(iter(first.subentries.values()))
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"migration_host_collision_{subentry.subentry_id}"
-    )
-    assert issue is not None
-
-    # Deleting the subentry which keeps the router clears the issue.
-    hass.config_entries.async_remove_subentry(first, subentry.subentry_id)
-    await hass.async_block_till_done()
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"migration_host_collision_{subentry.subentry_id}"
-        )
-        is None
-    )
 
 
 async def test_migration_unload_failure_merges_into_reserved_hub(
@@ -6442,6 +6692,7 @@ async def test_migration_unload_failure_merges_into_reserved_hub(
 
 async def test_migration_host_collision_keeps_remaining_routers(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     issue_registry: ir.IssueRegistry,
 ) -> None:
@@ -6476,17 +6727,13 @@ async def test_migration_host_collision_keeps_remaining_routers(
         MOCK_HOST_B,
         MOCK_HOST_C,
     }
-    subentry = next(
-        subentry
-        for subentry in hub_entry.subentries.values()
-        if subentry.unique_id == MOCK_HOST_B
+    # The colliding router's duplicate is a log line, not an issue:
+    # nothing lingers to clear.
+    assert issue_registry.issues == {}
+    assert any(
+        f"Host {MOCK_HOST_B} already exists on the hub" in record.message
+        for record in caplog.records
     )
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"migration_host_collision_{subentry.subentry_id}"
-    )
-    assert issue is not None
-    assert issue.translation_key == "migration_host_collision"
-    assert issue.translation_placeholders == {"host": MOCK_HOST_B}
 
 
 async def test_migration_completes_before_entry_startup(

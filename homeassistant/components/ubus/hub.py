@@ -253,8 +253,8 @@ class HubLifecycleManager:
                 self._merging.add(entry.entry_id)
                 if await self._async_migrate_other(hub, entry, holding_setup_lock=True):
                     return True
-                # The hub was removed while the merge ran; the entrant
-                # keeps its data and reserves the hub itself.
+                # The hub was removed or disabled while the merge ran;
+                # the entrant keeps its data and reserves the hub itself.
         self._hub_entry_id = entry.entry_id
         await self._async_consolidate_disabled(entry)
         return False
@@ -391,9 +391,14 @@ class HubLifecycleManager:
         if holding_setup_lock:
             async with hub_lock:
                 # A removal queued before this merge wins the hub's lock
-                # and leaves no hub to merge into; the entrant then keeps
-                # its data and takes the hub for itself.
-                if hass.config_entries.async_get_entry(hub.entry_id) is not hub:
+                # and leaves no hub to merge into, and a hub disabled in
+                # the meantime polls nothing, so merging into it would
+                # strand the entrant's routers; in both cases the
+                # entrant keeps its data and takes the hub for itself.
+                if (
+                    hass.config_entries.async_get_entry(hub.entry_id) is not hub
+                    or hub.disabled_by is not None
+                ):
                     self._merging.discard(entry.entry_id)
                     return False
                 if self._async_reconcile_polling(hub, [entry]):
@@ -474,32 +479,14 @@ class HubLifecycleManager:
                 with contextlib.suppress(UnknownEntry):
                     await hass.config_entries.async_remove(entry.entry_id)
         if collision_subentries:
-            # The locks are released by now, so the hub can be removed
-            # between the transfer and the repair; linking the issues to
-            # a removed entry would raise.
-            if hass.config_entries.async_get_entry(hub.entry_id) is hub:
-                _LOGGER.warning(
-                    "Host %s already exists on the hub; removing the duplicate ubus entry",
-                    ", ".join(subentry.title for subentry in collision_subentries),
-                )
-                # The collision is a one-time event, so the notice is not
-                # persistent: it is shown in the session the migration
-                # ran and goes away on the next restart. It is linked to
-                # the subentry which keeps the router, so deleting that
-                # subentry clears it sooner, as does removing the hub.
-                for subentry in collision_subentries:
-                    ir.async_create_issue(
-                        hass,
-                        DOMAIN,
-                        f"migration_host_collision_{subentry.subentry_id}",
-                        config_entry_id=hub.entry_id,
-                        config_subentry_id=subentry.subentry_id,
-                        is_fixable=False,
-                        issue_domain=DOMAIN,
-                        severity=ir.IssueSeverity.WARNING,
-                        translation_key="migration_host_collision",
-                        translation_placeholders={"host": subentry.title},
-                    )
+            # The duplicate routers are tracked on the hub, so the
+            # collision needs no repair; the log records which host the
+            # hub kept, and it is safe to log even when the hub was
+            # removed in the meantime.
+            _LOGGER.warning(
+                "Host %s already exists on the hub; removing the duplicate ubus entry",
+                ", ".join(subentry.title for subentry in collision_subentries),
+            )
         return True
 
     async def _deferred_removal(self, entry: ConfigEntry) -> None:
@@ -557,7 +544,17 @@ class HubLifecycleManager:
         """
         device_registry = dr.async_get(self._hass)
         entity_registry = er.async_get(self._hass)
-        _async_reparent(hub, entry, device_registry, entity_registry)
+        _async_reparent(
+            hub,
+            entry,
+            device_registry,
+            entity_registry,
+            {
+                other.entry_id
+                for other in self._hass.config_entries.async_entries(DOMAIN)
+                if other.version <= CONFIG_ENTRY_VERSION
+            },
+        )
         collision_subentries: list[ConfigSubentry] = []
         created_subentries: list[ConfigSubentry] = []
         for subentry in entry.subentries.values():
@@ -769,6 +766,7 @@ def _async_reparent(
     entry: ConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    entry_ids: set[str],
 ) -> None:
     """Re-parent this entry's trackers and devices to the hub.
 
@@ -790,38 +788,76 @@ def _async_reparent(
             registry_entry.entity_id, config_entry_id=hub.entry_id
         )
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
-        matched: list[dr.DeviceEntry] = []
-        for connection in device.connections:
-            if (
-                match := device_registry.async_get_device_by_connection(
-                    connection, hub.entry_id
-                )
-            ) is not None and match not in matched:
-                matched.append(match)
-        for identifier in device.identifiers:
-            if (
-                match := device_registry.async_get_device_by_identifier(
-                    identifier, hub.entry_id
-                )
-            ) is not None and match not in matched:
-                matched.append(match)
-        if not matched:
-            device_registry.async_update_device(
-                device.id, new_config_entry_id=hub.entry_id
-            )
+        if device_registry.async_get(device.id) is None:
+            # Already merged into an earlier device's group.
             continue
-        # The device can match several hub devices; consolidate them into
-        # one first, or moving the survivor collides with the matches
-        # that are still alive.
-        target = matched[0]
-        for other in matched[1:]:
-            survivor, loser = _merge_device_survivors(target, other)
-            _async_merge_device_into(device_registry, entity_registry, survivor, loser)
-            target = survivor
-        survivor, loser = _merge_device_survivors(device, target)
-        _async_merge_device_into(device_registry, entity_registry, survivor, loser)
-        if survivor is device:
+        target = _consolidate_device_group(
+            device_registry, entity_registry, device, entry_ids
+        )
+        if target.config_entry_id == entry.entry_id:
             # The entry removal would delete the device otherwise.
             device_registry.async_update_device(
-                device.id, new_config_entry_id=hub.entry_id
+                target.id, new_config_entry_id=hub.entry_id
             )
+
+
+@callback
+def _consolidate_device_group(
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    seed: dr.DeviceEntry,
+    entry_ids: set[str],
+) -> dr.DeviceEntry:
+    """Merge the devices connected to the seed into one, and return it.
+
+    A device on one of the migration's entries which shares a connection
+    or identifier with a group member is in the group, transitively: the
+    survivor claims the group's identities, and a member left behind on
+    another entry would raise a registry collision against the claim.
+    The members are removed before the survivor claims any identity, as
+    a claim against a member still on the survivor's entry would collide.
+    """
+    pool = [
+        candidate
+        for candidate in device_registry.devices
+        if candidate.config_entry_id in entry_ids
+    ]
+    group: list[dr.DeviceEntry] = [seed]
+    members: set[str] = {seed.id}
+    frontier: list[dr.DeviceEntry] = [seed]
+    while frontier:
+        device = frontier.pop()
+        for candidate in pool:
+            if candidate.id in members or not (
+                candidate.connections & device.connections
+                or candidate.identifiers & device.identifiers
+            ):
+                continue
+            members.add(candidate.id)
+            group.append(candidate)
+            frontier.append(candidate)
+    survivor = seed
+    for member in group[1:]:
+        survivor, _ = _merge_device_survivors(member, survivor)
+    for member in group:
+        if member is survivor:
+            continue
+        for device_entry in er.async_entries_for_device(
+            entity_registry, member.id, include_disabled_entities=True
+        ):
+            entity_registry.async_update_entity(
+                device_entry.entity_id, device_id=survivor.id
+            )
+        device_registry.async_remove_device(member.id)
+    survivor = (
+        device_registry.async_get(survivor.id, include_child_devices=False) or survivor
+    )
+    connections = set().union(*(device.connections for device in group))
+    identifiers = set().union(*(device.identifiers for device in group))
+    if connections != survivor.connections or identifiers != survivor.identifiers:
+        device_registry.async_update_device(
+            survivor.id,
+            new_connections=connections,
+            new_identifiers=identifiers,
+        )
+    return survivor
