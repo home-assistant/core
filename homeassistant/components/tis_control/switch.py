@@ -1,5 +1,6 @@
 """Switch platform for TIS Control."""
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 import logging
 from typing import Any, TypedDict, override
@@ -10,6 +11,7 @@ from TISApi.components.switch.base_switch import TISAPISwitch
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -274,44 +276,89 @@ class TISSwitch(SwitchEntity):
         self._attr_is_on = self.device_api.is_on
         self._set_available(self.device_api.available)
 
-    @override
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn the switch on."""
-        # Attempt to turn the switch on and wait for the result.
-        result = await self.device_api.turn_switch_on()
+    @callback
+    def _async_mark_unavailable(self) -> None:
+        """Mark the entity unavailable after a failed command and publish it.
 
+        The recovery probe started by `_set_available` keeps checking until the
+        device answers.
+        """
+        self._set_available(False)
+        self.async_write_ha_state()
+
+    @callback
+    def _async_handle_command_result(self, result: bool | None, is_on: bool) -> None:
+        """Apply the outcome of a turn on/off command to the entity.
+
+        Shared by `async_turn_on` and `async_turn_off` so both actions handle
+        acknowledgements, availability and failures the same way.
+
+        :param result: The result of the send: True if acknowledged, False if the
+            device never acknowledged, None if the command was never sent.
+        :param is_on: The state the command was trying to reach.
+        :raises HomeAssistantError: If the device did not acknowledge the command.
+        """
         # None means the command was debounced or superseded by a newer one and
         # was never sent, so it is a no-op rather than a failed acknowledgement.
         if result is None:
             return
 
         if result:
-            self._attr_is_on = True
+            self._attr_is_on = is_on
             self._set_available(True)
-        else:
-            # If no ack was received, the device is likely offline. The recovery
-            # probe started by `_set_available` keeps checking until it answers.
-            self._set_available(False)
+            self.async_write_ha_state()
+            return
 
-        self.async_write_ha_state()
+        # If no ack was received, the device is likely offline.
+        self._async_mark_unavailable()
+
+        # Surface the failure to the caller (UI, scripts, automations) instead of
+        # reporting a successful service call for a command that never landed.
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_not_acknowledged",
+            translation_placeholders={"entity": str(self.entity_id)},
+        )
+
+    async def _async_send_command(
+        self, send: Callable[[], Awaitable[bool | None]], is_on: bool
+    ) -> None:
+        """Send a turn on/off command and translate every failure mode.
+
+        Besides the missing acknowledgement handled by
+        `_async_handle_command_result`, the send itself can fail at the socket
+        level (e.g. network unreachable). That is reported with its own
+        translated error instead of leaking a raw OSError to the caller.
+
+        :param send: The wrapper coroutine function that sends the command.
+        :param is_on: The state the command is trying to reach.
+        :raises HomeAssistantError: If the command could not be sent or was not
+            acknowledged by the device.
+        """
+        try:
+            result = await send()
+        except OSError as err:
+            # Nothing reached the device, so treat it like an unreachable device.
+            self._async_mark_unavailable()
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_send_failed",
+                translation_placeholders={
+                    "entity": str(self.entity_id),
+                    "error": str(err),
+                },
+            ) from err
+
+        self._async_handle_command_result(result, is_on)
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the switch on."""
+        # Attempt to turn the switch on and wait for the result.
+        await self._async_send_command(self.device_api.turn_switch_on, True)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         # Send the 'off' packet and wait for an acknowledgement.
-        result = await self.device_api.turn_switch_off()
-
-        # None means the command was debounced or superseded by a newer one and
-        # was never sent, so it is a no-op rather than a failed acknowledgement.
-        if result is None:
-            return
-
-        if result:
-            self._attr_is_on = False
-            self._set_available(True)
-        else:
-            # If no ack was received, the device is likely offline. The recovery
-            # probe started by `_set_available` keeps checking until it answers.
-            self._set_available(False)
-
-        self.async_write_ha_state()
+        await self._async_send_command(self.device_api.turn_switch_off, False)

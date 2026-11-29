@@ -21,5 +21,13 @@
         "title": "TIS Control Bridge"
       }
     }
+  },
+  "exceptions": {
+    "command_not_acknowledged": {
+      "message": "{entity} did not acknowledge the command. The device may be offline."
+    },
+    "command_send_failed": {
+      "message": "Failed to send the command to {entity}: {error}"
+    }
   }
 }
