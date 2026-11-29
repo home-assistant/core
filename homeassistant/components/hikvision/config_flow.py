@@ -9,7 +9,7 @@ import probatio
 from pyhik.hikvision import HikCamera
 import requests
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -20,6 +20,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
+from . import async_retire_replaced_connection
 from .const import CONF_RANDOM_ID, DEFAULT_PORT, DOMAIN
 from .identity import is_made_up_id, is_random_id_made_up
 
@@ -161,6 +162,17 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
                         # may have kept pyHik's UUID object.
                         if str(reauth_entry.unique_id) != self.unique_id:
                             return self.async_abort(reason="wrong_device")
+                    if reauth_entry.state is ConfigEntryState.FAILED_UNLOAD:
+                        # Home Assistant does not reload an entry whose unload
+                        # failed: only a restart sets it up again, with the new
+                        # credentials. A repair issue asks for it, as this message
+                        # can be dismissed, and nothing connects with the old ones
+                        # meanwhile.
+                        self.hass.config_entries.async_update_entry(
+                            reauth_entry, data={**reauth_entry.data, **user_input}
+                        )
+                        await async_retire_replaced_connection(self.hass, reauth_entry)
+                        return self.async_abort(reason="reauth_restart_required")
                     return self.async_update_reload_and_abort(
                         reauth_entry, data_updates=user_input
                     )
