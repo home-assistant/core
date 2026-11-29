@@ -52,10 +52,12 @@
       "status": {
         "name": "Status",
         "state": {
+          "heater_error": "Heater error",
           "low_water": "Low water",
           "power_loss": "Power loss",
           "running": "Cooking",
-          "stopped": "Stopped"
+          "stopped": "Stopped",
+          "user_change_parameter": "Changed on the cooker"
         }
       },
       "timer_remaining": {

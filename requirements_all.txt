@@ -2158,7 +2158,7 @@ pyairvisual==2023.08.1
 pyanglianwater==3.3.3
 
 # homeassistant.components.anova_ble
-pyanova-ble==0.1.0
+pyanova-ble==0.2.0
 
 # homeassistant.components.aprilaire
 pyaprilaire==0.10.0

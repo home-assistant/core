@@ -26,9 +26,11 @@
       "status": {
         "default": "mdi:pot-steam",
         "state": {
+          "heater_error": "mdi:alert-circle",
           "low_water": "mdi:water-alert",
           "power_loss": "mdi:power-plug-off",
-          "stopped": "mdi:pot"
+          "stopped": "mdi:pot",
+          "user_change_parameter": "mdi:gesture-tap-button"
         }
       },
       "timer_remaining": {

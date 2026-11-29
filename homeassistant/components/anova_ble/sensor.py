@@ -25,6 +25,8 @@ STATUS_OPTIONS = {
     AnovaStatus.STOPPED: "stopped",
     AnovaStatus.LOW_WATER: "low_water",
     AnovaStatus.POWER_LOSS: "power_loss",
+    AnovaStatus.HEATER_ERROR: "heater_error",
+    AnovaStatus.USER_CHANGE_PARAMETER: "user_change_parameter",
 }
 
 

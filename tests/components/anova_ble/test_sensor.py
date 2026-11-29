@@ -42,6 +42,12 @@ async def test_entities(
     [
         pytest.param(AnovaStatus.LOW_WATER, "low_water", id="low_water"),
         pytest.param(AnovaStatus.POWER_LOSS, "power_loss", id="power_loss"),
+        pytest.param(AnovaStatus.HEATER_ERROR, "heater_error", id="heater_error"),
+        pytest.param(
+            AnovaStatus.USER_CHANGE_PARAMETER,
+            "user_change_parameter",
+            id="user_change_parameter",
+        ),
         pytest.param(None, STATE_UNKNOWN, id="unknown"),
     ],
 )
