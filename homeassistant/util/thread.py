@@ -17,7 +17,10 @@ def deadlock_safe_shutdown() -> None:
 
     threading._shutdown waits forever for a thread that never ends.
     """
-    _start_threading_atexits()
+    # One deadline for all joins, so a thread still busy (for example when a
+    # stop stage timed out) can use the whole remaining timeout.
+    deadline = time.monotonic() + THREADING_SHUTDOWN_TIMEOUT
+    hook_thread = _start_threading_atexits()
 
     remaining_threads = [
         thread
@@ -26,13 +29,10 @@ def deadlock_safe_shutdown() -> None:
         and not thread.daemon
         and thread.is_alive()
     ]
+    # Joined last: once the workers it stops have ended it is done as well.
+    if hook_thread is not None:
+        remaining_threads.append(hook_thread)
 
-    if not remaining_threads:
-        return
-
-    # One deadline for all joins, so a thread still busy (for example when a
-    # stop stage timed out) can use the whole remaining timeout.
-    deadline = time.monotonic() + THREADING_SHUTDOWN_TIMEOUT
     for thread in remaining_threads:
         try:
             thread.join(deadline - time.monotonic())
@@ -40,16 +40,17 @@ def deadlock_safe_shutdown() -> None:
             _LOGGER.warning("Failed to join thread: %s", err)
 
 
-def _start_threading_atexits() -> None:
+def _start_threading_atexits() -> threading.Thread | None:
     """Start the exit hooks that threading._shutdown would run.
 
     They stop idle executor workers but may block, so they run in a daemon
-    thread that is not waited for. threading._SHUTTING_DOWN stays unset, so a
-    first use of ThreadPoolExecutor after this point can still import it.
+    thread, joined within the shutdown deadline. threading._SHUTTING_DOWN stays
+    unset, so a first use of ThreadPoolExecutor after this point can still
+    import it.
     """
     atexits = list(reversed(getattr(threading, "_threading_atexits", ())))
     if not atexits:
-        return
+        return None
 
     def _run() -> None:
         for atexit_call in atexits:
@@ -58,10 +59,13 @@ def _start_threading_atexits() -> None:
             except Exception:
                 _LOGGER.exception("Failed to run threading exit hook")
 
+    hook_thread = threading.Thread(target=_run, name="threading_atexits", daemon=True)
     try:
-        threading.Thread(target=_run, name="threading_atexits", daemon=True).start()
+        hook_thread.start()
     except RuntimeError as err:
         _LOGGER.warning("Failed to start threading exit hooks: %s", err)
+        return None
+    return hook_thread
 
 
 def async_raise(tid: int, exctype: Any) -> None:

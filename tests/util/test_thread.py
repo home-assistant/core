@@ -3,6 +3,9 @@
 import asyncio
 from collections.abc import Callable
 import math
+from pathlib import Path
+import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 from typing import Any, override
@@ -76,17 +79,19 @@ def _thread_mock(
 
 
 class _RecordingThread(threading.Thread):
-    """A thread that counts how often it is joined."""
+    """A thread that records how it is joined."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Create the thread."""
         super().__init__(*args, **kwargs)
         self.join_calls = 0
+        self.join_timeouts: list[float | None] = []
 
     @override
     def join(self, timeout: float | None = None) -> None:
-        """Count the join, then join."""
+        """Record the join, then join."""
         self.join_calls += 1
+        self.join_timeouts.append(timeout)
         super().join(timeout)
 
 
@@ -213,17 +218,16 @@ def test_deadlock_safe_shutdown_runs_atexits(caplog: pytest.LogCaptureFixture) -
 
     with patch.object(thread, "threading", fake):
         thread.deadlock_safe_shutdown()
-    for hook_thread in started:
-        hook_thread.join(5)
 
     assert [t.daemon for t in started] == [True]
+    assert [t.join_calls for t in started] == [1]
     assert calls == ["last", "failing", "first"]
     assert "Failed to run threading exit hook" in caplog.text
     assert "ValueError: hook failed" in caplog.text
 
 
 def test_deadlock_safe_shutdown_joins_while_atexit_blocks() -> None:
-    """Test a blocking exit hook does not hold up the joins."""
+    """Test a blocking exit hook does not hold up the joins or the deadline."""
     release = threading.Event()
     hook_started = threading.Event()
     hook_done = threading.Event()
@@ -242,10 +246,14 @@ def test_deadlock_safe_shutdown_joins_while_atexit_blocks() -> None:
     fake, started = _fake_threading([busy_thread], [_blocking])
 
     try:
-        with patch.object(thread, "threading", fake):
+        with (
+            patch.object(thread, "threading", fake),
+            patch.object(thread, "THREADING_SHUTDOWN_TIMEOUT", 0.2),
+        ):
             thread.deadlock_safe_shutdown()
-        # The hook thread is not waited for, not even with a timeout.
-        assert [hook_thread.join_calls for hook_thread in started] == [0]
+        # Joined last, for what is left of the deadline, and given up on.
+        assert [hook_thread.join_calls for hook_thread in started] == [1]
+        assert not hook_done.is_set()
     finally:
         release.set()
         for hook_thread in started:
@@ -253,6 +261,34 @@ def test_deadlock_safe_shutdown_joins_while_atexit_blocks() -> None:
 
     assert seen_at_join == [(True, False)]
     assert hook_done.is_set()
+
+
+def test_deadlock_safe_shutdown_hook_gets_what_is_left() -> None:
+    """Test the hook thread is joined last, with what is left of the deadline."""
+    clock = _Clock()
+    release = threading.Event()
+
+    def _hung(timeout: float) -> None:
+        clock.now += timeout
+
+    def _blocking() -> None:
+        release.wait(5)
+
+    fake, started = _fake_threading([_thread_mock(join=_hung)], [_blocking])
+
+    try:
+        with (
+            patch.object(thread, "threading", fake),
+            patch.object(thread, "time", SimpleNamespace(monotonic=clock.monotonic)),
+        ):
+            thread.deadlock_safe_shutdown()
+    finally:
+        release.set()
+        for hook_thread in started:
+            hook_thread.join(5)
+
+    # The hung thread used the whole deadline, so nothing is left for the hook.
+    assert [hook_thread.join_timeouts[0] for hook_thread in started] == [0.0]
 
 
 def test_deadlock_safe_shutdown_atexits_thread_not_started(
@@ -270,6 +306,7 @@ def test_deadlock_safe_shutdown_atexits_thread_not_started(
     assert "Failed to start threading exit hooks: no" in caplog.text
     assert normal_thread.join.called
     assert not hook.called
+    assert not fake.Thread.return_value.join.called
 
 
 def test_deadlock_safe_shutdown_without_a_hook_list() -> None:
@@ -303,3 +340,50 @@ def test_start_threading_atexits_reads_pythons_hook_list() -> None:
     started[0].join(5)
 
     assert called.is_set()
+
+
+# The child waits up to 60 s for threads at exit; the test allows 30 s, so a
+# wait for the shutdown timeout fails the test.
+_EXIT_CHILD = """
+import threading
+from homeassistant.util import thread
+
+thread.THREADING_SHUTDOWN_TIMEOUT = 60
+threading._shutdown = thread.deadlock_safe_shutdown
+{body}
+"""
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # The idle worker of a pool that is never shut down (#195215).
+        pytest.param(
+            "import concurrent.futures, time\n"
+            "pool = concurrent.futures.ThreadPoolExecutor()\n"
+            "pool.submit(time.sleep, 0).result()\n"
+            "print('pool used')",
+            "pool used\n",
+            id="idle_executor",
+        ),
+        # No thread left to join: a hook that waits a moment still finishes.
+        pytest.param(
+            "import time\n"
+            "threading._register_atexit(lambda: (time.sleep(0.05), print('hook ran')))",
+            "hook ran\n",
+            id="hook_without_threads",
+        ),
+    ],
+)
+def test_deadlock_safe_shutdown_interpreter_exit(body: str, expected: str) -> None:
+    """Test a real interpreter exit ends well before the shutdown timeout."""
+    result = subprocess.run(
+        [sys.executable, "-c", _EXIT_CHILD.format(body=body)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+        cwd=Path(thread.__file__).parents[2],
+    )
+
+    assert result.stdout == expected
