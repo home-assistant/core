@@ -310,6 +310,7 @@ class VoiceSupportClient:
         """
         session = async_get_clientsession(self.hass)
         try:
+            # pylint: disable-next=home-assistant-direct-http-request
             async with session.get(
                 self.url / "info", timeout=aiohttp.ClientTimeout(total=INFO_TIMEOUT)
             ) as response:
@@ -368,6 +369,7 @@ class VoiceSupportClient:
         session = async_get_clientsession(self.hass)
         try:
             async with asyncio.timeout(RUN_TIMEOUT):
+                # pylint: disable-next=home-assistant-direct-http-request
                 websocket = await session.ws_connect(
                     self.url / "run",
                     timeout=aiohttp.ClientWSTimeout(ws_close=RUN_TIMEOUT),

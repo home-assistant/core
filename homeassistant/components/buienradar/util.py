@@ -52,6 +52,7 @@ async def _async_get_content(hass: HomeAssistant, url: str, name: str) -> str:
     _LOGGER.debug("Calling url: %s", url)
     websession = async_get_clientsession(hass)
     try:
+        # pylint: disable-next=home-assistant-direct-http-request
         async with websession.get(
             url, timeout=aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT)
         ) as resp:
