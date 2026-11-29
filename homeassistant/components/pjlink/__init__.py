@@ -15,7 +15,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: PJLinkConfigEntry) -> No
     """Set up PJLink from a config entry."""
 
     client = PJLink(
-        entry.data[CONF_HOST], entry.data[CONF_PORT], entry.data.get(CONF_PASSWORD)
+        entry.data[CONF_HOST],
+        entry.data[CONF_PORT],
+        entry.data.get(CONF_PASSWORD),
+        idle_timeout_seconds=2,
     )
 
     entry.runtime_data = client
