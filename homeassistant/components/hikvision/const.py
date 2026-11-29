@@ -2,6 +2,15 @@
 
 from dataclasses import dataclass
 
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_SSL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
+
 DOMAIN = "hikvision"
 
 # The registry IDs of the earlier copies a repair offered, and the user did not
@@ -66,3 +75,14 @@ IMAGE_SWITCH_SETTINGS: tuple[ImageSwitchSetting, ...] = (
 
 # How long a rejection or a removal waits for what else got the stream source.
 SOURCE_USERS_TIMEOUT = 10
+
+# The settings of an entry that a setup connects with: new ones replace the
+# connection, and its checks compare these.
+CONNECTION_KEYS = (
+    CONF_HOST,
+    CONF_PORT,
+    CONF_USERNAME,
+    CONF_PASSWORD,
+    CONF_SSL,
+    CONF_VERIFY_SSL,
+)
