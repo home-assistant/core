@@ -22,7 +22,6 @@ from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.shelly.const import (
     DOMAIN,
     ENTRY_RELOAD_COOLDOWN,
-    MODEL_TOP_EV_CHARGER_EVE01,
     MOTION_MODELS,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
@@ -785,7 +784,7 @@ async def test_rpc_switch_input_lock(
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
     assert (entry := entity_registry.async_get(entity_id))
-    assert entry.unique_id == "123456789ABC-switch:0-in_locked"
+    assert entry.unique_id == "123456789ABC-switch:0-switch_in_locked"
     assert entry.entity_category is EntityCategory.CONFIG
 
     await hass.services.async_call(
@@ -842,7 +841,7 @@ async def test_rpc_cover_input_lock(
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
     assert (entry := entity_registry.async_get(entity_id))
-    assert entry.unique_id == "123456789ABC-cover:0-in_locked"
+    assert entry.unique_id == "123456789ABC-cover:0-cover_in_locked"
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -1170,7 +1169,7 @@ async def test_rpc_ev_charging_switch(
 
     entity_id = "switch.test_name_charging"
 
-    await init_integration(hass, 3, model=MODEL_TOP_EV_CHARGER_EVE01)
+    await init_integration(hass, 3)
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF

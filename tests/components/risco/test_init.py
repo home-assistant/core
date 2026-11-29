@@ -1,10 +1,11 @@
 """Tests for the Risco integration."""
 
+from collections.abc import Callable
 import logging
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
-from pyrisco import OperationError, UnauthorizedError
+from pyrisco import ConnectionLostError, OperationError, UnauthorizedError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -16,9 +17,10 @@ from homeassistant.components.risco.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PIN, CONF_PORT, CONF_TYPE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 
 from .test_sensor import TEST_EVENTS
+from .util import TEST_SITE_UUID
 
 
 @pytest.fixture
@@ -173,3 +175,196 @@ async def test_remove_entry_removes_last_event_store(
     await hass.async_block_till_done()
 
     assert store_key not in hass_storage
+
+
+LOST = ConnectionLostError("Connection lost: ConnectionResetError")
+
+
+async def test_connection_lost_reloads_with_a_warning(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    mock_error_handler: MagicMock,
+    setup_risco_local: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a lost connection is logged once as a warning and reloads the entry."""
+    callback = mock_error_handler.call_args.args[0]
+    connect_mock = cast(
+        AsyncMock, setup_risco_local.runtime_data.local_data.system.connect
+    )
+    caplog.set_level(logging.WARNING, logger="homeassistant.components.risco")
+
+    await callback(LOST)
+    await hass.async_block_till_done()
+
+    assert connect_mock.call_count == 2
+    records = [r for r in caplog.records if "Lost connection" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is None
+    assert str(LOST) in records[0].getMessage()
+    assert "Error in Risco library" not in caplog.text
+
+
+async def test_connection_lost_during_setup_reloads_after_setup(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    mock_error_handler: MagicMock,
+    local_config_entry: MockConfigEntry,
+) -> None:
+    """Test a connection lost while the entry is set up reloads it afterwards."""
+    reported = False
+
+    def _add_zone_handler(handler: Callable[..., Any]) -> Callable[[], None]:
+        # pyrisco reports errors from a task, so the loss arrives mid-setup.
+        nonlocal reported
+        if not reported:
+            reported = True
+            callback = mock_error_handler.call_args.args[0]
+            hass.async_create_task(callback(LOST))
+        return MagicMock()
+
+    with (
+        patch(
+            "homeassistant.components.risco.RiscoLocal.connect", return_value=True
+        ) as connect_mock,
+        patch(
+            "homeassistant.components.risco.RiscoLocal.id",
+            new_callable=PropertyMock(return_value=TEST_SITE_UUID),
+        ),
+        patch("homeassistant.components.risco.RiscoLocal.disconnect"),
+        patch(
+            "homeassistant.components.risco.RiscoLocal.add_zone_handler",
+            side_effect=_add_zone_handler,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(local_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert local_config_entry.state is ConfigEntryState.LOADED
+        assert connect_mock.call_count == 2
+
+
+async def test_connection_lost_during_reload_does_not_reload_again(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    mock_error_handler: MagicMock,
+    setup_risco_local: MockConfigEntry,
+) -> None:
+    """Test a connection lost while the entry unloads does not reload it twice."""
+    callback = mock_error_handler.call_args.args[0]
+    local_data = setup_risco_local.runtime_data.local_data
+    connect_mock = cast(AsyncMock, local_data.system.connect)
+    disconnect_mock = cast(AsyncMock, local_data.system.disconnect)
+    reported = False
+
+    async def _disconnect() -> None:
+        nonlocal reported
+        if not reported:
+            reported = True
+            await callback(LOST)
+
+    disconnect_mock.side_effect = _disconnect
+    assert await hass.config_entries.async_reload(setup_risco_local.entry_id)
+    await hass.async_block_till_done()
+
+    assert connect_mock.call_count == 2
+    assert setup_risco_local.state is ConfigEntryState.LOADED
+
+
+async def test_connection_lost_after_failed_unload_is_ignored(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    mock_error_handler: MagicMock,
+    setup_risco_local: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a connection loss reported after an unload failed does not reload."""
+    callback = mock_error_handler.call_args.args[0]
+    connect_mock = cast(
+        AsyncMock, setup_risco_local.runtime_data.local_data.system.connect
+    )
+    setup_risco_local.mock_state(hass, ConfigEntryState.FAILED_UNLOAD)
+    caplog.set_level(logging.WARNING, logger="homeassistant.components.risco")
+
+    await callback(LOST)
+    await hass.async_block_till_done()
+
+    assert connect_mock.call_count == 1
+    assert "Lost connection" not in caplog.text
+
+
+async def test_connection_lost_after_removal_is_ignored(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    mock_error_handler: MagicMock,
+    setup_risco_local: MockConfigEntry,
+) -> None:
+    """Test a connection loss reported after the entry was removed is ignored."""
+    callback = mock_error_handler.call_args.args[0]
+    connect_mock = cast(
+        AsyncMock, setup_risco_local.runtime_data.local_data.system.connect
+    )
+
+    assert await hass.config_entries.async_remove(setup_risco_local.entry_id) == {
+        "require_restart": False
+    }
+    await hass.async_block_till_done()
+    await callback(LOST)
+    await hass.async_block_till_done()
+
+    assert connect_mock.call_count == 1
+
+
+async def test_connection_lost_while_stopping_is_ignored(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    mock_error_handler: MagicMock,
+    setup_risco_local: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a connection lost during shutdown is neither logged nor reloaded."""
+    callback = mock_error_handler.call_args.args[0]
+    connect_mock = cast(
+        AsyncMock, setup_risco_local.runtime_data.local_data.system.connect
+    )
+    caplog.set_level(logging.WARNING, logger="homeassistant.components.risco")
+
+    hass.set_state(CoreState.stopping)
+    try:
+        await callback(LOST)
+        await hass.async_block_till_done()
+    finally:
+        hass.set_state(CoreState.running)
+
+    assert connect_mock.call_count == 1
+    assert not [
+        r for r in caplog.records if r.name.startswith("homeassistant.components.risco")
+    ]
+
+
+async def test_panel_problem_warns_without_reloading(
+    hass: HomeAssistant,
+    two_zone_local: dict[int, Any],
+    mock_error_handler: MagicMock,
+    setup_risco_local: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a refused command is logged as a warning and does not reload."""
+    callback = mock_error_handler.call_args.args[0]
+    connect_mock = cast(
+        AsyncMock, setup_risco_local.runtime_data.local_data.system.connect
+    )
+    caplog.set_level(logging.WARNING, logger="homeassistant.components.risco")
+    error = OperationError("cmd_id: 3, Risco error: N05")
+
+    await callback(error)
+    await hass.async_block_till_done()
+
+    assert connect_mock.call_count == 1
+    records = [r for r in caplog.records if "Risco panel problem" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is None
+    assert str(error) in records[0].getMessage()
+    assert "Error in Risco library" not in caplog.text

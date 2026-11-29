@@ -2,10 +2,17 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 from typing import override
 
 from velbusaio.channels import ButtonCounter, SensorNumber, Temperature
-from velbusaio.properties import LightValue
+from velbusaio.properties import (
+    BusErrorOff,
+    BusErrorRx,
+    BusErrorTx,
+    LightValue,
+    PSUPower,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -15,6 +22,8 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    EntityCategory,
+    Platform,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -26,12 +35,24 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VelbusConfigEntry
 from .entity import VelbusEntity
+from .entity_discovery import async_setup_platform_discovery, discover_sensor_entities
+
+_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 
 COUNTER_SENSOR_KEYS = frozenset({"energy", "gas", "water"})
 
-type VelbusSensorChannel = ButtonCounter | Temperature | LightValue | SensorNumber
+type VelbusSensorChannel = (
+    ButtonCounter
+    | BusErrorOff
+    | BusErrorRx
+    | BusErrorTx
+    | LightValue
+    | PSUPower
+    | SensorNumber
+    | Temperature
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -87,6 +108,17 @@ SENSOR_DESCRIPTIONS: dict[str, VelbusSensorEntityDescription] = {
         state_class=SensorStateClass.MEASUREMENT,
         unit_fn=lambda channel: channel.get_unit(),
     ),
+    "illuminance": VelbusSensorEntityDescription(
+        key="illuminance",
+        device_class=SensorDeviceClass.ILLUMINANCE,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit_fn=lambda channel: channel.get_unit(),
+    ),
+    "bus_error": VelbusSensorEntityDescription(
+        key="bus_error",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
     "measurement": VelbusSensorEntityDescription(
         key="measurement",
         state_class=SensorStateClass.MEASUREMENT,
@@ -141,20 +173,10 @@ async def async_setup_entry(
     entry: VelbusConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Velbus switch based on config_entry."""
-    await entry.runtime_data.scan_task
-    entities: list[VelbusSensor] = []
-    for channel in entry.runtime_data.controller.get_all_sensor():
-        entities.extend(
-            VelbusSensor(
-                channel,
-                SENSOR_DESCRIPTIONS[sensor_type],
-                is_counter=sensor_type in COUNTER_SENSOR_KEYS,
-            )
-            for sensor_type in channel.get_sensor_types()
-        )
-
-    async_add_entities(entities)
+    """Set up Velbus sensor based on config_entry."""
+    await async_setup_platform_discovery(
+        hass, entry, async_add_entities, discover_sensor_entities, Platform.SENSOR
+    )
 
 
 class VelbusSensor(VelbusEntity, SensorEntity):

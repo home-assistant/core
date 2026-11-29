@@ -34,6 +34,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 from tesla_fleet_api.const import AuthorizedClientState
 from tesla_fleet_api.exceptions import (
+    KEY_REJECTED_FAULTS,
     BadGateway,
     BluetoothTimeout,
     BluetoothTransportError,
@@ -73,6 +74,7 @@ from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonServi
 from homeassistant.components.teslemetry.const import (
     AUTHORIZE_URL,
     CLIENT_ID,
+    CONF_LEGACY_GATEWAY,
     CONF_SITE_ID,
     CONF_VIN,
     DOMAIN,
@@ -89,7 +91,13 @@ from homeassistant.config_entries import (
     ConfigSubentryData,
     SubentryFlowResult,
 )
-from homeassistant.const import CONF_ADDRESS, CONF_HOST, CONF_PASSWORD, TargetKey
+from homeassistant.const import (
+    CONF_ADDRESS,
+    CONF_HOST,
+    CONF_PASSWORD,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers import (
@@ -100,7 +108,7 @@ from homeassistant.helpers import (
 from homeassistant.setup import async_setup_component
 
 from . import mock_config_entry, setup_platform
-from .const import ADDRESS, CONFIG_V1, METADATA, PRODUCTS, UNIQUE_ID, VIN
+from .const import ADDRESS, CONFIG_V1, METADATA, PRODUCTS, SITE_INFO, UNIQUE_ID, VIN
 
 REDIRECT = "https://example.com/auth/external/callback"
 
@@ -793,7 +801,9 @@ async def _setup_account_entry(hass: HomeAssistant) -> MockConfigEntry:
     return entry
 
 
-async def _setup_paired_entry(hass: HomeAssistant) -> MockConfigEntry:
+async def _setup_paired_entry(
+    hass: HomeAssistant, platforms: list[Platform] | None = None
+) -> MockConfigEntry:
     """Set up an entry whose only account vehicle is already BLE-paired."""
     entry = _entry_with_ble()
     entry.add_to_hass(hass)
@@ -805,17 +815,19 @@ async def _setup_paired_entry(hass: HomeAssistant) -> MockConfigEntry:
         patch(
             "homeassistant.components.teslemetry.helpers.TeslaBluetooth"
         ) as mock_parent,
-        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+        patch("homeassistant.components.teslemetry.PLATFORMS", platforms or []),
     ):
         mock_parent.return_value.get_private_key = AsyncMock()
-        vehicle = AsyncMock()
-        vehicle.listen_vehicle_lock_state = MagicMock()
-        vehicle.listen_charge_port = MagicMock()
-        vehicle.listen_closure_statuses = MagicMock()
-        vehicle.listen_gear = MagicMock()
-        vehicle.listen_tonneau = MagicMock()
-        vehicle.listen_tonneau_percent_open = MagicMock()
-        mock_parent.return_value.vehicles.createBluetooth.return_value = vehicle
+        ble_vehicle = AsyncMock()
+        # set_device is sync; an AsyncMock child would leak an un-awaited coroutine.
+        ble_vehicle.set_device = MagicMock()
+        ble_vehicle.listen_vehicle_lock_state = MagicMock()
+        ble_vehicle.listen_charge_port = MagicMock()
+        ble_vehicle.listen_closure_statuses = MagicMock()
+        ble_vehicle.listen_gear = MagicMock()
+        ble_vehicle.listen_tonneau = MagicMock()
+        ble_vehicle.listen_tonneau_percent_open = MagicMock()
+        mock_parent.return_value.vehicles.createBluetooth.return_value = ble_vehicle
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     return entry
@@ -2112,13 +2124,14 @@ async def test_subentry_reconfigure_updates_address(hass: HomeAssistant) -> None
 async def test_subentry_reconfigure_reloads_onto_new_address(
     hass: HomeAssistant,
 ) -> None:
-    """Reconfigure reloads the entry so the live router uses the new address."""
-    entry = await _setup_paired_entry(hass)
+    """Reconfigure re-pairs an already added vehicle and reloads onto its new address."""
+    entry = await _setup_paired_entry(hass, [Platform.BUTTON])
     subentry = next(iter(entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)))
+    new_address = "11:22:33:44:55:66"
 
     vehicle = _mock_vehicle(on_whitelist=True)
     info = _discovered_info()
-    info.address = NEW_ADDRESS
+    info.address = new_address
 
     # async_schedule_reload is left unpatched so the real reload runs here with the
     # committed BLE address; it reuses the parent cached by the initial setup, so no
@@ -2136,8 +2149,12 @@ async def test_subentry_reconfigure_reloads_onto_new_address(
             "homeassistant.components.teslemetry.async_ble_device_from_address",
             return_value=None,
         ) as mock_ble_device,
+        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.BUTTON]),
     ):
         result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "scan"
+
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {}
         )
@@ -2146,11 +2163,13 @@ async def test_subentry_reconfigure_reloads_onto_new_address(
 
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "reconfigure_successful"
+        updated = entry.subentries[subentry.subentry_id]
+        assert updated.unique_id == VIN
+        assert updated.data == {CONF_VIN: VIN, CONF_ADDRESS: new_address}
+        vehicle.connect.assert_awaited_once()
+        vehicle.disconnect.assert_awaited_once()
         assert entry.state is ConfigEntryState.LOADED
 
-        mock_ble_device.reset_mock()
-        # Commanding a vehicle entity routes through the reloaded router, which
-        # first checks whether the vehicle is in Bluetooth range.
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
@@ -2158,8 +2177,90 @@ async def test_subentry_reconfigure_reloads_onto_new_address(
             blocking=True,
         )
 
-    # The reloaded router looks for the new address, not the one it was set up with.
-    assert mock_ble_device.call_args.args[1] == NEW_ADDRESS
+    # The reloaded vehicle is looked up at the new address, not the one it was set up with.
+    mock_ble_device.assert_called_once_with(hass, new_address, connectable=True)
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_subentry_reconfigure_requires_key_approval(hass: HomeAssistant) -> None:
+    """Reconfigure walks through key approval when the vehicle rejects the key."""
+    entry = await _setup_paired_entry(hass)
+    subentry = next(iter(entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)))
+    vehicle = _mock_vehicle(on_whitelist=False)
+    release = asyncio.Event()
+    vehicle.pair = AsyncMock(side_effect=release.wait)
+
+    with (
+        patch(
+            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            return_value=[_discovered_info()],
+        ),
+        patch(
+            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            return_value=_mock_ble_parent(vehicle),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
+    ):
+        result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "instructions"
+
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        assert result["progress_action"] == "pair"
+
+        release.set()
+        await hass.async_block_till_done()
+        result = await hass.config_entries.subentries.async_configure(result["flow_id"])
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.subentries[subentry.subentry_id].data == {
+        CONF_VIN: VIN,
+        CONF_ADDRESS: ADDRESS,
+    }
+    vehicle.pair.assert_awaited_once()
+    mock_reload.assert_not_called()
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
+@pytest.mark.parametrize(
+    "key_fault",
+    [pytest.param(fault(), id=fault.__name__) for fault in KEY_REJECTED_FAULTS],
+)
+async def test_subentry_reconfigure_key_rejected_fault_offers_pairing(
+    hass: HomeAssistant, key_fault: TeslaFleetError
+) -> None:
+    """Every key-rejected handshake fault offers re-approval instead of cannot_connect."""
+    entry = await _setup_paired_entry(hass)
+    subentry = next(iter(entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)))
+    vehicle = _mock_vehicle()
+    vehicle.handshakeVehicleSecurity = AsyncMock(side_effect=key_fault)
+
+    with (
+        patch(
+            "homeassistant.components.teslemetry.config_flow.async_discovered_service_info",
+            return_value=[_discovered_info()],
+        ),
+        patch(
+            "homeassistant.components.teslemetry.config_flow.async_get_ble_parent",
+            return_value=_mock_ble_parent(vehicle),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
+        result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "instructions"
 
 
 async def test_subentry_reconfigure_no_bluetooth(hass: HomeAssistant) -> None:
@@ -2796,9 +2897,72 @@ async def test_add_flow_creates_subentry_bound_to_existing_device(
     assert [device.id for device in site_devices] == [site_device.id]
 
 
+def _site_info_with_gateway(din: str, gateways: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return site_info with the given site DIN and gateway components."""
+    site_info = deepcopy(SITE_INFO)
+    site_info["response"]["id"] = din
+    site_info["response"]["components"]["gateways"] = gateways
+    return site_info
+
+
+@pytest.mark.parametrize(
+    ("site_info", "step_id", "stored_password", "legacy_gateway"),
+    [
+        pytest.param(SITE_INFO, "credentials", "sword", False, id="gateway_2"),
+        pytest.param(
+            _site_info_with_gateway(
+                SITE_INFO["response"]["id"],
+                [
+                    {
+                        **SITE_INFO["response"]["components"]["gateways"][0],
+                        "din": "1118431-01-F--TG000000000000",
+                        "part_number": "1118431-01-F",
+                    }
+                ],
+            ),
+            "legacy_credentials",
+            "long-wifi-password",
+            True,
+            id="gateway_1_part_number",
+        ),
+        pytest.param(
+            _site_info_with_gateway("1118431-01-F--TG000000000000", []),
+            "legacy_credentials",
+            "long-wifi-password",
+            True,
+            id="gateway_1_site_din",
+        ),
+        pytest.param(
+            _site_info_with_gateway(
+                SITE_INFO["response"]["id"],
+                [
+                    {
+                        key: value
+                        for key, value in SITE_INFO["response"]["components"][
+                            "gateways"
+                        ][0].items()
+                        if key != "part_number"
+                    }
+                ],
+            ),
+            "credentials",
+            "sword",
+            False,
+            id="gateway_without_part_number",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_rsa_key")
-async def test_subentry_credentials_password_truncated(hass: HomeAssistant) -> None:
-    """A full Wi-Fi password is trimmed to its final five characters."""
+async def test_subentry_credentials_password_by_gateway(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    site_info: dict[str, Any],
+    step_id: str,
+    stored_password: str,
+    legacy_gateway: bool,
+) -> None:
+    """A Gateway 1 keeps the full password; other gateways keep its last 5 characters."""
+    mock_site_info.side_effect = lambda: deepcopy(site_info)
     entry = await _setup_account_no_subentry(hass)
 
     client = _mock_powerwall_client()
@@ -2815,8 +2979,9 @@ async def test_subentry_credentials_password_truncated(hass: HomeAssistant) -> N
         ) as mock_client,
         patch.object(hass.config_entries, "async_schedule_reload"),
     ):
+        mock_client.legacy_gateway.return_value = client
         result = await _start_add_flow_select_site(hass, entry)
-        assert result["step_id"] == "credentials"
+        assert result["step_id"] == step_id
 
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {CONF_HOST: HOST, CONF_PASSWORD: "long-wifi-password"}
@@ -2825,8 +2990,20 @@ async def test_subentry_credentials_password_truncated(hass: HomeAssistant) -> N
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
-    assert subentry.data[CONF_PASSWORD] == "sword"
-    assert mock_client.call_args.kwargs["gateway_password"] == "sword"
+    assert subentry.data == {
+        CONF_SITE_ID: SITE_ID,
+        CONF_HOST: HOST,
+        CONF_PASSWORD: stored_password,
+        CONF_LEGACY_GATEWAY: legacy_gateway,
+    }
+    assert mock_client.legacy_gateway.called is legacy_gateway
+    assert [
+        call.kwargs["gateway_password"]
+        for call in (
+            *mock_client.call_args_list,
+            *mock_client.legacy_gateway.call_args_list,
+        )
+    ] == [stored_password]
 
 
 @pytest.mark.usefixtures("mock_rsa_key")
@@ -3474,6 +3651,7 @@ async def test_reconfigure_updates_credentials_and_schedules_reload(
     subentry = entry.subentries[subentry_id]
     assert subentry.data[CONF_HOST] == new_host
     assert subentry.data[CONF_PASSWORD] == "wxyz9"
+    assert subentry.data[CONF_LEGACY_GATEWAY] is False
     # The subentry-change reload listener fires only on membership changes, so the
     # step must schedule the reload itself for the new credentials to take effect.
     mock_reload.assert_called_once_with(entry.entry_id)
