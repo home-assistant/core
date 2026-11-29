@@ -55,6 +55,7 @@ DEFAULT_SOURCE_TYPE = SourceType.GPS
 DOCS_URL_IN_ZONES = (
     "https://www.home-assistant.io/integrations/device_tracker.mqtt/#in_zones"
 )
+STATE_TOPIC_BREAKS_IN_HA_VERSION = "2027.7.0"
 
 
 def valid_config(config: ConfigType) -> ConfigType:
@@ -67,14 +68,28 @@ def valid_config(config: ConfigType) -> ConfigType:
         )
     if CONF_STATE_TOPIC in config:
         _LOGGER.warning(
-            "Using `state_topic` and `value_template` is deprecated "
-            "for MQTT device tracker. This will stop working with HA Core 2027.7.0. "
-            "Please use the `in_zones` attribute via `json_attributes_topic`. Got %s, "
-            "See %s for more information",
-            config,
+            "The 'state_topic' option for MQTT device tracker is deprecated and "
+            "will be removed in Home Assistant %s, please use the `in_zones` "
+            "attribute via `json_attributes_topic` instead, see %s. Got %s",
+            STATE_TOPIC_BREAKS_IN_HA_VERSION,
             DOCS_URL_IN_ZONES,
+            config,
         )
     return config
+
+
+# The state_topic option is logged by valid_config with a link to the docs
+DEPRECATED_STATE_TOPIC_OPTIONS = probatio.All(
+    *(
+        cv.deprecated(option, breaks_in_ha_version=STATE_TOPIC_BREAKS_IN_HA_VERSION)
+        for option in (
+            CONF_VALUE_TEMPLATE,
+            CONF_PAYLOAD_HOME,
+            CONF_PAYLOAD_NOT_HOME,
+            CONF_PAYLOAD_RESET,
+        )
+    )
+)
 
 
 PLATFORM_SCHEMA_MODERN_BASE = MQTT_BASE_SCHEMA.extend(
@@ -92,27 +107,13 @@ PLATFORM_SCHEMA_MODERN_BASE = MQTT_BASE_SCHEMA.extend(
 ).extend(MQTT_ENTITY_COMMON_SCHEMA.schema)
 
 PLATFORM_SCHEMA_MODERN = probatio.All(
-    PLATFORM_SCHEMA_MODERN_BASE,
-    valid_config,
-    # The use of state_topic and value_template is deprecated
-    # and support is planned for removal with HA Core 2027.7.0
-    cv.deprecated(CONF_STATE_TOPIC),
-    cv.deprecated(CONF_VALUE_TEMPLATE),
-    cv.deprecated(CONF_PAYLOAD_HOME),
-    cv.deprecated(CONF_PAYLOAD_NOT_HOME),
-    cv.deprecated(CONF_PAYLOAD_RESET),
+    PLATFORM_SCHEMA_MODERN_BASE, valid_config, DEPRECATED_STATE_TOPIC_OPTIONS
 )
 
 DISCOVERY_SCHEMA = probatio.All(
     PLATFORM_SCHEMA_MODERN_BASE.extend({}, extra=probatio.REMOVE_EXTRA),
     valid_config,
-    # The use of state_topic and value_template is deprecated
-    # and support is planned for removal with HA Core 2027.7.0
-    cv.deprecated(CONF_STATE_TOPIC),
-    cv.deprecated(CONF_VALUE_TEMPLATE),
-    cv.deprecated(CONF_PAYLOAD_HOME),
-    cv.deprecated(CONF_PAYLOAD_NOT_HOME),
-    cv.deprecated(CONF_PAYLOAD_RESET),
+    DEPRECATED_STATE_TOPIC_OPTIONS,
 )
 
 

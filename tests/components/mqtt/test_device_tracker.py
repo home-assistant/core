@@ -306,9 +306,7 @@ async def test_cleanup_device_tracker(
 
 
 async def test_setting_device_tracker_value_via_mqtt_message(
-    hass: HomeAssistant,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    caplog: pytest.LogCaptureFixture,
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
 ) -> None:
     """Test the setting of the value via MQTT."""
     await mqtt_mock_entry()
@@ -337,7 +335,42 @@ async def test_setting_device_tracker_value_via_mqtt_message(
     state = hass.states.get("device_tracker.test")
     assert state.state == STATE_NOT_HOME
 
-    assert "Using `state_topic` and `value_template` is deprecated" in caplog.text
+
+async def test_deprecated_state_topic_options(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a deprecation warning is logged for each deprecated option."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device_tracker/bla/config",
+        '{"name": "test", "state_topic": "test-topic", '
+        '"value_template": "{{ value }}", "payload_home": "home", '
+        '"payload_not_home": "not_home", "payload_reset": "None"}',
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("device_tracker.test") is not None
+    assert (
+        "The 'state_topic' option for MQTT device tracker is deprecated and will "
+        "be removed in Home Assistant 2027.7.0, please use the `in_zones` attribute "
+        "via `json_attributes_topic` instead, see "
+        "https://www.home-assistant.io/integrations/device_tracker.mqtt/#in_zones"
+    ) in caplog.text
+    # state_topic is only logged once, with a link to the docs
+    assert "The 'state_topic' option is deprecated" not in caplog.text
+    for option in (
+        "value_template",
+        "payload_home",
+        "payload_not_home",
+        "payload_reset",
+    ):
+        assert (
+            f"The '{option}' option is deprecated and will be removed in "
+            "Home Assistant 2027.7.0, please remove it from your configuration"
+        ) in caplog.text
 
 
 async def test_setting_device_tracker_value_via_mqtt_message_and_template(
