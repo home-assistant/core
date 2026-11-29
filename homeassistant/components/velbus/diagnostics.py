@@ -30,10 +30,9 @@ async def async_get_config_entry_diagnostics(
     """Return diagnostics for a config entry."""
     controller = entry.runtime_data.controller
     entry_data = async_redact_data(entry.as_dict(), TO_REDACT)
-    if CONF_PORT in entry_data.get("data", {}):
-        entry_data["data"][CONF_PORT] = _redact_port_credentials(
-            entry_data["data"][CONF_PORT]
-        )
+    entry_data["data"][CONF_PORT] = _redact_port_credentials(
+        entry_data["data"][CONF_PORT]
+    )
     data: dict[str, Any] = {
         "entry": entry_data,
         "modules": [],
