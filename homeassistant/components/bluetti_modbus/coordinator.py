@@ -6,7 +6,7 @@ import logging
 from typing import Any, override
 
 from bluetti_modbus_lib import Balco260
-from modbus_connection import ModbusError, ModbusTimeoutError
+from modbus_connection import ModbusError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -90,7 +90,7 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Unit IDs in order, so the first count - 1 are the packs counted.
         for unit_id, pack in list(self._packs.items())[: max(count - 1, 0)]:
             try:
-                await _async_update_pack(pack)
+                await pack.async_update_with_single_retry()
             except ModbusError as err:
                 _LOGGER.debug(
                     "Battery pack at unit %s did not answer: %s", unit_id, err
@@ -98,20 +98,6 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             pack_values[unit_id] = pack.values
         self.pack_values = pack_values
-
-
-async def _async_update_pack(pack: Balco260) -> None:
-    """Read an expansion pack, retrying once unless it timed out.
-
-    async_update_with_retry would drop the connection the power station shares
-    after its last attempt, and spend three timeouts on a pack that is silent.
-    """
-    try:
-        await pack.async_update()
-    except ModbusError as err:
-        if isinstance(err.__cause__, ModbusTimeoutError):
-            raise
-        await pack.async_update()
 
 
 @dataclass(kw_only=True)
