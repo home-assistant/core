@@ -3431,7 +3431,7 @@ twentemilieu==3.0.0
 twilio==6.32.0
 
 # homeassistant.components.twitch
-twitchAPI==4.2.1
+twitchAPI==4.5.0
 
 # homeassistant.components.ukraine_alarm
 uasiren==0.0.1
