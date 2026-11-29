@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .hub.hub import UnifiHub
 
 POLL_INTERVAL = timedelta(seconds=10)
+FIREWALL_POLICY_POLL_INTERVAL = timedelta(minutes=1)
 WEBSOCKET_FALLBACK_INTERVAL = timedelta(seconds=30)
 IDLE_POLL_INTERVAL = timedelta(minutes=10)
 DISCOVERY_CONTEXT = object()
@@ -55,6 +56,7 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         handler: HandlerT,
         *,
         disable_polling_on_endpoint_not_found: bool = False,
+        poll_interval: timedelta = POLL_INTERVAL,
     ) -> None:
         """Initialize coordinator."""
         supports_websocket = bool(handler.process_messages or handler.remove_messages)
@@ -65,11 +67,12 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
             config_entry=hub.config.entry,
             update_interval=WEBSOCKET_FALLBACK_INTERVAL
             if supports_websocket
-            else POLL_INTERVAL,
+            else poll_interval,
         )
         self._handler = handler
         self._supports_websocket = supports_websocket
         self._connection = hub.connection
+        self._poll_interval = poll_interval
         self._websocket = hub.websocket
         self._disable_polling_on_endpoint_not_found = (
             disable_polling_on_endpoint_not_found
@@ -214,7 +217,7 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
                 self.update_interval = (
                     WEBSOCKET_FALLBACK_INTERVAL
                     if self._has_entity_listeners() and self._supports_websocket
-                    else POLL_INTERVAL
+                    else self._poll_interval
                     if self._has_entity_listeners() and self._handler.items()
                     else IDLE_POLL_INTERVAL
                 )
