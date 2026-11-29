@@ -1053,7 +1053,7 @@
       "title": "Reolink incompatible with global SSL certificate"
     },
     "webhook_url": {
-      "description": "Did not receive initial ONVIF state from {name}. Most likely, the Reolink camera cannot reach the current (local) Home Assistant URL `{base_url}`, please configure a (local) HTTP address under \"Home Assistant URL\" in the [network settings]({network_link}) that points to Home Assistant. For example `{example_url}` where `{example_ip}` is the IP of the Home Assistant device. Also, make sure the Reolink camera can reach that URL. Using fast motion/AI state polling until the first ONVIF push is received.",
+      "description": "Did not receive the initial ONVIF state from {name}. The Reolink camera probably cannot reach the current (local) Home Assistant URL `{base_url}`. Please configure a local HTTP address under \"Home Assistant URL\" in the [network settings]({network_link}) that points to Home Assistant, for example `{example_url}`, where `{example_ip}` is the IP address of the Home Assistant device. Also make sure the Reolink camera can reach that URL. Fast motion/AI state polling will be used until the first ONVIF push is received.",
       "title": "Reolink webhook URL unreachable"
     }
   },
