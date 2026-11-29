@@ -431,6 +431,7 @@ class XboxAchievementsCoordinator(
         self.data = {}
 
         self.online: set[str] = set()
+        self.failed: set[str] = set()
         self.last_sweep: datetime | None = None
         self.titles_360: dict[int, Title | None] = {}
 
@@ -458,6 +459,7 @@ class XboxAchievementsCoordinator(
         achievements = self.client.achievements
         data: dict[str, list[AchievementUnlock]] = {}
         for xuid in xuids:
+            gamertag = self.presence.data.presence[xuid].gamertag
             try:
                 xboxone = await achievements.get_achievements_xboxone_recent_unlocks(
                     xuid
@@ -466,8 +468,16 @@ class XboxAchievementsCoordinator(
                     xuid
                 )
             except (HTTPStatusError, RateLimitExceededException, RequestError) as e:
-                _LOGGER.debug("Unable to retrieve achievements for %s: %s", xuid, e)
+                if xuid not in self.failed:
+                    _LOGGER.info(
+                        "Unable to retrieve achievements for %s: %s", gamertag, e
+                    )
+                    self.failed.add(xuid)
                 continue
+
+            if xuid in self.failed:
+                _LOGGER.info("Achievements for %s are available again", gamertag)
+                self.failed.discard(xuid)
 
             # Achievements without a known unlock time carry a placeholder date.
             data[xuid] = [

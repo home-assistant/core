@@ -151,6 +151,12 @@ class XboxAchievementEventEntity(
             )
         self._async_handle_event()
 
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the achievements of this person could be retrieved."""
+        return super().available and self.xuid not in self.coordinator.failed
+
     @callback
     @override
     def _handle_coordinator_update(self) -> None:

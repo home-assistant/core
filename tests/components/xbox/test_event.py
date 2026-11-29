@@ -495,9 +495,10 @@ async def test_achievements_unavailable(
     config_entry: MockConfigEntry,
     xbox_live_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     exception: Exception,
 ) -> None:
-    """Test one failing person is skipped, and everyone failing is unavailable."""
+    """Test a failing person is unavailable, and everyone failing too."""
     recent_unlocks = (
         xbox_live_client.achievements.get_achievements_xboxone_recent_unlocks
     )
@@ -511,10 +512,23 @@ async def test_achievements_unavailable(
     recent_unlocks.side_effect = fail_for_friend
 
     await setup_integration(hass, config_entry)
+    await next_update(hass, freezer)
+
+    state = hass.states.get("event.erics273_achievement_unlocked")
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+    assert caplog.text.count("Unable to retrieve achievements for erics273") == 1
+
+    recent_unlocks.side_effect = None
+    await next_update(hass, freezer)
 
     state = hass.states.get("event.erics273_achievement_unlocked")
     assert state
     assert state.state != STATE_UNAVAILABLE
+    assert caplog.text.count("Achievements for erics273 are available again") == 1
 
     recent_unlocks.side_effect = exception
     await next_update(hass, freezer)
