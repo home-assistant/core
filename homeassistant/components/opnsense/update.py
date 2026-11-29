@@ -124,14 +124,19 @@ class OPNsenseFirmwareUpdate(
             translation_placeholders={"url": self.coordinator.entry.data[CONF_URL]},
         )
 
-    def _stop_upgrade_tracking(self) -> None:
-        """Stop polling firmware upgrade status."""
-        self._upgrade_status_generation += 1
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Clear the firmware privilege repair when the entity is removed."""
+        await super().async_will_remove_from_hass()
         ir.async_delete_issue(
             self.hass,
             DOMAIN,
             get_firmware_privilege_issue_id(self.coordinator.entry.entry_id),
         )
+
+    def _stop_upgrade_tracking(self) -> None:
+        """Stop polling firmware upgrade status."""
+        self._upgrade_status_generation += 1
         if self._unsub_upgrade_status is not None:
             self._unsub_upgrade_status()
             self._unsub_upgrade_status = None
