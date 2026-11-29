@@ -2021,7 +2021,7 @@ async def test_midtick_subentry_removal_keeps_client_ungrounded(
     # its newest sighting.
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert coordinator.latest_stamp(MAC_PHONE)[0] == subentry_b.subentry_id
 
     # Start the next tick; both routers read in parallel. Remove the
