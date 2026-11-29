@@ -21,6 +21,7 @@ DEFAULT_VIDEO_SOURCE = "No video source"
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.CAMERA,
     Platform.EVENT,
     Platform.LIGHT,

@@ -30,6 +30,14 @@
       }
     }
   },
+  "exceptions": {
+    "restart_failed": {
+      "message": "Failed to restart the device."
+    },
+    "restart_unauthorized": {
+      "message": "Restarting the device requires an administrator account."
+    }
+  },
   "options": {
     "step": {
       "configure_stream": {
