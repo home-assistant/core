@@ -12,6 +12,7 @@ from homeassistant.components.anova_ble.const import (
     IDLE_UPDATE_INTERVAL,
     RUNNING_UPDATE_INTERVAL,
 )
+from homeassistant.components.anova_ble.coordinator import MAX_RECOVERY_ATTEMPTS
 from homeassistant.components.bluetooth import BluetoothChange
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -185,6 +186,29 @@ async def test_advertisement_after_failure_polls(
     _advertise(mock_register_advertisement_callback)
     await hass.async_block_till_done()
     assert mock_anova.async_get_state.await_count == 3
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+async def test_advertisement_recovery_is_limited(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    frozen_entry: MockConfigEntry,
+    mock_anova: MagicMock,
+    mock_register_advertisement_callback: MagicMock,
+) -> None:
+    """Test a cooker that advertises but does not answer is left to idle polls."""
+    mock_anova.async_get_state.side_effect = AnovaBLEError("boom")
+    await _advance(hass, freezer, IDLE_SECONDS)
+    assert mock_anova.async_get_state.await_count == 2
+
+    for _ in range(MAX_RECOVERY_ATTEMPTS + 2):
+        _advertise(mock_register_advertisement_callback)
+        # Past the refresh debouncer's cooldown.
+        await _advance(hass, freezer, 11)
+    assert mock_anova.async_get_state.await_count == 2 + MAX_RECOVERY_ATTEMPTS
+
+    mock_anova.async_get_state.side_effect = None
+    await _advance(hass, freezer, IDLE_SECONDS)
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 

@@ -16,6 +16,10 @@ from .const import DOMAIN, IDLE_UPDATE_INTERVAL, RUNNING_UPDATE_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
 
+# Reads to try on advertisements after a failure, before waiting for the
+# next scheduled poll; the cooker can advertise without answering.
+MAX_RECOVERY_ATTEMPTS = 3
+
 type AnovaBLEConfigEntry = ConfigEntry[AnovaBLECoordinator]
 
 
@@ -43,6 +47,7 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
         )
         self.client = client
         self._recovering = False
+        self._failed_reads = 0
 
     @callback
     def async_start(self) -> None:
@@ -75,7 +80,11 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
     def _async_handle_advertisement(
         self, service_info: bluetooth.BluetoothServiceInfoBleak
     ) -> None:
-        if self.last_update_success or self._recovering:
+        if (
+            self.last_update_success
+            or self._recovering
+            or self._failed_reads > MAX_RECOVERY_ATTEMPTS
+        ):
             return
         self._recovering = True
         self.hass.async_create_task(self._async_recover(), eager_start=False)
@@ -110,11 +119,13 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
         try:
             state = await self.client.async_get_state()
         except AnovaBLEError as err:
+            self._failed_reads += 1
             self.update_interval = IDLE_UPDATE_INTERVAL
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",
             ) from err
+        self._failed_reads = 0
         if state.running:
             self.update_interval = RUNNING_UPDATE_INTERVAL
         else:

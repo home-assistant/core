@@ -84,10 +84,13 @@ class AnovaClimate(AnovaBLEEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature, then start or stop if a mode was given."""
+        # The set_temperature action does not check the mode against hvac_modes.
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+            self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
         await self._async_command(
             self.coordinator.client.async_set_target_temperature(
                 kwargs[ClimateServiceArgument.TEMPERATURE], self.coordinator.data.unit
             )
         )
-        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+        if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)

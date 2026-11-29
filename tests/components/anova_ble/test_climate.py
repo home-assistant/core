@@ -149,6 +149,26 @@ async def test_set_temperature_and_mode(
     mock_anova.async_start.assert_awaited_once_with()
 
 
+async def test_set_temperature_unsupported_mode(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_anova: MagicMock
+) -> None:
+    """Test an unsupported mode is rejected before anything is sent."""
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: 60.0,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "not_valid_hvac_mode"
+    mock_anova.async_set_target_temperature.assert_not_called()
+    mock_anova.async_stop.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("method", "error", "service", "data", "expected", "translation_key"),
     [
