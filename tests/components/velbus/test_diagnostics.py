@@ -49,3 +49,21 @@ async def test_manager_diagnostics_redact_access_token(
     result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
 
     assert result["entry"]["data"][CONF_ACCESS_TOKEN] == REDACTED
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "controller")
+async def test_network_diagnostics_redact_port_password(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test config entry diagnostics redact network passwords in CONF_PORT."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_PORT: "tls://secret@192.168.0.1:27015"},
+    )
+    entry.add_to_hass(hass)
+    await init_integration(hass, entry)
+
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert result["entry"]["data"][CONF_PORT] == f"tls://{REDACTED}@192.168.0.1:27015"
