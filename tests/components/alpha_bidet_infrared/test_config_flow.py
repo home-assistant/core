@@ -152,7 +152,6 @@ async def test_reconfigure_flow_already_configured(
             CONF_INFRARED_EMITTER_ENTITY_ID: SECOND_EMITTER_ENTITY_ID,
             CONF_MODEL: AlphaBidetModel.JX2.value,
         },
-        unique_id=SECOND_EMITTER_ENTITY_ID,
     ).add_to_hass(hass)
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
