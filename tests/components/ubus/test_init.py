@@ -497,6 +497,250 @@ async def test_merge_into_failed_unload_hub_repairs_and_defers_removal(
     assert [issue.config_entry_id for issue in issues] == [hub.entry_id]
 
 
+async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the merge leaves the entrant in place when a hub removal wins its lock.
+
+    A removal queued on the hub's setup lock before the merge runs
+    wins it first, so the hub is gone by the time the merge re-checks
+    it under the lock: the entrant keeps its data and takes the hub
+    for itself, setting up standalone instead of merging into a hole.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    entrant = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    entrant.add_to_hass(hass)
+    manager = HubLifecycleManager(hass)
+    hass.data[DATA_UBUS] = manager
+    assert await manager.async_entry_setup(hub) is False
+
+    # Hold the hub's setup lock so both the removal and the merge queue
+    # on it; the removal was created first, so it wins.
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_lock() -> None:
+        async with hub.setup_lock:
+            held.set()
+            await release.wait()
+
+    holder = hass.async_create_task(hold_lock())
+    await held.wait()
+    removal = hass.async_create_task(hass.config_entries.async_remove(hub.entry_id))
+    merging = asyncio.Event()
+    real_migrate = HubLifecycleManager._async_migrate_other
+
+    async def spy_migrate(
+        self,
+        hub_entry: ConfigEntry,
+        entry: ConfigEntry,
+        holding_setup_lock: bool = False,
+    ) -> bool:
+        if entry is entrant:
+            merging.set()
+        return await real_migrate(self, hub_entry, entry, holding_setup_lock)
+
+    with patch.object(HubLifecycleManager, "_async_migrate_other", spy_migrate):
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(entrant.entry_id)
+        )
+        async with asyncio.timeout(10):
+            await merging.wait()
+        release.set()
+        async with asyncio.timeout(10):
+            await asyncio.gather(holder, removal, setup_task)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The removal won the lock, so the merge found no hub: the entrant
+    # keeps its data, reserves the hub itself, and is loaded with its
+    # own coordinator.
+    assert hass.config_entries.async_get_entry(hub.entry_id) is None
+    assert entrant.state is ConfigEntryState.LOADED
+    assert manager.hub is entrant
+    assert manager._merging == set()
+    assert issue_registry.issues == {}
+
+
+async def test_consolidation_skips_disabled_entry_in_failed_unload(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the consolidation skips a disabled entry in a failed unload.
+
+    A disabled entry in a transient state is skipped instead of
+    merged: it is re-checked quiescent immediately before the
+    consolidation waits on its setup lock, and a quiescent candidate
+    merges on the next pass.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(legacy.entry_id)
+    await hass.async_block_till_done()
+
+    # A failed platform unload on the disable's reload leaves the
+    # entry disabled in a failed-unload state.
+    with patch.object(
+        ConfigEntries, "async_unload_platforms_or_raise", side_effect=ConfigEntryError
+    ):
+        assert not await hass.config_entries.async_set_disabled_by(
+            legacy.entry_id, ConfigEntryDisabler.USER
+        )
+    await hass.async_block_till_done()
+    assert legacy.state is ConfigEntryState.FAILED_UNLOAD
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done()
+
+    # The consolidation skipped the failed-unload candidate: its
+    # router is still on its own entry, and nothing was left to repair.
+    assert legacy.state is ConfigEntryState.FAILED_UNLOAD
+    assert {subentry.title for subentry in legacy.subentries.values()} == {MOCK_HOST_B}
+    assert {subentry.title for subentry in hub.subentries.values()} == {MOCK_HOST}
+    assert issue_registry.issues == {}
+
+
+async def test_hub_property_excludes_merging_entries(hass: HomeAssistant) -> None:
+    """Test the hub property ignores an entry which is merging into the hub.
+
+    An entry marked merging is owned by the merge in flight, so an
+    import or a late consolidation must not elect it as the hub and
+    merge it into itself.
+    """
+    manager = HubLifecycleManager(hass)
+    hass.data[DATA_UBUS] = manager
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+    assert manager.hub is legacy
+    manager._merging.add(legacy.entry_id)
+    assert manager.hub is None
+    manager._merging.discard(legacy.entry_id)
+    assert manager.hub is legacy
+
+
+async def test_entry_setup_refuses_newer_schema_entries(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test an entry on a newer schema is never merged nor made the hub.
+
+    After a rollback, an entry written by a newer release cannot be
+    read by this one; merging it would transfer data this release
+    cannot parse, so it is left for the release which owns its schema.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_C,
+        title=MOCK_HOST_C,
+        entry_id="00000000000000000000000000C",
+        version=3,
+    )
+    legacy.add_to_hass(hass)
+    manager = HubLifecycleManager(hass)
+    hass.data[DATA_UBUS] = manager
+    assert await manager.async_entry_setup(hub) is False
+    assert await manager.async_entry_setup(legacy) is False
+
+    # The entry was left in place, on the schema which owns it.
+    assert legacy.data == MOCK_HOST_CONFIG_C
+    assert legacy.version == 3
+    assert legacy.entry_id not in manager._merging
+    assert MOCK_HOST_C not in {
+        subentry.unique_id for subentry in hub.subentries.values()
+    }
+    assert manager.hub is hub
+    await hass.async_block_till_done()
+
+
+async def test_collision_repair_survives_hub_removal(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the collision repair does not link to a removed hub.
+
+    The hub can be removed between the transfer and the repair: the
+    merge removes the colliding entry last, and a removal which takes
+    the hub with it leaves no entry to link the notice to.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_CONFIG,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+    real_remove = ConfigEntries.async_remove
+
+    async def take_the_hub_first(entry_id: str) -> dict[str, Any]:
+        # The user removes the hub while the collision repair would
+        # link to it.
+        if entry_id == legacy.entry_id:
+            await real_remove(hass.config_entries, hub.entry_id)
+        return await real_remove(hass.config_entries, entry_id)
+
+    with patch.object(ConfigEntries, "async_remove", side_effect=take_the_hub_first):
+        assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    # The hub went with its routers, so the colliding entry was
+    # removed and there is nothing left to repair.
+    assert hass.config_entries.async_get_entry(hub.entry_id) is None
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is None
+    assert issue_registry.issues == {}
+
+
 @pytest.mark.parametrize(
     ("method", "behavior", "dhcp_software"),
     [

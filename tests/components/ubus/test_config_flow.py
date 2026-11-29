@@ -250,34 +250,61 @@ async def test_subentry_flow_adds_router(
     }
 
 
-async def test_subentry_flow_hidden_until_legacy_entry_converted(
+async def test_subentry_flow_refuses_data_host_on_legacy_entry(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
 ) -> None:
-    """Test the router subentry flow stays hidden until a legacy entry converts.
+    """Test the legacy entry's router flow refuses its own data host.
 
-    A legacy entry still carries its router in entry.data; adding another
-    router first would duplicate the converted host's unique id and abort
-    the entry's own conversion, so the flow is hidden until setup moves
-    the data into a subentry.
+    The capability is advertised unconditionally, as core caches it
+    without an invalidation hook: hiding the flow while the entry still
+    carries its router in entry.data would keep it hidden after setup
+    converts that router into a subentry. The flow itself refuses the
+    host the data still carries, which the conversion would claim.
     """
     _mock, _ubus = mock_ubus_by_host
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST)
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_ROUTER),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+
+    # The host the entry's data still carries is converted into a
+    # subentry on setup, so adding it now would collide with it.
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input=USER_INPUT
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "already_configured"}
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: MOCK_HOST_B}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == MOCK_HOST_B
+    assert {subentry.unique_id for subentry in entry.subentries.values()} == {
+        MOCK_HOST_B
+    }
+
+
+async def test_subentry_flow_unsupported_on_newer_schema(
+    hass: HomeAssistant,
+) -> None:
+    """Test the router flow is refused for an entry on a newer schema.
+
+    After a rollback, an empty-data version-3 hub still exposes the
+    router flow otherwise, which can replace its subentry data with
+    this release's version-2 fields.
+    """
+    entry = MockConfigEntry(domain=DOMAIN, data={}, title=HUB_TITLE, version=3)
     entry.add_to_hass(hass)
     with pytest.raises(UnknownHandler, match="does not support subentry 'router'"):
         await hass.config_entries.subentries.async_init(
             (entry.entry_id, SUBENTRY_TYPE_ROUTER),
             context={"source": SOURCE_USER},
         )
-
-    # Once the entry is set up and converted, the flow is available.
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    result = await hass.config_entries.subentries.async_init(
-        (entry.entry_id, SUBENTRY_TYPE_ROUTER),
-        context={"source": SOURCE_USER},
-    )
-    assert result["type"] is FlowResultType.FORM
 
 
 async def test_subentry_flow_existing_host_form_error(

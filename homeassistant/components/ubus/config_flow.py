@@ -114,12 +114,15 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return the subentry types this integration supports.
 
-        A legacy entry still carries its router in entry.data; setup
-        converts that router into a subentry, so the router subentry flow
-        stays hidden until then, as adding a router first would duplicate
-        the converted host's unique id and abort the conversion.
+        The capability is advertised unconditionally, as core caches it
+        without an invalidation hook: hiding the flow while the entry
+        still carries its router in entry.data would keep it hidden after
+        setup converts that router into a subentry. The router flow
+        itself refuses a host which the entry's own data still carries.
+        An entry on a newer schema is refused, as this release cannot
+        read its subentries.
         """
-        if config_entry.data:
+        if config_entry.version > CONFIG_ENTRY_VERSION:
             return {}
         return {SUBENTRY_TYPE_ROUTER: RouterSubentryFlow}
 
@@ -201,6 +204,11 @@ class RouterSubentryFlow(ConfigSubentryFlow):
             if any(
                 subentry.unique_id == user_input[CONF_HOST]
                 for subentry in entry.subentries.values()
+            ) or (
+                # An entry which still carries its router in data will
+                # convert it into a subentry on setup, so adding the same
+                # host now would collide with the converted one.
+                entry.data.get(CONF_HOST) == user_input[CONF_HOST]
             ):
                 errors["base"] = "already_configured"
             else:

@@ -785,6 +785,26 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         ir.async_delete_issue(self.hass, DOMAIN, f"invalid_credentials_{subentry_id}")
 
     @callback
+    def async_prune_changed_subentries(self) -> None:
+        """Drop the stamps of removed or rehosted routers and publish.
+
+        Runs from the entry's update listener, which does not hold the
+        refresh lock, so the stamps do not wait for an in-flight poll to
+        finish before the client is reported away; a client whose newest
+        sighting stood on the dropped router is ungrounded, as its
+        absence cannot be verified while its last router is unmonitored.
+        The in-flight tick converges on the same state through its own
+        prune, which reads the current subentries.
+        """
+        old = self.data_or_none or {}
+        pruned = self._prune_stamps(old)
+        if pruned == old:
+            return
+        self.data = pruned
+        self._ungrounded = self._async_ungrounded(old, pruned, pruned, {})
+        self.async_signal_clients_updated()
+
+    @callback
     def async_signal_clients_updated(self) -> None:
         """Signal the trackers when the presence, health or options changed."""
         signature = self._signature()

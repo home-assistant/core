@@ -1907,6 +1907,72 @@ async def test_late_refresh_after_subentry_removal_is_ignored(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_subentry_removal_prunes_stamps_before_inflight_poll(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    two_router_hub: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a removed router's stamps go while its poll is still in flight.
+
+    The removal prunes the stamps and signals the clients right away,
+    instead of letting them wait for the in-flight tick the refresh
+    lock hands out; a client whose only sighting stood on the removed
+    router is reported before the poll finishes.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    assert state.attributes["source"] == MOCK_HOST_B
+
+    # Router B's next poll is blocked in flight.
+    poll_started = threading.Event()
+    release = threading.Event()
+
+    def _blocked_clients(interface: str) -> dict:
+        poll_started.set()
+        release.wait()
+        return {"clients": {MAC_PHONE: {"authorized": True}}}
+
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _blocked_clients
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    try:
+        assert await hass.async_add_executor_job(poll_started.wait, 10)
+        subentry_b = next(
+            subentry
+            for subentry in two_router_hub.subentries.values()
+            if subentry.data[CONF_HOST] == MOCK_HOST_B
+        )
+        hass.config_entries.async_remove_subentry(
+            two_router_hub, subentry_b.subentry_id
+        )
+        # The removal's refresh waits for the in-flight tick, so only
+        # the state writes settle here.
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+        assert "source" not in state.attributes
+    finally:
+        release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("seen_on"),
     [
@@ -3634,9 +3700,9 @@ async def test_startup_migration_skips_entry_merging_into_hub(
 ) -> None:
     """Test the startup migration leaves alone an entry which is merging into the hub.
 
-    The entry's own merge owns it and reloads the hub, so migrating it
-    in turn would wait on the entry's setup lock which the merge waits
-    on in turn.
+    The entry's own merge owns it and reloads the hub lock-free under
+    the hub's setup lock, so migrating it in turn would wait on the
+    entry's setup lock which the merge waits on in turn.
     """
     hub = MockConfigEntry(
         domain=DOMAIN,
@@ -3658,14 +3724,14 @@ async def test_startup_migration_skips_entry_merging_into_hub(
 
     # The hub's setup reserves the hub, and the legacy entry's setup
     # starts while the startup consolidation is in flight: its merge
-    # marks the entry, transfers it in place, and waits on the hub's
-    # setup lock for the reload. The consolidation runs inside the
-    # reload, as in the race the skip protects against.
+    # marks the entry, transfers it in place, and reloads the hub
+    # lock-free. The consolidation runs inside that reload, as in the
+    # race the skip protects against.
     assert await manager.async_entry_setup(hub) is False
     merging_seen = False
     left_to_its_merge = False
 
-    async def _migrate_during_reload(entry_id: str) -> bool:
+    async def _migrate_during_reload(entry_id: str, _lock: bool = True) -> bool:
         nonlocal merging_seen, left_to_its_merge
         merging_seen = legacy.entry_id in manager._merging
         await manager.async_migrate()
@@ -3674,7 +3740,7 @@ async def test_startup_migration_skips_entry_merging_into_hub(
         )
         return True
 
-    with patch.object(hass.config_entries, "async_reload", _migrate_during_reload):
+    with patch.object(hass.config_entries, "async_setup", _migrate_during_reload):
         assert await manager.async_entry_setup(legacy) is True
     await hass.async_block_till_done()
 
@@ -4030,9 +4096,10 @@ async def test_late_hub_merge_reload_failure_creates_repair(
 ) -> None:
     """Test a failed hub reload after a late merge raises its own repair.
 
-    async_reload returns False on an unload or setup failure rather
-    than raising, so the migration's exception path cannot catch it;
-    the repair is tied to the hub, as the merged entry is removed.
+    The merge reloads the hub lock-free, as async_reload would deadlock
+    on the hub's setup lock; a failed setup returns False rather than
+    raising, so the repair is tied to the hub, as the merged entry is
+    removed.
     """
     _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -4052,16 +4119,27 @@ async def test_late_hub_merge_reload_failure_creates_repair(
         entry_id="00000000000000000000000000B",
     )
     legacy.add_to_hass(hass)
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_reload",
-        return_value=False,
-    ) as mock_reload:
-        assert await hass.config_entries.async_setup(legacy.entry_id)
-        await hass.async_block_till_done()
+    real_setup = ConfigEntries.async_setup
 
-    # The hub reload failed, so the repair is on the hub, which keeps
-    # the moved data; the merged entry is still removed.
-    assert mock_reload.call_count == 1
+    async def fail_hub_setup(entry_id: str, _lock: bool = True) -> bool:
+        # The hub's lock-free setup fails; other entries set up as usual.
+        if entry_id == hub.entry_id and not _lock:
+            return False
+        return await real_setup(hass.config_entries, entry_id, _lock=_lock)
+
+    with patch.object(
+        ConfigEntries, "async_setup", side_effect=fail_hub_setup
+    ) as mock_setup:
+        assert await hass.config_entries.async_setup(legacy.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The hub's lock-free setup was attempted, failed, and raised its
+    # own repair on the hub, which keeps the moved data; the merged
+    # entry is still removed.
+    assert any(
+        call.args[0] == hub.entry_id and call.kwargs.get("_lock") is False
+        for call in mock_setup.call_args_list
+    )
     assert MOCK_HOST_B in {sub.unique_id for sub in hub.subentries.values()}
     assert not hass.config_entries.async_get_entry(legacy.entry_id)
     issue = issue_registry.async_get_issue(
@@ -4097,10 +4175,15 @@ async def test_late_hub_merge_repair_cleared_on_successful_setup(
         entry_id="00000000000000000000000000B",
     )
     legacy.add_to_hass(hass)
-    with patch(
-        "homeassistant.config_entries.ConfigEntries.async_reload",
-        return_value=False,
-    ):
+    real_setup = ConfigEntries.async_setup
+
+    async def fail_hub_setup(entry_id: str, _lock: bool = True) -> bool:
+        # The hub's lock-free setup fails; other entries set up as usual.
+        if entry_id == hub.entry_id and not _lock:
+            return False
+        return await real_setup(hass.config_entries, entry_id, _lock=_lock)
+
+    with patch.object(ConfigEntries, "async_setup", side_effect=fail_hub_setup):
         assert await hass.config_entries.async_setup(legacy.entry_id)
         await hass.async_block_till_done()
     assert (
@@ -4110,7 +4193,7 @@ async def test_late_hub_merge_repair_cleared_on_successful_setup(
         is not None
     )
 
-    # The hub sets up again, so there is no hub left to repair.
+    # The hub sets up again, so its setup completion clears the repair.
     assert await hass.config_entries.async_reload(hub.entry_id)
     await hass.async_block_till_done()
     assert (
@@ -4174,10 +4257,12 @@ async def test_late_merge_hub_removed_mid_merge(
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a hub removed while the merge reloads it leaves no repair.
+    """Test a hub removal queued while the merge reloads it leaves no repair.
 
-    The hub's routers went with it, and there is no hub left to point
-    the repair at; the merged entry is removed as usual.
+    The removal waits on the hub's setup lock the merge holds through
+    its lock-free reload, so it runs as soon as the merge is done; the
+    hub's routers went with it, and there is no hub left to point the
+    repair at; the merged entry is removed as usual.
     """
     _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -4197,14 +4282,18 @@ async def test_late_merge_hub_removed_mid_merge(
         entry_id="00000000000000000000000000B",
     )
     legacy.add_to_hass(hass)
-    real_reload = hass.config_entries.async_reload
+    real_setup = ConfigEntries.async_setup
 
-    async def remove_hub_then_reload(entry_id: str) -> bool:
-        # The user removes the hub while the merge reloads it.
-        await hass.config_entries.async_remove(hub.entry_id)
-        return await real_reload(entry_id)
+    async def setup_and_queue_removal(entry_id: str, _lock: bool = True) -> bool:
+        # The user removes the hub while the merge reloads it; the
+        # removal queues on the hub's setup lock the merge holds.
+        if entry_id == hub.entry_id:
+            hass.async_create_task(hass.config_entries.async_remove(hub.entry_id))
+        return await real_setup(hass.config_entries, entry_id, _lock=_lock)
 
-    with patch.object(hass.config_entries, "async_reload", remove_hub_then_reload):
+    with patch.object(
+        ConfigEntries, "async_setup", side_effect=setup_and_queue_removal
+    ):
         assert await hass.config_entries.async_setup(legacy.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 

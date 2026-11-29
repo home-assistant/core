@@ -39,6 +39,7 @@ from typing import Any
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryData,
     OperationNotAllowed,
@@ -107,7 +108,11 @@ class HubLifecycleManager:
         candidates = [
             entry
             for entry in self._hass.config_entries.async_entries(DOMAIN)
-            if entry.version <= CONFIG_ENTRY_VERSION and entry.disabled_by is None
+            if (
+                entry.version <= CONFIG_ENTRY_VERSION
+                and entry.disabled_by is None
+                and entry.entry_id not in self._merging
+            )
         ]
         return self._elect_hub(candidates)
 
@@ -198,7 +203,11 @@ class HubLifecycleManager:
             for entry in self._hass.config_entries.async_entries(DOMAIN)
             if entry.version <= CONFIG_ENTRY_VERSION
         ]
-        hub_candidates = [entry for entry in entries if entry.disabled_by is None]
+        hub_candidates = [
+            entry
+            for entry in entries
+            if entry.disabled_by is None and entry.entry_id not in self._merging
+        ]
         # Recording the choice before any entry is set up keeps the
         # setups which follow from reserving a second hub.
         if (hub := self._elect_hub(hub_candidates)) is None:
@@ -227,19 +236,25 @@ class HubLifecycleManager:
         hub reloads still merges into it. A hub which was removed, or is
         disabled and so polls nothing, no longer is the hub: this entry
         takes the hub instead, and merges the old one in as any other
-        entry.
+        entry. An entry on a newer schema is never merged nor made the
+        hub: this release cannot read its data, so it sets up standalone
+        with its own coordinator.
 
         Returns True if this entry was merged into the reserved hub, in
         which case the caller must not set up a coordinator for it. The
         merge is marked before it transfers, so the hub's own
         consolidations skip it.
         """
+        if entry.version > CONFIG_ENTRY_VERSION:
+            return False
         if self._hub_entry_id not in (None, entry.entry_id):
             hub = self._hass.config_entries.async_get_entry(self._hub_entry_id)
             if hub is not None and hub.disabled_by is None:
                 self._merging.add(entry.entry_id)
-                await self._async_migrate_other(hub, entry, holding_setup_lock=True)
-                return True
+                if await self._async_migrate_other(hub, entry, holding_setup_lock=True):
+                    return True
+                # The hub was removed while the merge ran; the entrant
+                # keeps its data and reserves the hub itself.
         self._hub_entry_id = entry.entry_id
         await self._async_consolidate_disabled(entry)
         return False
@@ -294,7 +309,10 @@ class HubLifecycleManager:
         The startup consolidation requires an enabled entry, so disabled
         entries it skipped still hold tracker ids which keep this hub
         from reporting shared clients; merge them in before the platform
-        claims ids.
+        claims ids. This runs under the hub's setup lock, which the
+        consolidations never acquire in turn: a candidate is merged only
+        while quiescent, so its lock is held by at most a transient
+        removal, which cannot wait on the hub.
         """
         hass = self._hass
         for other in sorted(
@@ -311,21 +329,26 @@ class HubLifecycleManager:
             key=lambda candidate: candidate.entry_id,
         ):
             # The candidates were listed before the loop ran, so one which
-            # is re-enabled, removed or merging into the hub meanwhile must
-            # be skipped.
+            # is re-enabled, removed, merging into the hub, or in a
+            # transient state meanwhile must be skipped; a transient
+            # candidate would hold its setup lock, and waiting on it from
+            # a setup could wait on the hub in turn. A quiescent
+            # NOT_LOADED candidate self-heals on the next pass.
             if (
                 other.disabled_by is None
+                or other.state is not ConfigEntryState.NOT_LOADED
                 or other.entry_id in self._merging
                 or hass.config_entries.async_get_entry(other.entry_id) is not other
             ):
                 continue
-            await self._async_migrate_other(hub, other)
+            await self._async_migrate_other(hub, other, holding_hub_lock=True)
 
     async def _async_migrate_other(
         self,
         hub: ConfigEntry,
         entry: ConfigEntry,
         holding_setup_lock: bool = False,
+        holding_hub_lock: bool = False,
     ) -> bool:
         """Re-parent a legacy entry into subentries of the hub and remove it.
 
@@ -343,9 +366,15 @@ class HubLifecycleManager:
 
         With holding_setup_lock the entry is being set up under the
         core-held setup lock and was never loaded, so it is transferred
-        in place and removed by a task which runs once the setup lock is
-        released. Returns whether the entry was merged; the caller sets
-        the entry up normally when it was not.
+        in place under the hub's setup lock, which serializes the
+        transfer with a hub removal: a removal queued before the merge
+        wins the lock and the entrant is left in place instead. With
+        holding_hub_lock the hub's setup lock is already held by the
+        caller, and the removal is deferred rather than awaited, as
+        awaiting it would wait on the entry's setup lock under the hub's,
+        which a re-enable of the entry waits on in turn. Returns whether
+        the entry was merged; the caller sets the entry up normally when
+        it was not.
         """
         hass = self._hass
         # An entry set up before the migration converted its own data
@@ -357,30 +386,40 @@ class HubLifecycleManager:
                 if entry.subentries
                 else entry.entry_id
             )
+        hub_lock = contextlib.nullcontext() if holding_hub_lock else hub.setup_lock
+        collision_subentries: list[ConfigSubentry] = []
         if holding_setup_lock:
-            if self._async_reconcile_polling(hub, [entry]):
-                for subentry in hub.subentries.values():
-                    self._async_create_polling_enabled_issue(hub, subentry)
-            collision_subentries = self._async_transfer_to_hub(hub, entry)
-            # The hub already normalized its own tracker ids, before
-            # the merge moved this entry's over; reload it so the
-            # merged ids are normalized too, not left as duplicates.
-            # async_reload returns False on a failed unload or setup,
-            # and raises when the hub cannot be unloaded at all.
-            try:
-                if not await hass.config_entries.async_reload(hub.entry_id):
+            async with hub_lock:
+                # A removal queued before this merge wins the hub's lock
+                # and leaves no hub to merge into; the entrant then keeps
+                # its data and takes the hub for itself.
+                if hass.config_entries.async_get_entry(hub.entry_id) is not hub:
+                    self._merging.discard(entry.entry_id)
+                    return False
+                if self._async_reconcile_polling(hub, [entry]):
+                    for subentry in hub.subentries.values():
+                        self._async_create_polling_enabled_issue(hub, subentry)
+                collision_subentries = self._async_transfer_to_hub(hub, entry)
+                # The hub already normalized its own tracker ids, before
+                # the merge moved this entry's over; reload it so the
+                # merged ids are normalized too, not left as duplicates.
+                # The hub's setup lock is held here, so async_reload
+                # would deadlock on it: unload and set up lock-free.
+                try:
+                    if not await hass.config_entries.async_unload(
+                        hub.entry_id, _lock=False
+                    ) or not await hass.config_entries.async_setup(
+                        hub.entry_id, _lock=False
+                    ):
+                        self._async_create_hub_reload_failed_issue(hub, entry, host)
+                except OperationNotAllowed:
+                    # A hub stuck in a failed-unload state cannot be
+                    # reloaded; the merge still completes, with the
+                    # repair pointing at the hub.
                     self._async_create_hub_reload_failed_issue(hub, entry, host)
-            except UnknownEntry:
-                # The hub was removed while the merge ran; its routers
-                # went with it, and there is no hub left to repair.
-                pass
-            except OperationNotAllowed:
-                # A hub stuck in a failed-unload state cannot be
-                # reloaded; the merge still completes, with the repair
-                # pointing at the hub.
-                self._async_create_hub_reload_failed_issue(hub, entry, host)
             # The removal needs the setup lock, which is held for the
-            # rest of the setup, so it runs in a deferred task.
+            # rest of the setup, so it runs in a deferred task, even
+            # when the reload failed: the entrant is a shell now.
             hass.async_create_task(self._deferred_removal(entry))
         else:
             # Hold the entry's setup lock so it is never removed mid-setup
@@ -390,58 +429,77 @@ class HubLifecycleManager:
                 # by the time the unload looks the entry up.
                 if hass.config_entries.async_get_entry(entry.entry_id) is not entry:
                     return True
-                if (
-                    not entry.state.recoverable
-                    or not await hass.config_entries.async_unload(
-                        entry.entry_id, _lock=False
-                    )
-                ):
-                    _LOGGER.warning(
-                        "Could not unload ubus entry %s; leaving it in place "
-                        "instead of migrating it to the hub",
-                        entry.entry_id,
-                    )
+                async with hub_lock:
+                    # Unloading an entry whose hub is gone would strand
+                    # its routers, so the hub is re-checked under its
+                    # lock before the unload.
+                    if hass.config_entries.async_get_entry(hub.entry_id) is not hub:
+                        return False
+                    if (
+                        not entry.state.recoverable
+                        or not await hass.config_entries.async_unload(
+                            entry.entry_id, _lock=False
+                        )
+                    ):
+                        _LOGGER.warning(
+                            "Could not unload ubus entry %s; leaving it in place "
+                            "instead of migrating it to the hub",
+                            entry.entry_id,
+                        )
+                        ir.async_create_issue(
+                            hass,
+                            DOMAIN,
+                            f"migration_failed_{entry.entry_id}",
+                            config_entry_id=entry.entry_id,
+                            is_fixable=False,
+                            issue_domain=DOMAIN,
+                            severity=ir.IssueSeverity.ERROR,
+                            translation_key="migration_failed",
+                            translation_placeholders={"host": host},
+                        )
+                        return False
+                    collision_subentries = self._async_transfer_to_hub(hub, entry)
+            if holding_hub_lock:
+                # The hub's lock is held for the rest of the hub's
+                # setup; awaiting the removal here would wait on the
+                # entry's lock, which a re-enable of the entry waits on
+                # the hub in turn. Defer it instead.
+                self._merging.add(entry.entry_id)
+                hass.async_create_task(self._deferred_removal(entry))
+            else:
+                # The entry was unloaded above, so the removal cannot
+                # leave live trackers behind. The user may have removed
+                # the entry in the meantime, so an UnknownEntry leaves
+                # nothing to repair.
+                with contextlib.suppress(UnknownEntry):
+                    await hass.config_entries.async_remove(entry.entry_id)
+        if collision_subentries:
+            # The locks are released by now, so the hub can be removed
+            # between the transfer and the repair; linking the issues to
+            # a removed entry would raise.
+            if hass.config_entries.async_get_entry(hub.entry_id) is hub:
+                _LOGGER.warning(
+                    "Host %s already exists on the hub; removing the duplicate ubus entry",
+                    ", ".join(subentry.title for subentry in collision_subentries),
+                )
+                # The collision is a one-time event, so the notice is not
+                # persistent: it is shown in the session the migration
+                # ran and goes away on the next restart. It is linked to
+                # the subentry which keeps the router, so deleting that
+                # subentry clears it sooner, as does removing the hub.
+                for subentry in collision_subentries:
                     ir.async_create_issue(
                         hass,
                         DOMAIN,
-                        f"migration_failed_{entry.entry_id}",
-                        config_entry_id=entry.entry_id,
+                        f"migration_host_collision_{subentry.subentry_id}",
+                        config_entry_id=hub.entry_id,
+                        config_subentry_id=subentry.subentry_id,
                         is_fixable=False,
                         issue_domain=DOMAIN,
-                        severity=ir.IssueSeverity.ERROR,
-                        translation_key="migration_failed",
-                        translation_placeholders={"host": host},
+                        severity=ir.IssueSeverity.WARNING,
+                        translation_key="migration_host_collision",
+                        translation_placeholders={"host": subentry.title},
                     )
-                    return False
-                collision_subentries = self._async_transfer_to_hub(hub, entry)
-            # The entry was unloaded above, so the removal cannot leave
-            # live trackers behind. The user may have removed the entry
-            # in the meantime, so an UnknownEntry leaves nothing to repair.
-            with contextlib.suppress(UnknownEntry):
-                await hass.config_entries.async_remove(entry.entry_id)
-        if collision_subentries:
-            _LOGGER.warning(
-                "Host %s already exists on the hub; removing the duplicate ubus entry",
-                ", ".join(subentry.title for subentry in collision_subentries),
-            )
-            # The collision is a one-time event, so the notice is not
-            # persistent: it is shown in the session the migration ran
-            # and goes away on the next restart. It is linked to the
-            # subentry which keeps the router, so deleting that subentry
-            # clears it sooner, as does removing the hub.
-            for subentry in collision_subentries:
-                ir.async_create_issue(
-                    hass,
-                    DOMAIN,
-                    f"migration_host_collision_{subentry.subentry_id}",
-                    config_entry_id=hub.entry_id,
-                    config_subentry_id=subentry.subentry_id,
-                    is_fixable=False,
-                    issue_domain=DOMAIN,
-                    severity=ir.IssueSeverity.WARNING,
-                    translation_key="migration_host_collision",
-                    translation_placeholders={"host": subentry.title},
-                )
         return True
 
     async def _deferred_removal(self, entry: ConfigEntry) -> None:

@@ -38,6 +38,10 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
     """
     coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     if coordinator.subentries_changed():
+        # Drop the removed or rehosted routers' stamps right away, as the
+        # refresh below waits for the refresh lock, which an in-flight
+        # poll holds up to the request timeout.
+        coordinator.async_prune_changed_subentries()
         # The refresh is owned by the entry, so removing the hub mid-poll
         # cancels it instead of letting the old coordinator finish the
         # tick and repair a removed entry.
