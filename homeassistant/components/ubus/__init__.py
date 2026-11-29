@@ -38,11 +38,9 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
     """
     coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     if coordinator.subentries_changed():
-        # Refresh right away; a debounced request can be discarded while
-        # a tick holds the refresh lock. The refresh is owned by the
-        # entry, so removing the hub mid-poll cancels it instead of
-        # letting the old coordinator finish the tick and repair a
-        # removed entry.
+        # The refresh is owned by the entry, so removing the hub mid-poll
+        # cancels it instead of letting the old coordinator finish the
+        # tick and repair a removed entry.
         entry.async_create_background_task(
             hass,
             coordinator.async_refresh(),
@@ -75,11 +73,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     # a full interval for the periodic tick.
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
+    # The platforms listen for the first refresh's partial publications,
+    # so a hanging router does not delay the healthy routers' presence
+    # by the full request timeout.
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # A router whose first poll fails does not fail entry setup: it is
     # marked unhealthy and polling continues until it recovers.
     await coordinator.async_refresh()
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     manager.async_entry_setup_completed(entry)
 
 

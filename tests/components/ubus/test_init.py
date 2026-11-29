@@ -24,9 +24,12 @@ from homeassistant.components.ubus.const import (
 )
 from homeassistant.components.ubus.coordinator import REQUEST_TIMEOUT
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
+from homeassistant.components.ubus.hub import HubLifecycleManager
 from homeassistant.config_entries import (
+    ConfigEntries,
     ConfigEntry,
     ConfigEntryDisabler,
+    ConfigEntryError,
     ConfigEntryState,
     ConfigSubentry,
 )
@@ -329,21 +332,16 @@ async def test_hub_merge_skips_candidate_reenabled_mid_loop(
 
     with patch.object(hass.config_entries, "async_unload", hold_unload):
         setup_task = asyncio.create_task(hass.config_entries.async_setup(hub.entry_id))
-        for _ in range(2000):
-            if held.is_set():
-                break
-            await asyncio.sleep(0)
-        assert held.is_set()
+        async with asyncio.timeout(10):
+            await held.wait()
         reenable_task = asyncio.create_task(
             hass.config_entries.async_set_disabled_by(re_enabled.entry_id, None)
         )
         # The re-enabled entry merges into the hub and waits on its setup
         # lock; let the hub reach it in its stale candidate list.
-        for _ in range(1000):
-            if re_enabled.state is ConfigEntryState.SETUP_IN_PROGRESS:
-                break
-            await asyncio.sleep(0)
-        assert re_enabled.state is ConfigEntryState.SETUP_IN_PROGRESS
+        async with asyncio.timeout(10):
+            while re_enabled.state is not ConfigEntryState.SETUP_IN_PROGRESS:
+                await asyncio.sleep(0)
         release.set()
         async with asyncio.timeout(10):
             await asyncio.gather(setup_task, reenable_task)
@@ -360,6 +358,143 @@ async def test_hub_merge_skips_candidate_reenabled_mid_loop(
         MOCK_HOST_B,
         MOCK_HOST_C,
     }
+
+
+async def test_migration_survives_candidate_removal_winning_lock_queue(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the migration skips a candidate a removal wins the lock over.
+
+    A removal queued on the candidate's setup lock before the migration
+    runs wins it first, so the candidate is gone by the time the
+    migration's unload looks it up: the migration skips it instead of
+    aborting the setup with an unknown entry.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    candidate = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    candidate.add_to_hass(hass)
+
+    # Hold the candidate's setup lock so both the removal and the
+    # migration queue on it; the removal was created first, so it wins.
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_lock() -> None:
+        async with candidate.setup_lock:
+            held.set()
+            await release.wait()
+
+    holder = hass.async_create_task(hold_lock())
+    await held.wait()
+    removal = hass.async_create_task(
+        hass.config_entries.async_remove(candidate.entry_id)
+    )
+    # The removal is still queued on the lock the holder holds when the
+    # migration reaches the candidate, so the candidate is still
+    # registered when the migration lists the entries; the migration must
+    # cope with it disappearing before it wins the lock itself.
+    migrated = asyncio.Event()
+    real_migrate = HubLifecycleManager._async_migrate_other
+
+    async def spy_migrate(
+        self,
+        hub_entry: ConfigEntry,
+        entry: ConfigEntry,
+        holding_setup_lock: bool = False,
+    ) -> bool:
+        if entry is candidate:
+            migrated.set()
+        return await real_migrate(self, hub_entry, entry, holding_setup_lock)
+
+    with patch.object(HubLifecycleManager, "_async_migrate_other", spy_migrate):
+        setup_task = hass.async_create_task(async_setup_component(hass, DOMAIN, {}))
+        async with asyncio.timeout(10):
+            await migrated.wait()
+        release.set()
+        async with asyncio.timeout(10):
+            await asyncio.gather(holder, removal, setup_task)
+
+    # The removal won the lock, so the candidate is gone, the migration
+    # left the hub untouched, and nothing is left to repair.
+    assert hub.state is ConfigEntryState.LOADED
+    assert hass.config_entries.async_get_entry(candidate.entry_id) is None
+    assert hub.data == {}
+    assert {subentry.title for subentry in hub.subentries.values()} == {MOCK_HOST}
+    assert issue_registry.issues == {}
+
+
+async def test_merge_into_failed_unload_hub_repairs_and_defers_removal(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a merge into a hub which cannot unload repairs instead of aborting.
+
+    A hub in a failed-unload state cannot be reloaded at all, so the
+    merge's reload raises instead of returning False: the merge still
+    completes, with the repair on the hub and the removal deferred.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert hub.state is ConfigEntryState.LOADED
+
+    # A failed platform unload leaves the hub in a failed-unload state,
+    # from which a reload cannot start at all.
+    with patch.object(
+        ConfigEntries, "async_unload_platforms_or_raise", side_effect=ConfigEntryError
+    ):
+        assert not await hass.config_entries.async_unload(hub.entry_id)
+    await hass.async_block_till_done()
+    assert hub.state is ConfigEntryState.FAILED_UNLOAD
+
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(legacy.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The merge transferred the router before the reload failed: the hub
+    # holds it, the legacy entry is gone, and the repair points at the hub.
+    assert {subentry.title for subentry in hub.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+    }
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is None
+    assert hub.state is ConfigEntryState.FAILED_UNLOAD
+    issues = [
+        issue
+        for issue in issue_registry.issues.values()
+        if issue.translation_key == "migration_hub_reload_failed"
+    ]
+    assert [issue.config_entry_id for issue in issues] == [hub.entry_id]
 
 
 @pytest.mark.parametrize(
@@ -561,6 +696,58 @@ async def test_partial_failure_keeps_healthy_routers_reporting(
     assert hass.states.get(phone_id).state == STATE_HOME
     # The laptop is only seen by the failing router, so it is unavailable.
     assert hass.states.get(laptop_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_hanging_router_does_not_delay_healthy_presence(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a hanging first poll does not delay the healthy routers' presence.
+
+    The entry setup awaits the first refresh, which polls every router;
+    the platforms must be set up before it, or a router whose poll hangs
+    would hold back the healthy routers' trackers until the request
+    timeout.
+    """
+    _mock, ubus = mock_ubus_by_host
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    release = threading.Event()
+
+    def _gated_clients(interface: str) -> dict:
+        release.wait()
+        return {"clients": {}}
+
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _gated_clients
+    two_router_hub.add_to_hass(hass)
+    setup_task = hass.async_create_task(
+        hass.config_entries.async_setup(two_router_hub.entry_id)
+    )
+    try:
+        # The healthy router settles while the other is still hanging, so
+        # its client is home before the setup's refresh can finish.
+        async with asyncio.timeout(10):
+            while (
+                (
+                    phone_id := entity_registry.async_get_entity_id(
+                        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+                    )
+                )
+                is None
+                or (state := hass.states.get(phone_id)) is None
+                or state.state != STATE_HOME
+            ):
+                await asyncio.sleep(0)
+    finally:
+        release.set()
+    async with asyncio.timeout(10):
+        assert await setup_task
+    assert two_router_hub.state is ConfigEntryState.LOADED
+    assert hass.states.get(phone_id).state == STATE_HOME
 
 
 async def test_router_unreachable_and_recovery_logged(

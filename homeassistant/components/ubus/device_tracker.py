@@ -46,6 +46,7 @@ from .const import (
     SIGNAL_CLIENTS_UPDATED,
 )
 from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator
+from .hub import _async_merge_device_into
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
@@ -189,9 +190,15 @@ def _async_merge_device(
     drops the survivor's own device, with its area, name and
     automation references.
     """
-    dup_device = device_registry.async_get(entry.device_id) if entry.device_id else None
+    dup_device = (
+        device_registry.async_get(entry.device_id, include_child_devices=False)
+        if entry.device_id
+        else None
+    )
     survivor_device = (
-        device_registry.async_get(survivor.device_id) if survivor.device_id else None
+        device_registry.async_get(survivor.device_id, include_child_devices=False)
+        if survivor.device_id
+        else None
     )
     if dup_device is None or dup_device is survivor_device:
         return
@@ -205,15 +212,9 @@ def _async_merge_device(
         )
         entity_registry.async_update_entity(survivor.entity_id, device_id=dup_device.id)
         return
-    # The device removal below deletes the registry entries the entry still
-    # holds on it, so the disabled entities must be moved along too.
-    for device_entry in er.async_entries_for_device(
-        entity_registry, dup_device.id, include_disabled_entities=True
-    ):
-        entity_registry.async_update_entity(
-            device_entry.entity_id, device_id=survivor_device.id
-        )
-    device_registry.async_remove_device(dup_device.id)
+    _async_merge_device_into(
+        device_registry, entity_registry, survivor_device, dup_device
+    )
 
 
 @callback
@@ -263,9 +264,13 @@ async def async_setup_entry(
         if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
             return
         seen: set[str] = set()
-        # A failed poll sees nothing new.
+        # A failed poll sees nothing new, and neither does an expired
+        # sighting: a deleted tracker must not be resurrected from a view
+        # the keep-home window no longer counts.
         for clients in coordinator.latest_views.values():
-            seen.update(clients)
+            seen.update(
+                mac for mac in clients if coordinator.latest_stamp(mac) is not None
+            )
         # Trackers this entry holds in the registry must stay live even
         # when no router sees their client, as a restored registry entry
         # cannot report the absence on its own.

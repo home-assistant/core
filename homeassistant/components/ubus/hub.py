@@ -35,6 +35,7 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigSubentry,
     ConfigSubentryData,
+    OperationNotAllowed,
     UnknownEntry,
 )
 from homeassistant.const import CONF_HOST
@@ -197,14 +198,9 @@ class HubLifecycleManager:
         if (hub := self._elect_hub(hub_candidates)) is None:
             return
         self._hub_entry_id = hub.entry_id
-        # Polling is one entry-level preference, so the hub keeps polling
-        # when any entry polled on its own entry; an entry which did not
-        # poll starts polling, warned per subentry.
         reconciled = self._async_reconcile_polling(hub, hub_candidates)
         self.async_convert_to_subentry(hub)
         if reconciled:
-            # The flip also starts polling for the hub's own routers,
-            # which the transferred-entry warnings below do not reach.
             for subentry in hub.subentries.values():
                 self._async_create_polling_enabled_issue(hub, subentry)
         for other in sorted(
@@ -230,8 +226,7 @@ class HubLifecycleManager:
         Returns True if this entry was merged into the reserved hub, in
         which case the caller must not set up a coordinator for it. The
         merge is marked before it transfers, so the hub's own
-        consolidations skip the marked entries, which wait on the
-        hub's setup lock that the merge waits on in turn.
+        consolidations skip it.
         """
         if self._hub_entry_id not in (None, entry.entry_id):
             hub = self._hass.config_entries.async_get_entry(self._hub_entry_id)
@@ -293,9 +288,7 @@ class HubLifecycleManager:
         The startup consolidation requires an enabled entry, so disabled
         entries it skipped still hold tracker ids which keep this hub
         from reporting shared clients; merge them in before the platform
-        claims ids. An entrant merging into the hub itself is skipped, as
-        it waits on the hub's setup lock and the wait would deadlock on
-        its own.
+        claims ids.
         """
         hass = self._hass
         for other in sorted(
@@ -313,8 +306,7 @@ class HubLifecycleManager:
         ):
             # The candidates were listed before the loop ran, so one which
             # is re-enabled, removed or merging into the hub meanwhile must
-            # be skipped: migrating it would wait on its setup lock, which
-            # its own merge waits on the hub's lock for in turn.
+            # be skipped.
             if (
                 other.disabled_by is None
                 or other.entry_id in self._merging
@@ -367,11 +359,8 @@ class HubLifecycleManager:
             # The hub already normalized its own tracker ids, before
             # the merge moved this entry's over; reload it so the
             # merged ids are normalized too, not left as duplicates.
-            # The reload waits on the hub's setup lock, which the hub
-            # never waits on in turn: the hub's own merges skip the
-            # entries marked merging, and this entry is marked, so the
-            # wait is one-way. async_reload returns False instead of
-            # raising on a failed unload or setup.
+            # async_reload returns False on a failed unload or setup,
+            # and raises when the hub cannot be unloaded at all.
             try:
                 if not await hass.config_entries.async_reload(hub.entry_id):
                     self._async_create_hub_reload_failed_issue(hub, entry, host)
@@ -379,6 +368,11 @@ class HubLifecycleManager:
                 # The hub was removed while the merge ran; its routers
                 # went with it, and there is no hub left to repair.
                 pass
+            except OperationNotAllowed:
+                # A hub stuck in a failed-unload state cannot be
+                # reloaded; the merge still completes, with the repair
+                # pointing at the hub.
+                self._async_create_hub_reload_failed_issue(hub, entry, host)
             # The removal needs the setup lock, which is held for the
             # rest of the setup, so it runs in a deferred task.
             hass.async_create_task(self._deferred_removal(entry))
@@ -386,6 +380,10 @@ class HubLifecycleManager:
             # Hold the entry's setup lock so it is never removed mid-setup
             # and no setup can start while it is unloaded.
             async with entry.setup_lock:
+                # A removal which waited on this lock can still be gone
+                # by the time the unload looks the entry up.
+                if hass.config_entries.async_get_entry(entry.entry_id) is not entry:
+                    return True
                 if (
                     not entry.state.recoverable
                     or not await hass.config_entries.async_unload(
@@ -666,6 +664,38 @@ def _merge_device_survivors(
 
 
 @callback
+def _async_merge_device_into(
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    survivor: dr.DeviceEntry,
+    loser: dr.DeviceEntry,
+) -> None:
+    """Merge a losing device into the surviving one, then remove it.
+
+    The loser's entities move to the survivor, and so do its connections
+    and identifiers: a connection left behind would let a later setup
+    create a separate device and split the association. The identities
+    are claimed after the removal, as the registry collides an update
+    with the identities the loser still holds.
+    """
+    connections = loser.connections
+    identifiers = loser.identifiers
+    for device_entry in er.async_entries_for_device(
+        entity_registry, loser.id, include_disabled_entities=True
+    ):
+        entity_registry.async_update_entity(
+            device_entry.entity_id, device_id=survivor.id
+        )
+    device_registry.async_remove_device(loser.id)
+    if connections - survivor.connections or identifiers - survivor.identifiers:
+        device_registry.async_update_device(
+            survivor.id,
+            new_connections=survivor.connections | connections,
+            new_identifiers=survivor.identifiers | identifiers,
+        )
+
+
+@callback
 def _async_reparent(
     hub: ConfigEntry,
     entry: ConfigEntry,
@@ -692,34 +722,31 @@ def _async_reparent(
             registry_entry.entity_id, config_entry_id=hub.entry_id
         )
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
-        target_device: dr.DeviceEntry | None = None
+        matched: list[dr.DeviceEntry] = []
         for connection_type, connection in device.connections:
             if connection_type != dr.CONNECTION_NETWORK_MAC:
                 continue
-            # Keep an earlier match: a connection without a hub match must
-            # not erase it, or the move collides with the matched device
-            # instead of merging into it.
             if (
                 match := device_registry.async_get_device_by_connection(
                     (dr.CONNECTION_NETWORK_MAC, connection), hub.entry_id
                 )
-            ) is not None:
-                target_device = match
-        if target_device is None:
+            ) is not None and match not in matched:
+                matched.append(match)
+        if not matched:
             device_registry.async_update_device(
                 device.id, new_config_entry_id=hub.entry_id
             )
             continue
-        survivor, loser = _merge_device_survivors(device, target_device)
-        # Merge the losing device into the surviving one, including the
-        # disabled entities only the losing one holds.
-        for device_entry in er.async_entries_for_device(
-            entity_registry, loser.id, include_disabled_entities=True
-        ):
-            entity_registry.async_update_entity(
-                device_entry.entity_id, device_id=survivor.id
-            )
-        device_registry.async_remove_device(loser.id)
+        # The device can match several hub devices; consolidate them into
+        # one first, or moving the survivor collides with the matches
+        # that are still alive.
+        target = matched[0]
+        for other in matched[1:]:
+            survivor, loser = _merge_device_survivors(target, other)
+            _async_merge_device_into(device_registry, entity_registry, survivor, loser)
+            target = survivor
+        survivor, loser = _merge_device_survivors(device, target)
+        _async_merge_device_into(device_registry, entity_registry, survivor, loser)
         if survivor is device:
             # The entry removal would delete the device otherwise.
             device_registry.async_update_device(

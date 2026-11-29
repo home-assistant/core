@@ -8,6 +8,7 @@ from typing import Any, NamedTuple, override
 
 from openwrt.ubus import Ubus
 
+from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.device_tracker.const import (
     CONF_CONSIDER_HOME,
     DEFAULT_CONSIDER_HOME,
@@ -21,7 +22,7 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -150,7 +151,6 @@ class _UbusHost:
         try:
             session_id = self.ubus.connect()
         except PermissionError as err:
-            # The router rejected the configured credentials.
             raise InvalidCredentialsError(
                 f"Invalid credentials for ubus at {self.host}"
             ) from err
@@ -330,8 +330,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # client's absence cannot be verified while its last known router
         # is unmonitored, so the set lives until the client is seen again.
         self._ungrounded: set[str] = set()
-        # The pending keep-home expiry signal, re-armed per deadline; with
-        # polling enabled the periodic tick re-signals on its own.
+        # The newest named sighting per client, kept out of the stamp
+        # slots: a nameless sighting on the same router would otherwise
+        # erase the client's only named record, and a name must never be
+        # superseded by an older one from another router.
+        self._known_hostnames: dict[str, tuple[str, int]] = {}
+        # The pending keep-home expiry signal, re-armed per deadline.
         self._expiry_handle: asyncio.TimerHandle | None = None
 
     def _subentries_signature(self) -> tuple:
@@ -348,16 +352,39 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         """Return whether the entry's subentries changed since the last poll."""
         return self._subentries_signature() != self._polled_signature
 
+    @callback
+    def _tracked_macs(self) -> set[str]:
+        """Return the lowercase MACs with a tracker this entry holds."""
+        return {
+            registry_entry.unique_id.lower()
+            for registry_entry in er.async_entries_for_config_entry(
+                er.async_get(self.hass), self.config_entry.entry_id
+            )
+            if registry_entry.domain == DEVICE_TRACKER_DOMAIN
+            and registry_entry.platform == DOMAIN
+            and registry_entry.unique_id is not None
+        }
+
     def _prune_stamps(self, presence: ClientPresence) -> ClientPresence:
-        """Drop the stamps of gone or rehosted routers.
+        """Drop the stamps of gone or rehosted routers, and of untracked clients.
 
         The rest are kept, as a client stays reported while its newest
         stamp is within consider_home. A reconfigured router's stamps
-        stand while the host is unchanged.
+        stand while the host is unchanged. A client without a tracker
+        loses its stamps once its newest is past the keep-home window:
+        without a reader they are only memory and per-tick work.
         """
         subentries = self.config_entry.subentries
+        tracked = self._tracked_macs()
+        window = self._consider_home()
+        now = dt_util.utcnow()
         pruned: ClientPresence = {}
         for mac, per_host in presence.items():
+            if mac not in tracked:
+                newest = max(per_host.values(), key=lambda stamp: stamp.seq)
+                if now - newest.last_seen > window:
+                    self._known_hostnames.pop(mac, None)
+                    continue
             for subentry_id, stamp in per_host.items():
                 subentry = subentries.get(subentry_id)
                 if subentry is None or (
@@ -547,6 +574,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                         presence.setdefault(mac, {})[subentry_id] = ClientStamp(
                             observed_at[subentry_id], hostname, self._seq
                         )
+                        if hostname:
+                            self._known_hostnames[mac] = (hostname, self._seq)
                         fresh_sightings.setdefault(mac, set()).add(subentry_id)
                 # A router removed or rehosted mid-tick loses its stamps in
                 # the same tick the tick-end merge would have dropped them.
@@ -687,20 +716,17 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     def async_schedule_expiry_signal(self) -> None:
         """Signal when a stamp leaves the keep-home window, re-arming per deadline.
 
-        With polling disabled no later tick re-signals, so each stamp's
-        expiry must signal on its own: the trackers would otherwise stay
-        home in the state machine once their last healthy stamp ages out.
-        The signal deduplicates on the signature, so a deadline whose
-        change it already reflects sends nothing.
+        Without this signal the trackers would stay home in the state
+        machine until the next tick re-signals, which with polling
+        disabled never comes and with polling enabled can land a full
+        interval past the window. The signal deduplicates on the
+        signature, so a deadline whose change it already reflects sends
+        nothing.
         """
         if self._expiry_handle is not None:
             self._expiry_handle.cancel()
             self._expiry_handle = None
-        if (
-            self._shutdown_requested
-            or self.hass.is_stopping
-            or not self.config_entry.pref_disable_polling
-        ):
+        if self._shutdown_requested or self.hass.is_stopping:
             return
         consider_home = self._consider_home()
         now = dt_util.utcnow()
@@ -863,13 +889,6 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
 
     def known_hostname(self, mac: str) -> str | None:
-        """Return the most recent non-empty hostname stamped for a client."""
-        data = self.data_or_none
-        if not data:
-            return None
-        stamps = [
-            stamp for stamp in data.get(mac.lower(), {}).values() if stamp.hostname
-        ]
-        if not stamps:
-            return None
-        return max(stamps, key=lambda stamp: stamp.seq).hostname
+        """Return the most recent non-empty hostname seen for a client."""
+        entry = self._known_hostnames.get(mac.lower())
+        return entry[0] if entry is not None else None

@@ -5,7 +5,7 @@ from datetime import timedelta
 import threading
 from types import CoroutineType, MappingProxyType
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -1413,6 +1413,59 @@ async def test_hostname_retained_when_router_has_no_lease(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_hostname_retained_when_lease_cache_resets(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the hostname survives a same-host reconfigure resetting leases.
+
+    The reconfigure starts the lease state clean, so a fresh read which
+    knows no lease stamps the client without a hostname over its only
+    named stamp: the host_name attribute must fall back to the name the
+    client was seen with before.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].file_read.return_value = {
+        "data": "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 my-phone *"
+    }
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes["host_name"] == "my-phone"
+
+    # The reconfigure of the same host drops the lease cache, and the
+    # fresh read knows no lease for the phone.
+    ubus[MOCK_HOST].file_read.return_value = {"data": ""}
+    subentry = next(iter(entry.subentries.values()))
+    data = dict(subentry.data)
+    data[CONF_PASSWORD] = "new-password"
+    hass.config_entries.async_update_subentry(entry, subentry, data=data)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    assert state.attributes["host_name"] == "my-phone"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_dropped_client_goes_not_home_after_consider_home(
     hass: HomeAssistant,
     mock_ubus: MagicMock,
@@ -2636,6 +2689,57 @@ async def test_removed_tracker_recreated_with_same_entity_id(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_removed_tracker_not_recreated_from_expired_sighting(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a deleted tracker is not recreated from an expired sighting.
+
+    With polling disabled the last view keeps the client after its
+    keep-home window expired, so a deleted tracker must not be
+    resurrected from a sighting the window no longer counts.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        pref_disable_polling=True,
+        options={CONF_CONSIDER_HOME: 30},
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # The sighting ages past the keep-home window; without polling there
+    # is no tick to drop it, so the last view still holds the client.
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+    # Deleting the tracker must not recreate it from the stale view.
+    entity_registry.async_remove(entity_id)
+    await hass.async_block_till_done()
+    assert (
+        entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE)
+        is None
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_unavailable_while_all_routers_unreachable(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -3609,16 +3713,19 @@ def test_reparent_keeps_earlier_device_match() -> None:
     # guest's is not, and they are visited match-first.
     legacy_device = MagicMock(spec=dr.DeviceEntry)
     legacy_device.id = "legacy-device"
-    legacy_device.connections = [
+    legacy_device.connections = {
         (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
         (dr.CONNECTION_NETWORK_MAC, MAC_GUEST),
-    ]
+    }
+    legacy_device.identifiers = set()
     legacy_device.name_by_user = None
     legacy_device.area_id = None
     legacy_device.disabled_by = None
     legacy_device.created_at = dt_util.utcnow()
     hub_device = MagicMock(spec=dr.DeviceEntry)
     hub_device.id = "hub-device"
+    hub_device.connections = {(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)}
+    hub_device.identifiers = {(DOMAIN, MAC_PHONE)}
     hub_device.name_by_user = None
     hub_device.area_id = None
     hub_device.disabled_by = None
@@ -3639,9 +3746,95 @@ def test_reparent_keeps_earlier_device_match() -> None:
         _async_reparent(hub, legacy, device_registry, entity_registry)
 
     # The device merged into the hub's device instead of moving on its
-    # own, which would collide on the matched MAC.
+    # own, which would collide on the matched MAC; the hub device's
+    # identifiers are claimed by the survivor along the way.
     device_registry.async_remove_device.assert_called_once_with("hub-device")
-    device_registry.async_update_device.assert_called_once_with(
+    device_registry.async_update_device.assert_has_calls(
+        [
+            call(
+                "legacy-device",
+                new_connections=legacy_device.connections,
+                new_identifiers=hub_device.identifiers,
+            ),
+            call("legacy-device", new_config_entry_id=hub.entry_id),
+        ]
+    )
+
+
+def test_reparent_consolidates_multiple_device_matches() -> None:
+    """Test reparenting merges a device's several hub device matches into one.
+
+    A device which matches two hub devices must consolidate them into one
+    first, or moving it into the hub collides with the match left alive
+    instead of merging into it.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+    )
+    # The device holds two MACs, each on its own hub device.
+    legacy_device = MagicMock(spec=dr.DeviceEntry)
+    legacy_device.id = "legacy-device"
+    legacy_device.connections = {
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
+        (dr.CONNECTION_NETWORK_MAC, MAC_GUEST),
+    }
+    legacy_device.identifiers = set()
+    legacy_device.name_by_user = None
+    legacy_device.area_id = None
+    legacy_device.disabled_by = None
+    legacy_device.created_at = dt_util.utcnow() - timedelta(minutes=1)
+    hub_device_a = MagicMock(spec=dr.DeviceEntry)
+    hub_device_a.id = "hub-device-a"
+    hub_device_a.connections = {(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)}
+    hub_device_a.identifiers = {(DOMAIN, MAC_PHONE)}
+    hub_device_a.name_by_user = None
+    hub_device_a.area_id = None
+    hub_device_a.disabled_by = None
+    hub_device_a.created_at = dt_util.utcnow()
+    hub_device_b = MagicMock(spec=dr.DeviceEntry)
+    hub_device_b.id = "hub-device-b"
+    hub_device_b.connections = {(dr.CONNECTION_NETWORK_MAC, MAC_GUEST)}
+    hub_device_b.identifiers = {(DOMAIN, MAC_GUEST)}
+    hub_device_b.name_by_user = None
+    hub_device_b.area_id = None
+    hub_device_b.disabled_by = None
+    hub_device_b.created_at = dt_util.utcnow() - timedelta(seconds=1)
+    device_registry = MagicMock(spec=dr.DeviceRegistry)
+    device_registry.async_get_device_by_connection.side_effect = (
+        lambda connection, _entry_id: (
+            hub_device_a if connection[1] == MAC_PHONE else hub_device_b
+        )
+    )
+    entity_registry = MagicMock(spec=er.EntityRegistry)
+
+    with (
+        patch.object(
+            dr, "async_entries_for_config_entry", return_value=[legacy_device]
+        ),
+        patch.object(er, "async_entries_for_config_entry", return_value=[]),
+        patch.object(er, "async_entries_for_device", return_value=[]),
+    ):
+        _async_reparent(hub, legacy, device_registry, entity_registry)
+
+    # Both hub devices were consolidated into the legacy device, which
+    # survived as the older device and moved to the hub with the matches'
+    # identities.
+    device_registry.async_remove_device.assert_any_call("hub-device-a")
+    device_registry.async_remove_device.assert_any_call("hub-device-b")
+    device_registry.async_update_device.assert_any_call(
+        "legacy-device",
+        new_connections=legacy_device.connections | hub_device_b.connections,
+        new_identifiers=legacy_device.identifiers | hub_device_b.identifiers,
+    )
+    device_registry.async_update_device.assert_any_call(
         "legacy-device", new_config_entry_id=hub.entry_id
     )
 
@@ -4245,6 +4438,116 @@ async def test_keep_home_expiry_with_polling_disabled(
     assert state is not None
     assert state.state == STATE_NOT_HOME
     assert "source" not in state.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_keep_home_expiry_signals_with_polling_enabled(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a tracker leaves home on its deadline between ticks.
+
+    With polling enabled the periodic tick can land a full interval past
+    the keep-home window, so the expiry must signal on the deadline
+    itself, or the tracker stays home in the state machine.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        options={CONF_CONSIDER_HOME: 45},
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # The router no longer sees the phone; the first tick is still inside
+    # the window, so it re-signals nothing and the tracker stays home.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # The deadline lands between ticks: only the expiry signal can move
+    # the tracker out of home before the next one.
+    freezer.tick(timedelta(seconds=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_expired_untracked_client_stamps_are_pruned(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a client without a tracker loses its stamps past the window.
+
+    Without a tracker to read them, the stamps of a client which left
+    every router are only memory and per-tick work, so they are dropped
+    once past the keep-home window; a tracked client's stamps stand.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        options={CONF_CONSIDER_HOME: 30},
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {
+            MAC_PHONE: {"authorized": True},
+            MAC_GUEST: {"authorized": True},
+        }
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
+    assert MAC_GUEST in coordinator.data
+    assert MAC_PHONE in coordinator.data
+
+    # The guest leaves the router, then its tracker is deleted, so its
+    # stamps have no reader; the phone keeps its tracker.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    guest_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_GUEST
+    )
+    assert guest_id is not None
+    entity_registry.async_remove(guest_id)
+    await hass.async_block_till_done()
+
+    # Past the keep-home window the next tick prunes the guest's stamps;
+    # the phone's stand, as its tracker reads them.
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert MAC_GUEST not in coordinator.data
+    assert MAC_PHONE in coordinator.data
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
