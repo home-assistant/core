@@ -19,8 +19,8 @@ DATA_COMPONENT: HassKey[EntityComponent[CalendarEntity]] = HassKey(DOMAIN)
 
 EVENT_LISTENER_DEBOUNCE_COOLDOWN = 1.0  # seconds
 
-# Sent with the calendars that have already passed on the report
-SIGNAL_CALENDAR_EVENTS_UPDATED: SignalTypeFormat[set[str]] = SignalTypeFormat(
+# Sent when the events of the calendar with the formatted entity ID have changed
+SIGNAL_CALENDAR_EVENTS_UPDATED: SignalTypeFormat[()] = SignalTypeFormat(
     "calendar_events_updated_{}"
 )
 

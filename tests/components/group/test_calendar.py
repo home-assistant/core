@@ -640,6 +640,9 @@ async def test_trigger_updates_on_member_change(
         )
     )
     home.async_update_event_listeners()
+    # Let the trigger fetch the events again after its one second cooldown
+    freezer.tick(dt.timedelta(seconds=1))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     freezer.move_to(NOW + dt.timedelta(minutes=6))
@@ -649,10 +652,13 @@ async def test_trigger_updates_on_member_change(
     assert [call.data["summary"] for call in calls] == ["Call"]
 
 
-async def test_member_report_passed_on_once(
+async def test_member_report_passed_on_per_member(
     hass: HomeAssistant, calendar_platform: list[MockCalendarEntity]
 ) -> None:
-    """Test a group passes on a report once when it reaches it through two members."""
+    """Test a group passes on a report once for each member it reaches it through.
+
+    Triggers merge the reports that arrive within their cooldown into one fetch.
+    """
     await _setup_groups(
         hass,
         [
@@ -665,18 +671,12 @@ async def test_member_report_passed_on_once(
     async_dispatcher_connect(
         hass,
         SIGNAL_CALENDAR_EVENTS_UPDATED.format(GROUP_ENTITY_ID),
-        lambda _passed_on: reports.append(None),
+        lambda: reports.append(None),
     )
 
     calendar_platform[1].async_update_event_listeners()
     await hass.async_block_till_done()
-    assert len(reports) == 1
-
-    # Separate reports are each passed on, also when made right after each other
-    calendar_platform[1].async_update_event_listeners()
-    calendar_platform[1].async_update_event_listeners()
-    await hass.async_block_till_done()
-    assert len(reports) == 3
+    assert len(reports) == 2
 
 
 @pytest.mark.usefixtures("calendar_platform")

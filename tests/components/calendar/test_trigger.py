@@ -30,6 +30,7 @@ from pytest_homeassistant.components.common import assert_trigger_options_suppor
 
 from homeassistant.components import automation, calendar
 from homeassistant.components.automation import AutomationService
+from homeassistant.components.calendar.const import EVENT_LISTENER_DEBOUNCE_COOLDOWN
 from homeassistant.components.calendar.trigger import (
     CONF_OFFSET_TYPE,
     EVENT_END,
@@ -862,6 +863,20 @@ def _move_departure(entity: MockCalendarEntity, start: dt.datetime) -> dict[str,
     return event_data
 
 
+REFETCH_DELAY = dt.timedelta(seconds=EVENT_LISTENER_DEBOUNCE_COOLDOWN)
+
+
+async def _wait_for_refetch(fake_schedule: FakeSchedule) -> None:
+    """Let the triggers fetch the events again after a report."""
+    await fake_schedule.fire_time(dt_util.utcnow() + REFETCH_DELAY)
+
+
+def _start_refetch(fake_schedule: FakeSchedule) -> None:
+    """Start the refetch after a report, without waiting for it to finish."""
+    fake_schedule.freezer.tick(REFETCH_DELAY)
+    async_fire_time_changed(fake_schedule.hass)
+
+
 @pytest.mark.parametrize(
     ("event_type", "offset", "start_delta"),
     [
@@ -910,7 +925,7 @@ async def test_event_moved_after_read(
         event_data = _move_departure(
             test_entity, _test_time(updated_time) + start_delta
         )
-        await hass.async_block_till_done()
+        await _wait_for_refetch(fake_schedule)
 
         await fake_schedule.fire_until(
             _test_time(updated_time) - dt.timedelta(minutes=1)
@@ -936,7 +951,7 @@ async def test_event_added_after_read(
     async with create_automation(hass, trigger_format, EVENT_START):
         await fake_schedule.fire_until(_test_time("10:33:00"))
         event_data = _move_departure(test_entity, _test_time("10:35:00"))
-        await hass.async_block_till_done()
+        await _wait_for_refetch(fake_schedule)
 
         await fake_schedule.fire_until(_test_time("10:50:00"))
 
@@ -960,7 +975,7 @@ async def test_event_removed_after_read(
         await fake_schedule.fire_until(_test_time("10:33:00"))
         test_entity.remove_event("Departure")
         test_entity.async_update_event_listeners()
-        await hass.async_block_till_done()
+        await _wait_for_refetch(fake_schedule)
 
         await fake_schedule.fire_until(_test_time("10:50:00"))
 
@@ -979,7 +994,7 @@ async def test_event_moved_into_past_before_firing(
     async with create_automation(hass, trigger_format, EVENT_START):
         await fake_schedule.fire_until(_test_time("10:36:00"))
         _move_departure(test_entity, _test_time("10:35:00"))
-        await hass.async_block_till_done()
+        await _wait_for_refetch(fake_schedule)
 
         await fake_schedule.fire_until(_test_time("10:50:00"))
 
@@ -1011,7 +1026,7 @@ async def test_event_moved_later_after_firing(
     async with create_automation(hass, trigger_format, EVENT_START):
         await fake_schedule.fire_until(_test_time(update_time))
         moved_event_data = _move_departure(test_entity, _test_time(updated_start))
-        await hass.async_block_till_done()
+        await _wait_for_refetch(fake_schedule)
 
         await fake_schedule.fire_until(_test_time("10:50:00"))
 
@@ -1049,7 +1064,7 @@ async def test_events_sharing_uid_fire_once_each(
         test_entity.remove_event("Departure")
         second = _create_departure(test_entity, _test_time(second_start), uid="trip")
         test_entity.async_update_event_listeners()
-        await hass.async_block_till_done()
+        await _wait_for_refetch(fake_schedule)
 
         await fake_schedule.fire_until(_test_time("10:50:00"))
 
@@ -1077,7 +1092,7 @@ async def test_failed_refetch_keeps_events(
             test_entity.async_get_events, "side_effect", HomeAssistantError
         ):
             test_entity.async_update_event_listeners()
-            await hass.async_block_till_done()
+            await _wait_for_refetch(fake_schedule)
         test_entity.async_get_events.assert_called_once()
         assert "Unexpected exception" not in caplog.text
 
@@ -1110,105 +1125,31 @@ async def test_state_write_does_not_refetch(
     assert len(calls_data()) == 1
 
 
-async def test_triggers_share_refetch(
+async def test_reports_share_refetch(
     hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
     fake_schedule: FakeSchedule,
     test_entity: MockCalendarEntity,
     trigger_format: TriggerFormat,
 ) -> None:
-    """Test a change is fetched once for all triggers, until they are removed."""
+    """Test reports within the cooldown share a fetch, until the trigger is removed."""
     _create_departure(test_entity, _test_time("10:35:00"))
-    assert await async_setup_component(
-        hass,
-        automation.DOMAIN,
-        {
-            automation.DOMAIN: {
-                "alias": EVENT_START,
-                "trigger": [
-                    trigger_format.get_trigger_data(CALENDAR_ENTITY_ID, EVENT_START),
-                    trigger_format.get_trigger_data(
-                        CALENDAR_ENTITY_ID, EVENT_END, dt.timedelta(minutes=-2)
-                    ),
-                ],
-                "action": TEST_AUTOMATION_ACTION,
-                "mode": "queued",
-            }
-        },
-    )
-    await hass.async_block_till_done()
-    await fake_schedule.fire_until(_test_time("10:33:00"))
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_until(_test_time("10:33:00"))
 
-    test_entity.async_get_events.reset_mock()
-    _move_departure(test_entity, _test_time("10:37:00"))
-    await hass.async_block_till_done()
-    test_entity.async_get_events.assert_called_once()
+        test_entity.async_get_events.reset_mock()
+        test_entity.async_update_event_listeners()
+        test_entity.async_update_event_listeners()
+        await _wait_for_refetch(fake_schedule)
+        test_entity.async_get_events.assert_called_once()
 
-    await fake_schedule.fire_until(_test_time("10:40:00"))
-    assert [call["event"] for call in calls_data()] == [EVENT_END, EVENT_START]
+        # Removing the trigger cancels a pending refetch
+        test_entity.async_get_events.reset_mock()
+        test_entity.async_update_event_listeners()
 
-    await hass.services.async_call(
-        automation.DOMAIN,
-        AutomationService.TURN_OFF,
-        {TargetKey.ENTITY_ID: f"automation.{EVENT_START}"},
-        blocking=True,
-    )
-    test_entity.async_get_events.reset_mock()
+    await _wait_for_refetch(fake_schedule)
     test_entity.async_update_event_listeners()
-    await hass.async_block_till_done()
+    await _wait_for_refetch(fake_schedule)
     test_entity.async_get_events.assert_not_called()
-
-
-async def test_separate_windows_fetched_apart(
-    hass: HomeAssistant,
-    calls_data: Callable[[], list[dict[str, Any]]],
-    fake_schedule: FakeSchedule,
-    test_entity: MockCalendarEntity,
-    trigger_format: TriggerFormat,
-) -> None:
-    """Test a change is fetched apart for windows that don't overlap."""
-    _create_departure(test_entity, _test_time("10:35:00"))
-    assert await async_setup_component(
-        hass,
-        automation.DOMAIN,
-        {
-            automation.DOMAIN: {
-                "alias": EVENT_START,
-                "trigger": [
-                    trigger_format.get_trigger_data(CALENDAR_ENTITY_ID, EVENT_START),
-                    trigger_format.get_trigger_data(
-                        CALENDAR_ENTITY_ID, EVENT_START, dt.timedelta(days=-400)
-                    ),
-                ],
-                "action": TEST_AUTOMATION_ACTION,
-                "mode": "queued",
-            }
-        },
-    )
-    await hass.async_block_till_done()
-    await fake_schedule.fire_until(_test_time("10:33:00"))
-
-    test_entity.async_get_events.reset_mock()
-    _move_departure(test_entity, _test_time("10:37:00"))
-    await hass.async_block_till_done()
-    spans = [
-        (call.args[1], call.args[2])
-        for call in test_entity.async_get_events.call_args_list
-    ]
-    assert len(spans) == 2
-    assert all(end - start < dt.timedelta(hours=1) for start, end in spans)
-
-    await fake_schedule.fire_until(_test_time("10:40:00"))
-    assert [call["calendar_event"]["start"] for call in calls_data()] == [
-        _test_time("10:37:00").isoformat()
-    ]
-
-    await hass.services.async_call(
-        automation.DOMAIN,
-        AutomationService.TURN_OFF,
-        {TargetKey.ENTITY_ID: f"automation.{EVENT_START}"},
-        blocking=True,
-    )
 
 
 class BlockedFetch:
@@ -1245,13 +1186,13 @@ async def test_event_moved_during_refetch(
 
         blocked = BlockedFetch(test_entity)
         test_entity.async_update_event_listeners()
+        _start_refetch(fake_schedule)
         async with asyncio.timeout(5):
             await blocked.started.wait()
 
         event_data = _move_departure(test_entity, _test_time("10:40:00"))
-        # The debouncer drops the call when its cooldown ends during the refetch
-        fake_schedule.freezer.tick(dt.timedelta(seconds=2))
-        async_fire_time_changed(hass)
+        # The next refetch waits for the one that is fetching
+        _start_refetch(fake_schedule)
         await asyncio.sleep(0)
         blocked.release.set()
         await hass.async_block_till_done()
@@ -1279,6 +1220,7 @@ async def test_refetch_finishing_after_event_is_due(
 
         blocked = BlockedFetch(test_entity)
         test_entity.async_update_event_listeners()
+        _start_refetch(fake_schedule)
         async with asyncio.timeout(5):
             await blocked.started.wait()
 
@@ -1315,6 +1257,8 @@ async def test_event_moved_while_next_window_is_read(
         async with asyncio.timeout(5):
             await blocked.started.wait()
         event_data = _move_departure(test_entity, _test_time("10:42:00"))
+        # The refetch waits for the read
+        _start_refetch(fake_schedule)
         await asyncio.sleep(0)
         blocked.release.set()
         await hass.async_block_till_done()
@@ -1341,6 +1285,7 @@ async def test_event_moved_into_next_window_during_refetch(
 
         blocked = BlockedFetch(test_entity)
         test_entity.async_update_event_listeners()
+        _start_refetch(fake_schedule)
         async with asyncio.timeout(5):
             await blocked.started.wait()
 
@@ -1420,6 +1365,7 @@ async def test_listener_replaced_during_refetch(
 
         blocked = BlockedFetch(calendar_1)
         calendar_1.async_update_event_listeners()
+        _start_refetch(fake_schedule)
         async with asyncio.timeout(5):
             await blocked.started.wait()
         await _remove_label(entity_registry)
@@ -1482,9 +1428,8 @@ async def test_listener_replaced_after_change_during_read(
         async with asyncio.timeout(5):
             await blocked.started.wait()
         _move_departure(calendar_1, _test_time("10:42:00"))
-        # End the cooldown, so that the read ending starts a refetch at once
-        fake_schedule.freezer.tick(dt.timedelta(seconds=2))
-        async_fire_time_changed(hass)
+        # The refetch waits for the read
+        _start_refetch(fake_schedule)
         await asyncio.sleep(0)
         blocked.release.set()
         await hass.async_block_till_done()
@@ -1508,7 +1453,7 @@ async def test_failed_initial_read(
             test_entity.async_get_events.assert_called_once()
             test_entity.async_get_events.reset_mock()
             test_entity.async_update_event_listeners()
-            await hass.async_block_till_done()
+            await _wait_for_refetch(fake_schedule)
             test_entity.async_get_events.assert_not_called()
 
 
