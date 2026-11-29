@@ -24,8 +24,7 @@ async def async_setup_entry(
         [
             FibaroSwitch(device, controller)
             for device in controller.fibaro_devices[Platform.SWITCH]
-        ],
-        True,
+        ]
     )
 
 
@@ -51,7 +50,7 @@ class FibaroSwitch(FibaroEntity, SwitchEntity):
         self._attr_is_on = False
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update device state."""
-        super().update()
+        super()._async_update_data()
         self._attr_is_on = self.current_binary_state
