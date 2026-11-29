@@ -14,6 +14,7 @@ from velbusaio.exceptions import VelbusAuthenticationFailed, VelbusConnectionFai
 
 from homeassistant.components.velbus.config_flow import (
     VelbusConfigFlow,
+    _is_serial_port,
     format_manager_dsn,
 )
 from homeassistant.components.velbus.const import CONF_TLS, CONF_VLP_FILE, DOMAIN
@@ -103,6 +104,23 @@ def mock_controller_connection_failed():
 def test_format_manager_dsn(host: str, port: int, expected_dsn: str) -> None:
     """Test manager DSN formatting including IPv6 bracketing."""
     assert format_manager_dsn(host, port) == expected_dsn
+
+
+@pytest.mark.parametrize(
+    ("port", "expected"),
+    [
+        (PORT_SERIAL, True),
+        ("COM3", True),
+        ("com12", True),
+        ("computer.local:27015", False),
+        ("127.0.1.0.1:3788", False),
+        ("manager://127.0.0.1:4201", False),
+        ("tls://secret@192.168.0.1:27015", False),
+    ],
+)
+def test_is_serial_port(port: str, expected: bool) -> None:
+    """Test serial port classification for reconfiguration routing."""
+    assert _is_serial_port(port) is expected
 
 
 @pytest.mark.usefixtures("controller")
@@ -1128,6 +1146,62 @@ async def test_usb_reconfigure_flow(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.data[CONF_PORT] == new_port
+
+
+@pytest.mark.usefixtures("controller")
+async def test_usb_reconfigure_wrong_device(hass: HomeAssistant) -> None:
+    """Reconfiguring a USB-discovered entry to another adapter is rejected."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+    other_port = "/dev/ttyACME200"
+
+    with patch(
+        "homeassistant.components.velbus.config_flow.usb.async_scan_serial_ports",
+        return_value=[MagicMock(device=other_port, serial_number="5678")],
+    ):
+        result = await entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PORT: other_port},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_device"
+    assert entry.data[CONF_PORT] == PORT_SERIAL
+
+
+@pytest.mark.usefixtures("controller")
+async def test_flow_usb_rediscovery_aborts_when_port_used_by_other_entry(
+    hass: HomeAssistant,
+) -> None:
+    """USB rediscovery does not steal a serial port configured for another entry."""
+    other_port = "/dev/ttyACME101"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        title="Velbus USB",
+        data={CONF_PORT: PORT_SERIAL, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Velbus USB manual",
+        data={CONF_PORT: other_port, CONF_VLP_FILE: None},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={CONF_SOURCE: SOURCE_USB},
+        data=replace(DISCOVERY_INFO, device=other_port),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_PORT] == PORT_SERIAL
 
 
 @pytest.mark.usefixtures("controller")

@@ -12,14 +12,16 @@ import velbusaio.controller
 from velbusaio.exceptions import VelbusAuthenticationFailed, VelbusConnectionFailed
 from velbusaio.vlp_reader import VlpFile
 
+from homeassistant.components import usb
 from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigFlow,
     ConfigFlowResult,
+    _async_abort_entries_match,
 )
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_HOST, CONF_PASSWORD, CONF_PORT
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -61,7 +63,9 @@ def _is_serial_port(port: str) -> bool:
     """Return whether *port* is a local serial device path rather than network DSN."""
     if port.startswith(("manager://", "tls://")) or "://" in port:
         return False
-    return port.startswith("/") or port.upper().startswith("COM")
+    if port.startswith("/"):
+        return True
+    return len(port) > 3 and port[:3].upper() == "COM" and port[3:].isdigit()
 
 
 class InvalidVlpFile(HomeAssistantError):
@@ -107,6 +111,30 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
         except VelbusConnectionFailed:
             return error_field
         return None
+
+    async def _serial_number_for_device(self, device: str) -> str | None:
+        """Return the USB serial number for a local device path, if known."""
+        for port in await usb.async_scan_serial_ports(self.hass):
+            if port.device == device and port.serial_number:
+                return port.serial_number
+        return None
+
+    @callback
+    def _async_abort_other_entries_match(self, match_dict: dict[str, Any]) -> None:
+        """Abort when another entry matches, excluding the configured unique_id entry."""
+        configured = (
+            self.hass.config_entries.async_entry_for_domain_unique_id(
+                self.handler, self.unique_id
+            )
+            if self.unique_id is not None
+            else None
+        )
+        entries = [
+            entry
+            for entry in self._async_current_entries(include_ignore=False)
+            if configured is None or entry.entry_id != configured.entry_id
+        ]
+        _async_abort_entries_match(entries, match_dict)
 
     @override
     async def async_step_user(
@@ -258,8 +286,16 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
             self._title = "Velbus USB"
             self._access_token = None
             self._device = user_input[CONF_PORT]
-            if self.source != SOURCE_RECONFIGURE:
-                self._async_abort_entries_match({CONF_PORT: self._device})
+            self._async_abort_entries_match({CONF_PORT: self._device})
+            if self.source == SOURCE_RECONFIGURE:
+                reconfigure_entry = self._get_reconfigure_entry()
+                if (
+                    reconfigure_entry.unique_id is not None
+                    and (serial := await self._serial_number_for_device(self._device))
+                    is not None
+                    and serial != reconfigure_entry.unique_id
+                ):
+                    return self.async_abort(reason="wrong_device")
             if connect_error := await self._test_connection(error_field=CONF_PORT):
                 step_errors[connect_error] = "cannot_connect"
             else:
@@ -287,10 +323,10 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_usb(self, discovery_info: UsbServiceInfo) -> ConfigFlowResult:
         """Handle USB Discovery."""
         await self.async_set_unique_id(discovery_info.serial_number)
+        self._async_abort_other_entries_match({CONF_PORT: discovery_info.device})
         self._abort_if_unique_id_configured(updates={CONF_PORT: discovery_info.device})
         self._device = discovery_info.device
         self._title = "Velbus USB"
-        self._async_abort_entries_match({CONF_PORT: self._device})
         if await self._test_connection(error_field=CONF_PORT):
             return self.async_abort(reason="cannot_connect")
         # call the config step
