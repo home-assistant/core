@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncGenerator
 from typing import Any
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, _Call, call, patch
 
 from pyHomee.const import AttributeType
 import pytest
@@ -14,6 +14,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_HS_COLOR,
+    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightService,
@@ -68,6 +69,10 @@ async def setup_mock_light(
             [call(1, 2, 100), call(1, 4, 4300)],
         ),
         ({ATTR_HS_COLOR: (100, 100)}, [call(1, 1, 1), call(1, 3, 5635840)]),
+        (
+            {ATTR_XY_COLOR: (0.3, 0.6)},
+            [call(1, 1, 1), call(1, 3, 10223427)],
+        ),
     ],
 )
 async def test_turn_on(
@@ -75,7 +80,7 @@ async def test_turn_on(
     mock_homee: MagicMock,
     mock_config_entry: MockConfigEntry,
     data: dict[str, Any],
-    calls: list[call],
+    calls: list[_Call],
 ) -> None:
     """Test turning on the light."""
     await setup_mock_light(hass, mock_homee, mock_config_entry, "lights.json")

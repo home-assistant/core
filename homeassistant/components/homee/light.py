@@ -189,8 +189,8 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
     def xy_color(self) -> tuple[float, float]:
         """Return the xy color of the light."""
         assert self._col_attr is not None
-        red, green, blue = decimal_to_rgb_list(self._col_attr.current_value)
-        return color_RGB_to_xy(red, green, blue)
+        rgb = decimal_to_rgb_list(self._col_attr.current_value)
+        return color_RGB_to_xy(rgb[0], rgb[1], rgb[2])
 
     @property
     @override
