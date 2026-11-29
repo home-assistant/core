@@ -212,7 +212,7 @@ async def test_oven_number_bounds_follow_mode(
     mock_client: MockOverkizClient,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the oven temperature bounds follow the bounds of the current mode."""
+    """Test the oven bounds follow the bounds of the current mode."""
     await setup_overkiz_integration(fixture=OVEN_TARGET_TEMPERATURE.fixture)
 
     temperature = hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id)
@@ -238,6 +238,16 @@ async def test_oven_number_bounds_follow_mode(
                         "type": 2,
                         "value": 250,
                     },
+                    {
+                        "name": "core:TargetTimeCurrentLowerBoundState",
+                        "type": 1,
+                        "value": 300,
+                    },
+                    {
+                        "name": "core:TargetTimeCurrentUpperBoundState",
+                        "type": 1,
+                        "value": 7200,
+                    },
                 ],
             )
         ],
@@ -246,6 +256,10 @@ async def test_oven_number_bounds_follow_mode(
     temperature = hass.states.get(OVEN_TARGET_TEMPERATURE.entity_id)
     assert temperature.attributes["min"] == 35
     assert temperature.attributes["max"] == 250
+
+    duration = hass.states.get(OVEN_COOKING_DURATION.entity_id)
+    assert duration.attributes["min"] == 300
+    assert duration.attributes["max"] == 7200
 
 
 def _absolute_oven_bounds(setup: Setup) -> None:
