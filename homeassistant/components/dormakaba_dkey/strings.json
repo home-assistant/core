@@ -7,7 +7,7 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "error": {
-      "invalid_code": "Invalid activation code. An activation code consist of 8 characters, separated by a dash, e.g. GBZT-HXC0.",
+      "invalid_code": "Invalid activation code. An activation code consists of 8 characters, separated by a dash, e.g. GBZT-HXC0.",
       "no_longer_in_range": "The lock is no longer in Bluetooth range. Move the lock or adapter and try again.",
       "wrong_code": "Wrong activation code. Note that an activation code can only be used once."
     },

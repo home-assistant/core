@@ -42,7 +42,7 @@
       "title": "The OTBR does not support Border Agent ID"
     },
     "insecure_thread_network": {
-      "description": "Your Thread network is using a default network key or pass phrase.\n\nThis is a security risk, please create a new Thread network.",
+      "description": "Your Thread network is using a default network key or pass phrase.\n\nThis is a security risk. Please create a new Thread network.",
       "title": "Insecure Thread network settings detected"
     },
     "otbr_zha_channel_collision": {
