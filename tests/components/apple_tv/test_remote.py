@@ -1,6 +1,6 @@
 """Test apple_tv remote."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -10,6 +10,7 @@ from homeassistant.components.remote import (
     ATTR_HOLD_SECS,
     ATTR_NUM_REPEATS,
 )
+from homeassistant.exceptions import HomeAssistantError
 
 
 async def test_command_sequence_aborts_when_connection_changes() -> None:
@@ -34,6 +35,25 @@ async def test_command_sequence_aborts_when_connection_changes() -> None:
     # replacement connection and nothing was raised
     assert old_atv.remote_control.home.call_count == 1
     assert replacement.remote_control.home.call_count == 0
+
+
+async def test_send_command_while_reconnecting_reports_not_connected() -> None:
+    """A command sent while the connection is replaced must not report success."""
+    manager = MagicMock(is_connecting=True)
+    remote = AppleTVRemote("test", "test", manager)
+
+    with pytest.raises(HomeAssistantError):
+        await remote.async_send_command(
+            ["home"],
+            **{ATTR_NUM_REPEATS: 1, ATTR_DELAY_SECS: 0, ATTR_HOLD_SECS: 0.0},
+        )
+
+    # A remote that was deliberately disconnected keeps the previous behaviour
+    manager.is_connecting = False
+    await remote.async_send_command(
+        ["home"],
+        **{ATTR_NUM_REPEATS: 1, ATTR_DELAY_SECS: 0, ATTR_HOLD_SECS: 0.0},
+    )
 
 
 @pytest.mark.parametrize(

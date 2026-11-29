@@ -1,5 +1,6 @@
 """Support for Apple TV media player."""
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from datetime import datetime
 from functools import wraps
@@ -44,7 +45,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import TRANSPORT_ERRORS, AppleTvConfigEntry, AppleTVManager
+from . import AppleTvConfigEntry, AppleTVManager
 from .browse_media import build_app_list
 from .const import DOMAIN
 from .entity import AppleTVEntity
@@ -52,6 +53,18 @@ from .entity import AppleTVEntity
 _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
+
+# Errors on the push update channel that mean the session itself is gone. Other
+# errors reported there (a malformed payload, an unknown media kind, an
+# unsupported request) would recur on the replacement session, so reconnecting
+# for them only produces a reconnect every rate-limit window.
+TRANSPORT_ERRORS = (
+    exceptions.ConnectionLostError,
+    exceptions.ConnectionFailedError,
+    ConnectionError,
+    TimeoutError,
+    asyncio.IncompleteReadError,
+)
 
 # We always consider these to be supported
 SUPPORT_BASE = MediaPlayerEntityFeature.TURN_ON | MediaPlayerEntityFeature.TURN_OFF
@@ -610,12 +623,14 @@ class AppleTvMediaPlayer(
         return cur_item
 
     @override
+    @_catch_command_errors
     async def async_turn_on(self) -> None:
         """Turn the media player on."""
         if self.atv and self._is_feature_available(FeatureName.TurnOn):
             await self.atv.power.turn_on()
 
     @override
+    @_catch_command_errors
     async def async_turn_off(self) -> None:
         """Turn the media player off."""
         if (

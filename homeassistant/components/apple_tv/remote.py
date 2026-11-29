@@ -17,9 +17,11 @@ from homeassistant.components.remote import (
 )
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AppleTvConfigEntry
+from .const import DOMAIN
 from .entity import AppleTVEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -78,6 +80,14 @@ class AppleTVRemote(AppleTVEntity, RemoteEntity):
 
         atv = self.atv
         if not atv:
+            if self.manager.is_connecting:
+                # The transport was cleared for a reconnect, so the sequence
+                # would be dropped without reaching the device. Report it as a
+                # failed command instead of reporting success.
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="not_connected",
+                )
             _LOGGER.error("Unable to send commands, not connected to %s", self.name)
             return
 

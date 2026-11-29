@@ -20,12 +20,20 @@ from homeassistant.components.media_player import (
     SERVICE_MEDIA_PLAY,
     SERVICE_PLAY_MEDIA,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 ENTITY_ID = "media_player.living_room_living_room"
+REMOTE_ENTITY_ID = "remote.living_room_living_room"
 
 
 class _PowerWithoutStateSupport:
@@ -48,11 +56,11 @@ def _fire_reconnect_window(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_reconnect_after_wake_from_standby(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """Reconnect when the device wakes from standby on the same connection."""
     assert mock_atv_connect.call_count == 1
@@ -90,11 +98,11 @@ async def test_reconnect_after_wake_from_standby(
         pytest.param([(PowerState.Off, PowerState.On)], id="on-without-standby"),
     ],
 )
+@pytest.mark.usefixtures("setup_integration")
 async def test_no_reconnect_on_unexpected_power_update(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
     power_updates: list[tuple[PowerState, PowerState]],
 ) -> None:
     """Only an explicit "on" after an observed standby reconnects."""
@@ -105,11 +113,11 @@ async def test_no_reconnect_on_unexpected_power_update(
     assert mock_atv_connect.call_count == 1
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_postponed_reconnect_runs_after_rate_limit(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """A reconnect requested inside the rate limit is postponed, not dropped."""
     mock_atv.power.listener.powerstate_update(PowerState.On, PowerState.Off)
@@ -190,11 +198,11 @@ async def test_reconnect_when_waking_after_connecting_to_sleeping_device(
     assert mock_atv_connect.call_count == 2
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_reconnect_on_playback_update_error(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """Resubscribe when pyatv reports that the session itself failed."""
     mock_atv.push_updater.listener.playstatus_error(
@@ -205,11 +213,11 @@ async def test_reconnect_on_playback_update_error(
     assert mock_atv_connect.call_count == 2
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_no_reconnect_on_metadata_error(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """A metadata error recurs on a new session, so it must not reconnect."""
     mock_atv.push_updater.listener.playstatus_error(
@@ -220,11 +228,11 @@ async def test_no_reconnect_on_metadata_error(
     assert mock_atv_connect.call_count == 1
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_postponed_reconnect_cancelled_when_updates_resume(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """Drop a postponed recovery when updates start arriving again."""
     # Use up the rate limit, then report an error that gets postponed
@@ -248,11 +256,11 @@ async def test_postponed_reconnect_cancelled_when_updates_resume(
     assert mock_atv_connect.call_count == 2
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_postponed_wake_reconnect_skipped_when_asleep_again(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """Drop a postponed wake reconnect if the device went back to standby."""
     # First sleep/wake cycle reconnects straight away
@@ -278,11 +286,11 @@ async def test_postponed_wake_reconnect_skipped_when_asleep_again(
     assert mock_atv_connect.call_count == 2
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_postponed_wake_reconnect_kept_for_playback_error(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """A playback error takes over a postponed wake and is never dropped."""
     mock_atv.power.listener.powerstate_update(PowerState.On, PowerState.Off)
@@ -309,11 +317,11 @@ async def test_postponed_wake_reconnect_kept_for_playback_error(
     assert mock_atv_connect.call_count == 3
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_playback_update_keeps_pending_wake_reconnect(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """Updates arriving must not cancel a postponed wake reconnect."""
     mock_atv.power.listener.powerstate_update(PowerState.On, PowerState.Off)
@@ -327,6 +335,51 @@ async def test_playback_update_keeps_pending_wake_reconnect(
     await hass.async_block_till_done()
 
     # A regular metadata update says nothing about the wake being handled
+    mock_atv.push_updater.listener.playstatus_update(mock_atv.push_updater, Playing())
+    await hass.async_block_till_done()
+
+    _fire_reconnect_window(hass)
+    await hass.async_block_till_done()
+
+    assert mock_atv_connect.call_count == 3
+
+
+@pytest.mark.parametrize(
+    "error_first", [True, False], ids=["error-then-wake", "wake-then-error"]
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_playback_update_keeps_mixed_wake_and_error_reconnect(
+    hass: HomeAssistant,
+    mock_atv: AsyncMock,
+    mock_atv_connect: AsyncMock,
+    error_first: bool,
+) -> None:
+    """Updates resuming only answer the error, not a wake waiting with it."""
+    # Use up the rate limit with an immediate wake reconnect
+    mock_atv.power.listener.powerstate_update(PowerState.On, PowerState.Off)
+    mock_atv.power.listener.powerstate_update(PowerState.Off, PowerState.On)
+    await hass.async_block_till_done()
+    assert mock_atv_connect.call_count == 2
+
+    def _wake() -> None:
+        mock_atv.power.listener.powerstate_update(PowerState.On, PowerState.Off)
+        mock_atv.power.listener.powerstate_update(PowerState.Off, PowerState.On)
+
+    def _playback_error() -> None:
+        mock_atv.push_updater.listener.playstatus_error(
+            mock_atv.push_updater, ConnectionLostError()
+        )
+
+    # Both a wake and a playback error wait for the rate limit to expire
+    for request in (
+        [_playback_error, _wake] if error_first else [_wake, _playback_error]
+    ):
+        request()
+        await hass.async_block_till_done()
+    assert mock_atv_connect.call_count == 2
+
+    # Updates resuming answer the playback error, but say nothing about the
+    # wake, which must still be reconnected for when the window expires
     mock_atv.push_updater.listener.playstatus_update(mock_atv.push_updater, Playing())
     await hass.async_block_till_done()
 
@@ -359,11 +412,11 @@ async def test_setup_when_power_state_not_supported(
     assert mock_atv_connect.call_count == 1
 
 
+@pytest.mark.usefixtures("setup_integration")
 async def test_command_while_reconnecting_raises(
     hass: HomeAssistant,
     mock_atv: AsyncMock,
     mock_atv_connect: AsyncMock,
-    setup_integration: MockConfigEntry,
 ) -> None:
     """A command sent while the connection is replaced must not be dropped."""
     gate = asyncio.Event()
@@ -406,6 +459,21 @@ async def test_command_while_reconnecting_raises(
         )
     mock_atv.stream.play_url.assert_not_awaited()
 
+    # The power commands skip a cleared transport as well, so they must fail
+    # rather than report success for a change that never reached the device
+    for service, method in (
+        (SERVICE_TURN_ON, mock_atv.power.turn_on),
+        (SERVICE_TURN_OFF, mock_atv.power.turn_off),
+    ):
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                MEDIA_PLAYER_DOMAIN,
+                service,
+                {ATTR_ENTITY_ID: ENTITY_ID},
+                blocking=True,
+            )
+        method.assert_not_awaited()
+
     gate.set()
     await hass.async_block_till_done()
 
@@ -442,4 +510,43 @@ async def test_retired_connection_listener_is_detached(
     # and that late call would tear the replacement down
     assert mock_atv_connect.call_count == 2
     assert listener_at_close == [None]
+    assert mock_atv.listener is setup_integration.runtime_data
+
+
+async def test_turn_off_detaches_retired_connection(
+    hass: HomeAssistant,
+    mock_atv: AsyncMock,
+    mock_atv_connect: AsyncMock,
+    setup_integration: MockConfigEntry,
+) -> None:
+    """Turning the remote off must not leave the manager on the closed session."""
+    listener_at_close: list[Any] = []
+    mock_atv.close = MagicMock(
+        side_effect=lambda: listener_at_close.append(mock_atv.listener)
+    )
+
+    await hass.services.async_call(
+        REMOTE_DOMAIN,
+        RemoteService.TURN_OFF,
+        {TargetKey.ENTITY_ID: REMOTE_ENTITY_ID},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # The session is detached before it is closed, so a late connection_closed
+    # cannot reach the manager and tear down the next connection
+    assert listener_at_close == [None]
+    # ... but the entity still has to learn that its transport is gone
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+    # Turning it back on connects again
+    await hass.services.async_call(
+        REMOTE_DOMAIN,
+        RemoteService.TURN_ON,
+        {TargetKey.ENTITY_ID: REMOTE_ENTITY_ID},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert mock_atv_connect.call_count == 2
     assert mock_atv.listener is setup_integration.runtime_data
