@@ -159,6 +159,11 @@ def _subject_name(host: str) -> DNSName | x509.IPAddress:
 class HandshakePolicyVerifier:
     """Checks a TLS handshake result against an SSLContext's policy for a host.
 
+    Certificates are judged the way a browser would judge them, not the way
+    the host's OpenSSL would: verify_cert() applies WebPKI rules, so there is
+    no subject CN fallback, and only the context's CA certificates are trust
+    anchors (trusted non-CA certificates in its store are ignored).
+
     The context's trust roots never change for a given context, so parsing
     them is cached on construction rather than repeated on every call. The
     built server verifier is not cached: its validation time is frozen at the
