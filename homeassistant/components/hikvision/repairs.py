@@ -22,6 +22,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
+from . import async_needs_a_restart
 from .const import CONF_CONFIRMED_ID, CONF_DECLINED, CONF_RANDOM_ID, DOMAIN
 from .identity import (
     async_earlier_devices,
@@ -258,7 +259,7 @@ class AmbiguousIdentitiesRepairFlow(RepairsFlow):
         """Return the next question that has a choice, or None once all are answered."""
         if (entry := self._async_entry()) is None:
             return self.async_abort(reason="entry_removed")
-        if entry.state is ConfigEntryState.FAILED_UNLOAD:
+        if async_needs_a_restart(self.hass, entry):
             # Its entities are still running, and it cannot be reloaded: the issue
             # stays, for once Home Assistant has restarted.
             return self.async_abort(reason="restart_required")
@@ -712,34 +713,45 @@ class UnconfirmedIdRepairFlow(RepairsFlow):
             return self.async_show_form(
                 step_id="confirm", description_placeholders={"name": entry.title}
             )
-        issue_id = unconfirmed_id_issue_id(entry.entry_id)
-        if (issue := ir.async_get(self.hass).async_get_issue(DOMAIN, issue_id)) is None:
-            # A setup found nothing to confirm while the form was open, as when it
-            # recorded where the ID came from.
-            return self.async_abort(reason="already_finished")
-        # The derived ID the device gave, if it was one: checked again later.
-        confirmed = (issue.data or {}).get("confirmed_id", True)
-        if confirmed != self._shown:
-            # A setup found another device than the one the form was for.
-            self._shown = confirmed
-            return self.async_show_form(
-                step_id="confirm",
-                description_placeholders={"name": entry.title},
-                errors={"base": "device_changed"},
+        # Not while a setup runs: one that is connecting can still find out where
+        # the ID comes from, which the confirmation would overwrite.
+        async with entry.setup_lock:
+            if self.hass.config_entries.async_get_entry(self._entry_id) is not entry:
+                return self.async_abort(reason="entry_removed")
+            issue_id = unconfirmed_id_issue_id(entry.entry_id)
+            if (
+                issue := ir.async_get(self.hass).async_get_issue(DOMAIN, issue_id)
+            ) is None:
+                # A setup found nothing to confirm while the form was open, as when
+                # it recorded where the ID came from.
+                return self.async_abort(reason="already_finished")
+            # The derived ID the device gave, if it was one: checked again later.
+            confirmed = (issue.data or {}).get("confirmed_id", True)
+            if confirmed != self._shown:
+                # A setup found another device than the one the form was for.
+                self._shown = confirmed
+                return self.async_show_form(
+                    step_id="confirm",
+                    description_placeholders={"name": entry.title},
+                    errors={"base": "device_changed"},
+                )
+            recorded = entry.data.get(CONF_CONFIRMED_ID)
+            if CONF_RANDOM_ID in entry.data and not (
+                entry.data[CONF_RANDOM_ID]
+                and isinstance(recorded, str)
+                and recorded != confirmed
+            ):
+                # Recorded meanwhile by a reauthentication, which leaves the issue.
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+                return self.async_abort(reason="already_finished")
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data={
+                    **entry.data,
+                    CONF_RANDOM_ID: True,
+                    CONF_CONFIRMED_ID: confirmed,
+                },
             )
-        recorded = entry.data.get(CONF_CONFIRMED_ID)
-        if CONF_RANDOM_ID in entry.data and not (
-            entry.data[CONF_RANDOM_ID]
-            and isinstance(recorded, str)
-            and recorded != confirmed
-        ):
-            # Recorded meanwhile by a reauthentication, which leaves the issue.
-            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
-            return self.async_abort(reason="already_finished")
-        self.hass.config_entries.async_update_entry(
-            entry,
-            data={**entry.data, CONF_RANDOM_ID: True, CONF_CONFIRMED_ID: confirmed},
-        )
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_create_entry(data={})
 

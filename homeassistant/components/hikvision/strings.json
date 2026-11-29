@@ -2,6 +2,8 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "entry_removed": "The device was removed from Home Assistant while it was being checked.",
+      "reauth_restart_required": "The new credentials are saved. Restart Home Assistant to use them: the integration could not be unloaded, so it cannot be reloaded until then.",
       "wrong_device": "The credentials belong to a different device than the one being reauthenticated."
     },
     "error": {
@@ -204,6 +206,9 @@
     "cannot_connect": {
       "message": "[%key:common::config_flow::error::cannot_connect%]"
     },
+    "connection_replaced": {
+      "message": "The connection settings were changed while the device was being set up, or Home Assistant is stopping."
+    },
     "identity_taken": {
       "message": "{other} has devices or entities of the device {name} connects to: {name} would take them over. Delete the entry that is not for this device."
     },
@@ -225,14 +230,23 @@
     "image_settings_closed": {
       "message": "The image settings of this camera are being reloaded or removed."
     },
+    "image_settings_retired": {
+      "message": "The connection settings of the device were changed. Restart Home Assistant to use its image settings again."
+    },
     "image_settings_update_failed": {
       "message": "Unable to read the image settings."
     },
     "invalid_auth": {
       "message": "The device rejected the username or password."
     },
+    "restart_required": {
+      "message": "The connection settings of the device were changed while it could not be unloaded. Restart Home Assistant to use them."
+    },
     "unconfirmed_id": {
       "message": "{name} is not set up until you confirm it is the same device: open its repair in Settings > System > Repairs to continue."
+    },
+    "unload_failed": {
+      "message": "Unable to unload the integration. Restart Home Assistant before trying again."
     },
     "webrtc_offer_stopped": {
       "message": "The camera stopped its video: it was reloaded, or the device rejected its username or password."
@@ -324,6 +338,10 @@
     "identity_taken": {
       "description": "{other} has devices or entities of the device {name} connects to, which {name} would take over if it were set up. Delete the entry that is not for this device in Settings > Devices & services, then reload the other one.",
       "title": "{name} and {other} are for the same device"
+    },
+    "restart_required": {
+      "description": "The new settings of {name} are saved, but the integration could not be unloaded to apply them. Restart Home Assistant to use the new settings.",
+      "title": "Restart Home Assistant to use the new settings of {name}"
     },
     "unconfirmed_id": {
       "fix_flow": {

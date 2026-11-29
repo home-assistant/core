@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import contextlib
 import threading
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -27,6 +28,7 @@ from homeassistant.components.camera import (
     async_get_stream_source,
     async_register_webrtc_provider,
 )
+from homeassistant.components.hikvision import PLATFORMS
 from homeassistant.components.hikvision.camera import (
     SOURCE_USERS_TIMEOUT,
     _async_retire_stream,
@@ -35,6 +37,7 @@ from homeassistant.components.hikvision.camera import (
 from homeassistant.components.hikvision.const import DOMAIN, SIGNAL_CREDENTIALS_REJECTED
 from homeassistant.components.hikvision.coordinator import (
     SCAN_INTERVAL,
+    STOP_RETRY_INTERVAL,
     async_mark_login_rejected,
 )
 from homeassistant.components.stream import (
@@ -43,7 +46,13 @@ from homeassistant.components.stream import (
     HLS_PROVIDER,
     Stream,
 )
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_OFF,
+    STATE_UNAVAILABLE,
+    Platform,
+)
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -209,6 +218,35 @@ async def test_main_stream_and_substream_share_one_snapshot(
     assert blocking_snapshot.taken == [1, 1]
 
 
+async def test_a_snapshot_of_a_reloaded_camera_waits_for_the_one_under_way(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    blocking_snapshot: BlockingSnapshot,
+) -> None:
+    """Test a picture of the camera a reload added waits for the removed one's.
+
+    The removal does not wait for it, and the camera refuses a second request
+    while it answers one.
+    """
+    await setup_integration(hass, mock_config_entry)
+    first = hass.async_create_task(async_get_image(hass, CAMERA))
+    await blocking_snapshot.async_wait_started()
+    # Not waiting for the jobs: the picture's is one of them.
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+
+    second = hass.async_create_task(async_get_image(hass, CAMERA))
+    # Not sent while the first is under way.
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.2):
+            await blocking_snapshot.async_wait_started(2)
+    blocking_snapshot.release.set()
+
+    assert (await second).content == b"picture 1"
+    assert blocking_snapshot.taken == [1, 1]
+    with contextlib.suppress(HomeAssistantError):
+        await first
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize("amount_of_channels", [2])
 async def test_each_channel_of_an_nvr_shares_only_its_own_snapshot(
@@ -256,13 +294,10 @@ async def test_a_snapshot_that_just_ended_is_not_reused(
     """
     await setup_integration(hass, mock_config_entry)
     requests: list[asyncio.Future[bytes]] = []
-    add_job = hass.async_add_executor_job
 
     def _add_job(target: Callable[..., Any], *args: Any) -> asyncio.Future[Any]:
-        # The job that takes the picture.
-        if getattr(target, "__qualname__", None) != "_SharedSnapshot._get":
-            return add_job(target, *args)
-        # A request whose end the test decides.
+        # The only jobs from here on take the pictures: requests whose end the
+        # test decides.
         requests.append(hass.loop.create_future())
         return requests[-1]
 
@@ -591,6 +626,41 @@ class _SlowProvider(CameraWebRTCProvider):
         self.calls.append(("unregistered", camera))
 
 
+@pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize("platforms", [PLATFORMS])
+async def test_the_events_do_not_wait_for_the_webrtc_provider(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the event entities are set up while go2rtc is slow to register.
+
+    The cameras wait for it: the events received meanwhile would be lost.
+    """
+    assert await async_setup_component(hass, "camera", {})
+    provider = _SlowProvider()
+    unregister = async_register_webrtc_provider(hass, provider)
+    mock_config_entry.add_to_hass(hass)
+    setup = hass.async_create_task(
+        hass.config_entries.async_setup(mock_config_entry.entry_id)
+    )
+    try:
+        async with asyncio.timeout(5):
+            await provider.registering.wait()
+        states = {
+            entity_id: hass.states.get(entity_id)
+            for entity_id in (
+                "event.front_camera_motion",
+                "binary_sensor.front_camera_motion",
+            )
+        }
+    finally:
+        provider.release.set()
+        assert await setup
+        unregister()
+
+    assert None not in states.values()
+
+
 class _SlowToUnregisterProvider(_SlowProvider):
     """A provider whose first unregistration waits, as go2rtc closing a session.
 
@@ -617,46 +687,138 @@ class _SlowToUnregisterProvider(_SlowProvider):
 
 
 class _FailingToUnregisterProvider(_SlowToUnregisterProvider):
-    """A provider whose first unregistration fails."""
+    """A provider whose first unregistrations fail."""
 
-    def __init__(self) -> None:
+    def __init__(self, failures: int) -> None:
         """Initialize the provider."""
         super().__init__()
         self.unregistering.set()
-        self.failed = False
+        self.failures = failures
 
     async def async_unregister_camera(self, camera: Camera) -> None:
-        """Fail the first time only."""
-        if not self.failed:
-            self.failed = True
+        """Fail the first times only."""
+        if self.failures:
+            self.failures -= 1
             raise HomeAssistantError("go2rtc is not answering")
         await super().async_unregister_camera(camera)
 
 
+class _FailingToRegisterAgainProvider(_FailingToUnregisterProvider):
+    """A provider whose third registration fails, after failed unregistrations."""
+
+    def __init__(self, failures: int) -> None:
+        """Initialize the provider."""
+        super().__init__(failures)
+        self.registrations = 0
+
+    async def async_register_camera(self, camera: Camera) -> None:
+        """Fail the third time only."""
+        self.registrations += 1
+        if self.registrations == 3:
+            raise HomeAssistantError("go2rtc is not answering")
+        await super().async_register_camera(camera)
+
+
 @pytest.mark.usefixtures("mock_hikcamera")
-async def test_a_removal_tells_a_provider_the_rejection_failed_to(
+@pytest.mark.parametrize(
+    ("provider_class", "ticks"),
+    [(_FailingToUnregisterProvider, 1), (_FailingToRegisterAgainProvider, 2)],
+    ids=["unregistration", "registration"],
+)
+async def test_a_reload_s_failed_unregistration_is_tried_again(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    provider_class: type[_FailingToUnregisterProvider],
+    ticks: int,
+) -> None:
+    """Test the old camera's provider is told again, then the new camera again.
+
+    Home Assistant's and the removal's unregistrations fail: go2rtc would go on
+    preloading the old source. Told once it works, it stops the new camera's
+    preloading too, which has the same ID: that one is registered again, until it
+    works.
+    """
+    await setup_integration(hass, mock_config_entry)
+    old = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    provider = provider_class(failures=2)
+    unregister = async_register_webrtc_provider(hass, provider)
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    new = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert provider.calls == [("register", old), ("register", new)]
+    for _ in range(ticks):
+        freezer.tick(STOP_RETRY_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert provider.calls == [
+        ("register", old),
+        ("register", new),
+        ("unregistered", old),
+        ("register", new),
+    ]
+    unregister()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_failed_unregistration_after_a_rejection_is_tried_again(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test the removal unregisters the camera again if the rejection's failed.
+    """Test the provider is told again, until it takes it.
 
-    Home Assistant forgets the provider all the same, and nothing got the source:
-    go2rtc would keep preloading with the rejected password.
+    Home Assistant forgets the provider all the same: go2rtc would keep preloading
+    with the rejected password.
     """
     await setup_integration(hass, mock_config_entry)
     entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
     assert entity is not None
-    provider = _FailingToUnregisterProvider()
+    # Home Assistant's, then the camera's first try.
+    provider = _FailingToUnregisterProvider(failures=2)
     unregister = async_register_webrtc_provider(hass, provider)
     await hass.async_block_till_done()
 
     async_mark_login_rejected(hass, mock_config_entry)
     await hass.async_block_till_done()
-    assert provider.failed
     assert entity.webrtc_provider is None
     assert provider.calls == [("register", entity)]
 
+    freezer.tick(STOP_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert provider.calls == [("register", entity), ("unregistered", entity)]
+    unregister()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_removal_ends_the_tries_after_a_rejection(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the removal tells the provider, and the tries stop with it.
+
+    The camera of a reload has the camera's ID with go2rtc.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert entity is not None
+    provider = _FailingToUnregisterProvider(failures=2)
+    unregister = async_register_webrtc_provider(hass, provider)
+    await hass.async_block_till_done()
+    async_mark_login_rejected(hass, mock_config_entry)
+    await hass.async_block_till_done()
+
     await entity.async_remove()
+    await hass.async_block_till_done()
+    assert provider.calls == [("register", entity), ("unregistered", entity)]
+    freezer.tick(STOP_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert provider.calls == [("register", entity), ("unregistered", entity)]
@@ -742,6 +904,7 @@ async def test_a_rejection_ends_an_offer_that_has_the_credentials(
         ("unregistered", entity),
         ("ended", entity),
         ("unregistered", entity),
+        ("unregistered", entity),
     ]
     assert entity.webrtc_provider is None
     unregister()
@@ -824,6 +987,7 @@ async def test_a_rejection_waits_for_a_preference_update_that_has_the_source(
 
     assert provider.calls == [
         ("register", entity),
+        ("unregistered", entity),
         ("unregistered", entity),
         ("preload", entity),
         ("unregistered", entity),
@@ -933,6 +1097,7 @@ async def test_a_rejection_undoes_a_preference_update_that_outlasts_its_wait(
     assert provider.calls == [
         ("register", entity),
         ("unregistered", entity),
+        ("unregistered", entity),
         ("preload", entity),
         ("unregistered", entity),
     ]
@@ -965,7 +1130,11 @@ async def test_a_late_update_is_undone_before_the_camera_of_a_reload_registers(
             if ("unregistered", entity) in provider.calls:
                 break
             await asyncio.sleep(0.01)
-    assert provider.calls == [("register", entity), ("unregistered", entity)]
+    assert provider.calls == [
+        ("register", entity),
+        ("unregistered", entity),
+        ("unregistered", entity),
+    ]
     reload = hass.async_create_task(
         hass.config_entries.async_reload(mock_config_entry.entry_id)
     )
@@ -982,6 +1151,7 @@ async def test_a_late_update_is_undone_before_the_camera_of_a_reload_registers(
     # Told again once it ended, then by the removal, before the new one registers.
     assert provider.calls == [
         ("register", entity),
+        ("unregistered", entity),
         ("unregistered", entity),
         ("preload", entity),
         ("unregistered", entity),
@@ -1070,6 +1240,7 @@ async def test_a_preference_update_that_ends_during_the_unregistration_is_undone
     assert provider.calls == [
         ("register", entity),
         ("preload", entity),
+        ("unregistered", entity),
         ("unregistered", entity),
         ("unregistered", entity),
     ]
@@ -1333,8 +1504,43 @@ async def test_an_update_ended_while_a_new_provider_registers_is_undone(
     second.release.set()
     await hass.async_block_till_done()
 
-    assert first.calls[-2:] == [("preload", entity), ("unregistered", entity)]
+    # Undone after: told again too, once the new provider replaced it.
+    after = first.calls[first.calls.index(("preload", entity)) + 1 :]
+    assert after
+    assert set(after) == {("unregistered", entity)}
     assert second.calls[-1] == ("unregistered", entity)
+    unregister_second()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_replaced_provider_that_failed_to_unregister_is_told_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the provider a refresh replaced is unregistered, though it failed then.
+
+    Home Assistant logs the failure, and goes on with the new provider: the old one
+    would keep preloading the stream with the camera's credentials.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert entity is not None
+    first = _FailingToUnregisterProvider(failures=1)
+    unregister_first = async_register_webrtc_provider(hass, first)
+    await hass.async_block_till_done()
+    # Its unregistration fails: Home Assistant forgets it all the same.
+    unregister_first()
+    await hass.async_block_till_done()
+    assert ("unregistered", entity) not in first.calls
+
+    second = _SlowToUnregisterProvider()
+    # Its unregistration, at the end of the test, does not wait.
+    second.release.set()
+    unregister_second = async_register_webrtc_provider(hass, second)
+    await hass.async_block_till_done()
+
+    assert first.calls[-1] == ("unregistered", entity)
+    assert second.calls[-1] == ("register", entity)
     unregister_second()
 
 
@@ -1682,7 +1888,7 @@ async def test_a_rejection_while_a_provider_registers_unregisters_it(
     await hass.async_block_till_done()
 
     assert entity.webrtc_provider is None
-    assert provider.unregistered == [entity]
+    assert provider.unregistered == [entity, entity]
     unregister()
 
 
@@ -1715,7 +1921,7 @@ async def test_a_rejection_while_the_camera_is_added_unregisters_its_provider(
     entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
     assert entity is not None
     assert entity.webrtc_provider is None
-    assert provider.unregistered == [entity]
+    assert provider.unregistered == [entity, entity]
     unregister()
 
 
@@ -1872,37 +2078,65 @@ async def test_a_reload_stops_a_preloaded_stream(
     assert preferences.preload_stream
 
 
-@pytest.mark.parametrize("error", [HomeAssistantError, RuntimeError])
-@pytest.mark.parametrize("method", ["register", "unregister"])
+class _LeakingProvider(_FailingToRegisterAgainProvider):
+    """A provider whose errors give the stream source, as go2rtc's can."""
+
+    def __init__(self, failures: int, failing: str) -> None:
+        """Initialize the provider: what fails gives the source."""
+        super().__init__(failures)
+        self.failing = failing
+
+    async def async_register_camera(self, camera: Camera) -> None:
+        """Fail the third time only, giving the source."""
+        try:
+            await super().async_register_camera(camera)
+        except HomeAssistantError as err:
+            if self.failing == "register":
+                raise HomeAssistantError(
+                    f"rtsp://admin:{TEST_PASSWORD}@camera"
+                ) from err
+            raise
+
+    async def async_unregister_camera(self, camera: Camera) -> None:
+        """Fail the first times, the last one giving the source."""
+        if self.failing == "unregister" and self.failures == 1:
+            self.failures = 0
+            raise RuntimeError(f"rtsp://admin:{TEST_PASSWORD}@camera")
+        await super().async_unregister_camera(camera)
+
+
 @pytest.mark.usefixtures("mock_hikcamera")
+@pytest.mark.parametrize("failing", ["register", "unregister"])
 async def test_a_provider_error_is_logged_without_its_message(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
-    error: type[Exception],
-    method: str,
+    failing: str,
 ) -> None:
     """Test an error of the WebRTC provider does not log the password it may hold.
 
-    go2rtc's can give the stream source, with the credentials in it.
+    go2rtc's can give the stream source, with the credentials in it: as when a
+    reload tells it again about the old camera, then the new one.
     """
     await setup_integration(hass, mock_config_entry)
-    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
-    assert entity is not None
-    provider = MagicMock()
-    failing = AsyncMock(side_effect=error(f"rtsp://admin:{TEST_PASSWORD}@camera"))
-    setattr(provider, f"async_{method}_camera", failing)
+    provider = _LeakingProvider(failures=2, failing=failing)
+    unregister = async_register_webrtc_provider(hass, provider)
+    await hass.async_block_till_done()
 
-    if method == "register":
-        await entity._async_register_with(provider)
-    else:
-        await entity._async_unregister_from(provider)
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    for _ in range(2):
+        freezer.tick(STOP_RETRY_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
 
-    failing.assert_awaited_once_with(entity)
-    assert f"Error {method}ing WebRTC provider for {CAMERA}" in caplog.text
+    assert f"Error {failing}ing WebRTC provider for {CAMERA}" in caplog.text
     assert TEST_PASSWORD not in caplog.text
+    unregister()
 
 
+@pytest.mark.parametrize("platforms", [[Platform.CAMERA, Platform.SWITCH]])
 async def test_a_snapshot_queued_behind_a_rejected_request_is_not_sent(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1912,26 +2146,26 @@ async def test_a_snapshot_queued_behind_a_rejected_request_is_not_sent(
     """Test a 401 is marked by the worker that got it, before the loop records it.
 
     A snapshot a worker starts in between must not send the rejected password, nor
-    a stream get it.
+    a stream get it. The loop's record is held back to keep that moment open.
     """
     await setup_integration(hass, mock_config_entry)
-    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
-    assert entity is not None
-    coordinator = mock_config_entry.runtime_data.image_coordinator
-    mock_image_settings.get_image_values.side_effect = ISAPIAuthError("rejected", 401)
+    mock_image_settings.set_image_setting.side_effect = ISAPIAuthError("rejected", 401)
     get_snapshot = mock_hikcamera.return_value.get_snapshot
     get_snapshot.reset_mock()
 
-    # The loop has not recorded it yet.
     with patch(
         "homeassistant.components.hikvision.coordinator.async_mark_login_rejected"
     ):
-        with pytest.raises(ISAPIAuthError):
-            await coordinator._async_send(mock_image_settings.get_image_values)
-        assert not mock_config_entry.runtime_data.login_rejected
         with pytest.raises(HomeAssistantError):
-            await entity.async_camera_image()
-        assert await entity.stream_source() is None
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_OFF,
+                {ATTR_ENTITY_ID: "switch.front_camera_highlight_compensation"},
+                blocking=True,
+            )
+        with pytest.raises(HomeAssistantError):
+            await async_get_image(hass, CAMERA)
+        assert await async_get_stream_source(hass, CAMERA) is None
 
     get_snapshot.assert_not_called()
 
@@ -1959,6 +2193,67 @@ async def test_no_snapshot_is_sent_once_home_assistant_stops(
         hass.set_state(CoreState.running)
 
     get_snapshot.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_video_stop_that_failed_is_tried_again_by_the_removal(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the removal after a rejection stops the video again, if that failed.
+
+    It would otherwise only wait for the failed stop, and leave the worker running.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert entity is not None
+    stream = Stream(hass, SOURCE, {}, MagicMock(), DynamicStreamSettings())
+    entity.stream = stream
+    # A retirement that succeeds stops the stream twice.
+    stop = AsyncMock(side_effect=[RuntimeError("stuck")] * 3 + [None, None])
+
+    with patch.object(stream, "stop", stop):
+        async_mark_login_rejected(hass, mock_config_entry)
+        await hass.async_block_till_done()
+        # Started at once, then tried again by the rejection's own stop, twice.
+        assert stop.await_count == 3
+
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert stop.await_count == 5
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_video_stop_that_fails_during_the_removal_is_tried_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the removal stops the video again if the stop it waits for fails.
+
+    It would otherwise report the camera removed, and leave the worker running.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert entity is not None
+    stream = Stream(hass, SOURCE, {}, MagicMock(), DynamicStreamSettings())
+    entity.stream = stream
+    stops = 0
+
+    async def _stop() -> None:
+        nonlocal stops
+        stops += 1
+        if stops == 1:
+            # Fails once the removal waits for it.
+            await asyncio.sleep(0)
+            raise RuntimeError("stuck")
+
+    with patch.object(stream, "stop", _stop):
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    # The failed stop, then the two of a retirement that succeeds.
+    assert stops == 3
 
 
 @pytest.mark.usefixtures("mock_hikcamera")
@@ -2104,9 +2399,148 @@ async def test_a_rejection_unregisters_webrtc_even_if_the_video_stop_fails(
         async_mark_login_rejected(hass, mock_config_entry)
         await hass.async_block_till_done()
 
-    assert provider.calls == [("register", entity), ("unregistered", entity)]
+    assert provider.calls == [
+        ("register", entity),
+        ("unregistered", entity),
+        ("unregistered", entity),
+    ]
     assert entity.webrtc_provider is None
     unregister()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_refresh_cancelled_while_a_provider_registers_still_assigns_it(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a refresh cancelled during the registration ends it, and keeps the provider.
+
+    As a cancelled setup's: go2rtc may preload already, and the provider must be
+    known to unregister it.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert entity is not None
+    provider = _SlowProvider()
+    with patch.object(entity, "async_refresh_providers"):
+        unregister = async_register_webrtc_provider(hass, provider)
+    refresh = hass.async_create_task(entity.async_refresh_providers())
+    await provider.registering.wait()
+
+    refresh.cancel()
+    await asyncio.sleep(0)
+    provider.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await refresh
+
+    assert entity.webrtc_provider is provider
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    # By Home Assistant, which knows it, then by the removal.
+    assert provider.unregistered == [entity, entity]
+    unregister()
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_video_stop_cancelled_from_within_is_started_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a video stop that Home Assistant cancels from within is tried again.
+
+    It cancels the executor jobs as it stops, such as the join of the worker,
+    which would keep running.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert entity is not None
+    stream = Stream(hass, SOURCE, {}, MagicMock(), DynamicStreamSettings())
+    entity.stream = stream
+
+    with patch.object(
+        Stream, "stop", side_effect=[asyncio.CancelledError(), None, None]
+    ) as stop:
+        await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert stop.call_count == 3
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_a_cancelled_caller_waits_for_the_video_stop_it_starts_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a caller cancelled itself waits for the stop it started again.
+
+    What cleans up after it must not end with the worker still running.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert entity is not None
+    entity.stream = Stream(hass, SOURCE, {}, MagicMock(), DynamicStreamSettings())
+    stops: list[Stream] = []
+    # Never set for the first stop, which is cancelled from within.
+    first, release = asyncio.Event(), asyncio.Event()
+
+    async def _stop(stream: Stream) -> None:
+        stops.append(stream)
+        await (first if len(stops) == 1 else release).wait()
+
+    with patch.object(Stream, "stop", _stop):
+        caller = hass.async_create_task(entity._async_stop_video())
+        while not stops:
+            await asyncio.sleep(0)
+        caller.cancel()
+        await asyncio.sleep(0)
+        # Cancelled from within too, as Home Assistant does when it stops.
+        entity._video_stop.cancel()
+        while len(stops) < 2:
+            await asyncio.sleep(0)
+        for _ in range(10):
+            await asyncio.sleep(0)
+        still_waiting = not caller.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+
+    assert still_waiting
+
+
+@pytest.mark.usefixtures("mock_hikcamera")
+async def test_callers_of_a_video_stop_cancelled_from_within_start_it_again_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test two callers that waited for the stop both wait for the one started again.
+
+    Each starting its own would retire the stream twice at once.
+    """
+    await setup_integration(hass, mock_config_entry)
+    entity = hass.data[CAMERA_DATA_COMPONENT].get_entity(CAMERA)
+    assert entity is not None
+    stream = Stream(hass, SOURCE, {}, MagicMock(), DynamicStreamSettings())
+    entity.stream = stream
+    stops = 0
+    # Never set for the first stop, which is cancelled from within.
+    first, release = asyncio.Event(), asyncio.Event()
+
+    async def _stop() -> None:
+        nonlocal stops
+        stops += 1
+        await (first if stops == 1 else release).wait()
+
+    with patch.object(stream, "stop", _stop):
+        callers = [hass.async_create_task(entity._async_stop_video()) for _ in range(2)]
+        await asyncio.sleep(0)
+        # Cancelled from within, as Home Assistant does when it stops.
+        entity._video_stop.cancel()
+        for _ in range(10):
+            await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(*callers)
+
+    # The cancelled one, then the two of one retirement started again.
+    assert stops == 3
 
 
 @pytest.mark.usefixtures("mock_hikcamera")

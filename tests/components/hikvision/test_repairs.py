@@ -1,7 +1,9 @@
 """Test the repairs of the Hikvision integration."""
 
+import asyncio
 from collections.abc import Callable
 import json
+import threading
 from typing import Any
 from unittest.mock import MagicMock, patch
 import uuid
@@ -29,6 +31,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -459,6 +462,39 @@ async def test_the_choices_show_names_and_keep_the_current_one_by_default(
     assert labels[entity.id] == f"Old motion ({entity.entity_id})"
     first = field["selector"]["select"]["options"][0]
     assert data["description_placeholders"]["entity"] == first["label"]
+
+
+@pytest.mark.usefixtures("own_id")
+async def test_a_repair_of_a_setup_that_left_platforms_needs_a_restart(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a failed setup whose platforms stay is not repaired until a restart.
+
+    Their entities are still running, and no setup can replace them.
+    """
+    _register_ties(hass, freezer, mock_config_entry)
+    with (
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=ConfigEntryNotReady("busy"),
+        ),
+        patch.object(hass.config_entries, "async_unload_platforms", return_value=False),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    before = _registries(hass, mock_config_entry)
+    client = await hass_client()
+
+    data = await start_repair_fix_flow(client, DOMAIN, _issue_id(mock_config_entry))
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "restart_required"
+    assert _registries(hass, mock_config_entry) == before
 
 
 @pytest.mark.usefixtures("own_id")
@@ -980,6 +1016,98 @@ async def test_a_confirmation_left_open_while_a_setup_settles_it_ends(
     assert data["type"] == "abort"
     assert data["reason"] == "already_finished"
     assert mock_config_entry.data.get(CONF_RANDOM_ID) is recorded
+
+
+async def test_a_confirmation_waits_for_a_setup_that_is_connecting(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a confirmation submitted while a setup connects waits for its end.
+
+    The device can answer with the entry's ID as its own: recorded first, the
+    confirmation would hide it, and the reauthentication would take any device.
+    """
+    await _set_up_an_unconfirmed_entry(hass, mock_hikcamera, mock_config_entry)
+    client = await hass_client()
+    data = await start_repair_fix_flow(
+        client, DOMAIN, f"unconfirmed_id_{mock_config_entry.entry_id}"
+    )
+    camera = mock_hikcamera.return_value
+    camera.get_id = mock_config_entry.unique_id
+    started, release = threading.Event(), threading.Event()
+
+    def _connect(*args: object) -> MagicMock:
+        started.set()
+        release.wait(5)
+        return camera
+
+    mock_hikcamera.side_effect = _connect
+    reload = hass.async_create_task(
+        hass.config_entries.async_reload(mock_config_entry.entry_id)
+    )
+    assert await hass.async_add_executor_job(started.wait, 5)
+    submit = hass.async_create_task(
+        process_repair_fix_flow(client, data["flow_id"], json={})
+    )
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if submit.done():
+            break
+    release.set()
+    await reload
+    data = await submit
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "already_finished"
+    assert mock_config_entry.data[CONF_RANDOM_ID] is False
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+async def test_a_confirmation_waiting_for_an_entry_removed_meanwhile_ends(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_hikcamera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a confirmation that waited for a setup ends if the entry was removed."""
+    await _set_up_an_unconfirmed_entry(hass, mock_hikcamera, mock_config_entry)
+    client = await hass_client()
+    data = await start_repair_fix_flow(
+        client, DOMAIN, f"unconfirmed_id_{mock_config_entry.entry_id}"
+    )
+    camera = mock_hikcamera.return_value
+    started, release = threading.Event(), threading.Event()
+
+    def _connect(*args: object) -> MagicMock:
+        started.set()
+        release.wait(5)
+        return camera
+
+    mock_hikcamera.side_effect = _connect
+    reload = hass.async_create_task(
+        hass.config_entries.async_reload(mock_config_entry.entry_id)
+    )
+    assert await hass.async_add_executor_job(started.wait, 5)
+    remove = hass.async_create_task(
+        hass.config_entries.async_remove(mock_config_entry.entry_id)
+    )
+    await asyncio.sleep(0)
+    submit = hass.async_create_task(
+        process_repair_fix_flow(client, data["flow_id"], json={})
+    )
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if submit.done():
+            break
+    release.set()
+    await reload
+    await remove
+    data = await submit
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "entry_removed"
 
 
 async def test_a_device_with_another_derived_id_than_confirmed_is_confirmed_again(

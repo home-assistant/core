@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import replace
+from functools import partial
 import logging
 from typing import Any, Protocol, override
 
@@ -25,9 +26,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.async_ import wait_shared_future
+from homeassistant.util.hass_dict import HassKey
 
 from . import HikvisionConfigEntry, HikvisionData
 from .const import DOMAIN, SIGNAL_CREDENTIALS_REJECTED, SOURCE_USERS_TIMEOUT
+from .coordinator import async_complete, async_stop_later
 from .entity import HikvisionEntity
 
 PARALLEL_UPDATES = 0
@@ -43,9 +46,25 @@ _CREATING_STREAM: ContextVar[bool] = ContextVar(
 
 _LOGGER = logging.getLogger(__name__)
 
+# The picture request under way for each channel of an entry, by the entry's ID
+# and the channel: also one a camera that a reload removed still waits for.
+_SNAPSHOTS_UNDER_WAY: HassKey[dict[tuple[str, int], asyncio.Future[Any]]] = HassKey(
+    f"{DOMAIN}_snapshots_under_way"
+)
+
 
 class _LoginRejected(Exception):
     """The device rejected the credentials before a request could be sent."""
+
+
+def _refused_error(data: HikvisionData) -> HomeAssistantError:
+    """Return the error for a snapshot not sent with the setup's credentials."""
+    if data.connection_retired:
+        # Not rejected: replaced while the entry could not be unloaded.
+        return HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="restart_required"
+        )
+    return _login_rejected_error()
 
 
 def _login_rejected_error() -> HomeAssistantError:
@@ -70,7 +89,7 @@ async def async_setup_entry(
 
     entities: list[HikvisionCamera] = []
     for channel in channels:
-        snapshot = _SharedSnapshot(hass, data, channel.id)
+        snapshot = _SharedSnapshot(hass, entry.entry_id, data, channel.id)
         entities.append(HikvisionCamera(hass, entry, channel, snapshot))
         # Disabled by default: not every channel has a substream
         entities.append(
@@ -87,9 +106,12 @@ class _SharedSnapshot:
     while one is sent waits for it, and gets the same picture.
     """
 
-    def __init__(self, hass: HomeAssistant, data: HikvisionData, channel: int) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry_id: str, data: HikvisionData, channel: int
+    ) -> None:
         """Initialize the snapshot of a channel."""
         self._hass = hass
+        self._key = (entry_id, channel)
         self._data = data
         self._channel = channel
         self._pending: asyncio.Future[bytes | None] | None = None
@@ -102,12 +124,23 @@ class _SharedSnapshot:
 
     async def async_get(self) -> bytes | None:
         """Return a picture, from the request being sent if there is one."""
-        pending = self._pending
-        # A request that ended is not reused, even before _ended has run: its
-        # picture, or its error, is from before this call.
-        if pending is None or pending.done():
+        under_way = self._hass.data.setdefault(_SNAPSHOTS_UNDER_WAY, {})
+        while True:
+            pending = self._pending
+            # A request that ended is not reused, even before _ended has run: its
+            # picture, or its error, is from before this call.
+            if pending is not None and not pending.done():
+                break
+            if (earlier := under_way.get(self._key)) is not None and not earlier.done():
+                # Sent for a camera a reload removed, which did not wait for it:
+                # the device would refuse this one. Not its picture, taken with the
+                # settings the reload replaced.
+                await asyncio.wait((earlier,))
+                continue
             pending = self._pending = self._hass.async_add_executor_job(self._get)
             pending.add_done_callback(self._ended)
+            under_way[self._key] = pending
+            break
         # Not awaited directly: a caller that is cancelled leaves the request to the
         # others, and an error no caller is left for is not reported.
         return await wait_shared_future(pending)
@@ -130,6 +163,9 @@ class _SharedSnapshot:
         if self._pending is pending:
             # Not one started since.
             self._pending = None
+        under_way = self._hass.data.get(_SNAPSHOTS_UNDER_WAY, {})
+        if under_way.get(self._key) is pending:
+            del under_way[self._key]
         if not pending.cancelled():
             # Retrieved, also when every caller was cancelled.
             pending.exception()
@@ -191,34 +227,28 @@ class HikvisionCamera(HikvisionEntity, Camera):
         """Initialize the camera."""
         super().__init__(hass, entry, channel.id)
         self._entry_id = entry.entry_id
-        # One refresh of the WebRTC providers at a time: see async_refresh_providers.
         self._providers_lock = asyncio.Lock()
-        # Set as the camera is removed, before Home Assistant unregisters its
-        # provider: a refresh that comes after must not register it again.
+        # Set before Home Assistant unregisters the provider: a later refresh must
+        # not register the camera again.
         self._removed = False
-        # The stop of the video under way, or done: a removal waits for one that a
-        # rejection started.
+        # The one stop of the video, and what it retries.
         self._video_stop: asyncio.Task[None] | None = None
-        # The outputs of the stream it stops: see _async_retire_stream.
+        self._video_stop_failed = False
+        self._retired: Stream | None = None
         self._retired_outputs: list[_StreamOutput] = []
-        # The WebRTC offers under way: see _async_end_offers.
+        # The WebRTC offers under way, and those the camera cancelled.
         self._offers: set[asyncio.Task[Any]] = set()
-        # Those the camera cancelled: see _async_handle_offer.
         self._stopped_offers: set[asyncio.Task[Any]] = set()
-        # What got the stream source, until it ends: see _async_unregister_webrtc.
+        # What got the stream source, with its provider, until it ends.
         self._source_users: set[asyncio.Task[Any]] = set()
-        # The provider each had when it got the source: see _async_unregister_late.
         self._source_providers: dict[asyncio.Task[Any], CameraWebRTCProvider] = {}
-        self._refresh: asyncio.Task[Any] | None = None
-        # Those a rejection stopped waiting for: see _async_source_user_done.
         self._late_users: set[asyncio.Task[Any]] = set()
-        # Those under way as the removal started: see async_will_remove_from_hass.
         self._users_at_removal: list[asyncio.Task[Any]] = []
-        # The last WebRTC provider the camera was registered with: Home Assistant
-        # forgets it as it unregisters the camera.
+        self._refresh: asyncio.Task[Any] | None = None
+        # Home Assistant forgets it as it unregisters the camera.
         self._provider: CameraWebRTCProvider | None = None
-        # Wrapped here, not overridden: a camera that overrides it has a WebRTC
-        # implementation of its own, and Home Assistant then looks for no provider.
+        # Wrapped, not overridden: a camera that overrides it has its own WebRTC
+        # implementation, and Home Assistant then looks for no provider.
         self.async_handle_async_webrtc_offer = self._async_handle_offer  # type: ignore[method-assign]
         self._video_channel = channel
         self._snapshot = snapshot
@@ -291,22 +321,10 @@ class HikvisionCamera(HikvisionEntity, Camera):
 
     @override
     async def async_will_remove_from_hass(self) -> None:
-        """Let a refresh of the providers, the offers, and what got the source end.
+        """Tell the last provider again, before a reload's camera registers.
 
-        Home Assistant has just unregistered the provider it found, but a refresh
-        under way may still be registering the camera, or unregistering it after a
-        rejection. It ends here, undoing a registration, before the removal does:
-        the camera a reload adds shares the camera's ID with go2rtc, and must not
-        be registered before that, or the old refresh would stop its preloading.
-        The offers were cancelled as the removal started.
-
-        What got the source before, such as a change of the preload preference,
-        can still enable the preloading after the unregistration: once it ends, the
-        provider is told again, before the camera a reload adds is registered, as
-        go2rtc would keep the old source for it. Waited for a while at most: one
-        still under way then is undone once it ends (see _async_unregister_late).
-        Told also if nothing got the source: an unregistration after a rejection
-        may have failed, and Home Assistant then forgot the provider all the same.
+        It has the camera's ID with go2rtc, and what got the source can still
+        enable the preloading after Home Assistant unregistered the provider.
         """
         await super().async_will_remove_from_hass()
         await self._async_end_offers()
@@ -331,32 +349,36 @@ class HikvisionCamera(HikvisionEntity, Camera):
         Repeated failed logins can lock the account. The reload that applies new
         credentials makes new camera entities.
         """
-        # Started before anything else can run: a start of the stream that was
-        # about to make a worker must find its source without the credentials.
+        # First: a stream start about to make a worker must find no credentials.
         self._async_begin_video_stop()
-        # Then both at once: stopping the worker can wait on the stream's lock, and
-        # go2rtc must not keep its sessions meanwhile.
+        # Together: stopping the worker can wait on the stream's lock.
+        await async_complete(self._async_stop_video_and_unregister())
+
+    async def _async_stop_video_and_unregister(self) -> None:
+        """Stop the video and unregister the WebRTC provider, at once."""
         await asyncio.gather(self._async_stop_video(), self._async_unregister_webrtc())
 
     async def _async_unregister_webrtc(self) -> None:
         """Unregister the WebRTC provider, then again once what got the source ended.
 
-        At once: go2rtc would keep its sessions and preloading, with the rejected
-        password, meanwhile. Home Assistant passes a change of the preload
-        preference straight to the provider: go2rtc gets the source, waits on its
-        own requests, then enables the preloading, which the second unregistration
-        undoes. Waited for a while at most, as the video is stopped meanwhile: one
-        still under way then is undone once it ends. Not cancelled: it may be a
-        task that goes on with other cameras, as the preloading at startup does.
-        The offers are cancelled first, and waited for after the unregistration:
-        one can take a while to end, and open its session late, which the second
-        unregistration closes.
+        What got it, such as a change of the preload preference, can enable the
+        preloading after the first unregistration. Not cancelled: it may be a task
+        that goes on with other cameras.
         """
         offers = self._async_cancel_offers()
         current = asyncio.current_task()
         # Before the first unregistration: one can end while it runs.
         users = [task for task in self._source_users if task is not current]
         await self.async_refresh_providers()
+        try:
+            await self._async_unregister_rejected()
+        except HomeAssistantError:
+            # Until it works, as long as the camera is not removed.
+            async_stop_later(
+                self.hass,
+                f"the WebRTC preloading of {self.entity_id}",
+                self._async_unregister_rejected,
+            )
         if offers:
             await asyncio.wait(offers)
         late: set[asyncio.Task[Any]] = set()
@@ -403,15 +425,13 @@ class HikvisionCamera(HikvisionEntity, Camera):
     ) -> None:
         """Tell the provider again the camera is unregistered.
 
-        Also the one it had when it got the source, if a refresh replaced it since:
-        that one is still the one it uses. The camera a reload added may be
-        registered by now, under the same ID with go2rtc: the unregistration stops
-        its preloading too, and drops its source. It is then registered again, see
-        async_register_again.
+        Also the one it had when it got the source, if a refresh replaced it since.
+        A reload's camera, which has the camera's ID with go2rtc, is registered
+        again after.
         """
         async with self._providers_lock:
             if provider is not None and provider is not self._provider:
-                await self._async_unregister_from(provider)
+                await self._async_unregister_or_later(provider)
             if self.async_replacement() is None:
                 await self.async_unregister_last()
         # Also one added while the provider was told.
@@ -422,7 +442,7 @@ class HikvisionCamera(HikvisionEntity, Camera):
         """Tell a provider a refresh replaced that the camera is unregistered."""
         async with self._providers_lock:
             if provider is not self._provider:
-                await self._async_unregister_from(provider)
+                await self._async_unregister_or_later(provider)
 
     async def async_register_again(self, old: HikvisionCamera) -> None:
         """Undo what the camera this one replaced did late, then register again.
@@ -434,8 +454,10 @@ class HikvisionCamera(HikvisionEntity, Camera):
         async with self._providers_lock:
             await old.async_unregister_last()
             if not self._removed:
-                if (provider := self.webrtc_provider) is not None:
-                    await self._async_register_with(provider)
+                if (
+                    provider := self.webrtc_provider
+                ) is not None and not await self._async_register_with(provider):
+                    self._async_register_later()
                 return
         # Removed meanwhile, by another reload: the camera that replaced this one
         # may have registered while the provider was told, under the same ID.
@@ -445,7 +467,63 @@ class HikvisionCamera(HikvisionEntity, Camera):
     async def async_unregister_last(self) -> None:
         """Tell the last provider the camera had that it is unregistered."""
         if (provider := self._provider) is not None:
-            await self._async_unregister_from(provider)
+            await self._async_unregister_or_later(provider)
+
+    async def _async_unregister_or_later(self, provider: CameraWebRTCProvider) -> None:
+        """Tell a provider the camera is unregistered, until it takes it.
+
+        It would go on preloading with the camera's source.
+        """
+        if not await self._async_unregister_from(provider):
+            async_stop_later(
+                self.hass,
+                f"the WebRTC preloading of {self.entity_id}",
+                partial(self._async_unregister_again, provider),
+            )
+
+    async def _async_unregister_again(self, provider: CameraWebRTCProvider) -> None:
+        """Tell a provider again the camera is unregistered; raise if it fails.
+
+        A reload's camera, which has the camera's ID with go2rtc, is registered
+        again after.
+        """
+        async with self._providers_lock:
+            if not await self._async_unregister_from(provider):
+                raise HomeAssistantError(
+                    f"The WebRTC provider of {self.entity_id} did not unregister it"
+                )
+        if (replacement := self.async_replacement()) is not None:
+            await replacement.async_register_or_later()
+
+    async def async_register_or_later(self) -> None:
+        """Register the camera again with its provider, until it takes it.
+
+        go2rtc would not preload it meanwhile.
+        """
+        async with self._providers_lock:
+            if (
+                not self._removed
+                and (provider := self.webrtc_provider) is not None
+                and not await self._async_register_with(provider)
+            ):
+                self._async_register_later()
+
+    @callback
+    def _async_register_later(self) -> None:
+        """Try the registration again later, until it works."""
+
+        async def _async_register() -> None:
+            async with self._providers_lock:
+                if self._removed or (provider := self.webrtc_provider) is None:
+                    return
+                if not await self._async_register_with(provider):
+                    raise HomeAssistantError(
+                        f"The WebRTC provider of {self.entity_id} did not register it"
+                    )
+
+        async_stop_later(
+            self.hass, f"the WebRTC registration of {self.entity_id}", _async_register
+        )
 
     @callback
     def async_replacement(self) -> HikvisionCamera | None:
@@ -471,24 +549,41 @@ class HikvisionCamera(HikvisionEntity, Camera):
             return camera
         return None
 
-    async def _async_register_with(self, provider: CameraWebRTCProvider) -> None:
+    async def _async_register_with(self, provider: CameraWebRTCProvider) -> bool:
         """Tell a provider the camera is registered again, as Home Assistant does."""
-        await self._async_call_provider(
+        return await self._async_call_provider(
             provider.async_register_camera(self), "registering"
         )
 
-    async def _async_unregister_from(self, provider: CameraWebRTCProvider) -> None:
+    async def _async_unregister_from(self, provider: CameraWebRTCProvider) -> bool:
         """Tell a provider the camera is unregistered, as Home Assistant does."""
-        await self._async_call_provider(
+        return await self._async_call_provider(
             provider.async_unregister_camera(self), "unregistering"
         )
 
+    async def _async_unregister_rejected(self) -> None:
+        """Tell the last provider again the camera is unregistered; raise if it fails.
+
+        Home Assistant logs an unregistration that fails, and forgets the provider
+        all the same: go2rtc would go on preloading with the rejected password.
+        Not once the camera is removed: the removal tells it, and the camera of a
+        reload may have its ID with go2rtc.
+        """
+        async with self._providers_lock:
+            if self._removed or (provider := self._provider) is None:
+                return
+            if not await self._async_unregister_from(provider):
+                raise HomeAssistantError(
+                    f"The WebRTC provider of {self.entity_id} did not unregister it"
+                )
+
     async def _async_call_provider(
         self, call: Coroutine[Any, Any, None], action: str
-    ) -> None:
-        """Wait for a call to a WebRTC provider; an error is logged, not passed on.
+    ) -> bool:
+        """Wait for a call to a WebRTC provider; return whether it worked.
 
-        Without its message: go2rtc's can hold the stream source, with the password.
+        An error is logged, not passed on. Without its message: go2rtc's can hold
+        the stream source, with the password.
         """
         try:
             await call
@@ -499,6 +594,8 @@ class HikvisionCamera(HikvisionEntity, Camera):
                 self.entity_id,
                 type(err).__name__,
             )
+            return False
+        return True
 
     @callback
     def _async_keep_provider(self) -> None:
@@ -561,16 +658,33 @@ class HikvisionCamera(HikvisionEntity, Camera):
         """
         if (stream := self.stream) is not None:
             self.stream = None
-            self._video_stop = self.hass.async_create_task(
-                self._async_retire(stream), f"{DOMAIN} stop video", eager_start=True
-            )
+            self._retired = stream
+            self._video_stop = self._async_start_retirement(stream)
+        elif (
+            self._video_stop_failed
+            and self._retired is not None
+            and self._video_stop is not None
+            and self._video_stop.done()
+        ):
+            # The last stop failed: tried again, as by the removal after a rejection.
+            self._video_stop = self._async_start_retirement(self._retired)
         return self._video_stop
+
+    @callback
+    def _async_start_retirement(self, stream: Stream) -> asyncio.Task[None]:
+        """Start retiring the stream, at once."""
+        self._video_stop_failed = False
+        return self.hass.async_create_task(
+            self._async_retire(stream), f"{DOMAIN} stop video", eager_start=True
+        )
 
     async def _async_retire(self, stream: Stream) -> None:
         """Retire the stream; an error is logged, not passed on to what waits."""
         try:
             await _async_retire_stream(stream, self._retired_outputs)
         except Exception:
+            # The next stop tries again.
+            self._video_stop_failed = True
             _LOGGER.exception("Error stopping the video of %s", self.entity_id)
 
     async def _async_stop_video(self) -> None:
@@ -578,10 +692,35 @@ class HikvisionCamera(HikvisionEntity, Camera):
 
         One stop, which a removal waits for too: a rejection may have started it,
         and a reload must not end before the old stream is stopped. It runs to its
-        end even if this is cancelled.
+        end even if this is cancelled, and the cancellation is passed on then.
+
+        Started once more if it is cancelled from within: Home Assistant cancels the
+        executor jobs when it stops, and the worker would keep running.
         """
-        if (video_stop := self._async_begin_video_stop()) is not None:
-            await asyncio.shield(video_stop)
+        for attempt in range(2):
+            if (video_stop := self._async_begin_video_stop()) is None:
+                return
+            try:
+                await async_complete(video_stop)
+            except asyncio.CancelledError:
+                if attempt or not video_stop.cancelled() or self._retired is None:
+                    raise
+                restarted = self._video_stop
+                if restarted is video_stop or restarted is None:
+                    # Not started again by another caller that waited for it too.
+                    restarted = self._video_stop = self._async_start_retirement(
+                        self._retired
+                    )
+                if (current := asyncio.current_task()) and current.cancelling():
+                    # This caller is cancelled too: passed on once the stop started
+                    # again has ended, which logs its own error.
+                    await async_complete(restarted)
+                    raise
+            else:
+                if self._video_stop_failed and not attempt:
+                    # Failed while this waited for it: tried again, once.
+                    continue
+                return
 
     @override
     async def async_refresh_providers(self, *, write_state: bool = True) -> None:
@@ -593,17 +732,30 @@ class HikvisionCamera(HikvisionEntity, Camera):
         one registered with the rejected credentials: it waits for that one first.
         """
         async with self._providers_lock:
-            self._refresh = asyncio.current_task()
-            try:
-                await super().async_refresh_providers(write_state=write_state)
-                self._async_keep_provider()
-                if self._removed and self.webrtc_provider is not None:
-                    # Registered while the camera was being removed, after Home
-                    # Assistant looked for a provider to unregister: undone here,
-                    # as stream_source() gives none now.
-                    await super().async_refresh_providers(write_state=False)
-            finally:
-                self._refresh = None
+            # To its end even if the caller is cancelled, as a cancelled setup is,
+            # with the lock held: go2rtc may preload already when Home Assistant
+            # has not yet assigned the provider, which would then never be
+            # unregistered.
+            await async_complete(self._async_refresh(write_state))
+
+    async def _async_refresh(self, write_state: bool) -> None:
+        """Refresh the providers, and undo a registration the removal missed."""
+        self._refresh = asyncio.current_task()
+        old = self._provider
+        try:
+            await super().async_refresh_providers(write_state=write_state)
+            self._async_keep_provider()
+            if old is not None and self._provider is not old:
+                # Home Assistant logs a failed unregistration, and goes on with the
+                # new provider: the old one would keep preloading. Told again.
+                await self._async_unregister_or_later(old)
+            if self._removed and self.webrtc_provider is not None:
+                # Registered while the camera was being removed, after Home
+                # Assistant looked for a provider to unregister: undone here, as
+                # stream_source() gives none now.
+                await super().async_refresh_providers(write_state=False)
+        finally:
+            self._refresh = None
 
     @override
     async def async_camera_image(
@@ -611,11 +763,11 @@ class HikvisionCamera(HikvisionEntity, Camera):
     ) -> bytes | None:
         """Return a still image from the camera."""
         if self._data.login_rejected:
-            raise _login_rejected_error()
+            raise _refused_error(self._data)
         try:
             return await self._snapshot.async_get()
         except _LoginRejected:
-            raise _login_rejected_error() from None
+            raise _refused_error(self._data) from None
         except Exception as err:
             raise HomeAssistantError(
                 f"Error getting image from {self._video_channel.name}: {err}"
