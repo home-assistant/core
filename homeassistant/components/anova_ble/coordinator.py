@@ -9,7 +9,8 @@ from pyanova_ble import AnovaBLE, AnovaBLEError, AnovaDeviceInfo, AnovaState
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.match import ADDRESS, BluetoothCallbackMatcher
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, IDLE_UPDATE_INTERVAL, RUNNING_UPDATE_INTERVAL
@@ -48,6 +49,7 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
         self.client = client
         self._recovering = False
         self._failed_reads = 0
+        self._unsub_stop: CALLBACK_TYPE | None = None
 
     @callback
     def async_start(self) -> None:
@@ -67,6 +69,22 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
                 self.hass, self._async_handle_advertisement, self.client.address
             )
         )
+        # Config entries are not unloaded when Home Assistant stops.
+        self._unsub_stop = self.hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._async_handle_stop
+        )
+        self.config_entry.async_on_unload(self._async_remove_stop_listener)
+
+    @callback
+    def _async_remove_stop_listener(self) -> None:
+        if self._unsub_stop is not None:
+            self._unsub_stop()
+            self._unsub_stop = None
+
+    async def _async_handle_stop(self, event: Event) -> None:
+        # A one-time listener is already removed once it fires.
+        self._unsub_stop = None
+        await self.async_shutdown()
 
     @callback
     def _async_handle_bluetooth_event(

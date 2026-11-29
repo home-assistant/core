@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -24,6 +25,24 @@ async def test_setup_and_unload(
     await hass.config_entries.async_unload(config_entry.entry_id)
     assert config_entry.state is ConfigEntryState.NOT_LOADED
     mock_anova.async_disconnect.assert_awaited_once()
+
+
+async def test_stop_disconnects(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_anova: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test stopping Home Assistant closes the connection."""
+    mock_anova.async_disconnect.reset_mock()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    mock_anova.async_disconnect.assert_awaited_once()
+
+    # The stop listener already fired, so unloading must not remove it again.
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+    assert "Unable to remove unknown job listener" not in caplog.text
 
 
 async def test_setup_device_not_found(
