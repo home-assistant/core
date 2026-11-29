@@ -355,8 +355,11 @@ async def test_concurrent_half_degree_requests(
 
     await asyncio.gather(_set_temperature(hass, 22.5), _set_temperature(hass, 24.5))
 
-    assert sorted(fake.writes) == ["22.5", "23", "24.5", "25"]
-    assert fake.stemp in ("23", "25")
+    assert fake.writes in (
+        ["22.5", "23", "24.5", "25"],
+        ["24.5", "25", "22.5", "23"],
+    )
+    assert fake.stemp == fake.writes[-1]
     assert entry.runtime_data.device.target_temperature_step_status == "inferred"
     assert _step(hass) == 1.0
 
