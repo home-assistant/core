@@ -1,6 +1,7 @@
 """Test the Rainforest Eagle config flow."""
 
-from unittest.mock import MagicMock, patch
+from copy import deepcopy
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from probatio import to_field_list
 import pytest
@@ -16,11 +17,17 @@ from homeassistant.components.rainforest_eagle.const import (
     TYPE_EAGLE_200,
 )
 from homeassistant.components.rainforest_eagle.data import CannotConnect, InvalidAuth
-from homeassistant.config_entries import ConfigFlowResult
+from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+
+from . import MOCK_200_RESPONSE_WITHOUT_PRICE
 
 RECONFIGURE_INPUT = {CONF_INSTALL_CODE: "654321", CONF_HOST: "192.168.1.56"}
 
@@ -628,36 +635,65 @@ async def test_reconfigure_connection_errors(
 
 
 @pytest.mark.parametrize(
-    ("meters", "expected_hardware_address"),
+    ("meters", "expected_hardware_address", "new_entity_count", "power_entity_id"),
     [
         pytest.param(
             [_meter("meter-2", "Connected"), _meter("meter-1", "Connected")],
             "meter-1",
+            0,
+            "sensor.eagle_200_power_demand",
             id="keeps_configured_meter",
         ),
         pytest.param(
             [_meter("meter-1", "Not Joined"), _meter("meter-2", "Connected")],
             "meter-2",
+            4,
+            "sensor.eagle_200_power_demand_2",
             id="falls_back_when_configured_meter_unavailable",
         ),
     ],
 )
-async def test_reconfigure_meter_selection(
+async def test_reconfigure_reloads_meter(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
     meters: list[MagicMock],
     expected_hardware_address: str,
+    new_entity_count: int,
+    power_entity_id: str,
 ) -> None:
-    """Test reconfigure prefers the configured meter over the first connected one."""
+    """Test a loaded gateway reconnects and updates its entities on reconfigure."""
     entry = _mock_reconfigure_entry(hass)
-    result = await entry.start_reconfigure_flow(hass)
 
     with (
         patch("aioeagle.EagleHub.get_device_list", return_value=meters),
         patch(
-            "homeassistant.components.rainforest_eagle.async_setup_entry",
-            return_value=None,
-        ),
+            "aioeagle.ElectricMeter.create_instance",
+            return_value=Mock(
+                is_connected=True,
+                get_device_query=AsyncMock(
+                    return_value=MOCK_200_RESPONSE_WITHOUT_PRICE
+                ),
+            ),
+        ) as mock_create_meter,
     ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+
+        (device,) = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+        original_entities = er.async_entries_for_config_entry(
+            entity_registry, entry.entry_id
+        )
+        original_entity_ids = {entity.entity_id for entity in original_entities}
+        assert len(original_entity_ids) == 4
+        assert original_entity_ids <= set(hass.states.async_entity_ids())
+
+        updated_readings = deepcopy(MOCK_200_RESPONSE_WITHOUT_PRICE)
+        updated_readings["zigbee:InstantaneousDemand"]["Value"] = "2.304000"
+        mock_create_meter.return_value.get_device_query.return_value = updated_readings
+        mock_create_meter.reset_mock()
+        result = await entry.start_reconfigure_flow(hass)
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], RECONFIGURE_INPUT
         )
@@ -665,5 +701,26 @@ async def test_reconfigure_meter_selection(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert entry.data[CONF_CLOUD_ID] == "abcdef"
-    assert entry.data[CONF_HARDWARE_ADDRESS] == expected_hardware_address
+    assert entry.state is ConfigEntryState.LOADED
+    assert mock_create_meter.called
+    hub, hardware_address = mock_create_meter.call_args.args
+    assert hub.cloud_id == "abcdef"
+    assert hub.host == RECONFIGURE_INPUT[CONF_HOST]
+    assert hub.install_code == RECONFIGURE_INPUT[CONF_INSTALL_CODE]
+    assert hardware_address == expected_hardware_address
+
+    (current_device,) = dr.async_entries_for_config_entry(
+        device_registry, entry.entry_id
+    )
+    assert current_device.id == device.id
+    current_entities = er.async_entries_for_config_entry(
+        entity_registry, entry.entry_id
+    )
+    assert {entity.device_id for entity in current_entities} == {device.id}
+    current_entity_ids = {entity.entity_id for entity in current_entities}
+    assert original_entity_ids <= current_entity_ids
+    new_entity_ids = current_entity_ids - original_entity_ids
+    assert len(new_entity_ids) == new_entity_count
+    assert new_entity_ids <= set(hass.states.async_entity_ids())
+    assert (power_state := hass.states.get(power_entity_id)) is not None
+    assert power_state.state == "2.304000"
