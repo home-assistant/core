@@ -2,7 +2,7 @@
   "domain": "irm_kmi",
   "name": "IRM KMI Weather Belgium",
   "categories": ["weather_alerts.forecasts"],
-  "codeowners": ["@jdejaegh"],
+  "codeowners": ["@jdejaegh", "@YP30"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dependencies": ["zone"],
@@ -10,6 +10,6 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "loggers": ["irm_kmi_api"],
-  "quality_scale": "bronze",
+  "quality_scale": "silver",
   "requirements": ["irm-kmi-api==1.2.0"]
 }
