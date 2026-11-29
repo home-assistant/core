@@ -574,11 +574,11 @@ async def test_setting_device_tracker_location_via_in_zones_message(
         "Extra state attributes received at attributes-topic and template "
         "None contains invalid in_zones attribute" in caplog.text
     )
-    # Test in_zones with known `home` object name
+    # Test in_zones with known `home` zone entity_id
     async_fire_mqtt_message(
         hass,
         "attributes-topic",
-        '{"in_zones": ["home"],"source_type": "router"}',
+        '{"in_zones": ["zone.home"],"source_type": "router"}',
     )
     state = hass.states.get("device_tracker.test")
     assert state.attributes["in_zones"] == ["zone.home"]
@@ -647,20 +647,19 @@ async def test_setting_device_tracker_location_via_in_zones_message(
     assert state.attributes.get("gps_accuracy") is None
     assert state.state == STATE_NOT_HOME
 
-    # Test in_zones with a known zone display name as a list
+    # Only zone entity_ids are matched, not object_ids or display names
     async_fire_mqtt_message(
         hass,
         "attributes-topic",
-        '{"in_zones": ["test home"],"source_type": "router"}',
+        '{"in_zones": ["home", "test home"],"source_type": "router"}',
     )
     state = hass.states.get("device_tracker.test")
-    assert state.attributes["in_zones"] == ["zone.home"]
-    # assert source_type is overridden with the update
+    assert state.attributes["in_zones"] == []
     assert state.attributes["source_type"] == "router"
     assert state.attributes.get("latitude") is None
     assert state.attributes.get("longitude") is None
     assert state.attributes.get("gps_accuracy") is None
-    assert state.state == STATE_HOME
+    assert state.state == STATE_NOT_HOME
 
     # Test in_zones with a known zone entity_id as a list
     async_fire_mqtt_message(
@@ -693,7 +692,7 @@ async def test_setting_device_tracker_location_via_in_zones_message(
     async_fire_mqtt_message(
         hass,
         "attributes-topic",
-        '{"in_zones": ["School"],"source_type": "router"}',
+        '{"in_zones": ["zone.school"],"source_type": "router"}',
     )
     state = hass.states.get("device_tracker.test")
     assert state.attributes["in_zones"] == ["zone.school"]
@@ -703,6 +702,30 @@ async def test_setting_device_tracker_location_via_in_zones_message(
     assert state.attributes.get("longitude") is None
     assert state.attributes.get("gps_accuracy") is None
     assert state.state == "School"
+
+    # Invalid coordinates also reset the zones reported via in_zones
+    async_fire_mqtt_message(
+        hass,
+        "attributes-topic",
+        '{"latitude": null, "longitude": null}',
+    )
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == []
+    assert state.attributes.get("latitude") is None
+    assert state.attributes.get("longitude") is None
+    assert state.state == STATE_UNKNOWN
+
+    # Coordinates take precedence over in_zones in the same payload
+    async_fire_mqtt_message(
+        hass,
+        "attributes-topic",
+        '{"latitude": 32.87336, "longitude": -117.22743, "in_zones": []}',
+    )
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.home"]
+    assert state.attributes["latitude"] == 32.87336
+    assert state.attributes["longitude"] == -117.22743
+    assert state.state == STATE_HOME
 
 
 async def test_setting_device_tracker_location_via_reset_message(

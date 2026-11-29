@@ -8,7 +8,7 @@ import probatio
 
 from homeassistant.components import device_tracker
 from homeassistant.components.device_tracker import (
-    ATTR_IN_ZONES,
+    DeviceTrackerEntityStateAttribute,
     SourceType,
     TrackerEntity,
     TrackerEntityStateAttribute,
@@ -197,12 +197,6 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
         subscription.async_subscribe_topics_internal(self.hass, self._sub_state)
 
     @callback
-    def _ensure_entity_id_from_zone_id(self, zone_id: str) -> str:
-        """Return an entity id for a zone_id."""
-        _, _, object_id = zone_id.partition(".")
-        return f"zone.{zone_id}" if object_id == "" else zone_id
-
-    @callback
     @override
     def _process_update_extra_state_attributes(
         self, extra_state_attributes: dict[str, Any]
@@ -229,6 +223,7 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
                 # Invalid or incomplete coordinates, reset location
                 self._attr_latitude = None
                 self._attr_longitude = None
+                self._attr_in_zones = None
                 _LOGGER.warning(
                     "Extra state attributes received at %s and template %s "
                     "contain invalid or incomplete location info. Got %s",
@@ -258,8 +253,10 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
 
             else:
                 self._attr_location_accuracy = 0
-        elif ATTR_IN_ZONES in extra_state_attributes:
-            attr_in_zones: list[str] | Any = extra_state_attributes[ATTR_IN_ZONES]
+        elif DeviceTrackerEntityStateAttribute.IN_ZONES in extra_state_attributes:
+            attr_in_zones: list[str] | Any = extra_state_attributes[
+                DeviceTrackerEntityStateAttribute.IN_ZONES
+            ]
             if not isinstance(attr_in_zones, list):
                 _LOGGER.warning(
                     "Extra state attributes received at %s and template %s "
@@ -270,29 +267,14 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
                     extra_state_attributes,
                 )
                 return
-            # Determine zones
             self._attr_latitude = None
             self._attr_longitude = None
-            reported_zones: set[str] = {str(zone) for zone in attr_in_zones}
-            zone_names: dict[str, str] = {
-                zone_state.name: zone_state.entity_id
-                for zone_state in self.hass.states.async_all(ZONE_DOMAIN)
-            }
-            zone_entity_ids = set(zone_names.values())
-            # Match zone with entity, object_id or zone name
-            self._attr_in_zones = list(
-                {
-                    self._ensure_entity_id_from_zone_id(zone_id)
-                    for zone_id in reported_zones
-                    if zone_id in zone_entity_ids
-                    or f"zone.{zone_id}" in zone_entity_ids
-                }
-                | {
-                    entity_id
-                    for name, entity_id in zone_names.items()
-                    if name in reported_zones
-                }
-            )
+            zone_entity_ids = set(self.hass.states.async_entity_ids(ZONE_DOMAIN))
+            self._attr_in_zones = [
+                zone_id
+                for zone_id in dict.fromkeys(str(zone) for zone in attr_in_zones)
+                if zone_id in zone_entity_ids
+            ]
 
         self._attr_extra_state_attributes = {
             attribute: value
@@ -300,7 +282,7 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
             if attribute
             not in {
                 TrackerEntityStateAttribute.GPS_ACCURACY,
-                ATTR_IN_ZONES,
+                DeviceTrackerEntityStateAttribute.IN_ZONES,
                 EntityStateAttribute.LATITUDE,
                 EntityStateAttribute.LONGITUDE,
             }
