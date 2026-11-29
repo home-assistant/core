@@ -5,17 +5,13 @@ import logging
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import (
-    config_validation as cv,
-    device_registry as dr,
-    issue_registry as ir,
-)
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator
-from .hub import _async_convert_own_data, _async_hub_manager
+from .hub import hub_manager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,7 +24,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the OpenWrt (ubus) integration."""
     # Consolidate one-router-per-entry installs before any entry is set
     # up, so an entry the migration removes is never set up for.
-    await _async_hub_manager(hass).async_migrate()
+    await hub_manager(hass).async_migrate()
     return True
 
 
@@ -62,18 +58,14 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
 async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
     """Set up the OpenWrt (ubus) entry as the hub, or merge it into one.
 
-    The hub is reserved before it is set up, so an entry which finds the
-    hub reserved merges into it, waiting on the hub's setup lock while
-    the hub reloads with its routers; the hub never waits on a
-    non-hub's lock, so a racing setup can never wait on both sides of
-    the same lock. A hub mid-reload is still the hub, as the
-    reservation is on the entry, not on its loaded state.
+    The manager claims the hub for this entry or merges it into the
+    reserved one; only an entry which became the hub gets a coordinator.
     """
-    manager = _async_hub_manager(hass)
-    if (hub := manager.enter(entry)) is not None:
-        await manager.async_migrate_other(hub, entry, holding_setup_lock=True)
+    manager = hub_manager(hass)
+    if await manager.async_entry_setup(entry):
+        # This entry was merged into the reserved hub; its routers are
+        # tracked there, so this setup is done.
         return
-    await manager.async_consolidate_disabled(entry)
     coordinator = UbusDataUpdateCoordinator(hass, entry)
     # A coordinator only polls while it has a listener; the entity
     # updates are driven by the presence signal, not by it.
@@ -88,14 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     await coordinator.async_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    issue_registry = ir.async_get(hass)
-    for issue in list(issue_registry.issues.values()):
-        if (
-            issue.domain == DOMAIN
-            and issue.config_entry_id == entry.entry_id
-            and issue.translation_key == "migration_hub_reload_failed"
-        ):
-            ir.async_delete_issue(hass, DOMAIN, issue.issue_id)
+    manager.async_entry_setup_completed(entry)
 
 
 def _async_keep_polling() -> None:
@@ -109,7 +94,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> Non
 
 async def async_remove_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
     """Release the hub identity when the hub entry is removed."""
-    _async_hub_manager(hass).clear_hub(entry)
+    hub_manager(hass).async_entry_removed(entry)
 
 
 async def async_remove_config_entry_device(
@@ -131,4 +116,4 @@ async def async_remove_config_entry_device(
 
 async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
     """Migrate a version-1 entry to the hub-and-subentry schema."""
-    _async_convert_own_data(hass, entry)
+    hub_manager(hass).async_convert_to_subentry(entry)

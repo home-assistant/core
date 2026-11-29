@@ -10,10 +10,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.device_tracker.const import CONF_CONSIDER_HOME
-from homeassistant.components.ubus.config_flow import HUB_TITLE
 from homeassistant.components.ubus.const import (
     CONF_DHCP_SOFTWARE,
     DOMAIN,
+    HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.config_entries import (
@@ -573,7 +573,7 @@ async def test_import_flow_adds_subentry_to_hub(
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "added_to_hub"
     assert {
         subentry.unique_id for subentry in mock_config_entry.subentries.values()
     } == {
@@ -603,7 +603,7 @@ async def test_import_flow_adds_subentry_to_populated_hub(
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "added_to_hub"
     assert {
         subentry.unique_id for subentry in mock_config_entry.subentries.values()
     } == {
@@ -632,7 +632,7 @@ async def test_import_flow_joins_hub_created_during_validation(
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "added_to_hub"
     assert {subentry.unique_id for subentry in concurrent_hub.subentries.values()} == {
         MOCK_HOST_B
     }
@@ -722,7 +722,7 @@ async def test_import_flow_legacy_entries_join_lowest(
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "added_to_hub"
     assert {subentry.unique_id for subentry in legacy_a.subentries.values()} == {
         MOCK_HOST_C
     }

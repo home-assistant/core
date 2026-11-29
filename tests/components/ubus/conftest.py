@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.ubus.config_flow import HUB_TITLE
 from homeassistant.components.ubus.const import (
     CONF_DHCP_SOFTWARE,
     DEFAULT_DHCP_SOFTWARE,
     DOMAIN,
+    HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.const import (

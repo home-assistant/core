@@ -1,6 +1,7 @@
 {
   "config": {
     "abort": {
+      "added_to_hub": "The router was added to the existing entry as a subentry.",
       "already_configured": "The OpenWrt (ubus) integration is already configured. Routers are added to the existing entry as subentries."
     },
     "error": {

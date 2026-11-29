@@ -1,7 +1,5 @@
 """Config flow for the OpenWrt (ubus) integration."""
 
-import contextlib
-from types import MappingProxyType
 from typing import Any, override
 
 from openwrt.ubus import Ubus
@@ -12,8 +10,6 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
-    ConfigSubentry,
-    ConfigSubentryData,
     ConfigSubentryFlow,
     OptionsFlow,
     SubentryFlowResult,
@@ -25,7 +21,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.selector import (
     NumberSelector,
@@ -38,6 +34,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_DHCP_SOFTWARE,
+    CONFIG_ENTRY_VERSION,
     DEFAULT_DHCP_SOFTWARE,
     DEFAULT_SSL,
     DEFAULT_VERIFY_SSL,
@@ -45,8 +42,7 @@ from .const import (
     DOMAIN,
     SUBENTRY_TYPE_ROUTER,
 )
-
-HUB_TITLE = "OpenWrt (ubus)"
+from .hub import hub_manager
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -102,65 +98,13 @@ def validate_connection(data: dict[str, Any]) -> None:
         raise InvalidAuth
 
 
-def _router_subentry_data(data: dict[str, Any]) -> ConfigSubentryData:
-    """Return the subentry data for a router configuration."""
-    return ConfigSubentryData(
-        data=data,
-        subentry_type=SUBENTRY_TYPE_ROUTER,
-        title=data[CONF_HOST],
-        unique_id=data[CONF_HOST],
-    )
-
-
-def _async_supported_entries(hass: HomeAssistant) -> list[ConfigEntry]:
-    """Return the entries this release can still read.
-
-    An entry on a schema newer than the config flow's version is refused
-    by this release, as its hosts cannot be deduped; a disabled entry
-    still counts, as its hosts remain configured while it is off.
-    """
-    return [
-        entry
-        for entry in hass.config_entries.async_entries(DOMAIN)
-        if entry.version <= UbusConfigFlow.VERSION
-    ]
-
-
-def _async_hub_candidates(hass: HomeAssistant) -> list[ConfigEntry]:
-    """Return the entries eligible to become the hub.
-
-    A disabled entry is off, and an entry on a schema newer than the
-    config flow's version is refused by this release; a router added to
-    either would never be polled, as in the migration's eligibility.
-    """
-    return [
-        entry for entry in _async_supported_entries(hass) if entry.disabled_by is None
-    ]
-
-
-def _async_find_hub(entries: list[ConfigEntry]) -> ConfigEntry | None:
-    """Return the entry which is, or becomes, the hub of the install.
-
-    A hub has no data and holds routers, so an empty shell left by a
-    failed removal never wins over one. Otherwise the entry which is
-    set up first (the lowest id) becomes the hub, so an import joins
-    the same entry the setup migration will use.
-    """
-    hub = next(
-        (entry for entry in entries if not entry.data and entry.subentries), None
-    )
-    if hub is None and entries:
-        hub = min(entries, key=lambda entry: entry.entry_id)
-    return hub
-
-
 class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for OpenWrt (ubus)."""
 
     # The hub entry holds no data of its own; an older release which reads
     # the router data from entry.data must reject such an entry instead of
     # adopting it, which a version-2 entry guarantees.
-    VERSION = 2
+    VERSION = CONFIG_ENTRY_VERSION
 
     @classmethod
     @callback
@@ -211,9 +155,7 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
                 if self._async_current_entries():
                     return self.async_abort(reason="already_configured")
                 return self.async_create_entry(
-                    title=HUB_TITLE,
-                    data={},
-                    subentries=[_router_subentry_data(user_input)],
+                    **hub_manager(self.hass).async_new_hub(user_input)
                 )
 
         return self.async_show_form(
@@ -222,14 +164,8 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a configuration from configuration.yaml."""
-        entries = _async_supported_entries(self.hass)
-        hosts = {entry.data[CONF_HOST] for entry in entries if entry.data} | {
-            subentry.unique_id
-            for entry in entries
-            for subentry in entry.subentries.values()
-            if subentry.unique_id
-        }
-        if import_data[CONF_HOST] in hosts:
+        manager = hub_manager(self.hass)
+        if manager.async_host_is_known(import_data[CONF_HOST]):
             return self.async_abort(reason="already_configured")
 
         try:
@@ -239,28 +175,17 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
         except InvalidAuth:
             return self.async_abort(reason="invalid_auth")
 
-        # A concurrent import may have created or joined the hub while the
+        # A concurrent import may have created the hub while the
         # validation was in flight.
-        hub = _async_find_hub(_async_hub_candidates(self.hass))
-        if hub is None:
-            return self.async_create_entry(
-                title=HUB_TITLE,
-                data={},
-                subentries=[_router_subentry_data(import_data)],
-            )
+        if (hub := manager.hub) is None:
+            return self.async_create_entry(**manager.async_new_hub(import_data))
 
-        # The concurrent import may have added this host itself.
-        with contextlib.suppress(AbortFlow):
-            self.hass.config_entries.async_add_subentry(
-                hub,
-                ConfigSubentry(
-                    data=MappingProxyType(import_data),
-                    subentry_type=SUBENTRY_TYPE_ROUTER,
-                    title=import_data[CONF_HOST],
-                    unique_id=import_data[CONF_HOST],
-                ),
-            )
-        return self.async_abort(reason="already_configured")
+        # A concurrent import may have added this host itself.
+        try:
+            manager.async_add_router(hub, import_data)
+        except AbortFlow:
+            return self.async_abort(reason="already_configured")
+        return self.async_abort(reason="added_to_hub")
 
 
 class RouterSubentryFlow(ConfigSubentryFlow):

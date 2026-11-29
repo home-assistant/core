@@ -18,8 +18,12 @@ from homeassistant.components.device_tracker.const import (
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
-from homeassistant.components.ubus.config_flow import HUB_TITLE
-from homeassistant.components.ubus.const import DATA_UBUS, DOMAIN, SUBENTRY_TYPE_ROUTER
+from homeassistant.components.ubus.const import (
+    DATA_UBUS,
+    DOMAIN,
+    HUB_TITLE,
+    SUBENTRY_TYPE_ROUTER,
+)
 from homeassistant.components.ubus.coordinator import (
     LEASE_REREAD_INTERVAL,
     UbusDataUpdateCoordinator,
@@ -3545,19 +3549,41 @@ async def test_startup_migration_skips_entry_merging_into_hub(
         entry_id="00000000000000000000000000B",
     )
     legacy.add_to_hass(hass)
-    # The legacy entry is set up while the consolidation runs: it found
-    # the hub reserved and marked itself merging into it.
     manager = HubLifecycleManager(hass)
-    manager.elect(hub)
-    assert manager.enter(legacy) is hub
     hass.data[DATA_UBUS] = manager
-    await manager.async_migrate()
 
-    # The merging entry is left to its own merge: untouched and in place.
-    assert legacy.data == MOCK_HOST_CONFIG_B
-    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
-    assert {sub.unique_id for sub in hub.subentries.values()} == {MOCK_HOST}
-    assert legacy.entry_id in manager.merging
+    # The hub's setup reserves the hub, and the legacy entry's setup
+    # starts while the startup consolidation is in flight: its merge
+    # marks the entry, transfers it in place, and waits on the hub's
+    # setup lock for the reload. The consolidation runs inside the
+    # reload, as in the race the skip protects against.
+    assert await manager.async_entry_setup(hub) is False
+    merging_seen = False
+    left_to_its_merge = False
+
+    async def _migrate_during_reload(entry_id: str) -> bool:
+        nonlocal merging_seen, left_to_its_merge
+        merging_seen = legacy.entry_id in manager._merging
+        await manager.async_migrate()
+        left_to_its_merge = (
+            hass.config_entries.async_get_entry(legacy.entry_id) is legacy
+        )
+        return True
+
+    with patch.object(hass.config_entries, "async_reload", _migrate_during_reload):
+        assert await manager.async_entry_setup(legacy) is True
+    await hass.async_block_till_done()
+
+    # The merging entry is left to its own merge: the consolidation saw
+    # it marked and left it in place, and the merge removed it once its
+    # setup finished.
+    assert merging_seen
+    assert left_to_its_merge
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is None
+    assert {sub.unique_id for sub in hub.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+    }
 
 
 def test_reparent_keeps_earlier_device_match() -> None:

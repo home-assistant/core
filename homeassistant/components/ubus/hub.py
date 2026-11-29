@@ -2,11 +2,13 @@
 
 Legacy installs tracked one router per config entry; the hub-and-subentry
 model polls every router from a single entry, so each entry but the hub
-merges into it and is removed. This module owns the consolidation
-machinery — the hub's identity, the transfers which move an entry's
-routers and trackers onto the hub, and the repairs which record what a
-transfer could not do — so the component module keeps only the entry
-lifecycle hooks.
+merges into it and is removed. Every state change of this integration's
+config entries and subentries goes through the hub lifecycle manager in
+this module — the lifecycle hooks' consolidations, and the config
+flows' hub creation and router joins — so the configuration is managed
+from one place: the manager owns the hub's identity, the transfers which
+move an entry's routers and trackers onto the hub, and the repairs which
+record what a transfer could not do.
 
 Several setups can start at the same time (a re-enabled entry, an import
 joining a late-created hub, a hub reload racing a re-enable), so the
@@ -26,9 +28,15 @@ setups can ever wait on each other.
 import contextlib
 import logging
 from types import MappingProxyType
+from typing import Any
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry, UnknownEntry
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigSubentry,
+    ConfigSubentryData,
+    UnknownEntry,
+)
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
@@ -38,14 +46,18 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 
-from .config_flow import UbusConfigFlow
-from .const import DATA_UBUS, DOMAIN, SUBENTRY_TYPE_ROUTER
-from .coordinator import UbusConfigEntry
+from .const import (
+    CONFIG_ENTRY_VERSION,
+    DATA_UBUS,
+    DOMAIN,
+    HUB_TITLE,
+    SUBENTRY_TYPE_ROUTER,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _async_hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
+def hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
     """Return the hub lifecycle manager, creating it if absent.
 
     The manager is never replaced: a re-run of the component setup must
@@ -58,9 +70,11 @@ def _async_hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
 class HubLifecycleManager:
     """Own the identity of the one ubus hub entry and its consolidation.
 
-    All state changes are synchronous, so the event loop makes them
-    atomic: a setup either reserves the hub or finds it reserved, and
-    two setups can never both reserve it.
+    The manager is the sole writer of the integration's config state:
+    the lifecycle hooks and the config flows change entries and
+    subentries only through it. All state changes are synchronous, so
+    the event loop makes them atomic: a setup either reserves the hub
+    or finds it reserved, and two setups can never both reserve it.
     """
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -70,57 +84,86 @@ class HubLifecycleManager:
         self._merging: set[str] = set()
 
     @property
-    def merging(self) -> frozenset[str]:
-        """The entrants which transferred into the hub and await its reload.
+    def hub(self) -> ConfigEntry | None:
+        """Return the entry this install operates as the hub, or None.
 
-        A hub merging entries of its own skips them: they wait on the
-        hub's setup lock, so the hub must not wait on theirs.
+        The reserved hub when it is enabled; otherwise the entry the
+        startup consolidation would elect from the current candidates,
+        so an import joins the same entry a setup would use. A disabled
+        entry is never the hub: it polls nothing, and a router added to
+        it would never be polled.
         """
-        return frozenset(self._merging)
-
-    @callback
-    def elect(self, entry: ConfigEntry) -> None:
-        """Reserve the hub chosen by the startup consolidation.
-
-        The startup consolidation chooses the hub by install state before
-        any entry is set up; recording the choice here keeps the setups
-        which follow from reserving a second hub.
-        """
-        self._hub_entry_id = entry.entry_id
-
-    @callback
-    def enter(self, entry: ConfigEntry) -> ConfigEntry | None:
-        """Reserve the hub for this entry, or return the hub to merge into.
-
-        The first entry to reserve the hub keeps it; the reservation is
-        sticky through the hub's reloads, so an entry set up while the
-        hub reloads still merges into it. A hub which was removed, or is
-        disabled and so polls nothing, no longer is the hub: this entry
-        takes the hub instead, and merges the old one in as any other
-        entry.
-        """
-        if self._hub_entry_id not in (None, entry.entry_id):
+        if self._hub_entry_id is not None:
             hub = self._hass.config_entries.async_get_entry(self._hub_entry_id)
             if hub is not None and hub.disabled_by is None:
-                self._merging.add(entry.entry_id)
                 return hub
-        self._hub_entry_id = entry.entry_id
-        return None
+        candidates = [
+            entry
+            for entry in self._hass.config_entries.async_entries(DOMAIN)
+            if entry.version <= CONFIG_ENTRY_VERSION and entry.disabled_by is None
+        ]
+        return self._elect_hub(candidates)
 
     @callback
-    def release(self, entry: ConfigEntry) -> None:
-        """Unmark an entrant once its merge finished and it was removed."""
-        self._merging.discard(entry.entry_id)
+    def async_host_is_known(self, host: str) -> bool:
+        """Return whether a router with this host is configured.
 
-    @callback
-    def clear_hub(self, entry: ConfigEntry) -> None:
-        """Drop the hub identity when the hub entry is removed.
-
-        The next entry to set up then reserves the hub itself, so an
-        install which removes its hub starts polling under a new one.
+        The check spans the entries and subentries this release can
+        read: a disabled entry still counts, as its host remains
+        configured while it is off, and an entry on a newer schema is
+        refused, as this release cannot read its hosts.
         """
-        if self._hub_entry_id == entry.entry_id:
-            self._hub_entry_id = None
+        for entry in self._hass.config_entries.async_entries(DOMAIN):
+            if entry.version > CONFIG_ENTRY_VERSION:
+                continue
+            if entry.data and entry.data[CONF_HOST] == host:
+                return True
+            if any(
+                subentry.unique_id == host
+                for subentry in entry.subentries.values()
+                if subentry.unique_id
+            ):
+                return True
+        return False
+
+    @callback
+    def async_add_router(
+        self, hub: ConfigEntry, data: dict[str, Any]
+    ) -> ConfigSubentry:
+        """Add a router to the hub as a subentry.
+
+        Raises AbortFlow if the host is already on the hub, so the
+        caller can tell a fresh router from a concurrent one.
+        """
+        subentry = ConfigSubentry(
+            data=MappingProxyType(dict(data)),
+            subentry_type=SUBENTRY_TYPE_ROUTER,
+            title=data[CONF_HOST],
+            unique_id=data[CONF_HOST],
+        )
+        self._hass.config_entries.async_add_subentry(hub, subentry)
+        return subentry
+
+    @callback
+    def async_new_hub(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Return the arguments for creating a fresh hub entry.
+
+        A hub holds no data of its own; an older release which reads
+        the router data from entry.data must reject it instead of
+        adopting it, which its schema version guarantees.
+        """
+        return {
+            "title": HUB_TITLE,
+            "data": {},
+            "subentries": [
+                ConfigSubentryData(
+                    data=data,
+                    subentry_type=SUBENTRY_TYPE_ROUTER,
+                    title=data[CONF_HOST],
+                    unique_id=data[CONF_HOST],
+                )
+            ],
+        }
 
     async def async_migrate(self) -> None:
         """Migrate a one-router-per-entry install to the hub-and-subentry model.
@@ -143,40 +186,108 @@ class HubLifecycleManager:
         starts polling, with a warning per subentry, the hub's own
         included.
         """
-        hass = self._hass
         entries = [
             entry
-            for entry in hass.config_entries.async_entries(DOMAIN)
-            if entry.version <= UbusConfigFlow.VERSION
+            for entry in self._hass.config_entries.async_entries(DOMAIN)
+            if entry.version <= CONFIG_ENTRY_VERSION
         ]
-        hub_candidates = [e for e in entries if e.disabled_by is None]
-        if not hub_candidates:
+        hub_candidates = [entry for entry in entries if entry.disabled_by is None]
+        # Recording the choice before any entry is set up keeps the
+        # setups which follow from reserving a second hub.
+        if (hub := self._elect_hub(hub_candidates)) is None:
             return
-        hubs = [e for e in hub_candidates if not e.data]
-        populated_hubs = [e for e in hubs if e.subentries]
-        hub = min(populated_hubs or hubs or hub_candidates, key=lambda e: e.entry_id)
-        self.elect(hub)
+        self._hub_entry_id = hub.entry_id
         # Polling is one entry-level preference, so the hub keeps polling
         # when any entry polled on its own entry; an entry which did not
         # poll starts polling, warned per subentry.
-        reconciled = _async_reconcile_polling(hass, hub, hub_candidates)
-        _async_convert_own_data(hass, hub)
+        reconciled = self._async_reconcile_polling(hub, hub_candidates)
+        self.async_convert_to_subentry(hub)
         if reconciled:
             # The flip also starts polling for the hub's own routers,
             # which the transferred-entry warnings below do not reach.
             for subentry in hub.subentries.values():
-                _async_create_polling_enabled_issue(hass, hub, subentry)
+                self._async_create_polling_enabled_issue(hub, subentry)
         for other in sorted(
             (e for e in entries if e is not hub), key=lambda e: e.entry_id
         ):
-            if other.entry_id in self.merging:
+            if other.entry_id in self._merging:
                 # The entry is merging into the hub itself and reloads it;
                 # migrating it here would wait on its setup lock, which
                 # the merge waits on in turn.
                 continue
-            await self.async_migrate_other(hub, other)
+            await self._async_migrate_other(hub, other)
 
-    async def async_consolidate_disabled(self, hub: UbusConfigEntry) -> None:
+    async def async_entry_setup(self, entry: ConfigEntry) -> bool:
+        """Reserve the hub for this entry, or merge it into the reserved one.
+
+        The first entry to reserve the hub keeps it; the reservation is
+        sticky through the hub's reloads, so an entry set up while the
+        hub reloads still merges into it. A hub which was removed, or is
+        disabled and so polls nothing, no longer is the hub: this entry
+        takes the hub instead, and merges the old one in as any other
+        entry.
+
+        Returns True if this entry was merged into the reserved hub, in
+        which case the caller must not set up a coordinator for it. The
+        merge is marked before it transfers, so the hub's own
+        consolidations skip the marked entries, which wait on the
+        hub's setup lock that the merge waits on in turn.
+        """
+        if self._hub_entry_id not in (None, entry.entry_id):
+            hub = self._hass.config_entries.async_get_entry(self._hub_entry_id)
+            if hub is not None and hub.disabled_by is None:
+                self._merging.add(entry.entry_id)
+                await self._async_migrate_other(hub, entry, holding_setup_lock=True)
+                return True
+        self._hub_entry_id = entry.entry_id
+        await self._async_consolidate_disabled(entry)
+        return False
+
+    @callback
+    def async_entry_setup_completed(self, entry: ConfigEntry) -> None:
+        """Close the repair a failed hub reload left behind.
+
+        The hub's successful setup means its subentries are live, so the
+        failed-reload repair a merge left on it no longer applies.
+        """
+        issue_registry = ir.async_get(self._hass)
+        for issue in list(issue_registry.issues.values()):
+            if (
+                issue.domain == DOMAIN
+                and issue.config_entry_id == entry.entry_id
+                and issue.translation_key == "migration_hub_reload_failed"
+            ):
+                ir.async_delete_issue(self._hass, DOMAIN, issue.issue_id)
+
+    @callback
+    def async_entry_removed(self, entry: ConfigEntry) -> None:
+        """Drop the hub identity when the hub entry is removed.
+
+        The next entry to set up then reserves the hub itself, so an
+        install which removes its hub starts polling under a new one.
+        """
+        if self._hub_entry_id == entry.entry_id:
+            self._hub_entry_id = None
+
+    @callback
+    def _elect_hub(self, candidates: list[ConfigEntry]) -> ConfigEntry | None:
+        """Return the entry which is, or becomes, the hub of the install.
+
+        An entry which already holds routers as subentries wins over an
+        empty shell left by a failed removal, and over a legacy entry
+        whose router still lives in its data; otherwise the lowest-id
+        entry becomes the hub, so an import joins the same entry the
+        setup migration will use.
+        """
+        if not candidates:
+            return None
+        hubs = [entry for entry in candidates if not entry.data]
+        populated_hubs = [entry for entry in hubs if entry.subentries]
+        return min(
+            populated_hubs or hubs or candidates, key=lambda entry: entry.entry_id
+        )
+
+    async def _async_consolidate_disabled(self, hub: ConfigEntry) -> None:
         """Merge disabled entries into a first hub set up after startup.
 
         The startup consolidation requires an enabled entry, so disabled
@@ -193,9 +304,9 @@ class HubLifecycleManager:
                 for candidate in hass.config_entries.async_entries(DOMAIN)
                 if (
                     candidate is not hub
-                    and candidate.version <= UbusConfigFlow.VERSION
+                    and candidate.version <= CONFIG_ENTRY_VERSION
                     and candidate.disabled_by is not None
-                    and candidate.entry_id not in self.merging
+                    and candidate.entry_id not in self._merging
                 )
             ),
             key=lambda candidate: candidate.entry_id,
@@ -206,15 +317,15 @@ class HubLifecycleManager:
             # its own merge waits on the hub's lock for in turn.
             if (
                 other.disabled_by is None
-                or other.entry_id in self.merging
+                or other.entry_id in self._merging
                 or hass.config_entries.async_get_entry(other.entry_id) is not other
             ):
                 continue
-            await self.async_migrate_other(hub, other)
+            await self._async_migrate_other(hub, other)
 
-    async def async_migrate_other(
+    async def _async_migrate_other(
         self,
-        hub: UbusConfigEntry,
+        hub: ConfigEntry,
         entry: ConfigEntry,
         holding_setup_lock: bool = False,
     ) -> bool:
@@ -249,10 +360,10 @@ class HubLifecycleManager:
                 else entry.entry_id
             )
         if holding_setup_lock:
-            if _async_reconcile_polling(hass, hub, [entry]):
+            if self._async_reconcile_polling(hub, [entry]):
                 for subentry in hub.subentries.values():
-                    _async_create_polling_enabled_issue(hass, hub, subentry)
-            collision_subentries = _async_transfer_to_hub(hass, hub, entry)
+                    self._async_create_polling_enabled_issue(hub, subentry)
+            collision_subentries = self._async_transfer_to_hub(hub, entry)
             # The hub already normalized its own tracker ids, before
             # the merge moved this entry's over; reload it so the
             # merged ids are normalized too, not left as duplicates.
@@ -263,7 +374,7 @@ class HubLifecycleManager:
             # raising on a failed unload or setup.
             try:
                 if not await hass.config_entries.async_reload(hub.entry_id):
-                    _async_create_hub_reload_failed_issue(hass, hub, entry, host)
+                    self._async_create_hub_reload_failed_issue(hub, entry, host)
             except UnknownEntry:
                 # The hub was removed while the merge ran; its routers
                 # went with it, and there is no hub left to repair.
@@ -298,7 +409,7 @@ class HubLifecycleManager:
                         translation_placeholders={"host": host},
                     )
                     return False
-                collision_subentries = _async_transfer_to_hub(hass, hub, entry)
+                collision_subentries = self._async_transfer_to_hub(hub, entry)
             # The entry was unloaded above, so the removal cannot leave
             # live trackers behind. The user may have removed the entry
             # in the meantime, so an UnknownEntry leaves nothing to repair.
@@ -342,188 +453,189 @@ class HubLifecycleManager:
             # The entry was already removed; nothing is left to repair.
             return
         finally:
-            self.release(entry)
+            self._merging.discard(entry.entry_id)
 
+    @callback
+    def _async_create_polling_enabled_issue(
+        self,
+        hub: ConfigEntry,
+        subentry: ConfigSubentry,
+    ) -> None:
+        """Warn that this subentry's router starts polling on the hub.
 
-@callback
-def _async_reconcile_polling(
-    hass: HomeAssistant, hub: UbusConfigEntry, entrants: list[ConfigEntry]
-) -> bool:
-    """Make the hub poll when any entry it absorbs polled on its own.
-
-    Returns whether the preference was flipped, so the caller can warn
-    the hub's own subentries, which the transferred entries' warnings do
-    not reach.
-    """
-    if hub.pref_disable_polling and any(
-        not candidate.pref_disable_polling for candidate in entrants
-    ):
-        hass.config_entries.async_update_entry(hub, pref_disable_polling=False)
-        return True
-    return False
-
-
-@callback
-def _async_transfer_to_hub(
-    hass: HomeAssistant,
-    hub: UbusConfigEntry,
-    entry: ConfigEntry,
-) -> list[ConfigSubentry]:
-    """Re-parent this entry's trackers and routers to the hub, then empty it.
-
-    A host collision only skips the colliding router; the remaining
-    routers are still transferred. Returns the hub subentries which
-    the colliding routers are kept on.
-    """
-    device_registry = dr.async_get(hass)
-    entity_registry = er.async_get(hass)
-    _async_reparent(hub, entry, device_registry, entity_registry)
-    collision_subentries: list[ConfigSubentry] = []
-    created_subentries: list[ConfigSubentry] = []
-    for subentry in entry.subentries.values():
-        new_subentry = ConfigSubentry(
-            data=MappingProxyType(dict(subentry.data)),
-            subentry_type=SUBENTRY_TYPE_ROUTER,
-            title=subentry.title,
-            unique_id=subentry.unique_id,
+        A subentry cannot carry a polling preference, so the warning is
+        the only record of the router's previous off state; deleting the
+        subentry reproduces it and clears the warning.
+        """
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            f"migration_polling_enabled_{subentry.subentry_id}",
+            config_entry_id=hub.entry_id,
+            config_subentry_id=subentry.subentry_id,
+            is_fixable=False,
+            is_persistent=True,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="migration_polling_enabled",
+            translation_placeholders={"host": subentry.title},
         )
-        try:
-            hass.config_entries.async_add_subentry(hub, new_subentry)
-        except AbortFlow:
-            # A host collision: the hub keeps its copy of this
-            # router, and the remaining routers are still
-            # transferred below.
-            collision_subentries.append(
-                next(
-                    existing
-                    for existing in hub.subentries.values()
-                    if existing.unique_id == subentry.unique_id
+
+    @callback
+    def _async_transfer_to_hub(
+        self,
+        hub: ConfigEntry,
+        entry: ConfigEntry,
+    ) -> list[ConfigSubentry]:
+        """Re-parent this entry's trackers and routers to the hub, then empty it.
+
+        A host collision only skips the colliding router; the remaining
+        routers are still transferred. Returns the hub subentries which
+        the colliding routers are kept on.
+        """
+        device_registry = dr.async_get(self._hass)
+        entity_registry = er.async_get(self._hass)
+        _async_reparent(hub, entry, device_registry, entity_registry)
+        collision_subentries: list[ConfigSubentry] = []
+        created_subentries: list[ConfigSubentry] = []
+        for subentry in entry.subentries.values():
+            new_subentry = ConfigSubentry(
+                data=MappingProxyType(dict(subentry.data)),
+                subentry_type=SUBENTRY_TYPE_ROUTER,
+                title=subentry.title,
+                unique_id=subentry.unique_id,
+            )
+            try:
+                self._hass.config_entries.async_add_subentry(hub, new_subentry)
+            except AbortFlow:
+                # A host collision: the hub keeps its copy of this
+                # router, and the remaining routers are still
+                # transferred below.
+                collision_subentries.append(
+                    next(
+                        existing
+                        for existing in hub.subentries.values()
+                        if existing.unique_id == subentry.unique_id
+                    )
                 )
-            )
-        else:
-            created_subentries.append(new_subentry)
-    if entry.data:
-        data = dict(entry.data)
-        new_subentry = ConfigSubentry(
-            data=MappingProxyType(data),
-            subentry_type=SUBENTRY_TYPE_ROUTER,
-            title=data[CONF_HOST],
-            unique_id=data[CONF_HOST],
-        )
-        try:
-            hass.config_entries.async_add_subentry(hub, new_subentry)
-        except AbortFlow:
-            collision_subentries.append(
-                next(
-                    existing
-                    for existing in hub.subentries.values()
-                    if existing.unique_id == data[CONF_HOST]
-                )
-            )
-        else:
-            created_subentries.append(new_subentry)
-    # Subentries cannot be disabled or set to not poll, so a router
-    # whose entry had either off starts being polled by the hub;
-    # deleting the subentry reproduces the old behavior, and clears
-    # the warning which is linked to it. A colliding host has no new
-    # subentry, so there is nothing to delete.
-    if entry.disabled_by is not None:
-        for created in created_subentries:
-            ir.async_create_issue(
-                hass,
-                DOMAIN,
-                f"migration_disabled_entry_{created.subentry_id}",
-                config_entry_id=hub.entry_id,
-                config_subentry_id=created.subentry_id,
-                is_fixable=False,
-                is_persistent=True,
-                issue_domain=DOMAIN,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="migration_disabled_entry",
-                translation_placeholders={"host": created.title},
-            )
-    elif entry.pref_disable_polling and not hub.pref_disable_polling:
-        for created in created_subentries:
-            _async_create_polling_enabled_issue(hass, hub, created)
-    # The entry is a shell now: its routers are tracked on the hub,
-    # so clearing its subentries and data means a failed removal
-    # cannot leave a duplicate poller behind.
-    for subentry in list(entry.subentries.values()):
-        hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
-    hass.config_entries.async_update_entry(entry, data={}, version=2)
-    return collision_subentries
-
-
-@callback
-def _async_convert_own_data(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
-    """Move this entry's own router data into a subentry, making it a pure hub.
-
-    The entry is left on the hub schema version, so an older release
-    rejects the empty-data hub instead of adopting it.
-    """
-    if entry.data:
-        data = dict(entry.data)
-        host = data[CONF_HOST]
-        hass.config_entries.async_add_subentry(
-            entry,
-            ConfigSubentry(
+            else:
+                created_subentries.append(new_subentry)
+        if entry.data:
+            data = dict(entry.data)
+            new_subentry = ConfigSubentry(
                 data=MappingProxyType(data),
                 subentry_type=SUBENTRY_TYPE_ROUTER,
-                title=host,
-                unique_id=host,
-            ),
+                title=data[CONF_HOST],
+                unique_id=data[CONF_HOST],
+            )
+            try:
+                self._hass.config_entries.async_add_subentry(hub, new_subentry)
+            except AbortFlow:
+                collision_subentries.append(
+                    next(
+                        existing
+                        for existing in hub.subentries.values()
+                        if existing.unique_id == data[CONF_HOST]
+                    )
+                )
+            else:
+                created_subentries.append(new_subentry)
+        # Subentries cannot be disabled or set to not poll, so a router
+        # whose entry had either off starts being polled by the hub;
+        # deleting the subentry reproduces the old behavior, and clears
+        # the warning which is linked to it. A colliding host has no new
+        # subentry, so there is nothing to delete.
+        if entry.disabled_by is not None:
+            for created in created_subentries:
+                ir.async_create_issue(
+                    self._hass,
+                    DOMAIN,
+                    f"migration_disabled_entry_{created.subentry_id}",
+                    config_entry_id=hub.entry_id,
+                    config_subentry_id=created.subentry_id,
+                    is_fixable=False,
+                    is_persistent=True,
+                    issue_domain=DOMAIN,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="migration_disabled_entry",
+                    translation_placeholders={"host": created.title},
+                )
+        elif entry.pref_disable_polling and not hub.pref_disable_polling:
+            for created in created_subentries:
+                self._async_create_polling_enabled_issue(hub, created)
+        # The entry is a shell now: its routers are tracked on the hub,
+        # so clearing its subentries and data means a failed removal
+        # cannot leave a duplicate poller behind.
+        for subentry in list(entry.subentries.values()):
+            self._hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+        self._hass.config_entries.async_update_entry(
+            entry, data={}, version=CONFIG_ENTRY_VERSION
         )
-    hass.config_entries.async_update_entry(entry, data={}, version=2)
+        return collision_subentries
 
+    @callback
+    def _async_reconcile_polling(
+        self, hub: ConfigEntry, entrants: list[ConfigEntry]
+    ) -> bool:
+        """Make the hub poll when any entry it absorbs polled on its own.
 
-@callback
-def _async_create_hub_reload_failed_issue(
-    hass: HomeAssistant, hub: UbusConfigEntry, entry: ConfigEntry, host: str
-) -> None:
-    """Create the repair for a hub which could not be reloaded after a merge.
+        Returns whether the preference was flipped, so the caller can warn
+        the hub's own subentries, which the transferred entries' warnings do
+        not reach.
+        """
+        if hub.pref_disable_polling and any(
+            not candidate.pref_disable_polling for candidate in entrants
+        ):
+            self._hass.config_entries.async_update_entry(
+                hub, pref_disable_polling=False
+            )
+            return True
+        return False
 
-    The merged entry is an empty shell which is removed anyway, and
-    issues are cleared with their entry, so the repair is tied to the
-    hub, which keeps the moved data.
-    """
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        f"migration_hub_reload_failed_{entry.entry_id}",
-        config_entry_id=hub.entry_id,
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=ir.IssueSeverity.ERROR,
-        translation_key="migration_hub_reload_failed",
-        translation_placeholders={"host": host},
-    )
+    @callback
+    def async_convert_to_subentry(self, entry: ConfigEntry) -> None:
+        """Move this entry's own router data into a subentry, making it a pure hub.
 
+        The entry is left on the hub schema version, so an older release
+        rejects the empty-data hub instead of adopting it.
+        """
+        if entry.data:
+            data = dict(entry.data)
+            host = data[CONF_HOST]
+            self._hass.config_entries.async_add_subentry(
+                entry,
+                ConfigSubentry(
+                    data=MappingProxyType(data),
+                    subentry_type=SUBENTRY_TYPE_ROUTER,
+                    title=host,
+                    unique_id=host,
+                ),
+            )
+        self._hass.config_entries.async_update_entry(
+            entry, data={}, version=CONFIG_ENTRY_VERSION
+        )
 
-@callback
-def _async_create_polling_enabled_issue(
-    hass: HomeAssistant,
-    hub: UbusConfigEntry,
-    subentry: ConfigSubentry,
-) -> None:
-    """Warn that this subentry's router starts polling on the hub.
+    @callback
+    def _async_create_hub_reload_failed_issue(
+        self, hub: ConfigEntry, entry: ConfigEntry, host: str
+    ) -> None:
+        """Create the repair for a hub which could not be reloaded after a merge.
 
-    A subentry cannot carry a polling preference, so the warning is
-    the only record of the router's previous off state; deleting the
-    subentry reproduces it and clears the warning.
-    """
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        f"migration_polling_enabled_{subentry.subentry_id}",
-        config_entry_id=hub.entry_id,
-        config_subentry_id=subentry.subentry_id,
-        is_fixable=False,
-        is_persistent=True,
-        issue_domain=DOMAIN,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="migration_polling_enabled",
-        translation_placeholders={"host": subentry.title},
-    )
+        The merged entry is an empty shell which is removed anyway, and
+        issues are cleared with their entry, so the repair is tied to the
+        hub, which keeps the moved data.
+        """
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            f"migration_hub_reload_failed_{entry.entry_id}",
+            config_entry_id=hub.entry_id,
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="migration_hub_reload_failed",
+            translation_placeholders={"host": host},
+        )
 
 
 def _merge_device_survivors(
@@ -555,7 +667,7 @@ def _merge_device_survivors(
 
 @callback
 def _async_reparent(
-    hub: UbusConfigEntry,
+    hub: ConfigEntry,
     entry: ConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,

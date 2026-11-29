@@ -16,8 +16,12 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.device_tracker.const import DEFAULT_CONSIDER_HOME
 from homeassistant.components.ubus import async_setup, async_unload_entry
-from homeassistant.components.ubus.config_flow import HUB_TITLE
-from homeassistant.components.ubus.const import DATA_UBUS, DOMAIN, SUBENTRY_TYPE_ROUTER
+from homeassistant.components.ubus.const import (
+    DATA_UBUS,
+    DOMAIN,
+    HUB_TITLE,
+    SUBENTRY_TYPE_ROUTER,
+)
 from homeassistant.components.ubus.coordinator import REQUEST_TIMEOUT
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import (

@@ -11,6 +11,13 @@ DOMAIN = "ubus"
 
 DATA_UBUS: HassKey[HubLifecycleManager] = HassKey(DOMAIN)
 
+# The highest config entry schema version this release can read; an
+# entry on a newer schema belongs to a newer release and is left in
+# place.
+CONFIG_ENTRY_VERSION = 2
+
+HUB_TITLE = "OpenWrt (ubus)"
+
 SUBENTRY_TYPE_ROUTER = "router"
 
 CONF_DHCP_SOFTWARE = "dhcp_software"
