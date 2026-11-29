@@ -100,13 +100,18 @@ class BroadlinkThermostat(BroadlinkEntity, ClimateEntity):
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
-        if hvac_mode == HVACMode.OFF:
-            await self._device.async_request(self._device.api.set_power, 0)
-        else:
-            await self._device.async_request(self._device.api.set_power, 1)
-            mode = 0 if hvac_mode == HVACMode.HEAT else 1
-            # set_mode writes the register that the setpoint limits resend.
-            async with self._device.settings_lock:
+        async with self._device.settings_lock:
+            data = await self._device.async_request(self._device.api.get_full_status)
+            await self._device.async_request(
+                self._device.api.set_power,
+                int(hvac_mode != HVACMode.OFF),
+                remote_lock=data["remote_lock"],
+                heating_cooling=(
+                    0 if hvac_mode == HVACMode.HEAT else data["heating_cooling"]
+                ),
+            )
+            if hvac_mode != HVACMode.OFF:
+                mode = 0 if hvac_mode == HVACMode.HEAT else 1
                 await self._device.async_request(
                     self._device.api.set_mode, mode, 0, self.sensor_mode.value
                 )
