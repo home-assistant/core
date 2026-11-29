@@ -152,7 +152,7 @@ def _subject_name(host: str) -> DNSName | x509.IPAddress:
     try:
         return x509.IPAddress(ipaddress.ip_address(host))
     except ValueError:
-        return DNSName(host)
+        return DNSName(host.encode("idna").decode("ascii"))
 
 
 class HandshakePolicyVerifier:
