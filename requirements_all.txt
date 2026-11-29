@@ -629,7 +629,7 @@ asusrouter==1.21.3
 # homeassistant.components.upnp
 # homeassistant.components.wiim
 # homeassistant.components.yeelight
-async-upnp-client==0.49.0
+async-upnp-client==0.49.1
 
 # homeassistant.components.arve
 asyncarve==0.1.1
