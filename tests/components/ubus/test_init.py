@@ -1957,6 +1957,100 @@ async def test_subentry_removed_releases_its_stamps(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_midtick_subentry_removal_keeps_client_ungrounded(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing a router mid-tick leaves its newest client ungrounded.
+
+    The removed router's result still settles within the tick, in a
+    later batch, and is discarded; the client's newest sighting stood
+    on that router, so its absence cannot be verified while the older
+    stamp on the remaining router stands: once that stamp expires,
+    the tracker is unavailable rather than not_home.
+    """
+    _mock, ubus = mock_ubus_by_host
+    a_started = threading.Event()
+    b_started = threading.Event()
+    a_release = threading.Event()
+    b_release = threading.Event()
+    a_reads = 0
+    b_reads = 0
+
+    def a_read(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        # The remaining router: the client on the first tick only.
+        nonlocal a_reads
+        a_reads += 1
+        if a_reads == 1:
+            return {"clients": {MAC_PHONE: {"authorized": True}}}
+        if a_reads > 2:
+            a_started.set()
+            a_release.wait()
+        return {"clients": {}}
+
+    def b_read(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        # The removed router: the client's newest sighting.
+        nonlocal b_reads
+        b_reads += 1
+        if b_reads > 2:
+            b_started.set()
+            b_release.wait()
+        return {"clients": {MAC_PHONE: {"authorized": True}}}
+
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = a_read
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = b_read
+    two_router_hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+
+    subentry_b = next(
+        subentry
+        for subentry in two_router_hub.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_B
+    )
+    coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone_id is not None
+
+    # The client leaves the remaining router; the removed router holds
+    # its newest sighting.
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert coordinator.latest_stamp(MAC_PHONE)[0] == subentry_b.subentry_id
+
+    # Start the next tick; both routers read in parallel. Remove the
+    # second router while its result is still held, so the result
+    # settles in a later batch and is discarded.
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    assert await hass.async_add_executor_job(a_started.wait, 10)
+    assert await hass.async_add_executor_job(b_started.wait, 10)
+    hass.config_entries.async_remove_subentry(two_router_hub, subentry_b.subentry_id)
+    a_release.set()
+    b_release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The removed router's stamps are gone, and the client is still
+    # kept home by the older stamp on the remaining router.
+    assert subentry_b.subentry_id not in coordinator.data[MAC_PHONE]
+    assert hass.states.get(phone_id).state == STATE_HOME
+
+    # The older stamp expires: the client's absence cannot be verified
+    # while its newest sighting stood on the removed router, so the
+    # tracker is unavailable rather than not_home.
+    freezer.tick(timedelta(seconds=181))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(phone_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_disabling_entry_disables_trackers(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
