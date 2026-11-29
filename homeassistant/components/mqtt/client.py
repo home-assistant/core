@@ -1237,6 +1237,7 @@ class MQTT:
                     self.hass,
                     DOMAIN,
                     UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID,
+                    config_entry_id=self.config_entry.entry_id,
                     is_fixable=False,
                     severity=ir.IssueSeverity.ERROR,
                     learn_more_url="https://www.home-assistant.io/integrations/mqtt/"

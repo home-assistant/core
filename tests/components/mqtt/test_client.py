@@ -1495,6 +1495,8 @@ async def test_repair_issue_if_broker_does_not_support_mqtt_v5(
     assert issue is not None
     assert issue.severity is ir.IssueSeverity.ERROR
     assert issue.translation_placeholders == {"broker": "test-broker"}
+    entry = hass.config_entries.async_entries(mqtt.DOMAIN)[0]
+    assert issue.config_entry_id == entry.entry_id
     # No reauth is started
     assert not hass.config_entries.flow.async_progress()
 
