@@ -25,6 +25,7 @@ from homeassistant.components.sensor import (
 from homeassistant.components.zwave_js.const import (
     ATTR_METER_TYPE,
     ATTR_METER_TYPE_NAME,
+    ATTR_VALUE,
     DOMAIN,
     ZWaveJSService,
     ZWaveJSServiceArgument,
@@ -129,6 +130,32 @@ async def test_battery_sensors(
     assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
     assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
     assert ATTR_STATE_CLASS not in state.attributes
+
+    # a value the metadata has no state for is unknown, not an error
+    ring_keypad.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": ring_keypad.node_id,
+                "args": {
+                    "commandClassName": "Battery",
+                    "commandClass": 128,
+                    "endpoint": 0,
+                    "property": "chargingStatus",
+                    "newValue": 7,
+                    "prevValue": 2,
+                    "propertyName": "chargingStatus",
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.keypad_v2_chargingstatus")
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ATTR_VALUE] == 7
 
     entity_id = "sensor.keypad_v2_maximum_capacity"
     state = hass.states.get(entity_id)
@@ -384,10 +411,65 @@ async def test_numeric_sensor(
             UnitOfPressure.MMHG,
             id="blood_pressure_mmhg",
         ),
+        pytest.param(
+            MultilevelSensorType.CURRENT,
+            0,
+            "A",
+            "Current",
+            "sensor.multisensor_6_current",
+            SensorDeviceClass.CURRENT,
+            "12.5",
+            UnitOfElectricCurrent.AMPERE,
+            id="current_ampere",
+        ),
+        pytest.param(
+            MultilevelSensorType.VOLTAGE,
+            0,
+            "V",
+            "Voltage",
+            "sensor.multisensor_6_voltage",
+            SensorDeviceClass.VOLTAGE,
+            "12.5",
+            UnitOfElectricPotential.VOLT,
+            id="voltage_volt",
+        ),
+        pytest.param(
+            MultilevelSensorType.VOLTAGE,
+            1,
+            "mV",
+            "Voltage",
+            "sensor.multisensor_6_voltage",
+            SensorDeviceClass.VOLTAGE,
+            "12.5",
+            UnitOfElectricPotential.MILLIVOLT,
+            id="voltage_millivolt",
+        ),
+        pytest.param(
+            MultilevelSensorType.WATER_OXIDATION_REDUCTION_POTENTIAL,
+            0,
+            "mV",
+            "Water oxidation reduction potential",
+            "sensor.multisensor_6_water_oxidation_reduction_potential",
+            SensorDeviceClass.VOLTAGE,
+            "12.5",
+            UnitOfElectricPotential.MILLIVOLT,
+            id="water_oxidation_reduction_potential_millivolt",
+        ),
+        pytest.param(
+            MultilevelSensorType.POWER,
+            0,
+            "W",
+            "Power",
+            "sensor.multisensor_6_power",
+            SensorDeviceClass.POWER,
+            "12.5",
+            UnitOfPower.WATT,
+            id="power_watt",
+        ),
     ],
 )
 @pytest.mark.usefixtures("integration")
-async def test_multilevel_sensor_co_co2_and_pressure(
+async def test_multilevel_sensor_with_device_class(
     hass: HomeAssistant,
     client: MagicMock,
     entity_registry: er.EntityRegistry,
@@ -401,7 +483,7 @@ async def test_multilevel_sensor_co_co2_and_pressure(
     expected_state: str,
     expected_unit: str,
 ) -> None:
-    """Test CO, CO2 and pressure multilevel sensors."""
+    """Test multilevel sensors with a device class."""
     node_state = copy.deepcopy(multisensor_6_state)
     value = next(
         value
@@ -511,6 +593,30 @@ async def test_multilevel_sensor_co_co2_and_pressure(
             "mmHg",
             UnitOfPressure.MMHG,
             id="blood_pressure_diastolic_to_systolic",
+        ),
+        pytest.param(
+            "Air temperature",
+            AIR_TEMPERATURE_SENSOR,
+            MultilevelSensorType.CURRENT,
+            1,
+            "mA",
+            None,
+            0,
+            "A",
+            UnitOfElectricCurrent.AMPERE,
+            id="current_milliampere_to_ampere",
+        ),
+        pytest.param(
+            "Air temperature",
+            AIR_TEMPERATURE_SENSOR,
+            MultilevelSensorType.POWER,
+            1,
+            "BTU/h",
+            None,
+            0,
+            "W",
+            UnitOfPower.WATT,
+            id="power_btu_per_hour_to_watt",
         ),
     ],
 )
