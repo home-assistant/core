@@ -10,7 +10,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverService
 from homeassistant.const import STATE_OPEN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
@@ -67,28 +67,50 @@ async def test_async_open_close(
         pytest.param(CoverService.CLOSE, False, id="close"),
     ],
 )
-@pytest.mark.parametrize(
-    "exception",
-    [
-        CommunicationError(),
-        ValidationError("Door control is not available on this device"),
-    ],
-    ids=["communication_error", "validation_error"],
-)
-async def test_async_open_close_error(
+async def test_async_open_close_communication_error(
     hass: HomeAssistant,
     mock_palazzetti_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     service: CoverService,
     method_arg: bool,
-    exception: Exception,
 ) -> None:
-    """Test error handling during open/close."""
-    mock_palazzetti_client.set_door.side_effect = exception
+    """Test communication error handling during open/close."""
+    mock_palazzetti_client.set_door.side_effect = CommunicationError()
     await setup_integration(hass, mock_config_entry)
 
     error_message = "Could not connect to the device"
     with pytest.raises(HomeAssistantError, match=error_message):
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    mock_palazzetti_client.set_door.assert_called_once_with(method_arg)
+
+
+@pytest.mark.parametrize(
+    ("service", "method_arg"),
+    [
+        pytest.param(CoverService.OPEN, True, id="open"),
+        pytest.param(CoverService.CLOSE, False, id="close"),
+    ],
+)
+async def test_async_open_close_validation_error(
+    hass: HomeAssistant,
+    mock_palazzetti_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: CoverService,
+    method_arg: bool,
+) -> None:
+    """Test validation error handling during open/close."""
+    mock_palazzetti_client.set_door.side_effect = ValidationError(
+        "Door control is not available on this device"
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    error_message = "Door control is not available on this appliance"
+    with pytest.raises(ServiceValidationError, match=error_message):
         await hass.services.async_call(
             COVER_DOMAIN,
             service,

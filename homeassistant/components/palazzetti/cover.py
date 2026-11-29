@@ -10,7 +10,7 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
@@ -60,9 +60,14 @@ class PalazzettiCoverEntity(PalazzettiEntity, CoverEntity):
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="cannot_connect"
                 )
-        except (CommunicationError, ValidationError) as err:
+        except CommunicationError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from err
+        except ValidationError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="door_control_not_available",
             ) from err
 
         await self.coordinator.async_request_refresh()
