@@ -421,7 +421,7 @@ class HKDevice:
     def device_info_for_accessory(self, accessory: Accessory) -> DeviceInfo:
         """Build a DeviceInfo for a given accessory."""
         connections: set[tuple[str, str]] = set()
-        """Add Bluetooth address to device info."""
+        # Add Bluetooth address to device info.
         if self.pairing.transport is Transport.BLE and (
             discovery := self.pairing.controller.discoveries.get(
                 normalize_hkid(self.unique_id)
@@ -430,7 +430,7 @@ class HKDevice:
             connections = {
                 (dr.CONNECTION_BLUETOOTH, cast(BleDiscovery, discovery).device.address),
             }
-        """Add MAC address to device info."""
+        # Add MAC address to device info.
         if self.pairing.transport is Transport.IP and (
             discovery := self.pairing.controller.discoveries.get(
                 normalize_hkid(self.unique_id)
