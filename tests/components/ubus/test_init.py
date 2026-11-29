@@ -36,6 +36,7 @@ from homeassistant.config_entries import (
     ConfigEntryError,
     ConfigEntryState,
     ConfigSubentry,
+    OperationNotAllowed,
 )
 from homeassistant.const import (
     CONF_HOST,
@@ -491,9 +492,9 @@ async def test_merge_into_failed_unload_hub_repairs_and_defers_removal(
 ) -> None:
     """Test a merge into a hub which cannot unload repairs instead of aborting.
 
-    A hub in a failed-unload state cannot be reloaded at all, so the
-    merge's reload raises instead of returning False: the merge still
-    completes, with the repair on the hub and the removal deferred.
+    A hub in a failed-unload state cannot be reloaded, so the merge
+    still completes, with the repair on the hub and the removal
+    deferred.
     """
     _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -610,6 +611,74 @@ async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
     assert hass.config_entries.async_get_entry(hub.entry_id) is None
     assert entrant.state is ConfigEntryState.LOADED
     assert hass.data[DATA_UBUS].hub is entrant
+    assert issue_registry.issues == {}
+
+
+async def test_late_merge_hub_removed_after_transfer_leaves_no_repair(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a merge whose hub is removed after the transfer repairs nothing.
+
+    A removal which wins the hub's setup lock between the merge's
+    settle reload and its normalizing reload takes the hub with the
+    merged routers: the normalizing reload finds no hub, and no repair
+    is left on an entry which is gone.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert hub.state is ConfigEntryState.LOADED
+
+    # The entrant appears only after the hub is set up, so the startup
+    # consolidation has nothing to merge: its setup is a late merge.
+    entrant = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    entrant.add_to_hass(hass)
+
+    # Hold the hub's setup lock so the merge's settle reload queues on
+    # it, with a removal queued behind the merge; the release lets the
+    # settle reload through, then the removal, then the normalizing
+    # reload, so the transfer commits to a hub which is going.
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_lock() -> None:
+        async with hub.setup_lock:
+            held.set()
+            await release.wait()
+
+    holder = hass.async_create_task(hold_lock())
+    await held.wait()
+    setup_task = hass.async_create_task(
+        hass.config_entries.async_setup(entrant.entry_id)
+    )
+    async with asyncio.timeout(10):
+        while entrant.state is not ConfigEntryState.SETUP_IN_PROGRESS:
+            await asyncio.sleep(0)
+    removal = hass.async_create_task(hass.config_entries.async_remove(hub.entry_id))
+    release.set()
+    async with asyncio.timeout(10):
+        await asyncio.gather(holder, removal, setup_task)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The removal took the hub with the entrant's routers, and the
+    # entrant went with it: nothing was left to repair.
+    assert hass.config_entries.async_get_entry(hub.entry_id) is None
+    assert hass.config_entries.async_get_entry(entrant.entry_id) is None
     assert issue_registry.issues == {}
 
 
@@ -829,6 +898,63 @@ async def test_consolidation_skips_disabled_entry_in_failed_unload(
     # router is still on its own entry, and nothing was left to repair.
     assert legacy.state is ConfigEntryState.FAILED_UNLOAD
     assert {subentry.title for subentry in legacy.subentries.values()} == {MOCK_HOST_B}
+    assert {subentry.title for subentry in hub.subentries.values()} == {MOCK_HOST}
+    assert issue_registry.issues == {}
+
+
+async def test_consolidation_skips_disabled_entry_in_unload_race(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the consolidation skips a candidate a concurrent unload holds.
+
+    A candidate which stops being quiescent after the recheck is
+    skipped instead of waited on: its concurrent operation settles it
+    on its own, and waiting on its lock from the hub's setup could wait
+    on the hub in turn.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    candidate = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    candidate.add_to_hass(hass)
+    # The component is set up before the hub, so the startup
+    # consolidation elects no hub and consolidates nothing.
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+
+    original_unload = hass.config_entries.async_unload
+
+    async def refuse_candidate(entry_id: str, _lock: bool = True) -> bool:
+        if entry_id == candidate.entry_id:
+            raise OperationNotAllowed("simulated concurrent state")
+        return await original_unload(entry_id, _lock=_lock)
+
+    with patch.object(hass.config_entries, "async_unload", refuse_candidate):
+        assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done()
+
+    # The consolidation skipped the candidate instead of aborting the
+    # hub's setup: the candidate is untouched, and nothing was left to
+    # repair.
+    assert hub.state is ConfigEntryState.LOADED
+    assert hass.config_entries.async_get_entry(candidate.entry_id) is candidate
+    assert candidate.disabled_by is ConfigEntryDisabler.USER
+    assert candidate.data == MOCK_HOST_CONFIG_B
+    assert candidate.state is ConfigEntryState.NOT_LOADED
     assert {subentry.title for subentry in hub.subentries.values()} == {MOCK_HOST}
     assert issue_registry.issues == {}
 
@@ -1643,10 +1769,9 @@ async def test_overrun_tick_keeps_polling(
 ) -> None:
     """Test a tick which overruns its interval keeps polling automatically.
 
-    The phase-lock clamps an overrun tick's delay to the time left
-    since the tick started; a zero delay is falsy, which the base
-    coordinator treats as polling disabled, so the delay must stay
-    positive or automatic polling stops until a manual refresh.
+    The phase-anchored scheduling clamps an overrun tick's delay to a
+    small positive one, so the next tick fires right away and polling
+    does not stop until a manual refresh.
     """
     _mock, ubus = mock_ubus_by_host
     reads = 0

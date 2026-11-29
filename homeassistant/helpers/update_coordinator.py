@@ -118,8 +118,15 @@ class DataUpdateCoordinator(BaseDataUpdateCoordinatorProtocol, Generic[_DataT]):
         setup_method: Callable[[], Awaitable[None]] | None = None,
         request_refresh_debouncer: Debouncer[Coroutine[Any, Any, None]] | None = None,
         always_update: bool = True,
+        phase_anchored: bool = False,
     ) -> None:
-        """Initialize global data updater."""
+        """Initialize global data updater.
+
+        With `phase_anchored`, the next refresh is scheduled from the
+        start of the current one instead of its end, so a slow refresh
+        does not stretch the update interval; an overrun refresh fires
+        right away.
+        """
         self.hass = hass
         self.logger = logger
         self.name = name
@@ -145,6 +152,8 @@ class DataUpdateCoordinator(BaseDataUpdateCoordinatorProtocol, Generic[_DataT]):
         else:
             self.config_entry = config_entry
         self.always_update = always_update
+        self._phase_anchored = phase_anchored
+        self._tick_start: float | None = None
 
         # It's None before the first successful update.
         # Components should call async_config_entry_first_refresh
@@ -319,11 +328,22 @@ class DataUpdateCoordinator(BaseDataUpdateCoordinatorProtocol, Generic[_DataT]):
         loop = hass.loop
 
         update_interval = self._update_interval_seconds
+        tick_start = self._tick_start if self._phase_anchored else None
         if self._retry_after is not None:
+            # A retry is a one-off deviation from the phase, so it is
+            # scheduled from the end of this refresh, as the interval.
             update_interval = self._retry_after
             self._retry_after = None
+            tick_start = None
 
-        next_refresh = int(loop.time()) + self._microsecond + update_interval
+        if tick_start is not None:
+            # An overrun tick is clamped to a small positive delay so
+            # it fires right away instead of stacking on the loop.
+            next_refresh = tick_start + update_interval
+            if next_refresh <= loop.time():
+                next_refresh = loop.time() + 0.1
+        else:
+            next_refresh = int(loop.time()) + self._microsecond + update_interval
         # Cancelled when Home Assistant stops so a refresh can't fire during
         # the close stage, after shared resources like aiohttp sessions are closed
         refresh_job = HassJob(
@@ -496,6 +516,9 @@ class DataUpdateCoordinator(BaseDataUpdateCoordinatorProtocol, Generic[_DataT]):
         if self._shutdown_requested or (scheduled and self.hass.is_stopping):
             return
 
+        if self._phase_anchored:
+            self._tick_start = self.hass.loop.time()
+
         if log_timing := self.logger.isEnabledFor(logging.DEBUG):
             start = monotonic()
 
@@ -651,6 +674,7 @@ class DataUpdateCoordinator(BaseDataUpdateCoordinatorProtocol, Generic[_DataT]):
                 )
             if not auth_failed and self._listeners and not self.hass.is_stopping:
                 self._schedule_refresh()
+            self._tick_start = None
 
         self._async_refresh_finished()
 

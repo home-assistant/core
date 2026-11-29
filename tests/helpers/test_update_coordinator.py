@@ -550,6 +550,86 @@ async def test_update_interval_not_present(
     assert crd.data is None
 
 
+async def test_phase_anchored_update_interval(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a slow phase-anchored refresh does not stretch the tick period."""
+    calls = 0
+
+    async def refresh() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            # A slow tick: the response takes twenty seconds.
+            freezer.tick(timedelta(seconds=20))
+        return calls
+
+    crd = update_coordinator.DataUpdateCoordinator[int](
+        hass,
+        _LOGGER,
+        config_entry=None,
+        name="test",
+        update_method=refresh,
+        update_interval=timedelta(seconds=30),
+        phase_anchored=True,
+    )
+    crd.async_add_listener(lambda: None)
+    await crd.async_refresh()
+    assert crd.data == 1
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    # The slow tick finished at t0 + 50, but its phase ran out at
+    # t0 + 60: the next tick is due ten seconds after the tick
+    # started, not thirty after it finished.
+    assert crd.data == 2
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert crd.data == 3
+
+
+async def test_phase_anchored_overrun_tick(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an overrun phase-anchored tick keeps polling automatically."""
+    calls = 0
+
+    async def refresh() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            # An overrun tick: the response takes the whole period and
+            # ten seconds more.
+            freezer.tick(timedelta(seconds=40))
+        return calls
+
+    crd = update_coordinator.DataUpdateCoordinator[int](
+        hass,
+        _LOGGER,
+        config_entry=None,
+        name="test",
+        update_method=refresh,
+        update_interval=timedelta(seconds=30),
+        phase_anchored=True,
+    )
+    crd.async_add_listener(lambda: None)
+    await crd.async_refresh()
+    assert crd.data == 1
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert crd.data == 2
+    # The tick overran its phase, so the next one is clamped to a small
+    # positive delay: polling keeps going without a manual refresh.
+    freezer.tick(timedelta(seconds=0.1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert crd.data == 3
+
+
 async def test_update_locks(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

@@ -18,6 +18,7 @@ from homeassistant.components.device_tracker.const import (
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
+from homeassistant.components.ubus import async_unload_entry
 from homeassistant.components.ubus.const import (
     DATA_UBUS,
     DOMAIN,
@@ -34,6 +35,7 @@ from homeassistant.components.ubus.hub import HubLifecycleManager, _async_repare
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
     ConfigEntries,
+    ConfigEntry,
     ConfigEntryDisabler,
     ConfigEntryError,
     ConfigEntryState,
@@ -4150,9 +4152,10 @@ async def test_startup_migration_skips_entry_merging_into_hub(
 ) -> None:
     """Test the startup migration leaves alone an entry which is merging into the hub.
 
-    The entry's own merge owns it and reloads the hub lock-free under
-    the hub's setup lock, so migrating it in turn would wait on the
-    entry's setup lock which the merge waits on in turn.
+    The entry's own merge owns it and settles and normalizes the hub
+    through public reloads which queue on the hub's setup lock, so
+    migrating it in turn would wait on the entry's setup lock which the
+    merge waits on in turn.
     """
     hub = MockConfigEntry(
         domain=DOMAIN,
@@ -4174,14 +4177,14 @@ async def test_startup_migration_skips_entry_merging_into_hub(
 
     # The hub's setup reserves the hub, and the legacy entry's setup
     # starts while the startup consolidation is in flight: its merge
-    # marks the entry, transfers it in place, and reloads the hub
-    # lock-free. The consolidation runs inside that reload, as in the
-    # race the skip protects against.
+    # marks the entry, transfers it in place, and drives the hub's
+    # public reloads. The consolidation runs inside one of those
+    # reloads, as in the race the skip protects against.
     assert await manager.async_entry_setup(hub) is False
     merging_seen = False
     left_to_its_merge = False
 
-    async def _migrate_during_reload(entry_id: str, _lock: bool = True) -> bool:
+    async def _migrate_during_reload(entry_id: str) -> bool:
         nonlocal merging_seen, left_to_its_merge
         merging_seen = legacy.entry_id in manager._merging
         await manager.async_migrate()
@@ -4190,7 +4193,7 @@ async def test_startup_migration_skips_entry_merging_into_hub(
         )
         return True
 
-    with patch.object(hass.config_entries, "async_setup", _migrate_during_reload):
+    with patch.object(hass.config_entries, "async_reload", _migrate_during_reload):
         assert await manager.async_entry_setup(legacy) is True
     await hass.async_block_till_done()
 
@@ -6664,9 +6667,16 @@ async def test_migration_unload_failure_merges_into_reserved_hub(
     )
     legacy_entry.add_to_hass(hass)
     hub_entry.add_to_hass(hass)
-    with patch(
-        "homeassistant.components.ubus.async_unload_entry", side_effect=RuntimeError
-    ):
+    original_unload_entry = async_unload_entry
+
+    async def unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+        # Only the legacy entry cannot be unloaded; the hub's merge
+        # reloads unload it through its own lifecycle and must succeed.
+        if entry.entry_id == legacy_entry.entry_id:
+            raise RuntimeError
+        return await original_unload_entry(hass, entry)
+
+    with patch("homeassistant.components.ubus.async_unload_entry", unload_entry):
         assert await hass.config_entries.async_setup(hub_entry.entry_id)
     await hass.async_block_till_done()
 

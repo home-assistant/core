@@ -308,6 +308,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             config_entry=config_entry,
             name=DOMAIN,
             update_interval=UPDATE_INTERVAL,
+            phase_anchored=True,
         )
         # The routers polled on the last tick, keyed by subentry id.
         self.hosts: dict[str, _UbusHost] = {}
@@ -332,7 +333,6 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._inflight: dict[
             _UbusHost, asyncio.Future[tuple[datetime, ClientView]]
         ] = {}
-        self._tick_start: float | None = None
         self._last_signature: tuple | None = None
         self._last_home: dict[str, tuple] | None = None
         self._seq = 0
@@ -696,54 +696,6 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 self.hosts[subentry_id] = _UbusHost(subentry)
         self._polled_signature = self._subentries_signature()
         return self.hosts
-
-    @override
-    async def _async_refresh(
-        self,
-        log_failures: bool = True,
-        raise_on_auth_failed: bool = False,
-        scheduled: bool = False,
-        raise_on_entry_error: bool = False,
-    ) -> None:
-        """Record the tick start, which the phase-locked scheduling anchors to."""
-        self._tick_start = self.hass.loop.time()
-        try:
-            await super()._async_refresh(
-                log_failures=log_failures,
-                raise_on_auth_failed=raise_on_auth_failed,
-                scheduled=scheduled,
-                raise_on_entry_error=raise_on_entry_error,
-            )
-        finally:
-            self._tick_start = None
-
-    @callback
-    @override
-    def _schedule_refresh(self) -> None:
-        """Schedule the next tick, phase-locked to this tick's start.
-
-        The base schedules a full interval after this refresh completes,
-        which would stretch the tick period with slow or timed-out
-        routers; the interval is temporarily shortened to the time left
-        since this tick started, so an overrun tick fires right away.
-        """
-        interval = self.update_interval
-        if self._tick_start is None or interval is None:
-            super()._schedule_refresh()
-            return
-        # A zero delay is falsy and disables the base scheduling,
-        # halting polling until a manual refresh; clamp an overrun
-        # tick to a small positive delay so it fires right away.
-        self.update_interval = timedelta(
-            seconds=max(
-                interval.total_seconds() - (self.hass.loop.time() - self._tick_start),
-                0.1,
-            )
-        )
-        try:
-            super()._schedule_refresh()
-        finally:
-            self.update_interval = interval
 
     @callback
     @override
