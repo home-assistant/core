@@ -503,19 +503,33 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         ):
             return None
         anchor: float = (primary or opposite)[0]["start"]
-        totals = []
-        for records in (primary, opposite):
-            total = 0.0
-            for record in records:
-                if record["start"] > anchor:
-                    break
-                total = float(record.get("sum") or 0.0)
-            totals.append(total)
+        total = float(primary[0].get("sum") or 0.0) if primary else 0.0
+        opposite_total = 0.0
+        opposite_after: float | None = None
+        if pair.opposite_last_start is not None:
+            before = [record for record in opposite if record["start"] <= anchor]
+            if not before:
+                # No row at the anchor (e.g. an hour that was unpriced): resume
+                # from its last row before it
+                before = statistics_during_period(
+                    self.hass,
+                    dt_util.utc_from_timestamp(anchor) - MAX_COST_LAG,
+                    dt_util.utc_from_timestamp(anchor),
+                    {opposite_statistic_id},
+                    "hour",
+                    None,
+                    {"sum"},
+                ).get(opposite_statistic_id, [])
+            if before:
+                opposite_total = float(before[-1].get("sum") or 0.0)
+                opposite_after = before[-1]["start"]
+            else:
+                opposite_after = anchor
         return _Baseline(
-            totals[0],
-            totals[1],
+            total,
+            opposite_total,
             anchor if pair.last_start is not None else None,
-            anchor if pair.opposite_last_start is not None else None,
+            opposite_after,
         )
 
     def _get_kept_rows(
@@ -703,8 +717,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         if not need_migration_source_ids:
             return False
 
-        _LOGGER.info("Starting one-time migration for: %s", need_migration_source_ids)
-
         processed_stats: dict[str, list[StatisticData]] = {}
 
         existing_stats = await get_instance(self.hass).async_add_executor_job(
@@ -770,6 +782,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             _LOGGER.debug("No migration needed")
             return False
 
+        _LOGGER.info("Starting one-time migration for: %s", need_migration_source_ids)
         for stat_id, stats in processed_stats.items():
             _LOGGER.debug("Applying %d migrated stats for %s", len(stats), stat_id)
             async_add_external_statistics(self.hass, metadata_map[stat_id], stats)

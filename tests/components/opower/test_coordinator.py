@@ -1480,56 +1480,87 @@ async def test_coordinator_consumption_backfill_continues_return(
     ]
 
 
+@pytest.mark.parametrize(
+    ("costs", "cleared", "later_costs", "expected"),
+    [
+        # Compensation keeps its stored row at the unpriced hour 9
+        pytest.param(
+            [-0.5, -0.1, -0.2],
+            COST_ID,
+            [(8, -0.5), (9, None), (10, -0.2), (11, 0.4)],
+            {
+                COST_ID: [(8, 0.0), (10, 0.0), (11, 0.4)],
+                COMPENSATION_ID: [(8, 0.5), (9, 0.6), (10, 0.8), (11, 0.8)],
+            },
+            id="cost_cleared",
+        ),
+        # Compensation gets no made-up row at the unpriced hour 9
+        pytest.param(
+            [0.5, 0.6, 0.7],
+            COMPENSATION_ID,
+            [(8, 0.5), (9, None), (10, 0.7), (11, 0.8)],
+            {
+                COST_ID: [(8, 0.5), (9, 1.1), (10, 1.8), (11, 2.6)],
+                COMPENSATION_ID: [(8, 0.0), (10, 0.0), (11, 0.0)],
+            },
+            id="compensation_cleared",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("recorder_mock")
-async def test_coordinator_cleared_cost_keeps_compensation_at_an_unpriced_hour(
+async def test_coordinator_cleared_statistic_at_an_unpriced_hour(
     hass: HomeAssistant,
     recorder_mock: Recorder,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
+    costs: list[float],
+    cleared: str,
+    later_costs: list[tuple[int, float | None]],
+    expected: dict[str, list[tuple[int, float]]],
 ) -> None:
-    """Test compensation keeps its stored row at an hour that comes back unpriced after cost was cleared."""
+    """Test one statistic of the cost pair cleared, then an hour coming back unpriced."""
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
     mock_opower_api.async_get_cost_reads.return_value = [
-        _hour_read(8, 1.0, -0.5),
-        _hour_read(9, 1.0, -0.1),
-        _hour_read(10, 1.0, -0.2),
+        _hour_read(hour, 1.0, cost)
+        for hour, cost in zip((8, 9, 10), costs, strict=True)
     ]
     coordinator = OpowerCoordinator(hass, mock_config_entry)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
-    recorder_mock.async_clear_statistics([COST_ID])
+    recorder_mock.async_clear_statistics([cleared])
     await async_wait_recording_done(hass)
     mock_opower_api.async_get_cost_reads.return_value = [
-        _hour_read(8, 1.0, -0.5),
-        _hour_read(9, 1.0, None),
-        _hour_read(10, 1.0, -0.2),
-        _hour_read(11, 1.0, 0.4),
+        _hour_read(hour, 1.0, cost) for hour, cost in later_costs
     ]
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {COST_ID, COMPENSATION_ID})
-    assert [s["sum"] for s in stats[COMPENSATION_ID]] == pytest.approx(
-        [0.5, 0.6, 0.8, 0.8]
-    )
-    assert [s["sum"] for s in stats[COST_ID]] == pytest.approx([0.0, 0.0, 0.4])
+    for statistic_id, rows in expected.items():
+        assert [(s["start"], s["sum"]) for s in stats[statistic_id]] == [
+            (
+                dt_util.as_utc(datetime(2023, 1, 1, hour)).timestamp(),
+                pytest.approx(total),
+            )
+            for hour, total in rows
+        ]
 
 
 @pytest.mark.usefixtures("recorder_mock")
-async def test_coordinator_cleared_compensation_gets_no_row_at_an_unpriced_hour(
+async def test_coordinator_opposite_without_a_row_at_the_resume_hour(
     hass: HomeAssistant,
     recorder_mock: Recorder,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
 ) -> None:
-    """Test a cleared compensation isn't given a made-up row where cost keeps a stored one."""
+    """Test compensation resumes from its last row when it has none at the hour the window starts."""
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
     mock_opower_api.async_get_cost_reads.return_value = [
-        _hour_read(8, 1.0, 0.5),
-        _hour_read(9, 1.0, 0.6),
-        _hour_read(10, 1.0, 0.7),
+        _hour_read(8, 1.0, -0.5),
+        _hour_read(9, 1.0, -0.6),
+        _hour_read(10, 1.0, -0.7),
     ]
     coordinator = OpowerCoordinator(hass, mock_config_entry)
     await coordinator._async_update_data()
@@ -1537,16 +1568,26 @@ async def test_coordinator_cleared_compensation_gets_no_row_at_an_unpriced_hour(
 
     recorder_mock.async_clear_statistics([COMPENSATION_ID])
     await async_wait_recording_done(hass)
+    # Hour 9 comes back unpriced, so compensation gets no row there
     mock_opower_api.async_get_cost_reads.return_value = [
-        _hour_read(8, 1.0, 0.5),
+        _hour_read(8, 1.0, -0.5),
         _hour_read(9, 1.0, None),
-        _hour_read(10, 1.0, 0.7),
-        _hour_read(11, 1.0, 0.8),
+        _hour_read(10, 1.0, -0.7),
+        _hour_read(11, 1.0, -0.8),
+    ]
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+    # The next window starts at hour 9, now priced
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(9, 1.0, -0.6),
+        _hour_read(10, 1.0, -0.7),
+        _hour_read(11, 1.0, -0.8),
+        _hour_read(12, 1.0, -0.9),
     ]
     await coordinator._async_update_data()
 
-    stats = await _get_stats(hass, {COST_ID, COMPENSATION_ID})
-    assert [s["sum"] for s in stats[COST_ID]] == pytest.approx([0.5, 1.1, 1.8, 2.6])
-    assert [s["start"] for s in stats[COMPENSATION_ID]] == [
-        dt_util.as_utc(datetime(2023, 1, 1, hour)).timestamp() for hour in (8, 10, 11)
+    stats = await _get_stats(hass, {COMPENSATION_ID})
+    assert [(s["start"], s["sum"]) for s in stats[COMPENSATION_ID]] == [
+        (dt_util.as_utc(datetime(2023, 1, 1, hour)).timestamp(), pytest.approx(total))
+        for hour, total in ((8, 0.5), (9, 1.1), (10, 1.8), (11, 2.6), (12, 3.5))
     ]
