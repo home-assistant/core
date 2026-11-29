@@ -68,7 +68,7 @@ def valid_config(config: ConfigType) -> ConfigType:
     if CONF_STATE_TOPIC in config:
         _LOGGER.warning(
             "Using `state_topic` and `value_template` is deprecated "
-            "for MQTT device tracker. This will stop working with HA Core 2027.1.0. "
+            "for MQTT device tracker. This will stop working with HA Core 2027.7.0. "
             "Please use the `in_zones` attribute via `json_attributes_topic`. Got %s, "
             "See %s for more information",
             config,
@@ -95,7 +95,7 @@ PLATFORM_SCHEMA_MODERN = probatio.All(
     PLATFORM_SCHEMA_MODERN_BASE,
     valid_config,
     # The use of state_topic and value_template is deprecated
-    # and support is planned for removal with HA Core 2027.1.0
+    # and support is planned for removal with HA Core 2027.7.0
     cv.deprecated(CONF_STATE_TOPIC),
     cv.deprecated(CONF_VALUE_TEMPLATE),
     cv.deprecated(CONF_PAYLOAD_HOME),
@@ -107,7 +107,7 @@ DISCOVERY_SCHEMA = probatio.All(
     PLATFORM_SCHEMA_MODERN_BASE.extend({}, extra=probatio.REMOVE_EXTRA),
     valid_config,
     # The use of state_topic and value_template is deprecated
-    # and support is planned for removal with HA Core 2027.1.0
+    # and support is planned for removal with HA Core 2027.7.0
     cv.deprecated(CONF_STATE_TOPIC),
     cv.deprecated(CONF_VALUE_TEMPLATE),
     cv.deprecated(CONF_PAYLOAD_HOME),
