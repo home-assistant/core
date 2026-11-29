@@ -11,7 +11,6 @@ from homeassistant import config_entries
 from homeassistant.components.sharkiq.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.setup import async_setup_component
 
 from .const import (
     CONFIG,
@@ -30,8 +29,8 @@ async def test_setup_success_no_region(hass: HomeAssistant) -> None:
     )
     mock_config.add_to_hass(hass)
 
-    with patch("homeassistant.components.sharkiq.async_setup_entry", return_value=True):
-        result = await async_setup_component(hass=hass, domain=DOMAIN, config={})
+    with patch("homeassistant.components.sharkiq.async_setup_entry", return_value=None):
+        result = await hass.config_entries.async_setup(mock_config.entry_id)
 
     assert result is True
 
@@ -50,7 +49,7 @@ async def test_form(hass: HomeAssistant) -> None:
         patch("sharkiq.AylaApi.async_set_cookie"),
         patch(
             "homeassistant.components.sharkiq.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ) as mock_setup_entry,
     ):
         result2 = await hass.config_entries.flow.async_configure(
@@ -103,7 +102,7 @@ async def test_form_error(hass: HomeAssistant, exc: Exception, base_error: str) 
         patch("sharkiq.AylaApi.async_set_cookie"),
         patch(
             "homeassistant.components.sharkiq.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result3 = await hass.config_entries.flow.async_configure(

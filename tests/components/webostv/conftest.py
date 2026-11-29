@@ -1,7 +1,7 @@
 """Common fixtures and objects for the LG webOS TV integration tests."""
 
 from collections.abc import Generator
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiowebostv import WebOsTvInfo, WebOsTvState
 import pytest
@@ -23,13 +23,13 @@ from .const import (
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.webostv.async_setup_entry", return_value=True
+        "homeassistant.components.webostv.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
 
 @pytest.fixture(name="client")
-def client_fixture():
+def client_fixture() -> Generator[MagicMock]:
     """Patch of client library for tests."""
     with (
         patch(
@@ -45,7 +45,15 @@ def client_fixture():
             hello={"deviceUUID": FAKE_UUID},
             system={"modelName": TV_MODEL, "serialNumber": "1234567890"},
             software={"major_ver": "major", "minor_ver": "minor"},
+            connection={
+                "wiredInfo": {"macAddress": "AA:BB:CC:DD:EE:01"},
+                "wifiInfo": {"macAddress": "AA:BB:CC:DD:EE:02"},
+            },
         )
+        client.mac_addresses = {
+            "wired": "aa:bb:cc:dd:ee:01",
+            "wifi": "aa:bb:cc:dd:ee:02",
+        }
         client.client_key = CLIENT_KEY
         client.tv_state = WebOsTvState(
             apps=MOCK_APPS,
@@ -63,7 +71,7 @@ def client_fixture():
         client.is_registered = Mock(return_value=True)
         client.is_connected = Mock(return_value=True)
 
-        async def mock_state_update_callback():
+        async def mock_state_update_callback() -> None:
             await client.register_state_update_callback.call_args[0][0](client.tv_state)
 
         client.mock_state_update = AsyncMock(side_effect=mock_state_update_callback)
