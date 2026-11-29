@@ -717,8 +717,12 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             None,
             {"start", "state", "sum"},
         )
-        for source_id, source_stats in existing_stats.items():
-            _LOGGER.debug("Found %d statistics for %s", len(source_stats), source_id)
+        for source_id in list(need_migration_source_ids):
+            # statistics_during_period leaves out a statistic without rows
+            source_stats = existing_stats.get(source_id)
+            _LOGGER.debug(
+                "Found %d statistics for %s", len(source_stats or []), source_id
+            )
             if not source_stats:
                 need_migration_source_ids.remove(source_id)
                 continue

@@ -507,12 +507,21 @@ async def test_coordinator_updates_with_finer_grained_data(
     assert len(period_stats[statistic_id]) > 1
 
 
+@pytest.mark.parametrize(
+    "existing_stats",
+    [
+        pytest.param({CONSUMPTION_ID: []}, id="empty"),
+        # What the recorder returns for a statistic without rows
+        pytest.param({}, id="left_out"),
+    ],
+)
 async def test_coordinator_migration_empty_source_stats(
     recorder_mock: Recorder,
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
+    existing_stats: dict[str, list],
 ) -> None:
     """Test migration logic when source statistics are unexpectedly missing."""
     statistic_id = CONSUMPTION_ID
@@ -522,7 +531,7 @@ async def test_coordinator_migration_empty_source_stats(
 
     with patch(
         "homeassistant.components.opower.coordinator.statistics_during_period",
-        return_value={statistic_id: []},
+        return_value=existing_stats,
     ):
         migrated = await coordinator._async_maybe_migrate_statistics(
             "111111",
