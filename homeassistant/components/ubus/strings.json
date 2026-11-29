@@ -92,7 +92,7 @@
       "title": "Duplicate router {host} was removed"
     },
     "migration_hub_reload_failed": {
-      "description": "The OpenWrt (ubus) entry for `{host}` was moved to the main entry, but the main entry could not be reloaded afterwards. Its routers may be untracked and the moved tracker ids may not be normalized; reload the main OpenWrt (ubus) entry to finish the migration.",
+      "description": "The OpenWrt (ubus) entry for `{host}` was moved to the main entry, but the main entry could not be reloaded afterwards. Its routers may be untracked and the moved tracker ids may not be normalized. Restart Home Assistant to finish the migration.",
       "title": "Failed to reload main entry for router {host}"
     },
     "migration_polling_enabled": {

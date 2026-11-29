@@ -678,6 +678,10 @@ def _async_merge_device_into(
     are claimed after the removal, as the registry collides an update
     with the identities the loser still holds.
     """
+    survivor = (
+        device_registry.async_get(survivor.id, include_child_devices=False) or survivor
+    )
+    loser = device_registry.async_get(loser.id, include_child_devices=False) or loser
     connections = loser.connections
     identifiers = loser.identifiers
     for device_entry in er.async_entries_for_device(
@@ -723,12 +727,17 @@ def _async_reparent(
         )
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
         matched: list[dr.DeviceEntry] = []
-        for connection_type, connection in device.connections:
-            if connection_type != dr.CONNECTION_NETWORK_MAC:
-                continue
+        for connection in device.connections:
             if (
                 match := device_registry.async_get_device_by_connection(
-                    (dr.CONNECTION_NETWORK_MAC, connection), hub.entry_id
+                    connection, hub.entry_id
+                )
+            ) is not None and match not in matched:
+                matched.append(match)
+        for identifier in device.identifiers:
+            if (
+                match := device_registry.async_get_device_by_identifier(
+                    identifier, hub.entry_id
                 )
             ) is not None and match not in matched:
                 matched.append(match)

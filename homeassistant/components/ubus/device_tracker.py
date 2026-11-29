@@ -195,6 +195,7 @@ def _async_merge_device(
         if entry.device_id
         else None
     )
+    survivor = entity_registry.entities[survivor.entity_id]
     survivor_device = (
         device_registry.async_get(survivor.device_id, include_child_devices=False)
         if survivor.device_id

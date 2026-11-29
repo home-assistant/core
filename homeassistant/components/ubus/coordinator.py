@@ -434,7 +434,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 or newest_subentry not in final_stamps
             ):
                 ungrounded.add(mac)
-        return ungrounded
+        return ungrounded & (self._tracked_macs() | set(final))
 
     @override
     async def _async_update_data(self) -> ClientPresence:
