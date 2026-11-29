@@ -431,7 +431,7 @@ class HKDevice:
                 (dr.CONNECTION_BLUETOOTH, cast(BleDiscovery, discovery).device.address),
             }
         # Add MAC address to device info.
-        if self.pairing.transport is Transport.IP and (
+        if accessory.aid == 1 and self.pairing.transport is Transport.IP and (
             discovery := self.pairing.controller.discoveries.get(
                 normalize_hkid(self.unique_id)
             )
