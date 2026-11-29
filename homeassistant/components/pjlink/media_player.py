@@ -1,5 +1,6 @@
 """Support for controlling projector via the PJLink protocol."""
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import override
 
@@ -25,7 +26,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import PJLinkConfigEntry
 from .const import DOMAIN
 
-ERR_PROJECTOR_UNAVAILABLE = "projector unavailable"
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -76,7 +77,8 @@ class PjLinkDevice(MediaPlayerEntity):
             if not self._attr_name:
                 self._attr_name = await self._projector.info.projector_name()
             inputs = await self._projector.sources.available()
-        except PJLinkConnectionError:
+        except PJLinkError as err:
+            _LOGGER.debug("Unable to initialize projector: %r", err)
             return False
 
         self._source_name_mapping = {_format_input_source(x): x for x in inputs}

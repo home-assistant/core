@@ -1,6 +1,7 @@
 """Test the pjlink media player platform."""
 
 from datetime import timedelta
+import logging
 from operator import attrgetter
 from typing import Any
 from unittest.mock import MagicMock
@@ -8,9 +9,12 @@ from unittest.mock import MagicMock
 from aiopjlink2 import (
     PJLinkAuthenticationError,
     PJLinkConnectionClosedError,
+    PJLinkMalfunctionError,
     PJLinkNoConnectionError,
     PJLinkNotReadyError,
     PJLinkProjectorError,
+    PJLinkProtocolError,
+    PJLinkUnexpectedValueError,
     Power,
     Sources,
 )
@@ -51,6 +55,48 @@ async def test_offline_initialization(
 
     state = hass.states.get("media_player.test")
     assert state.state == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PJLinkConnectionClosedError,
+        PJLinkProtocolError,
+        PJLinkNotReadyError,
+        PJLinkMalfunctionError,
+        PJLinkUnexpectedValueError,
+    ],
+)
+async def test_initialization_error_is_retried(
+    mock_pjlink: MagicMock,
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    error: type[Exception],
+) -> None:
+    """Test that PJLink errors during initialization do not prevent entity creation."""
+
+    caplog.set_level(
+        logging.DEBUG, logger="homeassistant.components.pjlink.media_player"
+    )
+    mock_pjlink.sources.available.side_effect = error
+
+    await setup_pjlink_entry(hass)
+
+    state = hass.states.get("media_player.test")
+    assert state.state == "unavailable"
+    assert error.__name__ in caplog.text
+
+    mock_pjlink.sources.available.side_effect = None
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("media_player.test")
+    assert state.state == "off"
+    assert state.attributes["source_list"] == [
+        "DIGITAL 1",
+        "DIGITAL 2",
+        "VIDEO 1",
+    ]
 
 
 async def test_initialization(mock_pjlink: MagicMock, hass: HomeAssistant) -> None:
