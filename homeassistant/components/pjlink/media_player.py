@@ -4,14 +4,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import override
 
-from aiopjlink2 import (
-    PJLink,
-    PJLinkConnectionError,
-    PJLinkError,
-    PJLinkNotReadyError,
-    Power,
-    Sources,
-)
+from aiopjlink2 import PJLink, PJLinkError, PJLinkNotReadyError, Power, Sources
 
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
@@ -108,7 +101,8 @@ class PjLinkDevice(MediaPlayerEntity):
                 self._force_off()
         except PJLinkNotReadyError:
             self._force_off()
-        except PJLinkConnectionError:
+        except PJLinkError as err:
+            _LOGGER.debug("Unable to update projector: %r", err)
             self._attr_available = False
 
     async def _async_run_command(

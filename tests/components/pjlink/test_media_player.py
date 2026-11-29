@@ -146,6 +146,39 @@ async def test_update_unavailable(mock_pjlink: MagicMock, hass: HomeAssistant) -
     assert state.state == "unavailable"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        PJLinkConnectionClosedError,
+        PJLinkProtocolError,
+        PJLinkMalfunctionError,
+        PJLinkUnexpectedValueError,
+    ],
+)
+async def test_update_error_sets_unavailable(
+    mock_pjlink: MagicMock,
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    error: type[Exception],
+) -> None:
+    """Test PJLink errors during updates mark the entity unavailable."""
+
+    caplog.set_level(
+        logging.DEBUG, logger="homeassistant.components.pjlink.media_player"
+    )
+    mock_pjlink.power.get.return_value = Power.State.ON
+
+    await setup_pjlink_entry(hass)
+    assert hass.states.get("media_player.test").state == "on"
+
+    mock_pjlink.power.get.side_effect = error
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("media_player.test").state == "unavailable"
+    assert error.__name__ in caplog.text
+
+
 async def test_unavailable_time(mock_pjlink: MagicMock, hass: HomeAssistant) -> None:
     """Test unavailable time projector error."""
 
