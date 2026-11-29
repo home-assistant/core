@@ -1,7 +1,7 @@
 """Tests for the Cert Expiry sensors."""
 
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -158,11 +158,12 @@ async def test_update_sensor(
         pytest.param(Exception(), id="unexpected_exception"),
     ],
 )
-@pytest.mark.usefixtures("cert_verified", "mock_async_get_cert")
+@pytest.mark.usefixtures("cert_verified")
 async def test_update_sensor_network_error(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
+    mock_async_get_cert: AsyncMock,
     side_effect: Exception,
 ) -> None:
     """Test the sensor becomes unavailable when a scheduled refresh fails."""
@@ -174,12 +175,9 @@ async def test_update_sensor_network_error(
     assert state.state != STATE_UNAVAILABLE
 
     freezer.move_to(static_datetime() + timedelta(hours=24))
-    with patch(
-        "homeassistant.components.cert_expiry.coordinator.async_get_cert",
-        side_effect=side_effect,
-    ):
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+    mock_async_get_cert.side_effect = side_effect
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
     state = hass.states.get(SENSOR_ENTITY_ID)
     assert state.state == STATE_UNAVAILABLE
