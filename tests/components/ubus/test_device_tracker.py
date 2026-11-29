@@ -3731,6 +3731,10 @@ def test_reparent_keeps_earlier_device_match() -> None:
     hub_device.disabled_by = None
     hub_device.created_at = dt_util.utcnow()
     device_registry = MagicMock(spec=dr.DeviceRegistry)
+    devices = {"legacy-device": legacy_device, "hub-device": hub_device}
+    device_registry.async_get.side_effect = lambda device_id, **kwargs: devices.get(
+        device_id
+    )
     device_registry.async_get_device_by_connection.side_effect = (
         lambda connection, _entry_id: hub_device if connection[1] == MAC_PHONE else None
     )
@@ -3808,6 +3812,14 @@ def test_reparent_consolidates_multiple_device_matches() -> None:
     hub_device_b.disabled_by = None
     hub_device_b.created_at = dt_util.utcnow() - timedelta(seconds=1)
     device_registry = MagicMock(spec=dr.DeviceRegistry)
+    devices = {
+        "legacy-device": legacy_device,
+        "hub-device-a": hub_device_a,
+        "hub-device-b": hub_device_b,
+    }
+    device_registry.async_get.side_effect = lambda device_id, **kwargs: devices.get(
+        device_id
+    )
     device_registry.async_get_device_by_connection.side_effect = (
         lambda connection, _entry_id: (
             hub_device_a if connection[1] == MAC_PHONE else hub_device_b
