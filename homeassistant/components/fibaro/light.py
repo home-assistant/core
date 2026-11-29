@@ -56,8 +56,7 @@ async def async_setup_entry(
         [
             FibaroLight(device, controller)
             for device in controller.fibaro_devices[Platform.LIGHT]
-        ],
-        True,
+        ]
     )
 
 
@@ -137,9 +136,9 @@ class FibaroLight(FibaroEntity, LightEntity):
         self.call_turn_off()
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
 
         # Dimmable and RGB lights can be on based on different
         # properties, so we need to check here several values
