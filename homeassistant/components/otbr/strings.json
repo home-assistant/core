@@ -63,6 +63,12 @@
     "pending_dataset_unanswered": {
       "message": "The border router did not answer the pending dataset write in time, or the network's leader did not answer the border router, so the change may be under way. Wait for the delay to pass before trying again."
     },
+    "pinned_router_not_loaded": {
+      "message": "{router} shares its radio with another protocol but is not loaded, so it cannot be asked which Thread network it is on."
+    },
+    "pinned_router_unreachable": {
+      "message": "{router} shares its radio with another protocol and could not be asked which Thread network it is on."
+    },
     "router_dataset_invalid": {
       "message": "The border router returned a dataset that could not be parsed or has no extended PAN ID."
     },
@@ -71,6 +77,9 @@
     },
     "router_has_no_dataset": {
       "message": "The border router has no active dataset: it is not part of a Thread network."
+    },
+    "router_not_loaded": {
+      "message": "The OpenThread Border Router {router} is no longer loaded."
     },
     "timestamp_exhausted": {
       "message": "The network's dataset timestamp cannot be increased any further."
