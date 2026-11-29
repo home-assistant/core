@@ -239,13 +239,14 @@ async def test_number_operation_relays_with_error(
 
 @pytest.mark.parametrize("mock_envoy", ["envoy_metered_batt_relay"], indirect=True)
 @pytest.mark.parametrize(
-    ("test_entity", "expected_value", "test_value", "test_field"),
+    ("test_entity", "initial_value", "test_value", "test_field", "expected_value"),
     [
         pytest.param(
             GENERATOR_EXERCISE_DURATION_ENTITY,
             10.0,
             30.0,
             "exercise_duration",
+            30.0,
             id="duration",
         ),
         pytest.param(
@@ -253,7 +254,40 @@ async def test_number_operation_relays_with_error(
             1.0,
             4.0,
             "exercise_freq_in_weeks",
+            4.0,
             id="interval",
+        ),
+        pytest.param(
+            GENERATOR_EXERCISE_DURATION_ENTITY,
+            10.0,
+            29.91,
+            "exercise_duration",
+            30.0,
+            id="duration_tolerance_low",
+        ),
+        pytest.param(
+            GENERATOR_EXERCISE_INTERVAL_ENTITY,
+            1.0,
+            1.91,
+            "exercise_freq_in_weeks",
+            2.0,
+            id="interval_tolerance_low",
+        ),
+        pytest.param(
+            GENERATOR_EXERCISE_DURATION_ENTITY,
+            10.0,
+            30.09,
+            "exercise_duration",
+            30.0,
+            id="duration_tolerance_high",
+        ),
+        pytest.param(
+            GENERATOR_EXERCISE_INTERVAL_ENTITY,
+            1.0,
+            2.09,
+            "exercise_freq_in_weeks",
+            2.0,
+            id="interval_tolerance_high",
         ),
     ],
 )
@@ -262,9 +296,10 @@ async def test_number_operation_generator_schedule(
     mock_envoy: AsyncMock,
     config_entry: MockConfigEntry,
     test_entity: str,
-    expected_value: float,
+    initial_value: float,
     test_value: float,
     test_field: str,
+    expected_value: float,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the standby generator exercise schedule number entities operation."""
@@ -272,7 +307,7 @@ async def test_number_operation_generator_schedule(
         await setup_integration(hass, config_entry)
 
     assert (entity_state := hass.states.get(test_entity))
-    assert float(entity_state.state) == expected_value
+    assert float(entity_state.state) == initial_value
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
@@ -285,7 +320,7 @@ async def test_number_operation_generator_schedule(
     )
 
     mock_envoy.update_generator_schedule.assert_awaited_once_with(
-        {test_field: int(test_value)}, refresh=True
+        {test_field: int(expected_value)}, refresh=True
     )
 
     # verify value is unavailable if data is none
@@ -340,6 +375,26 @@ async def test_number_operation_generator_schedule_with_error(
     [
         pytest.param(GENERATOR_EXERCISE_DURATION_ENTITY, 15.0, 10, 10, id="duration"),
         pytest.param(GENERATOR_EXERCISE_INTERVAL_ENTITY, 3.4, 1, 1, id="interval"),
+        pytest.param(
+            GENERATOR_EXERCISE_DURATION_ENTITY,
+            19.89,
+            10,
+            10,
+            id="duration_tolerance_low",
+        ),
+        pytest.param(
+            GENERATOR_EXERCISE_INTERVAL_ENTITY, 3.89, 1, 1, id="interval_tolerance_low"
+        ),
+        pytest.param(
+            GENERATOR_EXERCISE_DURATION_ENTITY,
+            20.11,
+            10,
+            10,
+            id="duration_tolerance_high",
+        ),
+        pytest.param(
+            GENERATOR_EXERCISE_INTERVAL_ENTITY, 3.11, 1, 1, id="interval_tolerance_high"
+        ),
     ],
 )
 async def test_number_operation_generator_schedule_with_step_size_error(

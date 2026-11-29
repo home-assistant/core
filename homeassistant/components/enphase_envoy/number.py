@@ -280,8 +280,11 @@ class EnvoyGeneratorScheduleNumberEntity(EnvoyGeneratorScheduleEntity, NumberEnt
         """Update the schedule setting, keeping the rest of the schedule."""
         minimum = 0 if (_m := self.entity_description.native_min_value) is None else _m
         step = 1 if (_s := self.entity_description.native_step) is None else _s
-        if abs(value - minimum) % step:
-            # if new value is not minimum plus multiple of step size raise validation error
+        # normalize to stepsize from minimum value
+        target = int(step * round((value - minimum) / step) + minimum)
+        if abs(value - target) > 0.1:
+            # if new value is outside tolerance to a multiple
+            # of step size from minimum raise validation error
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_step_size",
@@ -292,8 +295,7 @@ class EnvoyGeneratorScheduleNumberEntity(EnvoyGeneratorScheduleEntity, NumberEnt
                     "step_size": f"{step}",
                 },
             )
-
         async with self.coordinator.generator_schedule_semaphore:
             # serialize between time, number and select platforms
-            await self.entity_description.update_fn(self.envoy, int(value))
+            await self.entity_description.update_fn(self.envoy, target)
             await self.coordinator.async_request_refresh()
