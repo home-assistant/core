@@ -410,7 +410,7 @@ aiopegelonline==0.1.1
 aiopnsense==1.0.10
 
 # homeassistant.components.proxmoxve
-aioproxmox==0.1.5
+aioproxmox==0.2.0
 
 # homeassistant.components.ptdevices
 aioptdevices==2026.11.1
@@ -1477,7 +1477,7 @@ iottycloud==0.3.0
 iperf3==0.1.11
 
 # homeassistant.components.irm_kmi
-irm-kmi-api==1.1.2
+irm-kmi-api==1.2.0
 
 # homeassistant.components.isal
 isal==1.9.1
@@ -1679,7 +1679,7 @@ messagebird==1.2.1
 meteo-lt-pkg==0.7.3
 
 # homeassistant.components.meteoalarm
-meteoalarmapi==0.5.0
+meteoalarmapi==0.9.0
 
 # homeassistant.components.meteo_france
 meteofrance-api==1.5.0
@@ -1706,7 +1706,7 @@ millheater==0.14.1
 minio==7.2.20
 
 # homeassistant.components.mitsubishi_comfort
-mitsubishi-comfort==0.6.2
+mitsubishi-comfort==0.6.3
 
 # homeassistant.components.moat
 moat-ble==0.1.1
@@ -1884,7 +1884,7 @@ onedrive-personal-sdk==0.2.0
 onvif-zeep-async==4.3.0
 
 # homeassistant.components.onvif
-onvif_parsers==2.5.0
+onvif_parsers==3.3.1
 
 # homeassistant.components.opengarage
 open-garage==0.3.1
@@ -2408,7 +2408,7 @@ pyintesishome==2.5.0
 pyipma==3.0.10
 
 # homeassistant.components.iqvia
-pyiqvia==2022.04.0
+pyiqvia==2023.12.0
 
 # homeassistant.components.irish_rail_transport
 pyirishrail==0.0.2
@@ -2662,7 +2662,7 @@ pyrejseplan==1.0.9
 pyrepetierng==0.1.0
 
 # homeassistant.components.risco
-pyrisco==0.8.1
+pyrisco==0.9.0
 
 # homeassistant.components.thread
 pyroute2==0.9.6
