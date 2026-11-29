@@ -141,6 +141,11 @@ async def test_request_data(
         ),
         (
             KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_TIMEOUT: None},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
             {**FAILSAFE, KebaServiceArgument.FAILSAFE_FALLBACK: 64},
             "set_failsafe",
         ),
@@ -152,6 +157,16 @@ async def test_request_data(
         (
             KebaService.SET_FAILSAFE,
             {**FAILSAFE, KebaServiceArgument.FAILSAFE_PERSIST: 2},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_PERSIST: None},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_PERSIST: [1]},
             "set_failsafe",
         ),
     ],

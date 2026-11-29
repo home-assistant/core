@@ -1,7 +1,5 @@
 """Support for KEBA charging station services."""
 
-from typing import Any
-
 import probatio
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -9,12 +7,11 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from .const import DOMAIN, KebaService, KebaServiceArgument
 
 
-def _whole_number(value: Any) -> int:
-    """Coerce a value to an int, rejecting fractions instead of truncating them."""
-    number = float(value)
-    if not number.is_integer():
+def _whole_number(value: float) -> int:
+    """Convert a float to an int, rejecting fractions instead of truncating them."""
+    if not value.is_integer():
         raise probatio.Invalid("expected a whole number")
-    return int(number)
+    return int(value)
 
 
 # The ranges are the ones keba-kecontact checks before sending a command.
@@ -37,13 +34,15 @@ SET_CURRENT_SCHEMA = probatio.Schema(
 SET_FAILSAFE_SCHEMA = probatio.Schema(
     {
         probatio.Required(KebaServiceArgument.FAILSAFE_TIMEOUT): probatio.All(
-            _whole_number, probatio.Any(0, probatio.Range(min=10, max=600))
+            probatio.Coerce(float),
+            _whole_number,
+            probatio.Any(0, probatio.Range(min=10, max=600)),
         ),
         probatio.Required(KebaServiceArgument.FAILSAFE_FALLBACK): probatio.All(
             probatio.Coerce(float), probatio.Any(0, probatio.Range(min=6, max=63))
         ),
         probatio.Required(KebaServiceArgument.FAILSAFE_PERSIST): probatio.All(
-            _whole_number, probatio.In([0, 1])
+            probatio.Coerce(float), _whole_number, probatio.In([0, 1])
         ),
     }
 )
