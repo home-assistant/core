@@ -16,7 +16,7 @@ from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.models.client import Client
 
 from homeassistant.const import Platform
-from homeassistant.core import Event, async_noop, callback
+from homeassistant.core import Event, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -86,9 +86,7 @@ class UnifiEntityLoader:
             id(hub.api.ports): id(hub.api.devices),
         }
         for coordinator in self._data_coordinators.values():
-            self.hub.config.entry.async_on_unload(
-                coordinator.async_add_listener(async_noop)
-            )
+            self.hub.config.entry.async_on_unload(coordinator.async_start_discovery())
 
         self.platforms: list[
             tuple[
