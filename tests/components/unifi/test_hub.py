@@ -1,6 +1,7 @@
 """Test UniFi Network."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import logging
 from types import MappingProxyType
@@ -34,7 +35,7 @@ from homeassistant.components.unifi.hub.connection import REQUEST_TIMEOUT
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import EVENT_STATE_REPORTED, Platform
 from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
@@ -43,6 +44,7 @@ from .conftest import (
     WebsocketStateManager,
     invalid_json,
 )
+from .test_switch import TRAFFIC_RULE
 
 SITES_UPDATE = "aiounifi.interfaces.sites.Sites.update"
 SYSTEM_INFORMATION_UPDATE = (
@@ -93,8 +95,8 @@ async def test_coordinators_preserve_handler_update_sources(
 
     clients_coordinator = loader.get_data_update_coordinator(api.clients)
     devices_coordinator = loader.get_data_update_coordinator(api.devices)
-    assert clients_coordinator.update_interval == WEBSOCKET_FALLBACK_INTERVAL
-    assert devices_coordinator.update_interval == WEBSOCKET_FALLBACK_INTERVAL
+    assert clients_coordinator.update_interval == IDLE_POLL_INTERVAL
+    assert devices_coordinator.update_interval == IDLE_POLL_INTERVAL
 
     assert loader.get_data_update_coordinator(api.ports) is devices_coordinator
     assert loader.get_data_update_coordinator(api.outlets) is devices_coordinator
@@ -132,6 +134,7 @@ async def test_websocket_fallback_refresh_and_push_reset(
             api.clients
         )
     )
+    config_entry_setup.async_on_unload(coordinator.async_add_listener(lambda: None))
     with patch.object(api.clients, "update", wraps=api.clients.update) as update:
         freezer.tick(timedelta(seconds=20))
         async_fire_time_changed(hass)
@@ -187,6 +190,7 @@ async def test_polling_coordinator_refreshes_after_interval(
     coordinator = loader.get_data_update_coordinator(
         api.object_oriented_network_configs
     )
+    config_entry_setup.async_on_unload(coordinator.async_add_listener(lambda: None))
 
     assert coordinator.update_interval == IDLE_POLL_INTERVAL
 
@@ -205,6 +209,83 @@ async def test_polling_coordinator_refreshes_after_interval(
         await hass.async_block_till_done()
 
     assert mock_update.call_count >= 1
+
+
+async def test_idle_poll_discovers_new_objects(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+    mock_requests: Callable[[str, str], None],
+    traffic_rule_payload: list[dict[str, Any]],
+) -> None:
+    """Poll slowly without entities, then poll normally after discovery."""
+    api = config_entry_setup.runtime_data.api
+    coordinator = (
+        config_entry_setup.runtime_data.entity_loader.get_data_update_coordinator(
+            api.traffic_rules
+        )
+    )
+    traffic_rule_payload.append(TRAFFIC_RULE.copy())
+    aioclient_mock.clear_requests()
+    mock_requests()
+
+    with patch.object(
+        api.traffic_rules, "update", wraps=api.traffic_rules.update
+    ) as update:
+        freezer.tick(IDLE_POLL_INTERVAL - timedelta(seconds=2))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        update.assert_not_called()
+
+        freezer.tick(timedelta(seconds=3))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        update.assert_called_once()
+
+        assert hass.states.get("switch.unifi_network_test_traffic_rule") is not None
+        assert coordinator.update_interval == POLL_INTERVAL
+
+        freezer.tick(POLL_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert update.call_count == 2
+
+
+@pytest.mark.parametrize("traffic_rule_payload", [[TRAFFIC_RULE]])
+async def test_poll_slows_when_last_entity_disabled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry_setup: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Disabling the last entity returns its handler to slow discovery polling."""
+    api = config_entry_setup.runtime_data.api
+    coordinator = (
+        config_entry_setup.runtime_data.entity_loader.get_data_update_coordinator(
+            api.traffic_rules
+        )
+    )
+    assert coordinator.update_interval == POLL_INTERVAL
+    entity_registry.async_update_entity(
+        "switch.unifi_network_test_traffic_rule",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await hass.async_block_till_done()
+    assert coordinator.update_interval == IDLE_POLL_INTERVAL
+
+    with patch.object(
+        api.traffic_rules, "update", wraps=api.traffic_rules.update
+    ) as update:
+        freezer.tick(POLL_INTERVAL + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        update.assert_not_called()
+
+        freezer.tick(IDLE_POLL_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        update.assert_called_once()
 
 
 @pytest.mark.parametrize(

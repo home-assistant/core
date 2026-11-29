@@ -7,12 +7,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, override
 
 import aiounifi
-from aiounifi.interfaces.api_handlers import (
-    APIHandler,
-    CallbackType,
-    ItemEvent,
-    UnsubscribeType,
-)
+from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.models.api import ApiItem
 from aiounifi.models.event import Event, EventKey
 
@@ -33,8 +28,6 @@ from .coordinator import UnifiDataUpdateCoordinator
 
 if TYPE_CHECKING:
     from .hub import UnifiHub
-
-type SubscriptionType = Callable[[CallbackType, ItemEvent], UnsubscribeType]
 
 
 def is_locally_administered_mac(mac: str) -> bool:
