@@ -126,6 +126,10 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
             self.client.async_set_target_temperature(temperature, unit)
         )
 
+    async def async_set_unit(self, unit: TemperatureUnit) -> None:
+        """Switch the cooker's temperature unit."""
+        await self._async_command(self.client.async_set_unit(unit))
+
     async def _async_command(self, command: Awaitable[None]) -> None:
         try:
             await command

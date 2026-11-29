@@ -34,6 +34,7 @@ class FakeCooker:
             "stop": "stop",
         }
         self.set_temp_reply: str | None = None
+        self.set_unit_reply: str | None = None
         self.written: list[str] = []
         self.notify: Callable[[object, bytearray], None] | None = None
         self.disconnected: Callable[[object], None] | None = None
@@ -57,8 +58,10 @@ class FakeCooker:
         assert command.endswith("\r")
         command = command[:-1]
         self.written.append(command)
-        if command.startswith("set temp "):
-            reply: str | None = self.set_temp_reply or command.removeprefix("set temp ")
+        if command.startswith("set unit "):
+            reply: str | None = self.set_unit_reply or command.removeprefix("set unit ")
+        elif command.startswith("set temp "):
+            reply = self.set_temp_reply or command.removeprefix("set temp ")
         else:
             reply = self.replies[command]
         if reply is not None:
@@ -150,6 +153,19 @@ async def test_set_target_temperature(
     cooker.replies["read unit"] = device_unit
     await anova.async_set_target_temperature(temperature, unit)
     assert cooker.written == ["read unit", command]
+
+
+async def test_set_unit(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test switching the unit."""
+    await anova.async_set_unit(TemperatureUnit.FAHRENHEIT)
+    assert cooker.written == ["set unit f"]
+
+
+async def test_set_unit_rejected(cooker: FakeCooker, anova: AnovaBLE) -> None:
+    """Test the cooker keeping its unit raises."""
+    cooker.set_unit_reply = "c"
+    with pytest.raises(AnovaBLEError, match="kept unit c"):
+        await anova.async_set_unit(TemperatureUnit.FAHRENHEIT)
 
 
 async def test_set_target_temperature_rejected(

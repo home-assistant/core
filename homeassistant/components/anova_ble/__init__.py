@@ -10,7 +10,7 @@ from .client import AnovaBLE
 from .const import DOMAIN
 from .coordinator import AnovaBLEConfigEntry, AnovaBLECoordinator
 
-PLATFORMS: list[Platform] = [Platform.CLIMATE]
+PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SELECT]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AnovaBLEConfigEntry) -> None:

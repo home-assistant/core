@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.anova_ble.client import AnovaState, TemperatureUnit
 from homeassistant.components.anova_ble.const import DOMAIN
-from homeassistant.const import CONF_ADDRESS
+from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
 
@@ -31,6 +31,19 @@ RUNNING_STATE = AnovaState(
 @pytest.fixture(autouse=True)
 def mock_bluetooth(enable_bluetooth: None) -> None:
     """Auto mock bluetooth."""
+
+
+@pytest.fixture
+def platforms() -> list[Platform]:
+    """Return the platforms to set up."""
+    return [Platform.CLIMATE, Platform.SELECT]
+
+
+@pytest.fixture(autouse=True)
+def mock_platforms(platforms: list[Platform]) -> Generator[None]:
+    """Only set up the platforms a test needs."""
+    with patch("homeassistant.components.anova_ble.PLATFORMS", platforms):
+        yield
 
 
 @pytest.fixture

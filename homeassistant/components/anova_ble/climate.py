@@ -1,6 +1,5 @@
 """Climate entity for the Anova BLE integration."""
 
-from collections.abc import Awaitable
 from typing import Any, override
 
 from homeassistant.components.climate import (
@@ -11,15 +10,12 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .client import AnovaBLEError, AnovaBLETemperatureRejectedError, TemperatureUnit
-from .const import DOMAIN, MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
+from .client import TemperatureUnit
+from .const import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
 from .coordinator import AnovaBLEConfigEntry, AnovaBLECoordinator
+from .entity import AnovaBLEEntity
 
 PARALLEL_UPDATES = 1
 
@@ -42,10 +38,9 @@ async def async_setup_entry(
     async_add_entities([AnovaClimate(entry.runtime_data)])
 
 
-class AnovaClimate(CoordinatorEntity[AnovaBLECoordinator], ClimateEntity):
+class AnovaClimate(AnovaBLEEntity, ClimateEntity):
     """The cooker's water bath."""
 
-    _attr_has_entity_name = True
     _attr_name = None
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
     _attr_supported_features = (
@@ -58,15 +53,7 @@ class AnovaClimate(CoordinatorEntity[AnovaBLECoordinator], ClimateEntity):
 
     def __init__(self, coordinator: AnovaBLECoordinator) -> None:
         """Initialize the entity."""
-        super().__init__(coordinator)
-        address = dr.format_mac(coordinator.client.address)
-        self._attr_unique_id = address
-        self._attr_device_info = DeviceInfo(
-            connections={(dr.CONNECTION_BLUETOOTH, address)},
-            manufacturer="Anova",
-            model="Precision Cooker",
-            name=coordinator.config_entry.title,
-        )
+        super().__init__(coordinator, None)
         self._update_attrs()
 
     @callback
@@ -104,17 +91,3 @@ class AnovaClimate(CoordinatorEntity[AnovaBLECoordinator], ClimateEntity):
         )
         if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             await self.async_set_hvac_mode(hvac_mode)
-
-    async def _async_command(self, command: Awaitable[None]) -> None:
-        try:
-            await command
-        except AnovaBLETemperatureRejectedError as err:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="temperature_rejected",
-            ) from err
-        except AnovaBLEError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-            ) from err

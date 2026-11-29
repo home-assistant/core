@@ -25,6 +25,17 @@
       }
     }
   },
+  "entity": {
+    "select": {
+      "temperature_unit": {
+        "name": "Temperature unit",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      }
+    }
+  },
   "exceptions": {
     "communication_error": {
       "message": "Could not communicate with the Anova"

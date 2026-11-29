@@ -36,6 +36,7 @@ CMD_STATUS = "status"
 CMD_READ_UNIT = "read unit"
 CMD_READ_TARGET_TEMP = "read set temp"
 CMD_READ_CURRENT_TEMP = "read temp"
+CMD_SET_UNIT = "set unit {}"
 CMD_START = "start"
 CMD_STOP = "stop"
 
@@ -168,6 +169,13 @@ class AnovaBLE:
             raise AnovaBLETemperatureRejectedError(
                 f"Cooker kept {reply} instead of {value} {device_unit}"
             )
+
+    async def async_set_unit(self, unit: TemperatureUnit) -> None:
+        """Switch the cooker's unit; it converts its target temperature."""
+        async with self._session():
+            reply = _parse_unit(await self._async_command(CMD_SET_UNIT.format(unit)))
+        if reply is not unit:
+            raise AnovaBLEError(f"Cooker kept unit {reply} instead of {unit}")
 
     async def async_disconnect(self) -> None:
         """Close the connection, freeing the Bluetooth connection slot."""
