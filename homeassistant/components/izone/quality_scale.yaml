@@ -47,8 +47,8 @@ rules:
   devices: done
   diagnostics: done
   discovery-update-info:
-    status: todo
-    comment: Address updates replace a configured hostname with the discovered IP.
+    status: done
+    comment: Discovery updates the host through the pizone address callback; user-entered names are kept.
   discovery: done
   docs-data-update: done
   docs-examples: done

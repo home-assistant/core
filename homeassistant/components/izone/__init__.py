@@ -16,6 +16,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.network import is_ip_address
 
 from .const import DOMAIN, VERIFY_FAILURE_KEYS
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
@@ -135,7 +136,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
 
     @callback
     def _async_on_address_changed(endpoint: pizone.ControllerEndpoint) -> None:
-        if endpoint.host == entry.data[CONF_HOST]:
+        host = entry.data[CONF_HOST]
+        # A hostname is the user's way to follow the bridge where discovery can't.
+        if endpoint.host == host or not is_ip_address(host):
             return
         hass.config_entries.async_update_entry(
             entry,
