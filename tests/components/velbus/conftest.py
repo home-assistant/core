@@ -1,7 +1,8 @@
 """Fixtures for the Velbus tests."""
 
+import asyncio
 from collections.abc import Generator
-from unittest.mock import AsyncMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -16,6 +17,7 @@ from velbusaio.channels import (
 )
 from velbusaio.module import Module
 from velbusaio.properties import (
+    BusErrorTx,
     LightValue,
     PSUCurrent,
     PSULoad,
@@ -43,6 +45,7 @@ def mock_controller(
     mock_watercounter: AsyncMock,
     mock_sensornumber: AsyncMock,
     mock_lightsensor: AsyncMock,
+    mock_bus_error: AsyncMock,
     mock_psu_power: AsyncMock,
     mock_psu_voltage: AsyncMock,
     mock_psu_current: AsyncMock,
@@ -74,6 +77,7 @@ def mock_controller(
             mock_temperature,
             mock_sensornumber,
             mock_lightsensor,
+            mock_bus_error,
             mock_psu_power,
             mock_psu_voltage,
             mock_psu_current,
@@ -90,6 +94,66 @@ def mock_controller(
             99: mock_module_subdevices,
         }
         cont.get_module.return_value = mock_module_subdevices
+        cont._module_found_callbacks = []
+        cont._scan_complete_callbacks = []
+        cont._connect_callbacks = []
+
+        def add_module_found_callback(callback) -> None:
+            cont._module_found_callbacks.append(callback)
+
+        def remove_module_found_callback(callback) -> None:
+            cont._module_found_callbacks.remove(callback)
+
+        def add_scan_complete_callback(callback) -> None:
+            cont._scan_complete_callbacks.append(callback)
+
+        def remove_scan_complete_callback(callback) -> None:
+            cont._scan_complete_callbacks.remove(callback)
+
+        def add_connect_callback(callback) -> None:
+            cont._connect_callbacks.append(callback)
+
+        def remove_connect_callback(callback) -> None:
+            cont._connect_callbacks.remove(callback)
+
+        cont.add_module_found_callback = MagicMock(
+            side_effect=add_module_found_callback
+        )
+        cont.remove_module_found_callback = MagicMock(
+            side_effect=remove_module_found_callback
+        )
+        cont.add_scan_complete_callback = MagicMock(
+            side_effect=add_scan_complete_callback
+        )
+        cont.remove_scan_complete_callback = MagicMock(
+            side_effect=remove_scan_complete_callback
+        )
+        cont.add_connect_callback = MagicMock(side_effect=add_connect_callback)
+        cont.remove_connect_callback = MagicMock(side_effect=remove_connect_callback)
+
+        def _active_module_addresses() -> set[int]:
+            addresses = set(cont.get_modules().keys())
+            for getter in (
+                cont.get_all_binary_sensor,
+                cont.get_all_button,
+                cont.get_all_switch,
+                cont.get_all_climate,
+                cont.get_all_select,
+                cont.get_all_sensor,
+                cont.get_all_light,
+                cont.get_all_led,
+                cont.get_all_cover,
+            ):
+                for channel in getter.return_value:
+                    addresses.add(channel.get_module_address())
+            return addresses
+
+        async def start() -> None:
+            await asyncio.sleep(0)
+            for callback in cont._scan_complete_callbacks:
+                await callback(_active_module_addresses())
+
+        cont.start = AsyncMock(side_effect=start)
         yield controller
 
 
@@ -206,7 +270,7 @@ def mock_select() -> AsyncMock:
     channel.get_full_name.return_value = "Kitchen"
     channel.get_module_sw_version.return_value = "1.1.1"
     channel.get_module_serial.return_value = "qwerty1234567"
-    channel.is_sub_device.return_value = True
+    channel.is_sub_device.return_value = False
     channel.get_options.return_value = ["none", "summer", "winter", "holiday"]
     channel.get_selected_program.return_value = "winter"
     return channel
@@ -416,9 +480,29 @@ def mock_lightsensor() -> AsyncMock:
     channel.is_sub_device.return_value = False
     channel.is_counter_channel.return_value = False
     channel.is_temperature.return_value = False
-    channel.get_unit.return_value = "illuminance"
+    channel.get_unit.return_value = "lx"
     channel.get_state.return_value = 250
-    channel.get_sensor_types.return_value = ["measurement"]
+    channel.get_sensor_types.return_value = ["illuminance"]
+    return channel
+
+
+@pytest.fixture
+def mock_bus_error() -> AsyncMock:
+    """Mock a Velbus bus error counter property."""
+    channel = AsyncMock(spec=BusErrorTx)
+    channel.get_categories.return_value = ["sensor"]
+    channel.get_name.return_value = "Bus error transmit"
+    channel.get_property_key.return_value = "BusErrorTx"
+    channel.get_module_address.return_value = 2
+    channel.get_channel_number.return_value = 0
+    channel.get_module_type_name.return_value = "VMB7IN"
+    channel.get_module_type.return_value = 8
+    channel.get_full_name.return_value = "Input"
+    channel.get_module_sw_version.return_value = "1.0.0"
+    channel.get_module_serial.return_value = "a1b2c3d4e5f6"
+    channel.is_sub_device.return_value = False
+    channel.get_state.return_value = 12.0
+    channel.get_sensor_types.return_value = ["bus_error"]
     return channel
 
 

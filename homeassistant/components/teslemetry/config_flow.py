@@ -21,7 +21,6 @@ from tesla_fleet_api.exceptions import (
     BluetoothTransportError,
     EnergyGatewayUnreachable,
     InvalidToken,
-    NotOnWhitelistFault,
     PrivateKeyError,
     SubscriptionRequired,
     TeslaFleetError,
@@ -31,6 +30,7 @@ from tesla_fleet_api.exceptions import (
     WhitelistOperationLocalEntityAuthFailedTimedOutWaitingForTap,
     WhitelistOperationLocalEntityAuthFailedTimedOutWaitingForUIAck,
     WhitelistOperationLocalEntityAuthFailedUIDenied,
+    is_key_rejected,
 )
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.powerwall import PowerwallAuthenticationError, PowerwallError
@@ -62,16 +62,19 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_ADDRESS, CONF_HOST, CONF_PASSWORD
 from homeassistant.core import callback
-from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers import config_entry_oauth2_flow, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import _BLE_KEY_ERRORS
 from .const import (
     BLE_ADVERTISEMENT_TIMEOUT,
     CLIENT_ID,
+    CONF_LEGACY_GATEWAY,
     CONF_SITE_ID,
     CONF_VIN,
     DOMAIN,
+    GATEWAY_1_PART_NUMBER,
+    ISSUE_TYPE_BLE_KEY_REJECTED,
     LOGGER,
     POWERWALL_KEY_FILE,
     SUBENTRY_TYPE_ENERGY_SITE,
@@ -421,9 +424,10 @@ class VehicleSubentryFlowHandler(ConfigSubentryFlow):
             assert self._vehicle is not None
         try:
             await self._vehicle.handshakeVehicleSecurity()
-        except NotOnWhitelistFault:
-            return await self.async_step_instructions()
         except (BleakError, TeslaFleetError, TimeoutError) as err:
+            # Re-approval clears every fault is_key_rejected() reports.
+            if is_key_rejected(err):
+                return await self.async_step_instructions()
             LOGGER.error("Bluetooth security handshake failed: %s", err)
             # The scan step owns the form; re-show it so a retry redoes scan and connect.
             # pylint: disable-next=home-assistant-step_id-match-method
@@ -444,15 +448,18 @@ class VehicleSubentryFlowHandler(ConfigSubentryFlow):
         self._vehicle = None
         if self.source == SOURCE_RECONFIGURE:
             entry = self._get_entry()
-            result = self.async_update_and_abort(
+            # The key was just verified, so a reconfigure with an unchanged address
+            # schedules no reload to clear the repair.
+            ir.async_delete_issue(
+                self.hass,
+                DOMAIN,
+                f"{ISSUE_TYPE_BLE_KEY_REJECTED}_{entry.entry_id}_{self._vin}",
+            )
+            return self.async_update_and_abort(
                 entry,
                 self._get_reconfigure_subentry(),
                 data_updates={CONF_ADDRESS: self._address},
             )
-            # Reload manually: the update listener only reloads on subentry add or
-            # remove, and async_update_reload_and_abort raises while a listener is set.
-            self.hass.config_entries.async_schedule_reload(entry.entry_id)
-            return result
         return self.async_create_entry(
             title=self._title or self._vin,
             data={CONF_VIN: self._vin, CONF_ADDRESS: self._address},
@@ -577,6 +584,7 @@ class EnergySiteSubentryFlowHandler(ConfigSubentryFlow):
         self._public_key_der: bytes = b""
         self._public_key_b64: str = ""
         self._discovered_host: str = ""
+        self._legacy_gateway: bool = False
         self._site_id: int | None = None
         self._site_name: str = ""
         self._approval_expired: bool = False
@@ -672,6 +680,17 @@ class EnergySiteSubentryFlowHandler(ConfigSubentryFlow):
         """
         energy_site = cast(TeslemetryEnergySite | EnergySiteRouter, energy_data.api)
         self._energy_site = energy_site
+        site_info = energy_data.info_coordinator.data
+        # Without listed gateways, fall back to the site id: the gateway DIN,
+        # which starts with its part number.
+        part_numbers = [
+            gateway.get("part_number", "")
+            for gateway in site_info.get("components_gateways", [])
+        ] or [site_info.get("id", "")]
+        self._legacy_gateway = any(
+            part_number.startswith(GATEWAY_1_PART_NUMBER)
+            for part_number in part_numbers
+        )
 
         try:
             self._discovered_host = await energy_site.find_gateway_address() or ""
@@ -827,17 +846,39 @@ class EnergySiteSubentryFlowHandler(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Collect the local gateway host/password and verify the LAN connection."""
+        if self._legacy_gateway:
+            return await self.async_step_legacy_credentials(user_input)
+        return await self._async_step_gateway_credentials("credentials", user_input)
+
+    async def async_step_legacy_credentials(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Collect the full Gateway 1 password and verify the LAN connection."""
+        return await self._async_step_gateway_credentials(
+            "legacy_credentials", user_input
+        )
+
+    async def _async_step_gateway_credentials(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> SubentryFlowResult:
+        """Show the credentials form for step_id and verify what it submits."""
         errors: dict[str, str] = {}
         if user_input is not None:
             if TYPE_CHECKING:
                 assert self._energy_site is not None
                 assert self._key_pem is not None
             host = user_input[CONF_HOST].strip()
-            # The gateway accepts only the last 5 characters of the Wi-Fi password.
-            password = user_input[CONF_PASSWORD].strip()[-5:]
+            password = user_input[CONF_PASSWORD].strip()
+            if not self._legacy_gateway:
+                # The gateway accepts only the last 5 characters of the Wi-Fi password.
+                password = password[-5:]
             try:
                 await async_verify_local_gateway(
-                    self.hass, host, password, self._key_pem
+                    self.hass,
+                    host,
+                    password,
+                    self._key_pem,
+                    legacy_gateway=self._legacy_gateway,
                 )
             except PowerwallKeyRejectedError as err:
                 LOGGER.debug("Powerwall rejected the signed read: %s", err.__cause__)
@@ -851,7 +892,7 @@ class EnergySiteSubentryFlowHandler(ConfigSubentryFlow):
                 return self._async_save_credentials(host, password)
 
         return self.async_show_form(
-            step_id="credentials",
+            step_id=step_id,
             data_schema=probatio.Schema(
                 {
                     probatio.Required(
@@ -873,7 +914,11 @@ class EnergySiteSubentryFlowHandler(ConfigSubentryFlow):
             self._async_update(
                 entry,
                 subentry,
-                data_updates={CONF_HOST: host, CONF_PASSWORD: password},
+                data_updates={
+                    CONF_HOST: host,
+                    CONF_PASSWORD: password,
+                    CONF_LEGACY_GATEWAY: self._legacy_gateway,
+                },
             )
             # Always reload, even when credentials are unchanged: an earlier
             # local-control initialization failure leaves only the cloud API active,
@@ -887,6 +932,7 @@ class EnergySiteSubentryFlowHandler(ConfigSubentryFlow):
                 CONF_SITE_ID: self._site_id,
                 CONF_HOST: host,
                 CONF_PASSWORD: password,
+                CONF_LEGACY_GATEWAY: self._legacy_gateway,
             },
             unique_id=str(self._site_id),
         )
