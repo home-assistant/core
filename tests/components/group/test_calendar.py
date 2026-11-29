@@ -652,13 +652,10 @@ async def test_trigger_updates_on_member_change(
     assert [call.data["summary"] for call in calls] == ["Call"]
 
 
-async def test_member_report_passed_on_per_member(
+async def test_member_report_passed_on_once(
     hass: HomeAssistant, calendar_platform: list[MockCalendarEntity]
 ) -> None:
-    """Test a group passes on a report once for each member it reaches it through.
-
-    Triggers merge the reports that arrive within their cooldown into one fetch.
-    """
+    """Test a group passes on a report once when it reaches it through two members."""
     await _setup_groups(
         hass,
         [
@@ -674,6 +671,11 @@ async def test_member_report_passed_on_per_member(
         lambda: reports.append(None),
     )
 
+    calendar_platform[1].async_update_event_listeners()
+    await hass.async_block_till_done()
+    assert len(reports) == 1
+
+    # A later report is passed on again
     calendar_platform[1].async_update_event_listeners()
     await hass.async_block_till_done()
     assert len(reports) == 2

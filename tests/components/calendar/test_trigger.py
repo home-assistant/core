@@ -1307,8 +1307,14 @@ async def test_event_moved_into_next_window_during_refetch(
 
 
 @asynccontextmanager
-async def create_label_automation(hass: HomeAssistant) -> AsyncIterator[None]:
-    """Register an automation triggered by the calendar with the label."""
+async def create_label_automation(
+    hass: HomeAssistant,
+    target: dict[str, str] | None = None,
+) -> AsyncIterator[None]:
+    """Register an automation triggered by the calendars of a target.
+
+    By default the target is the calendar with the label.
+    """
     assert await async_setup_component(
         hass,
         automation.DOMAIN,
@@ -1317,7 +1323,7 @@ async def create_label_automation(hass: HomeAssistant) -> AsyncIterator[None]:
                 "alias": EVENT_START,
                 "trigger": {
                     CONF_PLATFORM: "calendar.event_started",
-                    CONF_TARGET: {TargetKey.LABEL_ID: "calendar_1_label"},
+                    CONF_TARGET: target or {TargetKey.LABEL_ID: "calendar_1_label"},
                 },
                 "action": TEST_AUTOMATION_ACTION,
                 "mode": "queued",
@@ -1435,6 +1441,97 @@ async def test_listener_replaced_after_change_during_read(
         await hass.async_block_till_done()
         await _remove_label(entity_registry)
         await hass.async_block_till_done()
+
+        await fake_schedule.fire_until(_test_time("10:50:00"))
+
+    assert calls_data() == []
+
+
+async def test_reports_while_refetch_waits_share_fetch(
+    hass: HomeAssistant,
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    trigger_format: TriggerFormat,
+) -> None:
+    """Test reports made while a refetch waits for a slow fetch share one fetch."""
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_until(_test_time("10:33:00"))
+
+        blocked = BlockedFetch(test_entity)
+        test_entity.async_update_event_listeners()
+        _start_refetch(fake_schedule)
+        async with asyncio.timeout(5):
+            await blocked.started.wait()
+
+        test_entity.async_get_events.reset_mock()
+        for _ in range(3):
+            test_entity.async_update_event_listeners()
+            _start_refetch(fake_schedule)
+            await asyncio.sleep(0)
+        blocked.release.set()
+        await hass.async_block_till_done()
+
+        test_entity.async_get_events.assert_called_once()
+
+
+async def test_refresh_waiting_for_refetch_after_detach(
+    hass: HomeAssistant,
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    trigger_format: TriggerFormat,
+) -> None:
+    """Test a refresh that waited for a refetch does nothing after a detach."""
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_until(_test_time("10:33:00"))
+
+        blocked = BlockedFetch(test_entity)
+        test_entity.async_update_event_listeners()
+        _start_refetch(fake_schedule)
+        async with asyncio.timeout(5):
+            await blocked.started.wait()
+
+        # The refresh at 10:38:02 waits for the refetch
+        fake_schedule.freezer.move_to(_test_time("10:38:03"))
+        async_fire_time_changed(hass, _test_time("10:38:03"))
+        await asyncio.sleep(0)
+
+    test_entity.async_get_events.reset_mock()
+    blocked.release.set()
+    await hass.async_block_till_done()
+
+    test_entity.async_get_events.assert_not_called()
+
+
+@pytest.mark.usefixtures("target_calendars")
+async def test_refetch_only_reporting_calendars(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entities: list[MockCalendarEntity],
+) -> None:
+    """Test only reporting calendars are fetched again, each on its own."""
+    calendar_1, calendar_2 = test_entities[:2]
+    _create_departure(calendar_1, _test_time("10:35:00"))
+    async with create_label_automation(
+        hass, {TargetKey.AREA_ID: "area_both_calendars"}
+    ):
+        await fake_schedule.fire_until(_test_time("10:33:00"))
+
+        calendar_1.async_get_events.reset_mock()
+        calendar_2.async_get_events.reset_mock()
+        calendar_1.async_update_event_listeners()
+        await _wait_for_refetch(fake_schedule)
+        calendar_1.async_get_events.assert_called_once()
+        calendar_2.async_get_events.assert_not_called()
+
+        # A calendar failing to fetch does not keep the other one's changes out
+        calendar_1.remove_event("Departure")
+        with patch.object(
+            calendar_2.async_get_events, "side_effect", HomeAssistantError
+        ):
+            calendar_2.async_update_event_listeners()
+            calendar_1.async_update_event_listeners()
+            await _wait_for_refetch(fake_schedule)
 
         await fake_schedule.fire_until(_test_time("10:50:00"))
 
