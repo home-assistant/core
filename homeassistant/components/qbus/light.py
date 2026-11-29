@@ -41,6 +41,7 @@ _WWCW_MAX_KELVIN = 6500
 
 def _kelvin_to_temperature(kelvin: int) -> float:
     """Convert a color temperature in Kelvin to the Qbus 0-100 scale."""
+    kelvin = max(_WWCW_MIN_KELVIN, min(_WWCW_MAX_KELVIN, kelvin))
     return round(
         (kelvin - _WWCW_MIN_KELVIN) / (_WWCW_MAX_KELVIN - _WWCW_MIN_KELVIN) * 100, 1
     )
@@ -153,8 +154,6 @@ class QbusColorLight[StateT: QbusMqttLightState](QbusEntity[StateT], LightEntity
         """Initialize light entity."""
 
         super().__init__(mqtt_output)
-
-        self._attr_supported_features |= LightEntityFeature.TRANSITION
 
         preset_movie: dict = mqtt_output.properties.get(_PRESET_MOVIE, {})
         effects: list[dict[str, Any]] = preset_movie.get("valueList", [])

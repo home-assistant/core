@@ -544,6 +544,41 @@ async def test_wwcw(
     assert hass.states.get(_WWCW_ENTITY_ID).state == STATE_OFF
 
 
+@pytest.mark.parametrize(
+    ("color_temp_kelvin", "temperature"),
+    [
+        pytest.param(2000, 0.0, id="below_min"),
+        pytest.param(10000, 100.0, id="above_max"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_wwcw_color_temp_out_of_range(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    color_temp_kelvin: int,
+    temperature: float,
+) -> None:
+    """Test out-of-range color temperatures are clamped to the supported range."""
+    mqtt_mock.reset_mock()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: _WWCW_ENTITY_ID,
+            LightServiceArgument.COLOR_TEMP_KELVIN: color_temp_kelvin,
+        },
+        blocking=True,
+    )
+
+    _assert_set_state(
+        mqtt_mock,
+        _TOPIC_WWCW_SET_STATE,
+        '{"id": "UL102", "type": "state", "properties": {"temperature": '
+        + str(temperature)
+        + "}}",
+    )
+
+
 def _assert_set_state(mqtt_mock: MqttMockHAClient, topic: str, payload: str) -> None:
     mqtt_mock.async_publish.assert_called_once_with(
         topic,
