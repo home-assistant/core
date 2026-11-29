@@ -146,6 +146,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/anova/ @Lash-L
 /tests/components/anova/ @Lash-L
 /homeassistant/components/anova_ble/ @lanrat
+/tests/components/anova_ble/ @lanrat
 /homeassistant/components/anthemav/ @hyralex
 /tests/components/anthemav/ @hyralex
 /homeassistant/components/anthropic/ @Shulyaka
