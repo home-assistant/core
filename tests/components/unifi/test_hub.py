@@ -19,6 +19,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.unifi.const import CONF_BLOCK_CLIENT, DOMAIN
 from homeassistant.components.unifi.coordinator import (
+    FIREWALL_POLICY_POLL_INTERVAL,
     IDLE_POLL_INTERVAL,
     POLL_INTERVAL,
     UPDATE_TIMEOUT,
@@ -207,6 +208,22 @@ async def test_polling_coordinator_refreshes_after_interval(
         await hass.async_block_till_done()
 
     assert mock_update.call_count >= 1
+
+
+async def test_firewall_policy_coordinator_polls_less_often(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Firewall policy lists are polled less often than device data."""
+    loader = config_entry_setup.runtime_data.entity_loader
+    handler = config_entry_setup.runtime_data.api.firewall_policies
+    coordinator = loader.get_data_update_coordinator(handler)
+
+    with patch.object(handler, "items", return_value=[("id", object())]):
+        async_fire_time_changed(hass, dt_util.utcnow() + IDLE_POLL_INTERVAL)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert coordinator.update_interval == FIREWALL_POLICY_POLL_INTERVAL
 
 
 @pytest.mark.parametrize(
