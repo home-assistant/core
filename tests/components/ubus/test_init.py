@@ -153,9 +153,9 @@ async def test_router_added_during_first_refresh_polls_immediately(
     assert ubus[MOCK_HOST_B].connect.call_count >= 1
 
 
+@pytest.mark.usefixtures("mock_ubus_by_host")
 async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
     hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
 ) -> None:
     """Test an entry re-enabled during a hub reload merges into the hub.
 
@@ -164,7 +164,6 @@ async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
     instead of starting its own coordinator, or the two entries would
     track separate presence views.
     """
-    _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
         domain=DOMAIN,
         data={},
@@ -230,6 +229,71 @@ async def test_reenabled_entry_racing_hub_reload_merges_into_hub(
         MOCK_HOST,
         MOCK_HOST_B,
     }
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_collision_only_entry_merge_normalizes_tracker_ids(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a collision-only merge reloads the hub to normalize tracker ids.
+
+    A late entry on the hub's own router transfers its trackers without
+    adding a subentry; its tracker predates MAC normalization, so the
+    hub's post-transfer reload must normalize it, or the raw-case id
+    stays registered alongside the hub's lowercase trackers.
+    """
+    _mock, ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done()
+
+    # The late entry's router collides with the hub's, so the merge
+    # transfers trackers only; its tracker carries the router's raw case.
+    late = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000C",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    late.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=late.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE.upper())},
+    )
+    entity_entry = entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        MAC_PHONE.upper(),
+        config_entry=late,
+        device_id=device.id,
+    )
+
+    await hass.config_entries.async_setup(late.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The late entry merged into the hub, and the post-transfer reload
+    # normalized the transferred tracker's unique id.
+    assert [entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)] == [
+        hub.entry_id
+    ]
+    assert (
+        entity_registry.async_get_entity_id(
+            DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE.upper()
+        )
+        is None
+    )
+    assert entity_registry.async_get(entity_entry.entity_id).unique_id == MAC_PHONE
 
 
 async def test_hub_merge_skips_candidate_reenabled_mid_loop(

@@ -464,7 +464,7 @@ class HubLifecycleManager:
             for subentry in hub.subentries.values():
                 self._async_create_polling_enabled_issue(hub, subentry)
         created, collision_subentries = self._async_transfer_to_hub(hub, entry)
-        if created:
+        if created or collision_subentries:
             # The hub already normalized its own tracker ids, before the
             # merge moved this entry's over; reload it so the merged ids
             # are normalized too, not left as duplicates. A hub which is
@@ -864,7 +864,11 @@ def _async_reparent(
     Devices are found from the device registry, so a device whose tracker
     was deleted moves too and is not lost with the entry's removal. Each
     device is re-read from the registry before its consolidation, as an
-    earlier consolidation may have moved identities into it.
+    earlier consolidation may have moved identities into it. The pool and
+    the identity index are built once for every consolidation, as a
+    device which shared an identity with a group the consolidation
+    already merged would have joined that group, so the later groups
+    need no fresher view.
     """
     for registry_entry in er.async_entries_for_config_entry(
         entity_registry, entry.entry_id
@@ -878,13 +882,23 @@ def _async_reparent(
         entity_registry.async_update_entity(
             registry_entry.entity_id, config_entry_id=hub.entry_id
         )
+    pool = [
+        candidate
+        for candidate in device_registry.devices
+        if candidate.config_entry_id in entry_ids
+    ]
+    pool_positions = {device.id: position for position, device in enumerate(pool)}
+    identity_index: dict[tuple[str, str], list[str]] = {}
+    for device in pool:
+        for identity in device.connections | device.identifiers:
+            identity_index.setdefault(identity, []).append(device.id)
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
         live = device_registry.async_get(device.id, include_child_devices=False)
         if live is None:
             # Already merged into an earlier device's group.
             continue
         target = _consolidate_device_group(
-            device_registry, entity_registry, live, entry_ids
+            device_registry, entity_registry, live, pool_positions, identity_index
         )
         if target.config_entry_id == entry.entry_id:
             # The entry removal would delete the device otherwise.
@@ -898,7 +912,8 @@ def _consolidate_device_group(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     seed: dr.DeviceEntry,
-    entry_ids: set[str],
+    pool_positions: dict[str, int],
+    identity_index: dict[tuple[str, str], list[str]],
 ) -> dr.DeviceEntry:
     """Merge the devices connected to the seed into one, and return it.
 
@@ -906,27 +921,31 @@ def _consolidate_device_group(
     or identifier with a group member is in the group, transitively. The
     pool stops at the migrating entry, as a device on another entry is
     consolidated by that entry's own migration: pulling it in could
-    delete a device on an entry whose migration cannot unload it. The
+    delete a device on an entry whose migration cannot unload it. A
+    candidate the index still lists but the registry no longer holds was
+    merged into an earlier group, and the candidates are walked in pool
+    order, so the group's order never depends on the identity walk. The
     members are removed before the survivor claims any identity, as a
     claim against a member still on the survivor's entry would collide.
     """
-    pool = [
-        candidate
-        for candidate in device_registry.devices
-        if candidate.config_entry_id in entry_ids
-    ]
     group: list[dr.DeviceEntry] = [seed]
     members: set[str] = {seed.id}
     frontier: list[dr.DeviceEntry] = [seed]
     while frontier:
         device = frontier.pop()
-        for candidate in pool:
-            if candidate.id in members or not (
-                candidate.connections & device.connections
-                or candidate.identifiers & device.identifiers
-            ):
+        candidates: set[str] = set()
+        for identity in device.connections | device.identifiers:
+            candidates.update(identity_index.get(identity, ()))
+        for candidate_id in sorted(candidates, key=pool_positions.__getitem__):
+            if candidate_id in members:
                 continue
-            members.add(candidate.id)
+            candidate = device_registry.async_get(
+                candidate_id, include_child_devices=False
+            )
+            if candidate is None:
+                # Merged into an earlier group.
+                continue
+            members.add(candidate_id)
             group.append(candidate)
             frontier.append(candidate)
     survivor = seed

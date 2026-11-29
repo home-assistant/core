@@ -250,9 +250,9 @@ async def test_subentry_flow_adds_router(
     }
 
 
+@pytest.mark.usefixtures("mock_ubus_by_host")
 async def test_subentry_flow_refuses_data_host_on_legacy_entry(
     hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
 ) -> None:
     """Test the legacy entry's router flow refuses its own data host.
 
@@ -262,7 +262,6 @@ async def test_subentry_flow_refuses_data_host_on_legacy_entry(
     converts that router into a subentry. The flow itself refuses the
     host the data still carries, which the conversion would claim.
     """
-    _mock, _ubus = mock_ubus_by_host
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST)
     entry.add_to_hass(hass)
     result = await hass.config_entries.subentries.async_init(
@@ -484,7 +483,8 @@ async def test_subentry_reconfigure_updates_data_and_repolls(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    await hass.async_block_till_done()
+    # The repoll is an entry-owned background task a plain block skips.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The entry update listener repolled the hub, so the new router is
     # polled and the old host is no longer polled.
@@ -496,13 +496,12 @@ async def test_subentry_reconfigure_updates_data_and_repolls(
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 1
 
 
+@pytest.mark.usefixtures("mock_ubus_by_host")
 async def test_subentry_reconfigure_updates_unique_id(
     hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test reconfiguring a router moves its duplicate-host detection."""
-    _mock, _ubus = mock_ubus_by_host
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -538,13 +537,12 @@ async def test_subentry_reconfigure_updates_unique_id(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_ubus_by_host")
 async def test_subentry_reconfigure_host_collision_form_error(
     hass: HomeAssistant,
     two_router_hub: MockConfigEntry,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
 ) -> None:
     """Test reconfiguring a router to another subentry's host is a form error."""
-    _mock, _ubus = mock_ubus_by_host
     two_router_hub.add_to_hass(hass)
     subentry_a = next(
         subentry
@@ -572,9 +570,9 @@ async def test_subentry_reconfigure_host_collision_form_error(
     assert result["reason"] == "reconfigure_successful"
 
 
+@pytest.mark.usefixtures("mock_ubus_by_host")
 async def test_subentry_reconfigure_refuses_data_host_form_error(
     hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
 ) -> None:
     """Test reconfiguring a router to the host in the entry's data is refused.
 
@@ -582,7 +580,6 @@ async def test_subentry_reconfigure_refuses_data_host_form_error(
     subentry on setup, so reconfiguring another subentry to that host
     would collide with the converted one.
     """
-    _mock, _ubus = mock_ubus_by_host
     entry = MockConfigEntry(
         domain=DOMAIN,
         data=MOCK_CONFIG,
