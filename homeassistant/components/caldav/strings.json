@@ -47,6 +47,9 @@
     "item_changed": {
       "message": "The to-do item was changed or deleted on the server in the meantime. Check the list and try again."
     },
+    "item_unreadable": {
+      "message": "The iCalendar data of a to-do item on the server is invalid."
+    },
     "unexpected_response": {
       "message": "Unexpected response from the CalDAV server"
     }

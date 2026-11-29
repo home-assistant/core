@@ -186,13 +186,16 @@ def _prepare_update(shown: str, todo: Todo) -> bool:
 
     If none did and icalendar can read the todo, the occurrence the list
     shows is moved to the front, where the update writes. A todo icalendar
-    can't read counts as changed if its data differs.
+    can't read counts as changed if its data differs, else it raises the error
+    for an unreadable item.
     """
     try:
         shown_values = _written_values(shown)
         values = _written_values(todo.data)
-    except ValueError:
-        return shown == todo.data
+    except ValueError as err:
+        if shown == todo.data:
+            raise _unreadable_error() from err
+        return False
     if shown_values != values:
         return False
     # vobject, which the list is read with, shows the first occurrence
@@ -229,6 +232,13 @@ def _save_todo(todo: Todo) -> tuple[str, TodoItem | None]:
 def _changed_elsewhere_error() -> HomeAssistantError:
     """Return the error for an item changed elsewhere."""
     return HomeAssistantError(translation_domain=DOMAIN, translation_key="item_changed")
+
+
+def _unreadable_error() -> HomeAssistantError:
+    """Return the error for an item icalendar can't read."""
+    return HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="item_unreadable"
+    )
 
 
 def _sort_position(todo: Any) -> int:
@@ -461,6 +471,9 @@ class WebDavTodoListEntity(TodoListEntity):
             except NotFoundError as err:
                 self._read_again()
                 raise _changed_elsewhere_error() from err
+            except ValueError as err:
+                self._read_again()
+                raise _unreadable_error() from err
             except (
                 caldav_requests.exceptions.ConnectionError,
                 caldav_requests.exceptions.Timeout,
@@ -492,11 +505,13 @@ class WebDavTodoListEntity(TodoListEntity):
                 vtodo.pop("DESCRIPTION", None)
             try:
                 data, saved = await self.hass.async_add_executor_job(_save_todo, todo)
-            # caldav raises ConsistencyError for a todo that is gone by then
+            # caldav looks the todo up again, which raises ConsistencyError if it is
+            # gone by then and ValueError if icalendar can't read it
             except (
                 ConsistencyError,
                 ETagMismatchError,
                 ScheduleTagMismatchError,
+                ValueError,
             ) as err:
                 self._read_again()
                 raise _changed_elsewhere_error() from err
@@ -530,6 +545,9 @@ class WebDavTodoListEntity(TodoListEntity):
             except NotFoundError as err:
                 self._read_again()
                 raise _changed_elsewhere_error() from err
+            except ValueError as err:
+                self._read_again()
+                raise _unreadable_error() from err
             except (
                 caldav_requests.exceptions.ConnectionError,
                 caldav_requests.exceptions.Timeout,
@@ -591,18 +609,17 @@ class WebDavTodoListEntity(TodoListEntity):
                 items, todos = await self.hass.async_add_executor_job(
                     _move_todo, self._calendar, uid, previous_uid
                 )
+            except ValueError as err:
+                self._read_again()
+                raise _unreadable_error() from err
             except (
                 caldav_requests.exceptions.ConnectionError,
                 caldav_requests.exceptions.Timeout,
                 DAVError,
-                ValueError,
             ) as err:
                 raise HomeAssistantError(f"CalDAV lookup error: {err}") from err
             except HomeAssistantError as err:
-                self._writes += 1
-                self.hass.async_create_task(
-                    self.async_update_ha_state(force_refresh=True)
-                )
+                self._read_again()
                 if listed:
                     raise _changed_elsewhere_error() from err
                 raise

@@ -758,6 +758,7 @@ async def test_update_item_failure(
     [
         (DAVError, "CalDAV lookup error"),
         (NotFoundError, "changed or deleted on the server"),
+        (ValueError, "on the server is invalid"),
     ],
 )
 async def test_update_item_lookup_failure(
@@ -848,6 +849,7 @@ async def test_remove_item(
     [
         ([TODO_NEEDS_ACTION], DAVError, "CalDAV lookup error"),
         ([TODO_NEEDS_ACTION], NotFoundError, "changed or deleted on the server"),
+        ([TODO_NEEDS_ACTION], ValueError, "on the server is invalid"),
     ],
 )
 async def test_remove_item_lookup_failure(
@@ -2237,7 +2239,7 @@ async def test_move_item_past_unreadable_item(
     )
     resp = await client.receive_json()
     assert resp["error"]["code"] == "failed"
-    assert resp["error"]["message"].startswith("CalDAV lookup error")
+    assert resp["error"]["message"] == ITEM_UNREADABLE
     assert not dav_client.put.called
 
 
@@ -2291,6 +2293,12 @@ class FakeServer:
         # A report is XML, which can't hold most control characters
         data = re.sub("[\x00-\x08\x0b\x0c\x0e-\x1f]", "", self.todos[uid])
         return Todo(self._dav_client, f"{uid}.ics", data, self._calendar, props=props)
+
+    def lookup_read_by_icalendar(self, uid: str) -> Todo:
+        """Return a todo as caldav's lookup does, which reads it with icalendar."""
+        todo = self.lookup(uid)
+        _ = todo.icalendar_component
+        return todo
 
     def search(self, **kwargs: Any) -> list[Todo]:
         """Return all todos with their ETags."""
@@ -2393,6 +2401,8 @@ ITEM_CHANGED = (
     "The to-do item was changed or deleted on the server in the meantime. "
     "Check the list and try again"
 )
+
+ITEM_UNREADABLE = "The iCalendar data of a to-do item on the server is invalid"
 CHANGED_ELSEWHERE = {
     "uid": "a",
     "summary": "a",
@@ -2629,19 +2639,99 @@ async def test_remove_item_goes_through(
     assert list(server.todos) == ["b"]
 
 
-async def test_update_item_icalendar_cant_read_isnt_refused_as_changed(
+async def test_update_item_icalendar_cant_read_gives_unreadable_error(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     server: FakeServer,
 ) -> None:
-    """Test an update of an unchanged item icalendar can't read isn't refused as changed."""
+    """Test an update of an unchanged item icalendar can't read gives the error for it."""
     server.store_ics("a", ONLY_VOBJECT_READS)
     await hass.config_entries.async_setup(config_entry.entry_id)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(HomeAssistantError) as err:
         await update_item(hass, "a", **{ATTR_STATUS: "completed"})
 
+    assert err.value.translation_key == "item_unreadable"
     assert server.todos["a"] == ONLY_VOBJECT_READS
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        pytest.param(
+            TodoServices.UPDATE_ITEM,
+            {ATTR_ITEM: "a", ATTR_STATUS: "completed"},
+            id="update",
+        ),
+        pytest.param(TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}, id="remove"),
+    ],
+)
+async def test_write_item_made_unreadable_elsewhere_reads_list_again(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+    service: TodoServices,
+    data: dict[str, Any],
+) -> None:
+    """Test a write of an item made unreadable elsewhere fails and reads the list again."""
+    server.store("a")
+    calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    server.store("a", "PRIORITY:high", "DESCRIPTION:Added elsewhere")
+    stored = dict(server.todos)
+    calendar.get_todo_by_uid.side_effect = server.lookup_read_by_icalendar
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            TODO_DOMAIN,
+            service,
+            data,
+            target={TargetKey.ENTITY_ID: TEST_ENTITY},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    assert str(err.value) == ITEM_UNREADABLE
+    assert server.todos == stored
+    assert await get_items(hass) == [CHANGED_ELSEWHERE]
+
+
+async def test_move_item_made_unreadable_elsewhere_reads_list_again(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendar: Mock,
+    server: FakeServer,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a move of an item made unreadable elsewhere fails and reads the list again."""
+    server.store("a", "X-APPLE-SORT-ORDER:100")
+    server.store("b", "X-APPLE-SORT-ORDER:200")
+    calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    server.store(
+        "a", "X-APPLE-SORT-ORDER:100", "PRIORITY:high", "DESCRIPTION:Added elsewhere"
+    )
+    stored = dict(server.todos)
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "todo/item/move",
+            "entity_id": TEST_ENTITY,
+            "uid": "a",
+            "previous_uid": "b",
+        }
+    )
+    resp = await client.receive_json()
+    await hass.async_block_till_done()
+
+    assert resp["error"]["message"] == ITEM_UNREADABLE
+    assert server.todos == stored
+    assert await get_items(hass) == [
+        CHANGED_ELSEWHERE,
+        {"uid": "b", "summary": "b", "status": "needs_action"},
+    ]
 
 
 async def test_update_item_repaired_elsewhere_goes_through_once_read(
@@ -3409,31 +3499,48 @@ async def test_write_item_removed_elsewhere(
     assert await get_items(hass) == []
 
 
-async def test_update_item_removed_elsewhere_after_lookup(
+@pytest.mark.parametrize(
+    ("change", "expected_items"),
+    [
+        pytest.param(lambda server: server.todos.pop("a"), [], id="removed"),
+        pytest.param(
+            lambda server: server.store(
+                "a", "PRIORITY:high", "DESCRIPTION:Added elsewhere"
+            ),
+            [CHANGED_ELSEWHERE],
+            id="made_unreadable",
+        ),
+    ],
+)
+async def test_update_item_changed_elsewhere_after_lookup(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     calendar: Mock,
     server: FakeServer,
+    change: Callable[[FakeServer], Any],
+    expected_items: list[dict[str, Any]],
 ) -> None:
-    """Test an update of an item removed after its lookup shows the list without it."""
+    """Test an update of an item removed or made unreadable after its lookup is refused."""
     server.store("a")
     calendar.get_objects_by_sync_token.return_value = sync_report("token-1")
     await hass.config_entries.async_setup(config_entry.entry_id)
+    stored: dict[str, str] = {}
 
-    def remove_after_lookup(uid: str) -> Todo:
+    def change_after_lookup(uid: str) -> Todo:
         todo = server.lookup(uid)
-        calendar.get_todo_by_uid.side_effect = server.lookup
-        del server.todos[uid]
+        calendar.get_todo_by_uid.side_effect = server.lookup_read_by_icalendar
+        change(server)
+        stored.update(server.todos)
         return todo
 
-    calendar.get_todo_by_uid.side_effect = remove_after_lookup
+    calendar.get_todo_by_uid.side_effect = change_after_lookup
     with pytest.raises(HomeAssistantError) as err:
         await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
     await hass.async_block_till_done()
 
     assert err.value.translation_key == "item_changed"
-    assert server.todos == {}
-    assert await get_items(hass) == []
+    assert server.todos == stored
+    assert await get_items(hass) == expected_items
 
 
 async def test_update_item_again_while_it_is_saved(
