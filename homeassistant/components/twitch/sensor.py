@@ -37,7 +37,13 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
 
     async_add_entities(
-        TwitchSensor(coordinator, channel_id) for channel_id in coordinator.data
+        [
+            *(
+                TwitchSensor(coordinator, channel_id)
+                for channel_id in coordinator.data.channels
+            ),
+            TwitchSensor(coordinator, coordinator.current_user.id),
+        ]
     )
 
 
