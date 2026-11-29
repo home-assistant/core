@@ -11,7 +11,11 @@ from homeassistant.components.bluetooth.match import ADDRESS, BluetoothCallbackM
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, IDLE_UPDATE_INTERVAL, RUNNING_UPDATE_INTERVAL
 
@@ -69,6 +73,11 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
                 self.hass, self._async_handle_advertisement, self.client.address
             )
         )
+        self.config_entry.async_on_unload(
+            bluetooth.async_track_unavailable(
+                self.hass, self._async_handle_unavailable, self.client.address
+            )
+        )
         # Config entries are not unloaded when Home Assistant stops.
         self._unsub_stop = self.hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, self._async_handle_stop
@@ -107,6 +116,13 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
         self._recovering = True
         self.hass.async_create_task(self._async_recover(), eager_start=False)
 
+    @callback
+    def _async_handle_unavailable(
+        self, service_info: bluetooth.BluetoothServiceInfoBleak
+    ) -> None:
+        # Out of range ends the outage: retry a returning cooker right away.
+        self._failed_reads = 0
+
     async def _async_recover(self) -> None:
         try:
             await self.async_request_refresh()
@@ -129,7 +145,7 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
             self.hass, self.client.address, connectable=True
         ):
             self.update_interval = IDLE_UPDATE_INTERVAL
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="device_not_in_range",
                 translation_placeholders={"address": self.client.address},
