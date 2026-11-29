@@ -216,6 +216,57 @@ async def test_reconfigure_form_port(
     assert get_schema_suggested_value(schema, CONF_PORT) == suggested_port
 
 
+@pytest.mark.parametrize(
+    "config_entry_data",
+    [
+        {
+            CONF_PROTOCOL: "http",
+            CONF_HOST: DEFAULT_HOST,
+            CONF_USERNAME: "root",
+            CONF_PASSWORD: "pass",
+            CONF_PORT: 8080,
+            CONF_MODEL: MODEL,
+            CONF_NAME: NAME,
+        }
+    ],
+)
+async def test_reconfigure_cleared_port_after_cannot_connect(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Keep a cleared custom port empty after a failed reconfigure attempt."""
+    result = await config_entry_setup.start_reconfigure_flow(hass)
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_PORT) == 8080
+
+    user_input = {
+        CONF_PROTOCOL: "https",
+        CONF_HOST: DEFAULT_HOST,
+        CONF_USERNAME: "root",
+        CONF_PASSWORD: "pass",
+    }
+    with patch(
+        "homeassistant.components.axis.config_flow.get_axis_api",
+        side_effect=config_flow.CannotConnect,
+    ) as mock_get_axis_api:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=user_input
+        )
+
+    assert mock_get_axis_api.call_args.args[1][CONF_PORT] == 443
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_PORT) is None
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry_setup.data[CONF_PROTOCOL] == "https"
+    assert config_entry_setup.data[CONF_PORT] == 443
+
+
 @pytest.mark.usefixtures("mock_default_requests")
 async def test_flow_manual_configuration(hass: HomeAssistant) -> None:
     """Test that config flow works."""

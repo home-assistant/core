@@ -147,7 +147,9 @@ class AxisFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id="user",
             description_placeholders=self.config,
             data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(data), user_input
+                probatio.Schema(data),
+                # An omitted port must not bring back an earlier suggestion
+                user_input and {CONF_PORT: None} | user_input,
             ),
             errors=errors,
         )
