@@ -71,7 +71,8 @@ EVENT_PROG_DELAYED_START = {
     },
     EventType.EVENT: {
         EventKey.BSH_COMMON_OPTION_REMAINING_PROGRAM_TIME: 30,
-        EventKey.BSH_COMMON_OPTION_PROGRAM_PROGRESS: 0,
+        # The appliance counts the wait in the program progress
+        EventKey.BSH_COMMON_OPTION_PROGRAM_PROGRESS: 12,
     },
 }
 
