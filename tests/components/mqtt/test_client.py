@@ -1477,6 +1477,7 @@ async def test_repair_issue_if_broker_does_not_support_mqtt_v5(
 ) -> None:
     """Test a repair issue is raised if the broker does not support MQTT v5."""
     mqtt_client_mock = setup_with_birth_msg_client_mock
+    mqtt_client_mock.reconnect.reset_mock()
     mqtt_client_mock.on_disconnect(Mock(), None, 0, MockMqttReasonCode(), None)
     mqtt_client_mock.on_connect(
         Mock(),
@@ -1487,6 +1488,12 @@ async def test_repair_issue_if_broker_does_not_support_mqtt_v5(
         ),
     )
     await hass.async_block_till_done()
+    # The reconnect loop is stopped
+    async_fire_time_changed(
+        hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS)
+    )
+    await hass.async_block_till_done()
+    mqtt_client_mock.reconnect.assert_not_called()
     assert (
         "Unable to connect to the MQTT broker: Unsupported protocol version"
         in caplog.text
