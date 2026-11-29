@@ -57,6 +57,18 @@
       "green": {
         "name": "Green"
       },
+      "hdmi_1": {
+        "name": "Source: HDMI 1"
+      },
+      "hdmi_2": {
+        "name": "Source: HDMI 2"
+      },
+      "hdmi_3": {
+        "name": "Source: HDMI 3"
+      },
+      "hdmi_4": {
+        "name": "Source: HDMI 4"
+      },
       "home": {
         "name": "[%key:common::entity::button::home::name%]"
       },
@@ -128,6 +140,9 @@
       },
       "tools": {
         "name": "Tools"
+      },
+      "tv": {
+        "name": "Source: TV"
       },
       "up": {
         "name": "[%key:common::entity::button::up::name%]"
