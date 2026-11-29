@@ -192,6 +192,22 @@ async def test_migrate_device_id_no_serial(
     assert device.manufacturer == variant.manufacturer
 
 
+async def test_device_info_includes_homekit_id_as_mac_address(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Test the device registry includes the HomeKit id as a MAC connection."""
+    accessories = await setup_accessories_from_file(hass, "hue_bridge.json")
+    config_entry, _ = await setup_test_accessories(hass, accessories)
+
+    device = device_registry.async_get_device_by_identifier(
+        (IDENTIFIER_ACCESSORY_ID, "00:00:00:00:00:00:aid:1"),
+        config_entry.entry_id,
+    )
+
+    assert device is not None
+    assert (dr.CONNECTION_NETWORK_MAC, "00:00:00:00:00:00") in device.connections
+
+
 @pytest.fixture
 def allow_deprecated_device_registry_apis() -> Generator[None]:
     """Allow tests to call the deprecated device registry APIs without raising.
