@@ -6,6 +6,8 @@ from aiopjlink2 import (
     PJLinkAuthenticationError,
     PJLinkConnectionClosedError,
     PJLinkNoConnectionError,
+    PJLinkProtocolError,
+    PJLinkUnexpectedValueError,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -68,6 +70,8 @@ async def test_user_flow_aborts_if_already_configured(
         (PJLinkAuthenticationError, "invalid_auth"),
         (PJLinkNoConnectionError, "cannot_connect"),
         (PJLinkConnectionClosedError, "cannot_connect"),
+        (PJLinkProtocolError, "unknown"),
+        (PJLinkUnexpectedValueError, "unknown"),
         (Exception, "unknown"),
     ],
 )

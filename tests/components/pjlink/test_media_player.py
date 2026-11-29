@@ -60,6 +60,7 @@ async def test_offline_initialization(
 @pytest.mark.parametrize(
     "error",
     [
+        PJLinkNoConnectionError,
         PJLinkConnectionClosedError,
         PJLinkProtocolError,
         PJLinkNotReadyError,
