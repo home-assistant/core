@@ -156,7 +156,7 @@ async def async_setup_entry(
                 FibaroBatterySensor(device, BATTERY_SENSOR_TYPE, controller)
             )
 
-    async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class FibaroSensor(FibaroEntity, SensorEntity):
@@ -182,9 +182,9 @@ class FibaroSensor(FibaroEntity, SensorEntity):
                 )
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
         with suppress(TypeError):
             self._attr_native_value = self.fibaro_device.value.float_value()
 
@@ -199,7 +199,7 @@ class FibaroAdditionalSensor(FibaroEntity, SensorEntity):
         controller: FibaroController,
     ) -> None:
         """Initialize the sensor."""
-        super().__init__(fibaro_device, controller)
+        super().__init__(fibaro_device, controller, use_child_device_info=True)
         self.entity_description = entity_description
 
         # To differentiate additional sensors from main sensors they need
@@ -208,9 +208,9 @@ class FibaroAdditionalSensor(FibaroEntity, SensorEntity):
         self._attr_unique_id = f"{self._attr_unique_id}_{entity_description.key}"
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
         with suppress(KeyError, ValueError):
             self._attr_native_value = convert(
                 self.fibaro_device.properties[self.entity_description.key],

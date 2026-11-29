@@ -4,6 +4,7 @@ import logging
 from typing import Any, cast, override
 
 from pyvesync.base_devices import VeSyncFanBase, VeSyncPurifier
+from pyvesync.const import DeviceStatus
 from pyvesync.devices.vesyncpurifier import VeSyncAirBaseV2
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
@@ -145,20 +146,26 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
     @override
     def is_on(self) -> bool:
         """Return True if device is on."""
-        return self.device.state.device_status == "on"
+        return self.device.state.device_status == DeviceStatus.ON
 
     @property
     @override
     def oscillating(self) -> bool:
         """Return True if device is oscillating."""
         # Tower fans report a single-axis oscillation status.
-        if rgetattr(self.device, "state.oscillation_status") == "on":
+        if rgetattr(self.device, "state.oscillation_status") == DeviceStatus.ON:
             return True
         # Pedestal fans report vertical and horizontal oscillation separately;
         # the fan is considered oscillating when either axis is active.
-        if rgetattr(self.device, "state.vertical_oscillation_status") == "on":
+        if (
+            rgetattr(self.device, "state.vertical_oscillation_status")
+            == DeviceStatus.ON
+        ):
             return True
-        return rgetattr(self.device, "state.horizontal_oscillation_status") == "on"
+        return (
+            rgetattr(self.device, "state.horizontal_oscillation_status")
+            == DeviceStatus.ON
+        )
 
     @property
     @override
@@ -250,48 +257,24 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
         """
         if percentage == 0:
             # Turning off is a special case: do not set speed or mode
-            if not await self.device.turn_off():
-                if self.device.last_response:
-                    raise HomeAssistantError(
-                        "An error occurred while turning off: "
-                        + self.device.last_response.message
-                    )
-                raise HomeAssistantError("Failed to turn off fan, no response found.")
+            await self._async_send_command(self.device.turn_off())
             self.async_write_ha_state()
             return
 
         # If the fan is off, turn it on first
         if not self.device.is_on:
-            if not await self.device.turn_on():
-                if self.device.last_response:
-                    raise HomeAssistantError(
-                        "An error occurred while turning on: "
-                        + self.device.last_response.message
-                    )
-                raise HomeAssistantError("Failed to turn on fan, no response found.")
+            await self._async_send_command(self.device.turn_on())
 
         # Switch to manual mode if not already set
         if self.device.state.mode not in (VS_FAN_MODE_MANUAL, VS_FAN_MODE_NORMAL):
-            if not await self.device.set_manual_mode():
-                if self.device.last_response:
-                    raise HomeAssistantError(
-                        "An error occurred while setting manual mode."
-                        + self.device.last_response.message
-                    )
-                raise HomeAssistantError(
-                    "Failed to set manual mode, no response found."
-                )
+            await self._async_send_command(self.device.set_manual_mode())
 
         # Calculate the speed level and set it
-        if not await self.device.set_fan_speed(
-            percentage_to_ordered_list_item(self.device.fan_levels, percentage)
-        ):
-            if self.device.last_response:
-                raise HomeAssistantError(
-                    "An error occurred while changing fan speed: "
-                    + self.device.last_response.message
-                )
-            raise HomeAssistantError("Failed to set fan speed, no response found.")
+        await self._async_send_command(
+            self.device.set_fan_speed(
+                percentage_to_ordered_list_item(self.device.fan_levels, percentage)
+            )
+        )
 
         self.async_write_ha_state()
 
@@ -305,31 +288,28 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
             )
 
         if not self.device.is_on:
-            await self.device.turn_on()
+            await self._async_send_command(self.device.turn_on())
 
-        vs_mode = self._ha_to_vs_mode_map.get(preset_mode)
-        success = False
-        if vs_mode == VS_FAN_MODE_AUTO:
-            success = await self.device.set_auto_mode()
-        elif vs_mode == VS_FAN_MODE_SLEEP:
-            success = await self.device.set_sleep_mode()
-        elif vs_mode == VS_FAN_MODE_PET:
-            if hasattr(self.device, "set_pet_mode"):
-                success = await self.device.set_pet_mode()
-        elif vs_mode == VS_FAN_MODE_TURBO:
-            success = await self.device.set_turbo_mode()
-        elif vs_mode == VS_FAN_MODE_NORMAL:
-            if hasattr(self.device, "set_normal_mode"):
-                success = await self.device.set_normal_mode()
-        elif vs_mode == VS_FAN_MODE_ECO:
-            success = await self.device.set_mode(VS_FAN_MODE_ECO)
-
-        if not success:
-            if self.device.last_response:
-                raise HomeAssistantError(self.device.last_response.message)
-            raise HomeAssistantError("Failed to set preset mode, no response found.")
-
+        await self._async_send_command(
+            self._async_set_vs_mode(self._ha_to_vs_mode_map.get(preset_mode))
+        )
         self.async_write_ha_state()
+
+    async def _async_set_vs_mode(self, vs_mode: str | None) -> bool:
+        """Send the VeSync command for a preset mode."""
+        if vs_mode == VS_FAN_MODE_AUTO:
+            return await self.device.set_auto_mode()
+        if vs_mode == VS_FAN_MODE_SLEEP:
+            return await self.device.set_sleep_mode()
+        if vs_mode == VS_FAN_MODE_PET and hasattr(self.device, "set_pet_mode"):
+            return await self.device.set_pet_mode()
+        if vs_mode == VS_FAN_MODE_TURBO:
+            return await self.device.set_turbo_mode()
+        if vs_mode == VS_FAN_MODE_NORMAL and hasattr(self.device, "set_normal_mode"):
+            return await self.device.set_normal_mode()
+        if vs_mode == VS_FAN_MODE_ECO:
+            return await self.device.set_mode(VS_FAN_MODE_ECO)
+        return False
 
     @override
     async def async_turn_on(
@@ -343,11 +323,7 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
             await self.async_set_preset_mode(preset_mode)
             return
         if percentage is None:
-            success = await self.device.turn_on()
-            if not success:
-                if self.device.last_response:
-                    raise HomeAssistantError(self.device.last_response.message)
-                raise HomeAssistantError("Failed to turn on fan, no response found.")
+            await self._async_send_command(self.device.turn_on())
             self.async_write_ha_state()
         else:
             await self.async_set_percentage(percentage)
@@ -355,11 +331,7 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
-        success = await self.device.turn_off()
-        if not success:
-            if self.device.last_response:
-                raise HomeAssistantError(self.device.last_response.message)
-            raise HomeAssistantError("Failed to turn off fan, no response found.")
+        await self._async_send_command(self.device.turn_off())
         self.async_write_ha_state()
 
     @override
@@ -372,21 +344,15 @@ class VeSyncFanHA(VeSyncBaseEntity[VeSyncFanBase | VeSyncPurifier], FanEntity):
             or rgetattr(self.device, "state.horizontal_oscillation_status") is not None
         ):
             device = cast(VeSyncFanBase, self.device)
-            vertical_ok = await device.toggle_vertical_oscillation(oscillating)
-            horizontal_ok = await device.toggle_horizontal_oscillation(oscillating)
-            if not vertical_ok or not horizontal_ok:
-                if self.device.last_response:
-                    raise HomeAssistantError(self.device.last_response.message)
-                raise HomeAssistantError(
-                    "Failed to set oscillation, no response found."
-                )
+            await self._async_send_command(
+                device.toggle_vertical_oscillation(oscillating)
+            )
+            await self._async_send_command(
+                device.toggle_horizontal_oscillation(oscillating)
+            )
             self.async_write_ha_state()
             return
         if not hasattr(self.device, "toggle_oscillation"):
             raise HomeAssistantError("Oscillation not supported by this device.")
-        success = await self.device.toggle_oscillation(oscillating)
-        if not success:
-            if self.device.last_response:
-                raise HomeAssistantError(self.device.last_response.message)
-            raise HomeAssistantError("Failed to set oscillation, no response found.")
+        await self._async_send_command(self.device.toggle_oscillation(oscillating))
         self.async_write_ha_state()
