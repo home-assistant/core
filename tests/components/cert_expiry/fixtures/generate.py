@@ -137,6 +137,19 @@ _ca_key_usage = x509.KeyUsage(
     decipher_only=False,
 )
 
+# Static-RSA cipher suites need keyEncipherment.
+_leaf_key_usage = x509.KeyUsage(
+    digital_signature=True,
+    content_commitment=False,
+    key_encipherment=True,
+    data_encipherment=False,
+    key_agreement=False,
+    key_cert_sign=False,
+    crl_sign=False,
+    encipher_only=False,
+    decipher_only=False,
+)
+
 
 class CredentialFactory:
     """Builds a signed certificate for a key."""
@@ -257,22 +270,16 @@ class LeafCredentialFactory(ChildCredentialFactory):
                 x509.SubjectAlternativeName([x509.DNSName(self.common_name)]),
                 critical=False,
             )
-            # Static-RSA cipher suites need keyEncipherment.
-            .add_extension(
-                x509.KeyUsage(
-                    digital_signature=True,
-                    content_commitment=False,
-                    key_encipherment=True,
-                    data_encipherment=False,
-                    key_agreement=False,
-                    key_cert_sign=False,
-                    crl_sign=False,
-                    encipher_only=False,
-                    decipher_only=False,
-                ),
-                critical=True,
-            )
+            .add_extension(_leaf_key_usage, critical=True)
         )
+
+
+class CommonNameOnlyLeafCredentialFactory(ChildCredentialFactory):
+    """Builds a leaf certificate with no subjectAltName, naming the host only in its CN."""
+
+    @override
+    def _create_builder(self) -> x509.CertificateBuilder:
+        return super()._create_builder().add_extension(_leaf_key_usage, critical=True)
 
 
 def _write_scenario(
@@ -281,10 +288,20 @@ def _write_scenario(
     key_factory: KeyFactory,
     chain: x509.Certificate | None = None,
 ) -> None:
-    credential_factory = LeafCredentialFactory(
-        HOSTNAME, key_factory.create_key(), key_factory.key_type, issuer
+    _write_credential_scenario(
+        name,
+        LeafCredentialFactory(
+            HOSTNAME, key_factory.create_key(), key_factory.key_type, issuer
+        ),
+        chain,
     )
 
+
+def _write_credential_scenario(
+    name: str,
+    credential_factory: CredentialFactory,
+    chain: x509.Certificate | None = None,
+) -> None:
     credential = credential_factory.create_credential()
 
     credential.write_files(SCENARIOS_DIR / name, chain)
@@ -343,6 +360,14 @@ def main() -> None:
         "legacy_cipher_only_server",
         intermediate,
         rsa_key_factory,
+        chain=intermediate.cert,
+    )
+
+    _write_credential_scenario(
+        "common_name_only_leaf",
+        CommonNameOnlyLeafCredentialFactory(
+            HOSTNAME, ec_key_factory.create_key(), ec_key_factory.key_type, intermediate
+        ),
         chain=intermediate.cert,
     )
 

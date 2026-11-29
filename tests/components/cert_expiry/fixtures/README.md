@@ -27,8 +27,9 @@ Commit the whole result.
 ## Adding a scenario
 
 1. Add a `_write_scenario("<name>", <issuer>, <key factory>, ...)` call to
-   `main()` in `generate.py`. Add a new credential factory there if the
-   scenario needs a different certificate shape.
+   `main()` in `generate.py`. If the scenario needs a different certificate
+   shape, add a new credential factory there and pass it to
+   `_write_credential_scenario("<name>", <factory>, ...)` instead.
 2. Regenerate.
 3. Load it in a test with `load_scenario("<name>")` from `../cert_helpers.py`
    and serve it with `local_tls_server(server_context(...))`.

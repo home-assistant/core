@@ -275,6 +275,22 @@ def test_verify_cert(scenario: str, verified: bool) -> None:
     assert (error is None) == verified
 
 
+def test_verify_cert_without_san_is_untrusted() -> None:
+    """A certificate with only a CN is rejected, as browsers do.
+
+    Chrome stopped falling back to the subject CN in v58, so cert_expiry
+    deliberately does not either.
+    """
+    cert = load_scenario("common_name_only_leaf")
+    leaf, *intermediates = x509.load_pem_x509_certificates(cert.certfile.read_bytes())
+    verifier = HandshakePolicyVerifier(trusted_context(), "localhost")
+    assert verifier.verify_cert(leaf, intermediates) == (
+        "validation failed: missing required extension: leaf server certificate has"
+        " no subjectAltName (encountered processing"
+        " <Certificate(subject=<Name(CN=localhost)>, ...)>)"
+    )
+
+
 @pytest.mark.usefixtures("socket_enabled")
 async def test_async_get_cert_verify_cert_full_chain(hass: HomeAssistant) -> None:
     """verify_cert trusts a leaf whose intermediate arrived via the real handshake.
