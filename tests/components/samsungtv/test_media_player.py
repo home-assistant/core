@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import timedelta
+import logging
 from unittest.mock import DEFAULT as DEFAULT_MOCK, AsyncMock, Mock, call, patch
 
 from async_upnp_client.exceptions import (
@@ -1572,54 +1573,46 @@ async def test_upnp_failed_re_subscribe_events(
 
 
 @pytest.mark.usefixtures("rest_api", "upnp_notify_server", "remote_websocket")
-async def test_upnp_re_subscribe_backoff(
+async def test_upnp_re_subscribe_failure_logged_once(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     dmr_device: Mock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test failed re-subscriptions back off instead of retrying on every update."""
+    """Test repeated re-subscription failures are only logged once at info level."""
     await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
     assert hass.states.get(ENTITY_ID).state == STATE_ON
     assert dmr_device.async_subscribe_services.call_count == 1
 
-    async def _tick(seconds: int) -> None:
-        freezer.tick(timedelta(seconds=seconds))
+    async def _tick() -> None:
+        freezer.tick(timedelta(seconds=10))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
+
+    def _info_messages() -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno == logging.INFO and "DMR events" in record.getMessage()
+        ]
 
     # The subscription is lost while the TV stays on, and the TV refuses it
     dmr_device.is_subscribed = False
     dmr_device.async_subscribe_services.side_effect = UpnpCommunicationError
 
-    await _tick(10)
-    assert dmr_device.async_subscribe_services.call_count == 2
-
-    # No retry on the next updates while backing off (30 s)
-    await _tick(10)
-    await _tick(10)
-    assert dmr_device.async_subscribe_services.call_count == 2
-    await _tick(10)
-    assert dmr_device.async_subscribe_services.call_count == 3
-
-    # The backoff doubles after each failure (60 s)
-    for _ in range(5):
-        await _tick(10)
-    assert dmr_device.async_subscribe_services.call_count == 3
-    await _tick(10)
+    for _ in range(3):
+        await _tick()
     assert dmr_device.async_subscribe_services.call_count == 4
+    assert len(_info_messages()) == 1
+    assert "Device rejected re-subscription" in _info_messages()[0]
 
-    # A successful re-subscription resets the backoff
+    # A successful re-subscription is logged once
     def _subscribe(auto_resubscribe: bool = False) -> None:
         dmr_device.is_subscribed = True
 
     dmr_device.async_subscribe_services.side_effect = _subscribe
-    await _tick(120)
+    await _tick()
+    await _tick()
     assert dmr_device.async_subscribe_services.call_count == 5
-    assert dmr_device.is_subscribed
-
-    dmr_device.is_subscribed = False
-    dmr_device.async_subscribe_services.side_effect = UpnpCommunicationError
-    await _tick(10)
-    assert dmr_device.async_subscribe_services.call_count == 6
-    await _tick(10)
-    assert dmr_device.async_subscribe_services.call_count == 6
+    assert len(_info_messages()) == 2
+    assert "re-subscribed" in _info_messages()[1]
