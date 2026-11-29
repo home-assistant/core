@@ -24,6 +24,7 @@ from .network_change import (
     async_merge_network,
     async_move_network,
     async_register_border_router_manager,
+    async_rotate_network_key,
 )
 from .pending_dataset import (
     NetworkHold,
@@ -54,6 +55,7 @@ __all__ = [
     "async_merge_network",
     "async_move_network",
     "async_register_border_router_manager",
+    "async_rotate_network_key",
     "async_run_dataset_change",
     "async_update_dataset",
 ]

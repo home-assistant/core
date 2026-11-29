@@ -5,7 +5,8 @@ the network applies it together when the delay runs out, so the whole network
 changes and Thread stays up. Integrations that can write a pending dataset to
 their border routers register a manager for them.
 
-Merging a network into the preferred one hands it the preferred dataset.
+Merging a network into the preferred one hands it the preferred dataset;
+rotating its network key, its own dataset with a new key.
 """
 
 from abc import ABC, abstractmethod
@@ -16,16 +17,19 @@ from datetime import datetime
 from functools import partial
 import logging
 import math
+import secrets
 from typing import TYPE_CHECKING
 
 from python_otbr_api import tlv_parser
 from python_otbr_api.tlv_parser import MeshcopTLVType
 
+from homeassistant.components import zeroconf
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util.hass_dict import HassKey
 
+from . import discovery
 from .const import DOMAIN
 from .dataset_store import (
     DatasetAddResult,
@@ -678,6 +682,75 @@ async def _async_move(
         "Moving Thread network %s onto %s through %s in %s s",
         extended_pan_id,
         target_xpan,
+        router.name,
+        delay,
+    )
+    return delay
+
+
+async def async_rotate_network_key(hass: HomeAssistant, extended_pan_id: str) -> int:
+    """Give a network a new network key; return the seconds until it switches.
+
+    The key is generated here. Refused while a pending dataset of the network
+    propagates and through a router that holds one. The network's dataset
+    with the new key is stamped above the network and everything the store
+    knows of it, and stored once the router took it. The rotation runs to its
+    end, whatever becomes of its caller.
+    """
+    return await async_run_dataset_change(
+        hass, partial(_async_rotate, hass, extended_pan_id.lower())
+    )
+
+
+async def async_other_border_routers(hass: HomeAssistant) -> dict[str, list[str]]:
+    """Return the border routers Home Assistant doesn't manage, by network.
+
+    Named by vendor, as discovery found them; they follow a change of the
+    network, while their vendors' apps may keep their own copy of its
+    credentials. A router is known by its border agent ID; one that
+    advertises none, or whose manager cannot list its routers, counts as not
+    managed.
+    """
+    managed = {
+        router.border_agent_id.lower()
+        for _, router in await _async_routers(hass)
+        if router.border_agent_id
+    }
+    aiozc = await zeroconf.async_get_async_instance(hass)
+    others: dict[str, set[str]] = {}
+    for router in discovery.async_read_zeroconf_cache(aiozc):
+        if (router.border_agent_id or "").lower() not in managed:
+            others.setdefault(router.extended_pan_id.lower(), set()).add(
+                router.vendor_name or router.model_name or router.instance_name
+            )
+    return {network: sorted(names) for network, names in others.items()}
+
+
+async def _async_rotate(hass: HomeAssistant, extended_pan_id: str) -> int:
+    async with async_get_dataset_lock(hass):
+        windows = await async_get_propagation_windows(hass)
+        _check_not_propagating(windows, (extended_pan_id,))
+        manager, router, active, unchanged = await _async_router_on(
+            hass, extended_pan_id
+        )
+        if any(tag not in active for tag in REQUIRED_TLVS):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="router_dataset_incomplete",
+            )
+        rotated = dict(active)
+        rotated[MeshcopTLVType.NETWORKKEY] = tlv_parser.MeshcopTLVItem(
+            MeshcopTLVType.NETWORKKEY, secrets.token_bytes(16)
+        )
+        pending = await _async_stamp(hass, rotated, active, {extended_pan_id})
+        changed, result, delay = await _async_write(
+            hass, windows, manager, router, {extended_pan_id}, pending, unchanged
+        )
+
+    await _async_changed(hass, changed, result, {extended_pan_id})
+    _LOGGER.info(
+        "Rotating the network key of Thread network %s through %s in %s s",
+        extended_pan_id,
         router.name,
         delay,
     )
