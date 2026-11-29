@@ -151,13 +151,17 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
             return error_field
         return None
 
+    async def _async_resolve_serial_port_path(self, port: str) -> str:
+        """Normalize a local device path for identity comparison; proxy URLs stay unchanged."""
+        if not port.startswith("/") or _is_plain_network_dsn(port):
+            return port
+        with contextlib.suppress(OSError):
+            port = await self.hass.async_add_executor_job(os.path.realpath, port)
+        return port
+
     async def _serial_number_for_device(self, device: str) -> str | None:
         """Return the USB serial number for a local device path, if known."""
-        if device.startswith("/"):
-            with contextlib.suppress(OSError):
-                device = await self.hass.async_add_executor_job(
-                    os.path.realpath, device
-                )
+        device = await self._async_resolve_serial_port_path(device)
         ports = await usb.async_scan_serial_ports(self.hass)
         identity = _port_identity(ports, device)
         for port in ports:
@@ -168,19 +172,22 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_abort_entries_match_serial_port(self, device: str) -> None:
         """Abort when another entry uses the same physical serial port."""
         ports = await usb.async_scan_serial_ports(self.hass)
+        device = await self._async_resolve_serial_port_path(device)
         device_identity = _port_identity(ports, device)
         for entry in self._async_current_entries(include_ignore=False):
             if entry.entry_id == self.context.get("entry_id"):
                 continue
             entry_port = entry.data.get(CONF_PORT)
-            if isinstance(entry_port, str) and _port_identity(ports, entry_port) == (
-                device_identity
-            ):
+            if not isinstance(entry_port, str):
+                continue
+            entry_port = await self._async_resolve_serial_port_path(entry_port)
+            if _port_identity(ports, entry_port) == device_identity:
                 raise data_entry_flow.AbortFlow("already_configured")
 
     async def _async_abort_other_entries_match_serial_port(self, device: str) -> None:
         """Abort when another entry uses the same port, excluding the unique_id match."""
         ports = await usb.async_scan_serial_ports(self.hass)
+        device = await self._async_resolve_serial_port_path(device)
         device_identity = _port_identity(ports, device)
         configured = (
             self.hass.config_entries.async_entry_for_domain_unique_id(
@@ -193,9 +200,10 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
             if configured is not None and entry.entry_id == configured.entry_id:
                 continue
             entry_port = entry.data.get(CONF_PORT)
-            if isinstance(entry_port, str) and _port_identity(ports, entry_port) == (
-                device_identity
-            ):
+            if not isinstance(entry_port, str):
+                continue
+            entry_port = await self._async_resolve_serial_port_path(entry_port)
+            if _port_identity(ports, entry_port) == device_identity:
                 raise data_entry_flow.AbortFlow("already_configured")
 
     @override

@@ -1538,6 +1538,57 @@ async def test_flow_usb(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("controller")
+async def test_usbselect_aborts_when_by_path_aliases_existing_tty(
+    hass: HomeAssistant,
+) -> None:
+    """Duplicate detection resolves by-path symlinks before comparing identities."""
+    by_path = "/dev/serial/by-path/usb-Velbus_VMB1USB-1234"
+    tty = "/dev/ttyACME101"
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_PORT: by_path, CONF_VLP_FILE: None},
+    ).add_to_hass(hass)
+
+    def _realpath(path: str) -> str:
+        if path == by_path:
+            return tty
+        return path
+
+    with (
+        patch(
+            "homeassistant.components.velbus.config_flow.os.path.realpath",
+            side_effect=_realpath,
+        ),
+        patch(
+            "homeassistant.components.velbus.config_flow.usb.async_scan_serial_ports",
+            return_value=[
+                SerialDevice(
+                    device="/dev/serial/by-id/usb-Velbus_VMB1USB-1234",
+                    resolved_device=tty,
+                    serial_number="1234",
+                    manufacturer="Velleman",
+                    description="Velbus VMB1USB",
+                )
+            ],
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"next_step_id": "usbselect"},
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PORT: tty},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("controller")
 async def test_flow_usb_if_already_setup(hass: HomeAssistant) -> None:
     """Test we abort if Velbus USB discovbery aborts in case it is already setup."""
     entry = MockConfigEntry(
