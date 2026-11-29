@@ -177,6 +177,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       'description': 'You completed a Muscle-Only Series',
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: 'https://image-ssl.xboxlive.com/global/t.5841125e/ach/0/47',
       <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'achievement_unlocked',
       <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
         'achievement_unlocked',
@@ -184,7 +185,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GSR Ae Achievement unlocked',
       'game': None,
       'gamerscore': 10,
-      'image': None,
+      'image': 'https://image-ssl.xboxlive.com/global/t.5841125e/ach/0/47',
       'name': 'Flex Those Muscles',
       'rarity': 'common',
       'rarity_percentage': 46.32,
@@ -203,7 +204,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       'description': 'You completed a Muscle-Only Series',
-      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: 'https://store-images.s-microsoft.com/image/apps.55462.65697580773346286.de1a7dea-d35c-459d-a15c-a737811ee00f.6e8da1e2-791b-4bc8-aaf6-a2665f7cdc90',
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: 'https://image-ssl.xboxlive.com/global/t.5841125e/ach/0/47',
       <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'achievement_unlocked',
       <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
         'achievement_unlocked',
@@ -211,7 +212,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GSR Ae Achievement unlocked',
       'game': 'Joy Ride Turbo',
       'gamerscore': 10,
-      'image': 'https://store-images.s-microsoft.com/image/apps.55462.65697580773346286.de1a7dea-d35c-459d-a15c-a737811ee00f.6e8da1e2-791b-4bc8-aaf6-a2665f7cdc90',
+      'image': 'https://image-ssl.xboxlive.com/global/t.5841125e/ach/0/47',
       'name': 'Flex Those Muscles',
       'rarity': 'common',
       'rarity_percentage': 46.32,
@@ -230,6 +231,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       'description': 'You completed a Muscle-Only Series',
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: 'https://image-ssl.xboxlive.com/global/t.5841125e/ach/0/47',
       <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'achievement_unlocked',
       <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
         'achievement_unlocked',
@@ -237,7 +239,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GSR Ae Achievement unlocked',
       'game': None,
       'gamerscore': 10,
-      'image': None,
+      'image': 'https://image-ssl.xboxlive.com/global/t.5841125e/ach/0/47',
       'name': 'Flex Those Muscles',
       'rarity': 'common',
       'rarity_percentage': 46.32,
@@ -256,6 +258,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       'description': 'You completed a Muscle-Only Series',
+      <EntityStateAttribute.ENTITY_PICTURE: 'entity_picture'>: 'https://image-ssl.xboxlive.com/global/t.5841125e/ach/0/47',
       <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'achievement_unlocked',
       <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
         'achievement_unlocked',
@@ -263,7 +266,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GSR Ae Achievement unlocked',
       'game': None,
       'gamerscore': 10,
-      'image': None,
+      'image': 'https://image-ssl.xboxlive.com/global/t.5841125e/ach/0/47',
       'name': 'Flex Those Muscles',
       'rarity': 'common',
       'rarity_percentage': 46.32,

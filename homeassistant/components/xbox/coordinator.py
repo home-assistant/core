@@ -107,7 +107,7 @@ class AchievementUnlock:
             name=achievement.name,
             description=achievement.description,
             gamerscore=achievement.gamerscore,
-            # Xbox 360 achievements carry neither, they are looked up when needed
+            # Xbox 360 achievements don't carry the game, it's looked up when needed
             game=None,
             title_id=achievement.title_id,
             rarity=(
@@ -119,7 +119,11 @@ class AchievementUnlock:
                 achievement.rarity.current_percentage if achievement.rarity else None
             ),
             time_unlocked=achievement.time_unlocked,
-            image=None,
+            # Group 0 also holds the icons of DLC achievements
+            image=(
+                "https://image-ssl.xboxlive.com/global"
+                f"/t.{achievement.title_id:x}/ach/0/{achievement.image_id:x}"
+            ),
         )
 
 

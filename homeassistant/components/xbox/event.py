@@ -113,11 +113,11 @@ class XboxAchievementEventEntity(
         # A batch still looking up its game holds back the next, to keep the order.
         async with self._trigger_lock:
             for unlock in unlocks:
-                game, image = unlock.game, unlock.image
-                if unlock.game is None and (
+                game = unlock.game
+                if game is None and (
                     title := await self.coordinator.async_get_360_title(unlock.title_id)
                 ):
-                    game, image = title.name, title.display_image
+                    game = title.name
 
                 self._trigger_event(
                     EVENT_ACHIEVEMENT_UNLOCKED,
@@ -130,7 +130,7 @@ class XboxAchievementEventEntity(
                         "rarity": unlock.rarity,
                         "rarity_percentage": unlock.rarity_percentage,
                         "time_unlocked": unlock.time_unlocked,
-                        "image": to_https(image) if image else None,
+                        "image": to_https(unlock.image) if unlock.image else None,
                     },
                 )
                 self.async_write_ha_state()
