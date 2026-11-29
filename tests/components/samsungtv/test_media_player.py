@@ -1579,7 +1579,7 @@ async def test_upnp_re_subscribe_failure_logged_once(
     dmr_device: Mock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test repeated re-subscription failures are only logged once at info level."""
+    """Test repeated re-subscription failures only log one warning."""
     await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
     assert hass.states.get(ENTITY_ID).state == STATE_ON
     assert dmr_device.async_subscribe_services.call_count == 1
@@ -1589,11 +1589,11 @@ async def test_upnp_re_subscribe_failure_logged_once(
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    def _info_messages() -> list[str]:
+    def _messages(level: int) -> list[str]:
         return [
             record.getMessage()
             for record in caplog.records
-            if record.levelno == logging.INFO and "DMR events" in record.getMessage()
+            if record.levelno == level and "DMR events" in record.getMessage()
         ]
 
     # The subscription is lost while the TV stays on, and the TV refuses it
@@ -1603,8 +1603,9 @@ async def test_upnp_re_subscribe_failure_logged_once(
     for _ in range(3):
         await _tick()
     assert dmr_device.async_subscribe_services.call_count == 4
-    assert len(_info_messages()) == 1
-    assert "Device rejected re-subscription" in _info_messages()[0]
+    assert len(_messages(logging.WARNING)) == 1
+    assert "Device rejected re-subscription" in _messages(logging.WARNING)[0]
+    assert not _messages(logging.INFO)
 
     # A successful re-subscription is logged once
     def _subscribe(auto_resubscribe: bool = False) -> None:
@@ -1614,8 +1615,9 @@ async def test_upnp_re_subscribe_failure_logged_once(
     await _tick()
     await _tick()
     assert dmr_device.async_subscribe_services.call_count == 5
-    assert len(_info_messages()) == 2
-    assert "re-subscribed" in _info_messages()[1]
+    assert len(_messages(logging.WARNING)) == 1
+    assert len(_messages(logging.INFO)) == 1
+    assert "re-subscribed" in _messages(logging.INFO)[0]
 
 
 @pytest.mark.usefixtures("rest_api", "upnp_notify_server")
@@ -1626,7 +1628,7 @@ async def test_upnp_re_subscribe_failure_logged_again_after_off(
     dmr_device: Mock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a re-subscription failure is logged at info again after the TV was off."""
+    """Test a re-subscription failure is warned about again after the TV was off."""
     await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
@@ -1635,11 +1637,11 @@ async def test_upnp_re_subscribe_failure_logged_again_after_off(
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    def _info_messages() -> list[str]:
+    def _warnings() -> list[str]:
         return [
             record.getMessage()
             for record in caplog.records
-            if record.levelno == logging.INFO
+            if record.levelno == logging.WARNING
             and "Device rejected re-subscription" in record.getMessage()
         ]
 
@@ -1648,7 +1650,7 @@ async def test_upnp_re_subscribe_failure_logged_again_after_off(
     dmr_device.async_subscribe_services.side_effect = UpnpCommunicationError
     await _tick(timedelta(seconds=10))
     await _tick(timedelta(seconds=10))
-    assert len(_info_messages()) == 1
+    assert len(_warnings()) == 1
 
     # The TV turns off
     with (
@@ -1665,9 +1667,9 @@ async def test_upnp_re_subscribe_failure_logged_again_after_off(
     await _tick(timedelta(minutes=5))
     assert hass.states.get(ENTITY_ID).state == STATE_ON
     assert dmr_device.async_subscribe_services.call_count == calls + 1
-    assert len(_info_messages()) == 2
+    assert len(_warnings()) == 2
 
-    # Repeated failures are not logged at info again
+    # Repeated failures do not warn again
     await _tick(timedelta(seconds=10))
     assert dmr_device.async_subscribe_services.call_count == calls + 2
-    assert len(_info_messages()) == 2
+    assert len(_warnings()) == 2

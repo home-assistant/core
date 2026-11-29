@@ -66,13 +66,13 @@ class SamsungTVDmrDevice:
         try:
             await dmr_device.async_subscribe_services(auto_resubscribe=True)
         except UpnpCommunicationError as err:
-            # Re-subscription is retried on every update, so only log the first
-            # failure (and the recovery) at info level.
+            # Re-subscription is retried on every update, so only warn about the
+            # first failure, and log the recovery at info level.
             if self._resubscribe_failed:
                 LOGGER.debug("Device rejected re-subscription: %r", err, exc_info=True)
                 return
             self._resubscribe_failed = True
-            LOGGER.info(
+            LOGGER.warning(
                 "Device rejected re-subscription to DMR events on %s, "
                 "will keep retrying: %r",
                 self._host,
