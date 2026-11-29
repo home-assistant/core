@@ -385,6 +385,8 @@ UNCONFIRMED_CHANGES_STORAGE_KEY = "thread.unconfirmed_changes"
 UNCONFIRMED_CHANGES_STORAGE_VERSION = 1
 # How long after an unanswered write its window stays open past the delay.
 LATE_TAKE_S = 20
+# Thread's extended delay, which a new network key waits, in seconds.
+KEY_DELAY = 8 * 60 * 60
 
 
 async def async_open_window(

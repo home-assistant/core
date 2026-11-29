@@ -32,6 +32,7 @@ from .network_change import (
     async_read_back_network,
     async_read_back_open_windows,
     async_register_border_router_manager,
+    async_rotate_network_key,
 )
 from .pending_dataset import (
     NetworkHold,
@@ -75,6 +76,7 @@ __all__ = [
     "async_read_back_later",
     "async_read_back_network",
     "async_register_border_router_manager",
+    "async_rotate_network_key",
     "async_run_dataset_change",
     "async_update_dataset",
 ]
