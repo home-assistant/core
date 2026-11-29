@@ -387,3 +387,33 @@ def test_deadlock_safe_shutdown_interpreter_exit(body: str, expected: str) -> No
     )
 
     assert result.stdout == expected
+
+
+_BLOCKED_CHILD = """
+import concurrent.futures, threading
+from homeassistant.util import thread
+
+thread.THREADING_SHUTDOWN_TIMEOUT = 1
+threading._shutdown = thread.deadlock_safe_shutdown
+never = threading.Event()
+concurrent.futures.ThreadPoolExecutor().submit(never.wait)
+print("worker blocked")
+"""
+
+
+def test_deadlock_safe_shutdown_interpreter_exit_with_blocked_worker() -> None:
+    """Test a real exit is bounded when a worker and the exit hook both block.
+
+    The worker never ends, so the executor's exit hook, which joins it without
+    a timeout, never ends either; both must be given up on at the deadline.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", _BLOCKED_CHILD],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+        cwd=Path(thread.__file__).parents[2],
+    )
+
+    assert result.stdout == "worker blocked\n"
