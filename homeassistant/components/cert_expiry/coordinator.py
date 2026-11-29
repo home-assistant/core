@@ -101,7 +101,6 @@ class CertExpiryDataUpdateCoordinator(DataUpdateCoordinator[CertExpiryData]):
             config_entry=config_entry,
             name=name,
             update_interval=timedelta(hours=12),
-            always_update=False,
         )
 
     @override

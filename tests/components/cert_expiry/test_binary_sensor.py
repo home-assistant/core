@@ -5,7 +5,11 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cert_expiry.errors import NoCertificate
@@ -158,6 +162,30 @@ async def test_states(
         expected_states
     )
     assert hass.states.get(INVALID).attributes["reason"] == expected_reason
+
+
+@pytest.mark.freeze_time(static_datetime())
+@pytest.mark.usefixtures("mock_async_get_cert", "cert_verified")
+async def test_certificate_expires_between_refreshes(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test entities update when the same certificate expires between refreshes."""
+    await setup_with_selected_platforms(
+        hass, mock_config_entry, [Platform.BINARY_SENSOR]
+    )
+
+    assert hass.states.get(INVALID).state == STATE_OFF
+    assert hass.states.get(INVALID).attributes["reason"] is None
+
+    freezer.move_to(EXPIRES + timedelta(days=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(INVALID).state == STATE_ON
+    assert hass.states.get(INVALID).attributes["reason"] == "expired"
+    assert hass.states.get(ENTITIES[0]).state == STATE_ON
 
 
 @pytest.mark.freeze_time(static_datetime())
