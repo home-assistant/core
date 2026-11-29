@@ -113,7 +113,7 @@ class SnmpScanner(DeviceScanner):
         except PySnmpError:
             # Then try IPv6.
             try:
-                target = Udp6TransportTarget(
+                target = await Udp6TransportTarget.create(
                     (host, DEFAULT_PORT), timeout=DEFAULT_TIMEOUT
                 )
             except PySnmpError as err:
