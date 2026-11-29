@@ -42,6 +42,14 @@ INTENT_ANNOTATIONS = {
     INTENT_LIST_REMOVE_ITEM: ToolAnnotations(open_world=False),
 }
 
+TODO_LLM_PROMPT = (
+    "The home has to-do lists."
+    " When the user asks about tasks, chores, or reminders,"
+    " including things like who to call or what to buy,"
+    " look them up with the todo__get_items tool"
+    " before answering; ask the user only if the list does not contain the answer."
+)
+
 
 class TodoGetItemsTool(Tool):
     """LLM Tool allowing querying a to-do list."""
@@ -144,4 +152,4 @@ def async_get_tools(
         for handler in intent.async_get(hass)
         if handler.intent_type in LLM_INTENTS
     )
-    return LLMTools(tools=tools)
+    return LLMTools(tools=tools, prompt=TODO_LLM_PROMPT)
