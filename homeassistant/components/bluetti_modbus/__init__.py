@@ -138,10 +138,13 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: BluettiModbusConfigEntry, device: dr.AnyDeviceEntry
 ) -> bool:
     """Allow removing an expansion pack that is no longer attached."""
-    # Which packs are attached is only known while the entry is loaded.
+    # Which packs are attached is only known while the entry is loaded and the
+    # last poll succeeded.
     if entry.state is not ConfigEntryState.LOADED:
         return False
     runtime_data = entry.runtime_data
+    if not runtime_data.coordinator.last_update_success:
+        return False
     attached = {
         runtime_data.serial,
         built_in_battery_identifier(runtime_data.serial),

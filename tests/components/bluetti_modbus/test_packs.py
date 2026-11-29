@@ -302,6 +302,31 @@ async def test_remove_a_pack_while_not_loaded(
 
 
 @pytest.mark.usefixtures("three_packs")
+async def test_remove_a_pack_after_a_failed_poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """After a failed poll, which packs are attached is unknown."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_integration(hass, mock_config_entry)
+    gone = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, "9999")}
+    )
+    mock_modbus_connection.for_unit(1).fail_requests(ModbusTimeoutError("timed out"))
+    await _tick(hass, freezer)
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(gone.id)
+
+    assert response["success"] is False
+    assert response["error"]["code"] == "home_assistant_error"
+
+
+@pytest.mark.usefixtures("three_packs")
 async def test_deleted_pack_comes_back_when_reconnected(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
