@@ -96,7 +96,9 @@ SERVICE_GET_RECIPES_SCHEMA = probatio.Schema(
         probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
         probatio.Optional(MealieServiceArgument.SEARCH_TERMS): str,
         probatio.Optional(MealieServiceArgument.RESULT_LIMIT): int,
-        probatio.Optional(MealieServiceArgument.PAGE): int,
+        probatio.Optional(MealieServiceArgument.PAGE): probatio.All(
+            int, probatio.Range(min=1)
+        ),
     }
 )
 
