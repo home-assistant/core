@@ -459,6 +459,7 @@ class GoogleGenerativeAITextToSpeechEntity(
         """Synthesize the message sentence by sentence as it arrives."""
         boundary_detector = SentenceBoundaryDetector()
         first_mime_type: str | None = None
+        unspoken: str | None = None
 
         async def sentences() -> AsyncGenerator[str]:
             """Yield the sentences of the incoming message."""
@@ -477,6 +478,7 @@ class GoogleGenerativeAITextToSpeechEntity(
                     config=config,
                 )
 
+                spoken = False
                 async for response in stream:
                     if (
                         audio_parts := _extract_audio_parts(response, first_mime_type)
@@ -486,12 +488,16 @@ class GoogleGenerativeAITextToSpeechEntity(
 
                     if first_mime_type is None:
                         first_mime_type = mime_type
-                        if mime_type != "audio/wav":
-                            yield streaming_wav_header(mime_type)
+                        yield streaming_wav_header(mime_type)
 
+                    spoken = True
                     yield data
+
+                if not spoken:
+                    unspoken = sentence
+                    break
         except (APIError, ClientError, ValueError, TypeError) as exc:
             raise HomeAssistantError(exc) from exc
 
-        if first_mime_type is None:
-            raise HomeAssistantError("No content returned from TTS generation")
+        if unspoken is not None:
+            raise HomeAssistantError(f"No audio returned for: {unspoken}")

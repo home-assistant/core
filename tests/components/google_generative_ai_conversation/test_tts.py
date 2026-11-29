@@ -580,25 +580,37 @@ async def test_tts_audio_stream(
 
 
 @pytest.mark.usefixtures("setup")
-async def test_tts_audio_stream_complete_wav(
-    hass: HomeAssistant, mock_genai_client: AsyncMock, wav_audio: bytes
+async def test_tts_audio_stream_missing_sentence(
+    hass: HomeAssistant, mock_genai_client: AsyncMock
 ) -> None:
-    """Pass a complete WAV response through instead of adding a header."""
-    mock_genai_client.return_value.aio.models.generate_content_stream.return_value = [
-        _stream_chunk(wav_audio[:44], "audio/wav"),
-        _stream_chunk(wav_audio[44:], "audio/wav"),
+    """Raise when one sentence of the message produces no audio."""
+    generate = mock_genai_client.return_value.aio.models.generate_content_stream
+    replies = [
+        [_stream_chunk(b"\x00\x00", "audio/L16;rate=24000")],
+        [types.GenerateContentResponse(candidates=())],
     ]
+
+    async def _stream() -> AsyncGenerator[types.GenerateContentResponse]:
+        for chunk in replies.pop(0):
+            yield chunk
+
+    generate.side_effect = lambda **kwargs: _stream()
+
+    async def _message() -> AsyncGenerator[str]:
+        yield "First sentence. "
+        yield "Second sentence."
 
     stream = tts.async_create_stream(
         hass,
         "tts.google_ai_tts",
         options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
     )
-    stream.async_set_message("Hello")
+    stream.async_set_message_stream(_message())
 
-    assert (
-        b"".join([chunk async for chunk in stream.async_stream_result()]) == wav_audio
-    )
+    with pytest.raises(
+        HomeAssistantError, match="No audio returned for: Second sentence."
+    ):
+        _ = b"".join([chunk async for chunk in stream.async_stream_result()])
 
 
 @pytest.mark.usefixtures("setup")
@@ -607,12 +619,12 @@ async def test_tts_audio_stream_complete_wav(
     [
         pytest.param(
             [types.GenerateContentResponse(candidates=())],
-            "No content returned from TTS generation",
+            "No audio returned for: Hello",
             id="no_candidates",
         ),
         pytest.param(
             [_stream_chunk(b"", "audio/L16;rate=24000")],
-            "No content returned from TTS generation",
+            "No audio returned for: Hello",
             id="empty_payload",
         ),
         pytest.param(
