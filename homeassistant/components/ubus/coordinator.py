@@ -325,6 +325,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._inflight: dict[_UbusHost, asyncio.Future[tuple[datetime, Any]]] = {}
         self._tick_start: float | None = None
         self._last_signature: tuple | None = None
+        self._last_home: dict[str, tuple] | None = None
         self._seq = 0
         # Clients whose only stamps were released with a removed router; a
         # client's absence cannot be verified while its last known router
@@ -806,11 +807,31 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
     @callback
     def async_signal_clients_updated(self) -> None:
-        """Signal the trackers when the presence, health or options changed."""
+        """Signal the trackers when the presence, health or options changed.
+
+        The signal names the clients whose presence entry changed, so a
+        settled router leaves the other clients' trackers and the
+        discovery scans quiet; a router-health, subentry, options or
+        grounding change affects every client and signals all of them.
+        """
         signature = self._signature()
-        if signature != self._last_signature:
-            self._last_signature = signature
-            async_dispatcher_send(self.hass, SIGNAL_CLIENTS_UPDATED)
+        if signature == self._last_signature:
+            return
+        changed: set[str] | None = None
+        if (
+            self._last_home is not None
+            and self._last_signature is not None
+            and signature[1:] == self._last_signature[1:]
+        ):
+            home = {mac: rest for mac, *rest in signature[0]}
+            changed = {
+                mac
+                for mac in set(home) | set(self._last_home)
+                if home.get(mac) != self._last_home.get(mac)
+            }
+        self._last_home = {mac: rest for mac, *rest in signature[0]}
+        self._last_signature = signature
+        async_dispatcher_send(self.hass, SIGNAL_CLIENTS_UPDATED, changed)
 
     def _signature(self) -> tuple:
         """Return a signature of the presence, health and router setup."""

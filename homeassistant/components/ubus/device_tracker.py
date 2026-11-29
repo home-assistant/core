@@ -223,12 +223,18 @@ def _async_rename_devices(
     coordinator: UbusDataUpdateCoordinator,
     device_registry: dr.DeviceRegistry,
     config_entry_id: str,
+    changed: set[str] | None,
 ) -> None:
     """Rename devices when a client hostname is seen.
 
     Rename here, as trackers are disabled by default and get no updates.
+    A scoped signal names the clients whose hostname can have changed;
+    the rest are left alone.
     """
-    for mac in coordinator.data_or_none or {}:
+    data = coordinator.data_or_none or {}
+    if changed is not None:
+        data = {mac: stamp for mac, stamp in data.items() if mac in changed}
+    for mac in data:
         if (stamp := coordinator.latest_stamp(mac)) is None:
             continue
         if (
@@ -258,11 +264,18 @@ async def async_setup_entry(
     _async_migrate_unique_ids(device_registry, entity_registry, config_entry.entry_id)
 
     @callback
-    def _async_update_devices() -> None:
+    def _async_update_devices(changed: set[str] | None) -> None:
         # Registry removal events of this entry's own devices and entities
         # still fire while it unloads, which would re-discover its own
         # clients: stay out of the way.
         if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            return
+        # A scoped signal names the clients whose presence changed; a new
+        # tracker can only be needed for one of them, so the registry
+        # scan runs only when one of them is not tracked yet.
+        if changed is not None and not (
+            {mac.lower() for mac in changed} - {mac.lower() for mac in tracked}
+        ):
             return
         seen: set[str] = set()
         # A failed poll sees nothing new, and neither does an expired
@@ -351,7 +364,29 @@ async def async_setup_entry(
             return
         # Defer rediscovery until the old entity's removal has released its
         # entity ID; otherwise the recreated tracker gets a suffixed one.
-        hass.loop.call_soon(_async_update_devices)
+        hass.loop.call_soon(partial(_async_update_devices, None))
+
+    @callback
+    def _async_entity_restored(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
+        """Adopt a tracker restored to the registry right away.
+
+        The presence signals only reach clients whose sighting changed,
+        so a restored tracker for an unseen client would otherwise wait
+        for the client's next sighting to be adopted.
+        """
+        registry_entry = entity_registry.async_get(event.data["entity_id"])
+        if (
+            registry_entry is None
+            or registry_entry.domain != DEVICE_TRACKER_DOMAIN
+            or registry_entry.platform != DOMAIN
+            or registry_entry.config_entry_id != config_entry.entry_id
+            or registry_entry.unique_id is None
+            or registry_entry.unique_id.lower() in {mac.lower() for mac in tracked}
+        ):
+            return
+        hass.loop.call_soon(partial(_async_update_devices, None))
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -374,6 +409,12 @@ async def async_setup_entry(
     )
     config_entry.async_on_unload(
         hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            _async_entity_restored,
+        )
+    )
+    config_entry.async_on_unload(
+        hass.bus.async_listen(
             dr.EVENT_DEVICE_REGISTRY_UPDATED,
             _async_device_removed,
             event_filter=_is_own_device_removed,
@@ -386,8 +427,8 @@ async def async_setup_entry(
             event_filter=_is_entity_removed,
         )
     )
-    _async_update_devices()
-    _async_rename_devices(coordinator, device_registry, config_entry.entry_id)
+    _async_update_devices(None)
+    _async_rename_devices(coordinator, device_registry, config_entry.entry_id, None)
 
 
 class UbusScannerEntity(ScannerEntity):
@@ -488,6 +529,10 @@ class UbusScannerEntity(ScannerEntity):
         )
 
     @callback
-    def _async_clients_updated(self) -> None:
-        """Write the state when the client list changes."""
+    def _async_clients_updated(self, changed: set[str] | None) -> None:
+        """Write the state when this client's presence changed."""
+        # A scoped signal names the changed clients; this tracker's
+        # presence is unchanged, so its state is left as is.
+        if changed is not None and self._mac.lower() not in changed:
+            return
         self.async_write_ha_state()

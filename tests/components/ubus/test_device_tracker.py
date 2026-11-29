@@ -22,6 +22,7 @@ from homeassistant.components.ubus.const import (
     DATA_UBUS,
     DOMAIN,
     HUB_TITLE,
+    SIGNAL_CLIENTS_UPDATED,
     SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.components.ubus.coordinator import (
@@ -58,6 +59,7 @@ from homeassistant.helpers import (
     event,
     issue_registry as ir,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -2803,6 +2805,176 @@ async def test_removed_tracker_not_recreated_from_expired_sighting(
         entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE)
         is None
     )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_presence_signal_only_writes_changed_trackers(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the tick's signal leaves the unchanged clients' trackers quiet.
+
+    The presence signal names the clients whose sighting changed, so a
+    client which keeps its standing stamp is left alone by the tick's
+    signal; its tracker does not rewrite the state it already reports.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {
+            MAC_PHONE: {"authorized": True},
+            MAC_LAPTOP: {"authorized": True},
+        }
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    laptop_entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert hass.states.get(laptop_entity_id).state == STATE_HOME
+
+    phone_writes = 0
+    laptop_writes = 0
+
+    real_write = UbusScannerEntity.async_write_ha_state
+
+    def counting_write(self: UbusScannerEntity) -> None:
+        nonlocal phone_writes, laptop_writes
+        if self._mac == MAC_PHONE:
+            phone_writes += 1
+        elif self._mac == MAC_LAPTOP:
+            laptop_writes += 1
+        real_write(self)
+
+    # The laptop leaves the router: the tick's signal names only the
+    # clients whose sighting changed, so the phone's tracker rewrites
+    # its state and the laptop's keeps the one it already reports.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    with patch.object(UbusScannerEntity, "async_write_ha_state", counting_write):
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert phone_writes == 1
+    assert laptop_writes == 0
+    assert hass.states.get(laptop_entity_id).state == STATE_HOME
+
+
+async def test_presence_signal_carries_changed_clients(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    two_router_hub: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the presence signal carries the changed clients.
+
+    A tick whose only change is a fresh sighting names just the sighted
+    client, so the handlers of the unchanged clients stay quiet; a
+    router health change affects every client and signals without a
+    scope.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+
+    signals: list[tuple[Any, ...]] = []
+
+    @callback
+    def record(*args: Any) -> None:
+        signals.append(args)
+
+    async_dispatcher_connect(hass, SIGNAL_CLIENTS_UPDATED, record)
+
+    # A tick which re-sights only the phone names only the phone.
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert signals and signals[-1] == ({MAC_PHONE},)
+
+    # A router going unreachable affects every client: no scope.
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = ConnectionError
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert signals and signals[-1] == (None,)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_restored_tracker_adopted_on_entity_add(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a restored tracker is adopted without a new sighting.
+
+    The presence signals only reach clients whose sighting changed, so
+    a restored tracker for an unseen client is adopted from the
+    registry event instead of waiting for the client's next sighting.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        pref_disable_polling=True,
+        options={CONF_CONSIDER_HOME: 30},
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    # Age the sighting past the keep-home window and delete the tracker;
+    # the expired sighting does not recreate it.
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+    entity_registry.async_remove(entity_id)
+    await hass.async_block_till_done()
+    assert (
+        entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE)
+        is None
+    )
+
+    # Restoring the tracker in the registry adopts it at once, even
+    # though the client is unseen and polling is off.
+    entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        unique_id=MAC_PHONE,
+        config_entry=entry,
+    )
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id) is not None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
