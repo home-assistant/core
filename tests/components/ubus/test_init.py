@@ -1,9 +1,10 @@
 """Tests for the OpenWrt (ubus) integration setup."""
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import threading
+import time
 from types import MappingProxyType
 from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
@@ -22,9 +23,12 @@ from homeassistant.components.ubus.const import (
     HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
 )
-from homeassistant.components.ubus.coordinator import REQUEST_TIMEOUT
+from homeassistant.components.ubus.coordinator import (
+    REQUEST_TIMEOUT,
+    UbusDataUpdateCoordinator,
+)
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
-from homeassistant.components.ubus.hub import HubLifecycleManager
+from homeassistant.components.ubus.hub import hub_manager
 from homeassistant.config_entries import (
     ConfigEntries,
     ConfigEntry,
@@ -49,6 +53,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from .conftest import (
     MAC_LAPTOP,
@@ -608,6 +613,172 @@ async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
     assert issue_registry.issues == {}
 
 
+async def test_two_entrants_waiting_on_removed_hub_merge_into_one(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test two entrants waiting on a removed hub end up on one coordinator.
+
+    Both entrants merge into the hub, whose removal wins the lock queue
+    they queue on. The first to re-check claims the hub, and the second
+    merges into the first instead of claiming a second hub, which would
+    start two coordinators for the same install.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert hub.state is ConfigEntryState.LOADED
+
+    # The entrants appear only after the hub is set up, so the startup
+    # consolidation has nothing to merge: their setups are late merges.
+    entrant_1 = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    entrant_1.add_to_hass(hass)
+    entrant_2 = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_C,
+        title=MOCK_HOST_C,
+        entry_id="00000000000000000000000000C",
+    )
+    entrant_2.add_to_hass(hass)
+
+    # Hold the hub's setup lock so the removal and both merges queue on
+    # it; the removal was created first, so it wins.
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_lock() -> None:
+        async with hub.setup_lock:
+            held.set()
+            await release.wait()
+
+    holder = hass.async_create_task(hold_lock())
+    await held.wait()
+    removal = hass.async_create_task(hass.config_entries.async_remove(hub.entry_id))
+    setup_1 = hass.async_create_task(
+        hass.config_entries.async_setup(entrant_1.entry_id)
+    )
+    setup_2 = hass.async_create_task(
+        hass.config_entries.async_setup(entrant_2.entry_id)
+    )
+    # Both entrants are mid-merge on the hub's lock before it is gone.
+    manager = hub_manager(hass)
+    async with asyncio.timeout(10):
+        while len(manager._merging) < 2:
+            await asyncio.sleep(0)
+    release.set()
+    async with asyncio.timeout(10):
+        await asyncio.gather(holder, removal, setup_1, setup_2)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The first entrant claimed the hub; the second merged into it.
+    assert hass.config_entries.async_get_entry(hub.entry_id) is None
+    assert entrant_1.state is ConfigEntryState.LOADED
+    assert hass.config_entries.async_get_entry(entrant_2.entry_id) is None
+    assert manager.hub is entrant_1
+    assert {subentry.unique_id for subentry in entrant_1.subentries.values()} == {
+        MOCK_HOST_B,
+        MOCK_HOST_C,
+    }
+
+
+async def test_consolidation_covers_hub_and_migrating_entry_only(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test device consolidation covers the hub and the migrating entry only.
+
+    A device on a third entry which shares an identity is consolidated
+    by that entry's own migration, not this one, and a device which an
+    earlier consolidation in this migration kept is re-read from the
+    registry, so the identities moved into it survive its own
+    consolidation.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    # The hub's device carries both clients' connections, as do the
+    # migrating entry's two devices, one per client; the third entry's
+    # device shares the first client's connection.
+    hub_device = device_registry.async_get_or_create(
+        config_entry_id=hub.entry_id,
+        connections={
+            (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
+            (dr.CONNECTION_NETWORK_MAC, MAC_LAPTOP),
+        },
+    )
+    migrator = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_C,
+        title=MOCK_HOST_C,
+        entry_id="00000000000000000000000000C",
+    )
+    migrator.add_to_hass(hass)
+    migrator_device_a = device_registry.async_get_or_create(
+        config_entry_id=migrator.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
+    )
+    migrator_device_b = device_registry.async_get_or_create(
+        config_entry_id=migrator.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_LAPTOP)},
+    )
+    # The user named device b, so it is established over the others.
+    device_registry.async_update_device(migrator_device_b.id, name_by_user="Device B")
+    bystander = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    bystander.add_to_hass(hass)
+    bystander_device = device_registry.async_get_or_create(
+        config_entry_id=bystander.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
+    )
+
+    assert await hass.config_entries.async_setup(migrator.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The migrator is gone, and its established device kept the group's
+    # merged connections on the hub.
+    assert hass.config_entries.async_get_entry(migrator.entry_id) is None
+    survivor = device_registry.async_get(migrator_device_b.id)
+    assert survivor is not None
+    assert survivor.config_entry_id == hub.entry_id
+    assert survivor.connections == {
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE),
+        (dr.CONNECTION_NETWORK_MAC, MAC_LAPTOP),
+    }
+    assert device_registry.async_get(hub_device.id) is None
+    assert device_registry.async_get(migrator_device_a.id) is None
+    # The third entry's device is consolidated by its own migration.
+    bystander_kept = device_registry.async_get(bystander_device.id)
+    assert bystander_kept is not None
+    assert bystander_kept.config_entry_id == bystander.entry_id
+
+
 async def test_consolidation_skips_disabled_entry_in_failed_unload(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -745,8 +916,9 @@ async def test_entry_setup_refuses_newer_schema_entries(
     """Test an entry on a newer schema is never merged nor made the hub.
 
     After a rollback, an entry written by a newer release cannot be
-    read by this one; merging it would transfer data this release
-    cannot parse, so it is left for the release which owns its schema.
+    read by this one; core rejects the migration before the
+    integration runs, so the entry is left for the release which owns
+    its schema, and the hub keeps its own routers.
     """
     _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -765,20 +937,19 @@ async def test_entry_setup_refuses_newer_schema_entries(
         version=3,
     )
     legacy.add_to_hass(hass)
-    manager = HubLifecycleManager(hass)
-    hass.data[DATA_UBUS] = manager
-    assert await manager.async_entry_setup(hub) is False
-    assert await manager.async_entry_setup(legacy) is False
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
 
     # The entry was left in place, on the schema which owns it.
+    assert legacy.state is ConfigEntryState.MIGRATION_ERROR
     assert legacy.data == MOCK_HOST_CONFIG_C
     assert legacy.version == 3
-    assert legacy.entry_id not in manager._merging
+    # The hub keeps its own router; the newer entry's host is not on it.
+    assert hub.state is ConfigEntryState.LOADED
     assert MOCK_HOST_C not in {
         subentry.unique_id for subentry in hub.subentries.values()
     }
-    assert manager.hub is hub
-    await hass.async_block_till_done()
+    assert hub_manager(hass).hub is hub
 
 
 async def test_collision_notice_survives_hub_removal(
@@ -1465,6 +1636,171 @@ async def test_slow_router_does_not_stretch_refresh_interval(
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 4
 
 
+async def test_lease_reread_does_not_stretch_sighting_time(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_ubus: MagicMock,
+) -> None:
+    """Test a slow lease reread does not stretch the sighting times.
+
+    The observation time is captured when the hostapd client table is
+    read, before the lease names are resolved: a lease read which takes
+    a while must not stamp the clients it saw at the poll's completion.
+    """
+    instance = mock_ubus.return_value
+    lease_read_at: list[datetime] = []
+
+    def slow_lease_read(*args: Any, **kwargs: Any) -> dict[str, str]:
+        time.sleep(0.25)
+        lease_read_at.append(dt_util.utcnow())
+        return {
+            "data": (
+                "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 my-phone *\n"
+                "1600000000 11:22:33:44:55:66 192.168.1.11 my-laptop *"
+            )
+        }
+
+    instance.file_read.side_effect = slow_lease_read
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    stamp = coordinator.data[MAC_PHONE][subentry.subentry_id]
+    # The stamp is the client table's observation time, captured before
+    # the lease read which took a quarter second after it.
+    assert stamp.hostname == "my-phone"
+    assert stamp.last_seen <= lease_read_at[0]
+    assert lease_read_at[0] - stamp.last_seen > timedelta(seconds=0.1)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_late_stale_sighting_loses_to_fresh_one(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a stale sighting with a higher sequence loses to a fresh one.
+
+    A router whose poll settles late stamps its client table's
+    observation time, not its settle time. When its result arrives after
+    a newer sighting's, its higher sequence must not select it over the
+    newer one or overwrite the newer hostname, and the client stays home
+    while the newer sighting is within the keep-home window, whatever
+    the stale one says.
+    """
+    _mock, ubus = mock_ubus_by_host
+    slow_router = ubus[MOCK_HOST]
+    fast_router = ubus[MOCK_HOST_B]
+    slow_lease_started = threading.Event()
+    slow_lease_release = threading.Event()
+    fast_read_allowed = threading.Event()
+    slow_reads = 0
+    fast_reads = 0
+
+    def slow_read(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal slow_reads
+        slow_reads += 1
+        if slow_reads <= 2:
+            return {"clients": {MAC_PHONE: {"authorized": True}}}
+        return {"clients": {}}
+
+    slow_lease_reads = 0
+
+    def slow_lease_read(*args: Any, **kwargs: Any) -> dict[str, str]:
+        nonlocal slow_lease_reads
+        slow_lease_reads += 1
+        if slow_lease_reads == 1:
+            return {"data": "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 * *\n"}
+        slow_lease_started.set()
+        slow_lease_release.wait()
+        return {"data": "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 my-phone *\n"}
+
+    def fast_read(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal fast_reads
+        fast_reads += 1
+        if fast_reads <= 2:
+            if fast_reads == 2:
+                fast_read_allowed.wait()
+            return {"clients": {MAC_PHONE: {"authorized": True}}}
+        return {"clients": {}}
+
+    # The slow router's client gets no hostname on the first read, so it
+    # rereads its leases on every tick after the first, and the reread is
+    # what settles late.
+    with patch(
+        "homeassistant.components.ubus.coordinator.LEASE_REREAD_INTERVAL",
+        timedelta(seconds=1),
+    ):
+        slow_router.get_hostapd_clients.side_effect = slow_read
+        slow_router.file_read.side_effect = slow_lease_read
+        fast_router.get_hostapd_clients.side_effect = fast_read
+        fast_router.file_read.return_value = {
+            "data": "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 new-name *\n"
+        }
+        two_router_hub.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+        await hass.async_block_till_done()
+
+        # Start the next tick, and hold the routers' reads so the slow
+        # router observes its client table before the fast router does.
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        assert await hass.async_add_executor_job(slow_lease_started.wait, 10)
+        try:
+            freezer.tick(timedelta(seconds=1))
+            fast_read_allowed.set()
+            # Let the fast router settle before the slow one, so the
+            # slow sighting holds the higher sequence.
+            for _ in range(10):
+                await asyncio.sleep(0)
+        finally:
+            slow_lease_release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        # The slow router's sighting settled after the fast router's, so
+        # it holds the higher sequence despite the older observation.
+        coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
+        subentry_slow = next(
+            subentry
+            for subentry in two_router_hub.subentries.values()
+            if subentry.data[CONF_HOST] == MOCK_HOST
+        )
+        subentry_fast = next(
+            subentry
+            for subentry in two_router_hub.subentries.values()
+            if subentry.data[CONF_HOST] == MOCK_HOST_B
+        )
+        assert coordinator.data[MAC_PHONE][subentry_slow.subentry_id].seq > (
+            coordinator.data[MAC_PHONE][subentry_fast.subentry_id].seq
+        )
+        assert (
+            coordinator.data[MAC_PHONE][subentry_slow.subentry_id].last_seen
+            < coordinator.data[MAC_PHONE][subentry_fast.subentry_id].last_seen
+        )
+        # The fresh sighting reports the client and its hostname.
+        assert coordinator.latest_stamp(MAC_PHONE)[0] == subentry_fast.subentry_id
+        assert coordinator.known_hostname(MAC_PHONE) == "new-name"
+
+        entity_id = entity_registry.async_get_entity_id(
+            DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+        )
+        assert entity_id is not None
+
+        # The client leaves every router; only its stamps keep it home.
+        # The slow router's sighting expires first; the fresh one is
+        # still within its window, so the client stays home.
+        freezer.tick(timedelta(seconds=180))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_HOME
+
+
 async def test_router_addition_refreshes_while_tick_in_flight(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1709,6 +2045,48 @@ async def test_unload_entry(
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_merged_entry_removal_does_not_log_platform_unload(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test a merged entry's removal does not report a platform unload.
+
+    The merge marks the entry loaded without forwarding platforms, so
+    unloading it must skip the platforms: forwarding an unload would
+    only log a spurious device-tracker warning for a platform the entry
+    never set up.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    migrator = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    migrator.add_to_hass(hass)
+    caplog.set_level(logging.WARNING, "homeassistant.components.device_tracker")
+    assert await hass.config_entries.async_setup(migrator.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry(migrator.entry_id) is None
+    assert not any(
+        "Ignored unload request for config entry" in message
+        for message in caplog.messages
+    )
 
 
 @pytest.mark.parametrize(

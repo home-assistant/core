@@ -236,9 +236,12 @@ class HubLifecycleManager:
         hub reloads still merges into it. A hub which was removed, or is
         disabled and so polls nothing, no longer is the hub: this entry
         takes the hub instead, and merges the old one in as any other
-        entry. An entry on a newer schema is never merged nor made the
-        hub: this release cannot read its data, so it sets up standalone
-        with its own coordinator.
+        entry. When the merge fails because the reserved hub is gone,
+        the reservation is re-checked before claiming it: another entry
+        may have claimed it meanwhile, and merging into that entry keeps
+        the install on one coordinator. An entry on a newer schema is
+        never merged nor made the hub: this release cannot read its
+        data, so it sets up standalone with its own coordinator.
 
         Returns True if this entry was merged into the reserved hub, in
         which case the caller must not set up a coordinator for it. The
@@ -247,14 +250,19 @@ class HubLifecycleManager:
         """
         if entry.version > CONFIG_ENTRY_VERSION:
             return False
-        if self._hub_entry_id not in (None, entry.entry_id):
+        while self._hub_entry_id not in (None, entry.entry_id):
             hub = self._hass.config_entries.async_get_entry(self._hub_entry_id)
-            if hub is not None and hub.disabled_by is None:
-                self._merging.add(entry.entry_id)
-                if await self._async_migrate_other(hub, entry, holding_setup_lock=True):
-                    return True
-                # The hub was removed or disabled while the merge ran;
-                # the entrant keeps its data and reserves the hub itself.
+            if hub is None or hub.disabled_by is not None:
+                # A removed hub cleared the reservation, so this claims
+                # it; a disabled hub polls nothing, so this entry takes
+                # the hub instead of merging into it.
+                break
+            self._merging.add(entry.entry_id)
+            if await self._async_migrate_other(hub, entry, holding_setup_lock=True):
+                return True
+            # The hub was removed or disabled while the merge ran; a
+            # removal cleared the reservation, so retry against whatever
+            # entry now holds it, or claim it when none does.
         self._hub_entry_id = entry.entry_id
         await self._async_consolidate_disabled(entry)
         return False
@@ -549,11 +557,7 @@ class HubLifecycleManager:
             entry,
             device_registry,
             entity_registry,
-            {
-                other.entry_id
-                for other in self._hass.config_entries.async_entries(DOMAIN)
-                if other.version <= CONFIG_ENTRY_VERSION
-            },
+            {hub.entry_id, entry.entry_id},
         )
         collision_subentries: list[ConfigSubentry] = []
         created_subentries: list[ConfigSubentry] = []
@@ -773,7 +777,9 @@ def _async_reparent(
     Trackers are re-homed before any device moves: moving a device to
     another entry deletes the old entry's registry entries linked to it.
     Devices are found from the device registry, so a device whose tracker
-    was deleted moves too and is not lost with the entry's removal.
+    was deleted moves too and is not lost with the entry's removal. Each
+    device is re-read from the registry before its consolidation, as an
+    earlier consolidation may have moved identities into it.
     """
     for registry_entry in er.async_entries_for_config_entry(
         entity_registry, entry.entry_id
@@ -788,11 +794,12 @@ def _async_reparent(
             registry_entry.entity_id, config_entry_id=hub.entry_id
         )
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
-        if device_registry.async_get(device.id) is None:
+        live = device_registry.async_get(device.id, include_child_devices=False)
+        if live is None:
             # Already merged into an earlier device's group.
             continue
         target = _consolidate_device_group(
-            device_registry, entity_registry, device, entry_ids
+            device_registry, entity_registry, live, entry_ids
         )
         if target.config_entry_id == entry.entry_id:
             # The entry removal would delete the device otherwise.
@@ -810,12 +817,13 @@ def _consolidate_device_group(
 ) -> dr.DeviceEntry:
     """Merge the devices connected to the seed into one, and return it.
 
-    A device on one of the migration's entries which shares a connection
-    or identifier with a group member is in the group, transitively: the
-    survivor claims the group's identities, and a member left behind on
-    another entry would raise a registry collision against the claim.
-    The members are removed before the survivor claims any identity, as
-    a claim against a member still on the survivor's entry would collide.
+    A device on the hub or the migrating entry which shares a connection
+    or identifier with a group member is in the group, transitively. The
+    pool stops at the migrating entry, as a device on another entry is
+    consolidated by that entry's own migration: pulling it in could
+    delete a device on an entry whose migration cannot unload it. The
+    members are removed before the survivor claims any identity, as a
+    claim against a member still on the survivor's entry would collide.
     """
     pool = [
         candidate

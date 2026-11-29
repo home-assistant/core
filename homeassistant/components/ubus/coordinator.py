@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 from datetime import datetime, timedelta
 import logging
-from typing import Any, NamedTuple, override
+from typing import NamedTuple, override
 
 from openwrt.ubus import Ubus
 
@@ -60,23 +60,22 @@ def _poll_exception_retrieved(poll: asyncio.Future) -> None:
         poll.exception()
 
 
-def _settled_poll(host: _UbusHost) -> tuple[datetime, Any]:
-    """Fetch one router's client view, stamped with the time it settled.
+def _settled_poll(host: _UbusHost) -> tuple[datetime, ClientView]:
+    """Fetch one router's client view, stamped with its observation time.
 
-    The stamp is taken the moment the fetch returns in the worker, so a
-    poll which outlives a timed-out tick is stamped when it finished, not
-    when a later tick consumes it; each poll is stamped at its own
-    completion, so a slow router does not stretch the sighting times of
-    the clients the fast routers saw.
+    The stamp is the moment the client table was read, captured before
+    the lease names are resolved: a slow lease read must not stretch the
+    sighting times of the clients it saw, and a poll which outlives a
+    timed-out tick is stamped at that read, not when a later tick
+    consumes it.
     """
-    view = host.poll()
-    return dt_util.utcnow(), view
+    return host.poll()
 
 
 async def _poll_observed(
-    poll: asyncio.Future[tuple[datetime, Any]],
-) -> tuple[datetime, Any]:
-    """Await one router's poll, returning its view and settle time."""
+    poll: asyncio.Future[tuple[datetime, ClientView]],
+) -> tuple[datetime, ClientView]:
+    """Await one router's poll, returning its view and observation time."""
     return await asyncio.wait_for(
         asyncio.shield(poll),
         timeout=REQUEST_TIMEOUT.total_seconds(),
@@ -95,6 +94,8 @@ class ClientStamp(NamedTuple):
     seq: int
 
 
+# The client view of one router: MAC -> resolved hostname.
+type ClientView = dict[str, str | None]
 # The merged presence: MAC -> subentry id -> stamp.
 type ClientPresence = dict[str, dict[str, ClientStamp]]
 
@@ -132,8 +133,11 @@ class _UbusHost:
         self.last_lease_read: datetime = datetime.min.replace(tzinfo=dt_util.UTC)
         self.signature = subentry_signature(subentry)
 
-    def poll(self) -> dict[str, str | None]:
-        """Query the router, re-authenticating once if the session expired."""
+    def poll(self) -> tuple[datetime, ClientView]:
+        """Query the router, re-authenticating once if the session expired.
+
+        Returns the client view and the moment the client table was read.
+        """
         if self.ubus.session_id is None:
             self._login()
         try:
@@ -163,13 +167,17 @@ class _UbusHost:
                 f"Invalid credentials for ubus at {self.host}"
             )
 
-    def _read_clients(self) -> dict[str, str | None]:
-        """Return authorized clients mapped to their DHCP hostname.
+    def _read_clients(self) -> tuple[datetime, ClientView]:
+        """Return the authorized clients' view and when it was observed.
 
         MAC addresses are lowercase, the one form every consumer keys on.
         PermissionError is left to propagate so the caller can re-authenticate.
         """
         clients = self._fetch_hostapd_clients()
+        # The observation time is captured before the lease names are
+        # resolved: a slow lease read must not stretch the sighting
+        # times of the clients the read saw.
+        now = dt_util.utcnow()
         # Filter list of client MAC addresses by authorization status, then
         # make sure they are unique to preserve the invariant that callers
         # expect unique MACs.  Sort the set so it is stable.
@@ -178,7 +186,6 @@ class _UbusHost:
         )
         known = self.mac2name or {}
         unnamed = {mac.upper() for mac in authorized} - known.keys()
-        now = dt_util.utcnow()
         # Reread the leases for a new client without a hostname, and only
         # periodically for clients which never get one (e.g. static IPs).
         if (
@@ -191,7 +198,7 @@ class _UbusHost:
                 # Merge, as an empty or partial read must not forget names.
                 self.mac2name = {**known, **mac2name}
                 self.unnamed = unnamed - mac2name.keys()
-        return {mac.lower(): self._name_for(mac) for mac in authorized}
+        return now, {mac.lower(): self._name_for(mac) for mac in authorized}
 
     def _fetch_hostapd_clients(self) -> list[dict]:
         """Return the raw hostapd client table from all interfaces."""
@@ -322,7 +329,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # The poll running in the executor for each router; a tick which
         # times out re-awaits the same poll on the next tick, so two polls
         # never mutate a router's session and lease state at once.
-        self._inflight: dict[_UbusHost, asyncio.Future[tuple[datetime, Any]]] = {}
+        self._inflight: dict[
+            _UbusHost, asyncio.Future[tuple[datetime, ClientView]]
+        ] = {}
         self._tick_start: float | None = None
         self._last_signature: tuple | None = None
         self._last_home: dict[str, tuple] | None = None
@@ -333,9 +342,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._ungrounded: set[str] = set()
         # The newest named sighting per client, kept out of the stamp
         # slots: a nameless sighting on the same router would otherwise
-        # erase the client's only named record, and a name must never be
-        # superseded by an older one from another router.
-        self._known_hostnames: dict[str, tuple[str, int]] = {}
+        # erase the client's only named record, and a name is superseded
+        # only by a sighting at least as new, so a stale result settling
+        # late cannot overwrite a newer name.
+        self._known_hostnames: dict[str, tuple[datetime, str, int]] = {}
         # The pending keep-home expiry signal, re-armed per deadline.
         self._expiry_handle: asyncio.TimerHandle | None = None
 
@@ -382,7 +392,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         pruned: ClientPresence = {}
         for mac, per_host in presence.items():
             if mac not in tracked:
-                newest = max(per_host.values(), key=lambda stamp: stamp.seq)
+                newest = max(
+                    per_host.values(),
+                    key=lambda stamp: (stamp.last_seen, stamp.seq),
+                )
                 if now - newest.last_seen > window:
                     self._known_hostnames.pop(mac, None)
                     continue
@@ -455,7 +468,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 **old.get(mac, {}),
                 **pre.get(mac, {}),
             }.items():
-                if newest is None or stamp.seq > newest.seq:
+                if newest is None or (
+                    (stamp.last_seen, stamp.seq) > (newest.last_seen, newest.seq)
+                ):
                     newest = stamp
                     newest_subentry = subentry_id
             if (
@@ -481,7 +496,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             # be verified while their last known router is unmonitored.
             self._ungrounded |= set(self.data_or_none or {})
             return {}
-        polls: list[asyncio.Future[tuple[datetime, Any]]] = []
+        polls: list[asyncio.Future[tuple[datetime, ClientView]]] = []
         for host in hosts.values():
             poll = self._inflight.get(host)
             if poll is None:
@@ -501,7 +516,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._tick_results = {}
         observed_at: dict[str, datetime] = {}
         fresh_sightings: dict[str, set[str]] = {}
-        pending: dict[asyncio.Task[tuple[datetime, Any]], _UbusHost] = {
+        pending: dict[asyncio.Task[tuple[datetime, ClientView]], _UbusHost] = {
             asyncio.create_task(_poll_observed(poll)): host
             for host, poll in zip(hosts.values(), polls, strict=True)
         }
@@ -511,7 +526,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                     pending, return_when=asyncio.FIRST_COMPLETED
                 )
                 settled: list[
-                    tuple[_UbusHost, BaseException | tuple[datetime, Any]]
+                    tuple[_UbusHost, BaseException | tuple[datetime, ClientView]]
                 ] = []
                 for task in done:
                     host = pending.pop(task)
@@ -604,8 +619,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                         presence.setdefault(mac, {})[subentry_id] = ClientStamp(
                             observed_at[subentry_id], hostname, self._seq
                         )
-                        if hostname:
-                            self._known_hostnames[mac] = (hostname, self._seq)
+                        self._record_hostname(mac, observed_at[subentry_id], hostname)
                         fresh_sightings.setdefault(mac, set()).add(subentry_id)
                 # A router removed or rehosted mid-tick loses its stamps in
                 # the same tick the tick-end merge would have dropped them.
@@ -691,11 +705,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         scheduled: bool = False,
         raise_on_entry_error: bool = False,
     ) -> None:
-        """Anchor the next tick to this tick's start.
-
-        The base schedules the next refresh after the refresh completes,
-        which would stretch the tick period with slow or timed-out routers.
-        """
+        """Record the tick start, which the phase-locked scheduling anchors to."""
         self._tick_start = self.hass.loop.time()
         try:
             await super()._async_refresh(
@@ -710,18 +720,27 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     @callback
     @override
     def _schedule_refresh(self) -> None:
-        """Schedule the next tick, phase-locked to the current tick's start."""
-        interval = self._update_interval_seconds
-        if interval is not None and self._tick_start is not None:
-            # Anchor the next tick to this tick's start, so a slow tick does
-            # not stretch the period; an overrun tick fires right away.
-            self._update_interval_seconds = max(
-                interval - (self.hass.loop.time() - self._tick_start), 0
+        """Schedule the next tick, phase-locked to this tick's start.
+
+        The base schedules a full interval after this refresh completes,
+        which would stretch the tick period with slow or timed-out
+        routers; the interval is temporarily shortened to the time left
+        since this tick started, so an overrun tick fires right away.
+        """
+        interval = self.update_interval
+        if self._tick_start is None or interval is None:
+            super()._schedule_refresh()
+            return
+        self.update_interval = timedelta(
+            seconds=max(
+                interval.total_seconds() - (self.hass.loop.time() - self._tick_start),
+                0,
             )
+        )
         try:
             super()._schedule_refresh()
         finally:
-            self._update_interval_seconds = interval
+            self.update_interval = interval
 
     @callback
     @override
@@ -912,7 +931,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             return None
         subentry_id = max(
             (sid for sid in stamps if self.host_health.get(sid, True)),
-            key=lambda sid: stamps[sid].seq,
+            key=lambda sid: (stamps[sid].last_seen, stamps[sid].seq),
             default=None,
         )
         if subentry_id is None:
@@ -940,7 +959,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             return False
         if mac.lower() in self._ungrounded:
             return self.latest_stamp(mac) is not None
-        latest = max(stamps, key=lambda sid: stamps[sid].seq)
+        latest = max(stamps, key=lambda sid: (stamps[sid].last_seen, stamps[sid].seq))
         return self.host_health.get(latest, True) or self.latest_stamp(mac) is not None
 
     def known_away(self, mac: str) -> bool:
@@ -961,7 +980,24 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             )
         )
 
+    def _record_hostname(
+        self, mac: str, observed_at: datetime, hostname: str | None
+    ) -> None:
+        """Record a client's hostname unless a newer sighting already holds one.
+
+        A stale result settling late must not overwrite a newer name, so a
+        name is superseded only by a sighting at least as new.
+        """
+        if not hostname:
+            return
+        current = self._known_hostnames.get(mac)
+        if current is not None and (
+            (observed_at, self._seq) <= (current[0], current[2])
+        ):
+            return
+        self._known_hostnames[mac] = (observed_at, hostname, self._seq)
+
     def known_hostname(self, mac: str) -> str | None:
         """Return the most recent non-empty hostname seen for a client."""
         entry = self._known_hostnames.get(mac.lower())
-        return entry[0] if entry is not None else None
+        return entry[1] if entry is not None else None
