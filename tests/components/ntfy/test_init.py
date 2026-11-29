@@ -1,5 +1,6 @@
 """Tests for the ntfy integration."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 from aiontfy.exceptions import (
@@ -8,12 +9,19 @@ from aiontfy.exceptions import (
     NtfyTimeoutError,
     NtfyUnauthorizedAuthenticationError,
 )
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.ntfy.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.components.ntfy.const import CONF_TOPIC, DOMAIN, SUBENTRY_TYPE_TOPIC
+from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
+from homeassistant.const import (
+    CONF_TOKEN,
+    CONF_URL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -35,17 +43,62 @@ async def test_entry_setup_unload(
     assert config_entry.state is ConfigEntryState.NOT_LOADED
 
 
-@pytest.mark.usefixtures("mock_aiontfy")
+@pytest.mark.usefixtures("mock_aiontfy", "mock_update_checker")
 async def test_coordinators_poll(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+    hass: HomeAssistant, mock_aiontfy: AsyncMock, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test the ntfy coordinators are scheduled to poll."""
+    """Test the ntfy coordinators poll on their schedule."""
+    # Self-hosted server, so the update entity is created and the version
+    # coordinator has a listener to schedule its refreshes.
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="ntfy.example",
+        data={
+            CONF_URL: "https://ntfy.example/",
+            CONF_USERNAME: None,
+            CONF_TOKEN: "token",
+            CONF_VERIFY_SSL: True,
+        },
+        entry_id="123456789",
+        subentries_data=[
+            ConfigSubentryData(
+                data={CONF_TOPIC: "mytopic"},
+                subentry_id="ABCDEF",
+                subentry_type=SUBENTRY_TYPE_TOPIC,
+                title="mytopic",
+                unique_id="mytopic",
+            )
+        ],
+    )
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("update.ntfy_example_ntfy_version") is not None
+
     assert config_entry.runtime_data.account._update_interval_seconds == 900
     assert config_entry.runtime_data.version._update_interval_seconds == 10800
+
+    mock_aiontfy.account.reset_mock()
+    mock_aiontfy.version.reset_mock()
+
+    # Advance past the account interval: the account coordinator polls
+    # again, the version coordinator does not yet.
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_aiontfy.account.call_count == 1
+    assert mock_aiontfy.version.call_count == 0
+
+    # Advance to 3 hours after setup: the account coordinator has polled
+    # every 15 minutes and the version coordinator has polled once.
+    for _ in range(11):
+        freezer.tick(timedelta(minutes=15, seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert mock_aiontfy.account.call_count == 12
+    assert mock_aiontfy.version.call_count == 1
 
 
 @pytest.mark.usefixtures("mock_aiontfy")
