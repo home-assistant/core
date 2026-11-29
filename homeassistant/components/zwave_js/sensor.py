@@ -938,6 +938,17 @@ class ZWaveListSensor(ZwaveSensor):
 
     @property
     @override
+    def native_value(self) -> StateType:
+        """Return state of the sensor."""
+        value = super().native_value
+        if (options := self.options) is not None and value not in options:
+            # An enum sensor can't show a value the metadata has no state for.
+            # The raw value is still in the 'value' attribute.
+            return None
+        return value
+
+    @property
+    @override
     def extra_state_attributes(self) -> dict[str, str] | None:
         """Return the device specific state attributes."""
         if (value := self.info.primary_value.value) is None:
