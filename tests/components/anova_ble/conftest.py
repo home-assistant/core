@@ -8,7 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.anova_ble.const import DOMAIN
-from homeassistant.const import CONF_ADDRESS, Platform
+from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
 
@@ -37,26 +37,6 @@ RUNNING_STATE = AnovaState(
 @pytest.fixture(autouse=True)
 def mock_bluetooth(enable_bluetooth: None) -> None:
     """Auto mock bluetooth."""
-
-
-@pytest.fixture
-def platforms() -> list[Platform]:
-    """Return the platforms to set up."""
-    return [
-        Platform.BUTTON,
-        Platform.CLIMATE,
-        Platform.NUMBER,
-        Platform.SELECT,
-        Platform.SENSOR,
-        Platform.SWITCH,
-    ]
-
-
-@pytest.fixture(autouse=True)
-def mock_platforms(platforms: list[Platform]) -> Generator[None]:
-    """Only set up the platforms a test needs."""
-    with patch("homeassistant.components.anova_ble.PLATFORMS", platforms):
-        yield
 
 
 @pytest.fixture

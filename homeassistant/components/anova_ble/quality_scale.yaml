@@ -63,11 +63,19 @@ rules:
     status: exempt
     comment: Each config entry is one cooker.
   entity-category: done
-  entity-device-class: done
-  entity-disabled-by-default: done
-  entity-translations: done
+  entity-device-class:
+    status: exempt
+    comment: Climate entities have no device class.
+  entity-disabled-by-default:
+    status: exempt
+    comment: Only one entity.
+  entity-translations:
+    status: exempt
+    comment: The only entity is named after the device.
   exception-translations: done
-  icon-translations: done
+  icon-translations:
+    status: exempt
+    comment: The climate entity uses its default icons.
   reconfiguration-flow:
     status: exempt
     comment: Nothing to reconfigure.

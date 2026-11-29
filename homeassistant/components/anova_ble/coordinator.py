@@ -12,12 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import (
-    DEFAULT_TIMER_MINUTES,
-    DOMAIN,
-    IDLE_UPDATE_INTERVAL,
-    RUNNING_UPDATE_INTERVAL,
-)
+from .const import DOMAIN, IDLE_UPDATE_INTERVAL, RUNNING_UPDATE_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,7 +42,6 @@ class AnovaBLECoordinator(DataUpdateCoordinator[AnovaState]):
             update_interval=IDLE_UPDATE_INTERVAL,
         )
         self.client = client
-        self.timer_minutes = DEFAULT_TIMER_MINUTES
         self._recovering = False
 
     @callback

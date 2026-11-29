@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable
 
-from pyanova_ble import AnovaBLEError, AnovaBLENotRunningError, AnovaBLERejectedError
+from pyanova_ble import AnovaBLEError, AnovaBLERejectedError
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -39,11 +39,6 @@ class AnovaBLEEntity(CoordinatorEntity[AnovaBLECoordinator]):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="value_rejected",
-            ) from err
-        except AnovaBLENotRunningError as err:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="not_cooking",
             ) from err
         except AnovaBLEError as err:
             raise HomeAssistantError(

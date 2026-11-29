@@ -20,7 +20,7 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -29,12 +29,6 @@ from . import setup_integration
 from .conftest import RUNNING_STATE, STOPPED_STATE
 
 ENTITY_ID = "climate.anova"
-
-
-@pytest.fixture
-def platforms() -> list[Platform]:
-    """Only set up the climate platform."""
-    return [Platform.CLIMATE]
 
 
 @pytest.mark.parametrize(
