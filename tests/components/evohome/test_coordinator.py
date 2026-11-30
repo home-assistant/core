@@ -27,7 +27,7 @@ from homeassistant.components.water_heater import (
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterService,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -843,7 +843,7 @@ async def test_setup_credentials_invalid(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Test a setup that the vendor refuses the credentials for is not retried."""
+    """Test a setup that the vendor refuses the credentials for starts a reauth."""
 
     config_entry.add_to_hass(hass)
 
@@ -854,4 +854,51 @@ async def test_setup_credentials_invalid(
         assert not await hass.config_entries.async_setup(config_entry.entry_id)
 
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert config_entry.error_reason_translation_key == "api_credentials_invalid"
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.usefixtures("evohome")
+async def test_poll_credentials_invalid(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a poll that the vendor refuses the credentials for starts a reauth."""
+
+    with patch(
+        "evohomeasync2.location.Location.get_status",
+        side_effect=evo_exc.BadUserCredentialsError("Bad credentials"),
+    ):
+        await _poll(hass, freezer)
+
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.usefixtures("evohome")
+async def test_action_credentials_invalid(
+    hass: HomeAssistant,
+    ctl_id: str,
+) -> None:
+    """Test an action that the vendor refuses the credentials for starts a reauth."""
+
+    with (
+        patch(
+            "evohomeasync2.control_system.ControlSystem.set_mode",
+            side_effect=evo_exc.BadUserCredentialsError("Bad credentials"),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_HVAC_MODE,
+            {TargetKey.ENTITY_ID: ctl_id, ClimateServiceArgument.HVAC_MODE: "off"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "api_credentials_invalid"
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
