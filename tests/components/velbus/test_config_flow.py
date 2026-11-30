@@ -167,6 +167,72 @@ def test_port_identity_unknown_scan_path() -> None:
 
 
 @pytest.mark.usefixtures("controller")
+async def test_esphome_usb_reconfigure_flow(hass: HomeAssistant) -> None:
+    """ESPHome proxy DSNs are treated as serial ports during reconfiguration."""
+    esphome_dsn = "esphome-hass://esphome/abc123"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Velbus USB",
+        data={CONF_PORT: esphome_dsn, CONF_VLP_FILE: None},
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result.get("step_id") == "usbselect"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_PORT: esphome_dsn},
+    )
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "vlp"
+
+
+@pytest.mark.usefixtures("controller")
+async def test_usbselect_ignores_non_string_conf_port_on_other_entry(
+    hass: HomeAssistant,
+) -> None:
+    """Duplicate-port checks skip entries whose stored port is not a string."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_PORT: 1234, CONF_VLP_FILE: None},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "usbselect"},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_PORT: PORT_SERIAL},
+    )
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "vlp"
+
+
+@pytest.mark.usefixtures("controller")
+async def test_flow_usb_ignores_non_string_conf_port_on_other_entry(
+    hass: HomeAssistant,
+) -> None:
+    """USB discovery duplicate-port checks skip entries with invalid port data."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_PORT: None, CONF_VLP_FILE: None},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={CONF_SOURCE: SOURCE_USB},
+        data=DISCOVERY_INFO,
+    )
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "discovery_confirm"
+
+
+@pytest.mark.usefixtures("controller")
 async def test_user_manager_success(hass: HomeAssistant) -> None:
     """Test user Velbus Manager config."""
     result = await hass.config_entries.flow.async_init(
