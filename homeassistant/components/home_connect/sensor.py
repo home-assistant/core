@@ -67,7 +67,7 @@ class HomeConnectSensorEntityDescription(
     appliance_types: tuple[ApplianceType, ...] | None = None
     fetch_unit: bool = False
     value_fn: Callable[[str | float], StateType | datetime] | None = None
-    zero_while_delayed_start: bool = False
+    available_while_delayed_start: bool = True
 
 
 BSH_PROGRAM_SENSORS = (
@@ -105,7 +105,7 @@ BSH_PROGRAM_SENSORS = (
         translation_key="program_progress",
         appliance_types=APPLIANCES_WITH_PROGRAMS,
         # While a delayed start waits, the appliance counts the wait in it
-        zero_while_delayed_start=True,
+        available_while_delayed_start=False,
     ),
 )
 
@@ -763,8 +763,6 @@ class HomeConnectProgramSensor(HomeConnectSensor):
         if not self.program_running:
             # reset the value when the program is not running, paused or finished
             self._attr_native_value = None
-        elif self.entity_description.zero_while_delayed_start:
-            self.update_native_value()
         self.async_write_ha_state()
 
     @property
@@ -785,7 +783,14 @@ class HomeConnectProgramSensor(HomeConnectSensor):
         # These sensors are only available if the program is
         # running, paused or finished. Otherwise, some sensors
         # report erroneous values.
-        return super().available and self.program_running
+        return (
+            super().available
+            and self.program_running
+            and (
+                self.entity_description.available_while_delayed_start
+                or not self.delayed_start
+            )
+        )
 
     @property
     def delayed_start(self) -> bool:
@@ -796,9 +801,6 @@ class HomeConnectProgramSensor(HomeConnectSensor):
     @override
     def update_native_value(self) -> None:
         """Update the program sensor's status."""
-        if self.entity_description.zero_while_delayed_start and self.delayed_start:
-            self._attr_native_value = 0
-            return
         event = self.appliance.events.get(cast(EventKey, self.bsh_key))
         self._update_native_value(event.value if event else None)
 

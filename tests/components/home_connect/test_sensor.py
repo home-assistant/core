@@ -351,7 +351,7 @@ ENTITY_ID_STATES = {
         STATE_UNAVAILABLE,
     ),
     "sensor.dishwasher_program_progress": (
-        "0",
+        STATE_UNAVAILABLE,
         "60",
         "80",
         "99",
@@ -1584,14 +1584,14 @@ async def test_program_running_time(
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.OVEN], indirect=True)
-async def test_program_progress_on_delayed_start_status_change(
+async def test_program_progress_unavailable_on_delayed_start(
     hass: HomeAssistant,
     client: MagicMock,
     config_entry: MockConfigEntry,
     integration_setup: Callable[[MagicMock], Awaitable[bool]],
     appliance: HomeAppliance,
 ) -> None:
-    """Test the program progress follows operation state changes alone."""
+    """Test the program progress is unavailable while a delayed start waits."""
     client.get_status = AsyncMock(
         return_value=create_operation_state_status(BSH_OPERATION_STATE_RUN)
     )
@@ -1610,9 +1610,8 @@ async def test_program_progress_on_delayed_start_status_change(
     await hass.async_block_till_done()
     assert hass.states.is_state(OVEN_PROGRESS_ENTITY_ID, "10")
 
-    # No progress event follows, so the value comes from the operation state alone
     for operation_state, expected_state in (
-        (BSH_OPERATION_STATE_DELAYED_START, "0"),
+        (BSH_OPERATION_STATE_DELAYED_START, STATE_UNAVAILABLE),
         (BSH_OPERATION_STATE_RUN, "10"),
     ):
         await client.add_events(
