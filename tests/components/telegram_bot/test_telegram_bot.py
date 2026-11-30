@@ -5,9 +5,11 @@ import errno
 import io
 import os
 from pathlib import Path
+import ssl
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 
+import httpcore2
 import httpx2
 import pytest
 from pytest_homeassistant.common import (
@@ -33,6 +35,7 @@ from telegram.error import (
     TimedOut,
 )
 
+from homeassistant.components.telegram_bot import bot as telegram_bot
 from homeassistant.components.telegram_bot.bot import (
     ALLOWED_UPDATES,
     _read_file_as_bytesio,
@@ -68,7 +71,8 @@ from homeassistant.core import (
     ServiceResponse,
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.util import dt as dt_util, json as json_util
 from homeassistant.util.file import write_utf8_file
 
@@ -1850,6 +1854,326 @@ async def test_send_video_url_error(
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == translation_key
     assert err.value.translation_placeholders == translation_placeholders
+
+
+URL_SERVICE_PARAMS = [
+    pytest.param(TelegramBotService.SEND_PHOTO, {}, "send_photo", id="send_photo"),
+    pytest.param(
+        TelegramBotService.SEND_STICKER, {}, "send_sticker", id="send_sticker"
+    ),
+    pytest.param(
+        TelegramBotService.SEND_ANIMATION, {}, "send_animation", id="send_animation"
+    ),
+    pytest.param(TelegramBotService.SEND_VIDEO, {}, "send_video", id="send_video"),
+    pytest.param(TelegramBotService.SEND_VOICE, {}, "send_voice", id="send_voice"),
+    pytest.param(
+        TelegramBotService.SEND_DOCUMENT, {}, "send_document", id="send_document"
+    ),
+    pytest.param(
+        TelegramBotService.EDIT_MESSAGE_MEDIA,
+        {
+            TelegramBotServiceArgument.MEDIA_TYPE: InputMediaType.PHOTO,
+            TelegramBotServiceArgument.MESSAGE_ID: 12345,
+            TelegramBotServiceArgument.CHAT_ID: 123456,
+        },
+        "edit_message_media",
+        id="edit_message_media",
+    ),
+]
+CERT_URL = "https://user:secret@self-signed.mock:8443/image.jpg?token=secret"
+CERT_ORIGIN = "https://self-signed.mock:8443"
+CERT_ISSUE_ID = f"deprecated_verify_ssl_default_{CERT_ORIGIN}"
+
+
+def _cert_verify_error() -> httpx2.ConnectError:
+    """Return a certificate failure with the exception chain that httpx2 raises."""
+    ssl_err = ssl.SSLCertVerificationError(
+        1,
+        "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+        "self-signed certificate (_ssl.c:1081)",
+    )
+    core_err = httpcore2.ConnectError(str(ssl_err))
+    core_err.__context__ = ssl_err
+    err = httpx2.ConnectError(str(core_err))
+    err.__cause__ = core_err
+    return err
+
+
+@pytest.mark.parametrize(("service", "service_data", "bot_method"), URL_SERVICE_PARAMS)
+@pytest.mark.parametrize(
+    ("verify_ssl_data", "expected_verify_ssl"),
+    [
+        pytest.param({}, True, id="verify_ssl_left_out"),
+        pytest.param(
+            {TelegramBotServiceArgument.VERIFY_SSL: True}, True, id="verify_ssl_true"
+        ),
+        pytest.param(
+            {TelegramBotServiceArgument.VERIFY_SSL: False},
+            False,
+            id="verify_ssl_false",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_url_verify_ssl(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    service: str,
+    service_data: dict[str, Any],
+    bot_method: str,
+    verify_ssl_data: dict[str, Any],
+    expected_verify_ssl: bool,
+) -> None:
+    """Test a URL download uses verify_ssl, and verifies when it is left out."""
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.get_async_client",
+            wraps=get_async_client,
+        ) as mock_client,
+        patch(
+            "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+            return_value=AsyncMock(status_code=200, content=b"mock content"),
+        ) as mock_get,
+        patch(
+            "homeassistant.components.telegram_bot.bot.Bot.edit_message_media",
+            AsyncMock(return_value=True),
+        ),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {TelegramBotServiceArgument.URL: CERT_URL} | service_data | verify_ssl_data,
+            blocking=True,
+        )
+        getattr(telegram_bot.Bot, bot_method).assert_called_once()
+
+    assert [call.args[1] for call in mock_client.call_args_list] == [
+        expected_verify_ssl
+    ]
+    mock_get.assert_called_once()
+    assert not issue_registry.issues
+
+
+@pytest.mark.parametrize(("service", "service_data", "bot_method"), URL_SERVICE_PARAMS)
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_url_verify_ssl_left_out_cert_error(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+    service: str,
+    service_data: dict[str, Any],
+    bot_method: str,
+) -> None:
+    """Test a certificate failure retries without verification and creates an issue."""
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.get_async_client",
+            wraps=get_async_client,
+        ) as mock_client,
+        patch(
+            "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+            side_effect=[
+                _cert_verify_error(),
+                AsyncMock(status_code=200, content=b"mock content"),
+                _cert_verify_error(),
+                AsyncMock(status_code=200, content=b"mock content"),
+            ],
+        ) as mock_get,
+        patch(
+            "homeassistant.components.telegram_bot.bot.Bot.edit_message_media",
+            AsyncMock(return_value=True),
+        ),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {TelegramBotServiceArgument.URL: CERT_URL} | service_data,
+            blocking=True,
+        )
+        assert (
+            f"The SSL certificate of {CERT_ORIGIN} could not be verified" in caplog.text
+        )
+        caplog.clear()
+        # The warning is logged only once per issue
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {TelegramBotServiceArgument.URL: CERT_URL} | service_data,
+            blocking=True,
+        )
+        assert getattr(telegram_bot.Bot, bot_method).call_count == 2
+
+    assert "could not be verified" not in caplog.text
+    assert [call.args[1] for call in mock_client.call_args_list] == [
+        True,
+        False,
+        True,
+        False,
+    ]
+    assert mock_get.call_count == 4
+    assert len(issue_registry.issues) == 1
+    issue = issue_registry.async_get_issue(DOMAIN, CERT_ISSUE_ID)
+    assert issue is not None
+    assert issue.translation_key == "deprecated_verify_ssl_default"
+    assert issue.translation_placeholders == {"url": CERT_ORIGIN}
+    assert issue.severity == ir.IssueSeverity.WARNING
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert not issue.is_fixable
+    assert not issue.is_persistent
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_url_verify_ssl_left_out_cert_error_unverified_fails(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the error of the unverified download is raised after a certificate failure."""
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.get_async_client",
+            wraps=get_async_client,
+        ) as mock_client,
+        patch(
+            "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+            side_effect=[_cert_verify_error(), httpx2.ConnectError("Connection reset")],
+        ),
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_PHOTO,
+            {TelegramBotServiceArgument.URL: CERT_URL},
+            blocking=True,
+        )
+
+    assert [call.args[1] for call in mock_client.call_args_list] == [True, False]
+    assert err.value.translation_key == "failed_to_load_url"
+    assert err.value.translation_placeholders == {
+        "url": CERT_ORIGIN,
+        "error": "Connection reset",
+    }
+    assert issue_registry.async_get_issue(DOMAIN, CERT_ISSUE_ID)
+
+
+@pytest.mark.parametrize(
+    ("verify_ssl_data", "get_kwargs", "translation_key"),
+    [
+        pytest.param(
+            {},
+            {"side_effect": httpx2.ConnectError("Connection refused")},
+            "failed_to_load_url",
+            id="left_out_connect_error",
+        ),
+        pytest.param(
+            {},
+            {"return_value": AsyncMock(status_code=404, content=b"")},
+            "failed_to_load_url_status",
+            id="left_out_status_code",
+        ),
+        pytest.param(
+            {TelegramBotServiceArgument.VERIFY_SSL: True},
+            {"side_effect": _cert_verify_error()},
+            "failed_to_load_url",
+            id="true_cert_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_url_verify_ssl_no_unverified_retry(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    verify_ssl_data: dict[str, Any],
+    get_kwargs: dict[str, Any],
+    translation_key: str,
+) -> None:
+    """Test other failures, or a set verify_ssl, do not retry without verification."""
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.get_async_client",
+            wraps=get_async_client,
+        ) as mock_client,
+        patch(
+            "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+            **get_kwargs,
+        ),
+        patch("homeassistant.components.telegram_bot.bot._RETRY_DELAY", 0),
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_PHOTO,
+            {TelegramBotServiceArgument.URL: CERT_URL} | verify_ssl_data,
+            blocking=True,
+        )
+
+    assert [call.args[1] for call in mock_client.call_args_list] == [True]
+    assert err.value.translation_key == translation_key
+    assert not issue_registry.issues
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_send_media_group_cert_error(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test send_media_group verifies by default without an unverified retry."""
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.get_async_client",
+            wraps=get_async_client,
+        ) as mock_client,
+        patch(
+            "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+            side_effect=_cert_verify_error(),
+        ),
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_MEDIA_GROUP,
+            {
+                TelegramBotServiceArgument.MEDIA: [
+                    {
+                        TelegramBotServiceArgument.MEDIA_TYPE: InputMediaType.PHOTO,
+                        TelegramBotServiceArgument.URL: CERT_URL,
+                    },
+                    {
+                        TelegramBotServiceArgument.MEDIA_TYPE: InputMediaType.PHOTO,
+                        TelegramBotServiceArgument.URL: CERT_URL,
+                    },
+                ],
+            },
+            blocking=True,
+        )
+
+    assert [call.args[1] for call in mock_client.call_args_list] == [True]
+    assert err.value.translation_key == "failed_to_load_url"
+    assert not issue_registry.issues
 
 
 async def test_set_message_reaction(
