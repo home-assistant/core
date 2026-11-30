@@ -30,7 +30,7 @@ from evohomeasync2.typedefs import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
-    ConfigEntryError,
+    ConfigEntryAuthFailed,
     HomeAssistantError,
     ServiceValidationError,
 )
@@ -147,6 +147,14 @@ _ERR_SCHEDULE_UPDATE: Final = (
 type EvoConfigEntry = ConfigEntry[EvoData]
 
 
+def _credentials_invalid_error() -> ConfigEntryAuthFailed:
+    """Return the error that starts a reauth, as the vendor refused the credentials."""
+    return ConfigEntryAuthFailed(
+        translation_domain=DOMAIN,
+        translation_key="api_credentials_invalid",
+    )
+
+
 class EvoAccountCoordinator(DataUpdateCoordinator[_HighPrecisionTemps]):
     """Coordinator for an evohome account (the user's config, high-precision temps).
 
@@ -197,10 +205,7 @@ class EvoAccountCoordinator(DataUpdateCoordinator[_HighPrecisionTemps]):
 
         except ec2.BadUserCredentialsError as err:
             _log_api_call_failure(self.logger, err)
-            raise ConfigEntryError(  # not retried, as it may get the account locked
-                translation_domain=DOMAIN,
-                translation_key="api_credentials_invalid",
-            ) from err
+            raise _credentials_invalid_error() from err
 
         except ec2.ApiConnectionFailedError as err:
             _log_api_call_failure(self.logger, err)
@@ -366,6 +371,14 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
         try:
             result = await client_api
 
+        except ec2.BadUserCredentialsError as err:
+            _log_api_call_failure(self.logger, err)
+            self.config_entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="api_credentials_invalid",
+            ) from err
+
         except ec2.ApiCallFailedError as err:  # incl. AuthenticationFailedError
             _log_api_call_failure(self.logger, err)
             raise HomeAssistantError(
@@ -387,6 +400,10 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
 
         try:
             status = await self.loc.get_status()
+
+        except ec2.BadUserCredentialsError as err:
+            _log_api_call_failure(self.logger, err)
+            raise _credentials_invalid_error() from err
 
         except ec2.ApiConnectionFailedError as err:
             _log_api_call_failure(self.logger, err)
