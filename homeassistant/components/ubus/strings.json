@@ -87,6 +87,10 @@
       "description": "The OpenWrt (ubus) entry for `{host}` could not be migrated to the main entry, so it was left in place. To retry the migration:\n\n1. Check the Home Assistant log for the migration error and address its cause.\n2. Restart Home Assistant to retry the migration.",
       "title": "Failed to migrate router {host}"
     },
+    "migration_host_collision": {
+      "description": "The router `{host}` was also configured on an entry which was merged into the main entry, with a different setting ({differences}). The main entry kept its own configuration for that router; if the router stops responding, check the kept configuration against the removed entry's, and use \"Change router\" on the `{host}` subentry to update it.",
+      "title": "Conflicting configuration kept for router {host}"
+    },
     "migration_hub_reload_failed": {
       "description": "The OpenWrt (ubus) entry for `{host}` was moved to the main entry, but the main entry could not be reloaded afterwards. Its routers may be untracked and the moved tracker ids may not be normalized. Restart Home Assistant to finish the migration.",
       "title": "Failed to reload main entry for router {host}"

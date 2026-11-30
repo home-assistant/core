@@ -42,6 +42,7 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_SSL,
+    CONF_USERNAME,
     CONF_VERIFY_SSL,
     STATE_HOME,
     STATE_NOT_HOME,
@@ -1192,6 +1193,102 @@ async def test_collision_notice_survives_hub_removal(
         f"Host {MOCK_HOST} already exists on the hub" in record.message
         for record in caplog.records
     )
+
+
+@pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_host_collision_issue_keeps_differing_configuration_visible(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a colliding router with differing settings leaves a repair issue.
+
+    The merge keeps the hub's copy of a colliding router and discards
+    the duplicate's configuration with the entry: when the two
+    configurations differ, the lost settings are recorded on the kept
+    subentry as a persistent issue, so the user can restore them if
+    the hub's configuration does not reach the router.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    duplicate = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG, CONF_USERNAME: "other"},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+    )
+    duplicate.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The duplicate's entry is removed with its configuration, but the
+    # settings which differ from the kept configuration survive as an
+    # issue on the kept subentry.
+    assert hass.config_entries.async_get_entry(duplicate.entry_id) is None
+    kept = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"migration_host_collision_{kept.subentry_id}"
+    )
+    assert issue is not None
+    assert issue.is_persistent
+    assert issue.severity == ir.IssueSeverity.WARNING
+    assert issue.translation_key == "migration_host_collision"
+    assert issue.config_entry_id == hub.entry_id
+    assert issue.config_subentry_id == kept.subentry_id
+    assert issue.translation_placeholders["host"] == MOCK_HOST
+    assert "username" in issue.translation_placeholders["differences"]
+
+
+@pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_host_collision_issue_absent_for_identical_configuration(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a colliding router with identical settings leaves no repair issue.
+
+    When the duplicate's configuration matches the kept one, nothing
+    is lost with the entry's removal, so no issue is recorded.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    duplicate = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_CONFIG,
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+    )
+    duplicate.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry(duplicate.entry_id) is None
+    kept = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"migration_host_collision_{kept.subentry_id}"
+        )
+        is None
+    )
+    assert issue_registry.issues == {}
 
 
 @pytest.mark.parametrize(

@@ -36,6 +36,7 @@ setup runs in a task, which waits on it from outside the setup. No two
 setups can ever wait on each other.
 """
 
+from collections.abc import Mapping
 import contextlib
 import logging
 from types import MappingProxyType
@@ -50,7 +51,13 @@ from homeassistant.config_entries import (
     OperationNotAllowed,
     UnknownEntry,
 )
-from homeassistant.const import CONF_HOST
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_SSL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import (
@@ -60,6 +67,7 @@ from homeassistant.helpers import (
 )
 
 from .const import (
+    CONF_DHCP_SOFTWARE,
     CONFIG_ENTRY_VERSION,
     DATA_UBUS,
     DOMAIN,
@@ -68,6 +76,15 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# The user-facing name of each router setting a host collision can differ on.
+_COLLISION_FIELDS: dict[str, str] = {
+    CONF_USERNAME: "username",
+    CONF_PASSWORD: "password",
+    CONF_SSL: "SSL",
+    CONF_VERIFY_SSL: "SSL certificate verification",
+    CONF_DHCP_SOFTWARE: "DHCP software",
+}
 
 
 def hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
@@ -566,6 +583,51 @@ class HubLifecycleManager:
         )
 
     @callback
+    def _async_record_host_collision(
+        self,
+        hub: ConfigEntry,
+        kept: ConfigSubentry,
+        duplicate_data: Mapping[str, Any],
+    ) -> None:
+        """Surface a duplicate router configuration the merge had to discard.
+
+        The hub keeps its copy of a colliding router, and the duplicate's
+        entry is emptied and removed, so a configuration which differs
+        from the kept one would be lost with it: it is recorded on the
+        kept subentry, where the user can restore it if the kept
+        configuration does not reach the router.
+        """
+        differing = sorted(
+            key
+            for key in set(duplicate_data) | set(kept.data)
+            if kept.data.get(key) != duplicate_data.get(key)
+        )
+        if not differing:
+            return
+        _LOGGER.warning(
+            "Host %s was also configured differently on the merged entry (%s); keeping the hub's configuration",
+            kept.title,
+            ", ".join(_COLLISION_FIELDS.get(key, key) for key in differing),
+        )
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            f"migration_host_collision_{kept.subentry_id}",
+            config_entry_id=hub.entry_id,
+            config_subentry_id=kept.subentry_id,
+            is_fixable=False,
+            is_persistent=True,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="migration_host_collision",
+            translation_placeholders={
+                "host": kept.title,
+                "differences": ", ".join(
+                    _COLLISION_FIELDS.get(key, key) for key in differing
+                ),
+            },
+        )
+
     def _async_log_collisions(
         self,
         collision_subentries: list[ConfigSubentry],
@@ -659,13 +721,13 @@ class HubLifecycleManager:
                 # A host collision: the hub keeps its copy of this
                 # router, and the remaining routers are still
                 # transferred below.
-                collision_subentries.append(
-                    next(
-                        existing
-                        for existing in hub.subentries.values()
-                        if existing.unique_id == subentry.unique_id
-                    )
+                kept = next(
+                    existing
+                    for existing in hub.subentries.values()
+                    if existing.unique_id == subentry.unique_id
                 )
+                self._async_record_host_collision(hub, kept, subentry.data)
+                collision_subentries.append(kept)
             else:
                 created_subentries.append(new_subentry)
         if entry.data:
@@ -679,13 +741,13 @@ class HubLifecycleManager:
             try:
                 self._hass.config_entries.async_add_subentry(hub, new_subentry)
             except AbortFlow:
-                collision_subentries.append(
-                    next(
-                        existing
-                        for existing in hub.subentries.values()
-                        if existing.unique_id == data[CONF_HOST]
-                    )
+                kept = next(
+                    existing
+                    for existing in hub.subentries.values()
+                    if existing.unique_id == data[CONF_HOST]
                 )
+                self._async_record_host_collision(hub, kept, data)
+                collision_subentries.append(kept)
             else:
                 created_subentries.append(new_subentry)
         # Subentries cannot be disabled or set to not poll, so a router
