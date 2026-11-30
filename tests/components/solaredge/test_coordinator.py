@@ -1,10 +1,18 @@
 """Tests for the SolarEdge coordinator services."""
 
 import asyncio
-from datetime import datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from datetime import date, datetime, timedelta
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientError
+from aiosolaredge.v2 import (
+    Overview,
+    PermissionDeniedError,
+    Production,
+    RateLimitError,
+    Reading,
+    SolarEdgeV2Error,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -25,19 +33,21 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.components.solaredge.const import (
     CONF_SITE_ID,
     DATA_MODULES_COORDINATOR,
-    DEFAULT_NAME,
     DOMAIN,
     OVERVIEW_UPDATE_DELAY,
     POWER_FLOW_UPDATE_DELAY,
 )
-from homeassistant.components.solaredge.coordinator import SolarEdgeModulesCoordinator
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.components.solaredge.coordinator import (
+    SolarEdgeAuth,
+    SolarEdgeModulesCoordinator,
+    SolarEdgeOverviewDataService,
+    SolarEdgeSite,
+)
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    CONF_NAME,
     CONF_PASSWORD,
-    CONF_TOKEN,
     CONF_USERNAME,
-    STATE_UNKNOWN,
+    STATE_UNAVAILABLE,
     UnitOfEnergy,
 )
 from homeassistant.core import HomeAssistant
@@ -45,7 +55,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from . import setup_integration
-from .conftest import PASSWORD, SITE_ID, TOKEN, USERNAME
+from .conftest import PASSWORD, SITE_ID, USERNAME, readings
 
 
 @pytest.fixture(autouse=True)
@@ -53,129 +63,194 @@ def enable_all_entities(entity_registry_enabled_by_default: None) -> None:
     """Make sure all entities are enabled."""
 
 
-async def test_solaredgeoverviewdataservice_energy_values_validity(
+async def test_lifetime_energy_validity(
     recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    solaredge_api: MagicMock,
-) -> None:
-    """Test overview energy data validity."""
-    mock_config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        title=DEFAULT_NAME,
-        data={CONF_NAME: DEFAULT_NAME, CONF_SITE_ID: SITE_ID, CONF_TOKEN: TOKEN},
-    )
-    solaredge_api.get_details = AsyncMock(
-        return_value={"details": {"status": "active"}}
-    )
-    mock_config_entry.add_to_hass(hass)
-
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-
-    # Valid energy values update
-    mock_overview_data = {
-        "overview": {
-            "lifeTimeData": {"energy": 100000},
-            "lastYearData": {"energy": 50000},
-            "lastMonthData": {"energy": 10000},
-            "lastDayData": {"energy": 0.0},
-            "currentPower": {"power": 0.0},
-        }
-    }
-    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
-    freezer.tick(OVERVIEW_UPDATE_DELAY)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    state = hass.states.get("sensor.solaredge_lifetime_energy")
-    assert state
-    assert state.state == str(mock_overview_data["overview"]["lifeTimeData"]["energy"])
-
-    # Small differences between separately sampled totals do not hide lifetime.
-    mock_overview_data["overview"]["lifeTimeData"]["energy"] = 100000
-    mock_overview_data["overview"]["lastYearData"]["energy"] = 100340
-    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
-    freezer.tick(OVERVIEW_UPDATE_DELAY)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    state = hass.states.get("sensor.solaredge_lifetime_energy")
-    assert state
-    assert state.state == "100000"
-
-    # A zero lifetime value is invalid when another total contains production.
-    mock_overview_data["overview"]["lifeTimeData"]["energy"] = 0
-    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
-    freezer.tick(OVERVIEW_UPDATE_DELAY)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    state = hass.states.get("sensor.solaredge_lifetime_energy")
-    assert state
-    assert state.state == STATE_UNKNOWN
-
-    # New valid energy values update
-    mock_overview_data["overview"]["lifeTimeData"]["energy"] = 100001
-    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
-    freezer.tick(OVERVIEW_UPDATE_DELAY)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    state = hass.states.get("sensor.solaredge_lifetime_energy")
-    assert state
-    assert state.state == str(mock_overview_data["overview"]["lifeTimeData"]["energy"])
-
-    # Missing energy values remain unknown without breaking the update.
-    mock_overview_data["overview"]["lifeTimeData"]["energy"] = None
-    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
-    freezer.tick(OVERVIEW_UPDATE_DELAY)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    state = hass.states.get("sensor.solaredge_lifetime_energy")
-    assert state
-    assert state.state == STATE_UNKNOWN
-
-    # All zero energy values should also be valid.
-    mock_overview_data["overview"]["lifeTimeData"]["energy"] = 0.0
-    mock_overview_data["overview"]["lastYearData"]["energy"] = 0.0
-    mock_overview_data["overview"]["lastMonthData"]["energy"] = 0.0
-    mock_overview_data["overview"]["lastDayData"]["energy"] = 0.0
-    solaredge_api.get_overview = AsyncMock(return_value=mock_overview_data)
-    freezer.tick(OVERVIEW_UPDATE_DELAY)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    state = hass.states.get("sensor.solaredge_lifetime_energy")
-    assert state
-    assert state.state == str(mock_overview_data["overview"]["lifeTimeData"]["energy"])
-
-
-async def test_power_flow_null_response(
-    recorder_mock: Recorder,
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    caplog: pytest.LogCaptureFixture,
-    solaredge_api: Mock,
     mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
 ) -> None:
-    """Test a null power flow response raises UpdateFailed, not TypeError.
-
-    The API returns "siteCurrentPowerFlow": null for sites without
-    power flow reporting. Regression test for
-    https://github.com/home-assistant/core/issues/188399 .
-    """
+    """Test the lifetime value follows each daily refresh and rejects a false zero."""
     await setup_integration(hass, mock_config_entry)
 
-    solaredge_api.get_current_power_flow = AsyncMock(
-        return_value={"siteCurrentPowerFlow": None}
+    def lifetime() -> str:
+        return hass.states.get("sensor.solaredge_lifetime_energy").state
+
+    assert lifetime() == "100000.0"
+
+    # Between daily refreshes, lifetime grows with today's production.
+    solaredge_client.overview.return_value = Overview(
+        Production(12845.0, None, None, None, {}), None, {}
     )
+    freezer.tick(OVERVIEW_UPDATE_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert lifetime() == "100500.0"
+    solaredge_client.lifetime_energy.assert_awaited_once()
+
+    # A zero lifetime is invalid while the period totals show production.
+    solaredge_client.lifetime_energy.return_value = Reading(0.0, dt_util.utcnow())
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert lifetime() == "100500.0"
+
+    # A new valid value replaces it, but lifetime never goes backwards.
+    solaredge_client.lifetime_energy.return_value = Reading(200000.0, dt_util.utcnow())
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert lifetime() == "200000.0"
+
+
+async def test_all_zero_lifetime_is_valid(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Test a zero lifetime is kept when no period shows production."""
+    solaredge_client.lifetime_energy.return_value = Reading(0.0, dt_util.utcnow())
+    solaredge_client.energy.side_effect = None
+    solaredge_client.energy.return_value = readings(0.0)
+    solaredge_client.overview.return_value = Overview(
+        Production(0.0, None, None, None, {}), None, {}
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.solaredge_lifetime_energy").state == "0.0"
+
+
+async def test_shared_responses_are_fetched_once(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Test coordinators that need the same response share one request."""
+    await setup_integration(hass, mock_config_entry)
+
+    # Overview and energy details share today's overview; overview and power
+    # flow share meter telemetry; setup and details share the site; power
+    # flow and storage share storage telemetry.
+    for method in ("overview", "meter_telemetry", "site", "storage_telemetry"):
+        getattr(solaredge_client, method).assert_awaited_once()
+
+
+async def test_monthly_limit_blocks_requests(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Test no request is sent after the monthly allowance runs out."""
+    await setup_integration(hass, mock_config_entry)
+    solaredge_client.overview.side_effect = RateLimitError(None, True)
+
+    freezer.tick(OVERVIEW_UPDATE_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.solaredge_energy_today").state == STATE_UNAVAILABLE
+    calls = solaredge_client.overview.await_count
+    meter_calls = solaredge_client.meter_telemetry.await_count
 
     freezer.tick(POWER_FLOW_UPDATE_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
+    assert solaredge_client.overview.await_count == calls
+    assert solaredge_client.meter_telemetry.await_count == meter_calls
+    assert hass.states.get("sensor.solaredge_grid_power").state == STATE_UNAVAILABLE
 
-    assert "Missing power flow data, skipping update" in caplog.text
-    assert "Unexpected error" not in caplog.text
+
+async def test_meter_support_is_detected(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Test a site without meter telemetry stops asking for it."""
+    solaredge_client.meter_telemetry.side_effect = SolarEdgeV2Error(http_status=404)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.solaredge_solar_power").state == "1234.5"
+    solaredge_client.meter_telemetry.assert_awaited_once()
+
+    freezer.tick(POWER_FLOW_UPDATE_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    solaredge_client.meter_telemetry.assert_awaited_once()
+
+
+async def test_rate_limit_keeps_retry_after(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Test a per-minute limit fails the update without blocking the month."""
+    await setup_integration(hass, mock_config_entry)
+    solaredge_client.meter_telemetry.side_effect = RateLimitError(60.0, False)
+
+    freezer.tick(POWER_FLOW_UPDATE_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.solaredge_grid_power").state == STATE_UNAVAILABLE
+
+    solaredge_client.meter_telemetry.side_effect = None
+    freezer.tick(POWER_FLOW_UPDATE_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.solaredge_grid_power").state == "250.0"
+
+
+async def test_auth_error_starts_reauth(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Test a rejected token during an update starts reauthentication."""
+    await setup_integration(hass, mock_config_entry)
+    solaredge_client.overview.side_effect = PermissionDeniedError(http_status=403)
+
+    freezer.tick(OVERVIEW_UPDATE_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert any(
+        flow["context"]["source"] == SOURCE_REAUTH
+        for flow in hass.config_entries.flow.async_progress()
+    )
+
+
+@pytest.fixture
+def mock_solar_edge_web() -> AsyncMock:
+    """Mock SolarEdgeWeb."""
+    with patch(
+        "homeassistant.components.solaredge.coordinator.SolarEdgeWeb", autospec=True
+    ) as mock_api:
+        api = mock_api.return_value
+        api.async_get_equipment.return_value = {
+            "7A012345-CA": {"name": "Optimizer 1.1", "type": "OPTIMIZER"},
+            "7A012346-CA": {"name": "Optimizer 1.2", "type": "OPTIMIZER"},
+        }
+        api.async_get_energy_data.return_value = [
+            EnergyData(
+                start_time=dt_util.as_utc(datetime(2025, 1, 1, 10, 0)),
+                values={"7A012345-CA": 10.0, "7A012346-CA": 20.0},
+            ),
+            EnergyData(
+                start_time=dt_util.as_utc(datetime(2025, 1, 1, 11, 0)),
+                values={"7A012345-CA": 14.0, "7A012346-CA": 24.0},
+            ),
+        ]
+        yield api
 
 
 async def _trigger_and_wait_for_refresh(
@@ -205,30 +280,6 @@ async def _trigger_and_wait_for_refresh(
         freezer.tick(timedelta(hours=12))
         async_fire_time_changed(hass)
         await asyncio.wait_for(refresh_done.wait(), timeout=5)
-
-
-@pytest.fixture
-def mock_solar_edge_web() -> AsyncMock:
-    """Mock SolarEdgeWeb."""
-    with patch(
-        "homeassistant.components.solaredge.coordinator.SolarEdgeWeb", autospec=True
-    ) as mock_api:
-        api = mock_api.return_value
-        api.async_get_equipment.return_value = {
-            "7A012345-CA": {"name": "Optimizer 1.1", "type": "OPTIMIZER"},
-            "7A012346-CA": {"name": "Optimizer 1.2", "type": "OPTIMIZER"},
-        }
-        api.async_get_energy_data.return_value = [
-            EnergyData(
-                start_time=dt_util.as_utc(datetime(2025, 1, 1, 10, 0)),
-                values={"7A012345-CA": 10.0, "7A012346-CA": 20.0},
-            ),
-            EnergyData(
-                start_time=dt_util.as_utc(datetime(2025, 1, 1, 11, 0)),
-                values={"7A012345-CA": 14.0, "7A012346-CA": 24.0},
-            ),
-        ]
-        yield api
 
 
 async def test_modules_coordinator_first_run(
@@ -930,3 +981,34 @@ async def test_modules_coordinator_skips_non_pv_equipment(
         f"{DOMAIN}:{SITE_ID}_7e012345_31": "SolarEdge String 1.1",
         legacy_statistic_id: "SolarEdge Optimizer 1.1.1",
     }
+
+
+async def test_auth_uses_the_oauth_session(hass: HomeAssistant) -> None:
+    """Test the library gets a refreshed access token from the OAuth session."""
+    oauth_session = Mock(token={"access_token": "fresh-token"})
+    oauth_session.async_ensure_token_valid = AsyncMock()
+
+    auth = SolarEdgeAuth(hass, oauth_session)
+
+    assert await auth.async_get_access_token() == "fresh-token"
+    oauth_session.async_ensure_token_valid.assert_awaited_once()
+
+
+def test_lifetime_estimate_between_refreshes(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test lifetime energy advances with today's production between refreshes."""
+    service = SolarEdgeOverviewDataService(
+        hass, mock_config_entry, SolarEdgeSite(Mock(), SITE_ID)
+    )
+    today = date(2026, 10, 21)
+    tomorrow = date(2026, 10, 22)
+
+    # No baseline yet for today's production.
+    assert service._estimate_lifetime(1_000, None, today, True) == 1_000
+    assert service._estimate_lifetime(1_000, 100, today, False) == 1_000
+    assert service._estimate_lifetime(1_000, 125, today, False) == 1_025
+    # An unknown daily total keeps the estimate.
+    assert service._estimate_lifetime(1_000, None, today, False) == 1_025
+    # A new day adds the whole of the new day's production.
+    assert service._estimate_lifetime(1_000, 10, tomorrow, False) == 1_035

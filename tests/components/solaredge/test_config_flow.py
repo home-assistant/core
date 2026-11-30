@@ -8,8 +8,11 @@ from aiohttp import ClientError, ClientResponseError
 from aiosolaredge.v2 import (
     AUTHORIZE_URL as OAUTH2_AUTHORIZE,
     AuthenticationError,
+    PermissionDeniedError,
     Site,
     SolarEdgeV2 as SolarEdgeV2Client,
+    SolarEdgeV2ConnectionError,
+    SolarEdgeV2Error,
 )
 import multidict
 import pytest
@@ -19,11 +22,6 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from yarl import URL
 
 from homeassistant.components.recorder import Recorder
-from homeassistant.components.solaredge.api import (
-    SolarEdgeApiError,
-    SolarEdgeAuthError,
-    SolarEdgeNotFoundError,
-)
 from homeassistant.components.solaredge.application_credentials import (
     async_get_description_placeholders,
 )
@@ -131,7 +129,7 @@ async def test_full_flow(
     aioclient_mock: AiohttpClientMocker,
     setup_credentials: None,
     mock_setup_entry: AsyncMock,
-    solaredge_api: AsyncMock,
+    solaredge_client: AsyncMock,
 ) -> None:
     """Test OAuth setup."""
     result = await hass.config_entries.flow.async_init(
@@ -209,7 +207,7 @@ async def test_user_web_auth_errors(
     aioclient_mock: AiohttpClientMocker,
     setup_credentials: None,
     mock_setup_entry: AsyncMock,
-    solaredge_api: AsyncMock,
+    solaredge_client: AsyncMock,
     solaredge_web_api: AsyncMock,
     error: Exception,
     flow_error: str,
@@ -291,12 +289,12 @@ async def test_site_not_active(
     aioclient_mock: AiohttpClientMocker,
     setup_credentials: None,
     mock_setup_entry: AsyncMock,
-    solaredge_api: AsyncMock,
+    solaredge_client: AsyncMock,
 ) -> None:
     """Test an inactive site is rejected."""
-    solaredge_api.get_details.return_value = {
-        "details": {"status": "Disabled", "name": "Home"}
-    }
+    solaredge_client.site.return_value = Site.from_api(
+        {"activationStatus": "Disabled", "name": "Home"}
+    )
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -353,10 +351,13 @@ async def test_oauth_uses_access_token_for_site_validation(
 @pytest.mark.parametrize(
     ("error", "reason"),
     [
-        pytest.param(SolarEdgeAuthError(), "oauth_unauthorized", id="unauthorized"),
-        pytest.param(SolarEdgeNotFoundError(), "cannot_connect", id="site-not-found"),
-        pytest.param(SolarEdgeApiError(), "cannot_connect", id="api-error"),
-        pytest.param(KeyError(), "cannot_connect", id="missing-details"),
+        pytest.param(AuthenticationError(), "oauth_unauthorized", id="unauthorized"),
+        pytest.param(PermissionDeniedError(), "oauth_unauthorized", id="forbidden"),
+        pytest.param(
+            SolarEdgeV2Error(http_status=404), "cannot_connect", id="site-not-found"
+        ),
+        pytest.param(SolarEdgeV2ConnectionError(), "cannot_connect", id="api-error"),
+        pytest.param(ValueError(), "cannot_connect", id="invalid-site-id"),
     ],
 )
 @pytest.mark.usefixtures("current_request_with_host")
@@ -367,12 +368,12 @@ async def test_oauth_site_validation_errors(
     aioclient_mock: AiohttpClientMocker,
     setup_credentials: None,
     mock_setup_entry: AsyncMock,
-    solaredge_api: AsyncMock,
+    solaredge_client: AsyncMock,
     error: Exception,
     reason: str,
 ) -> None:
     """Test OAuth site validation errors abort setup."""
-    solaredge_api.get_details.side_effect = error
+    solaredge_client.site.side_effect = error
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -493,7 +494,7 @@ async def test_reauth_migrates_api_key_entry(
     aioclient_mock: AiohttpClientMocker,
     setup_credentials: None,
     mock_setup_entry: AsyncMock,
-    solaredge_api: AsyncMock,
+    solaredge_client: AsyncMock,
 ) -> None:
     """Test OAuth reauth removes the retired API key and keeps the site ID."""
     entry = MockConfigEntry(

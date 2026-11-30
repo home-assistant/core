@@ -1,11 +1,21 @@
 """Common fixtures for the SolarEdge tests."""
 
 from collections.abc import Generator
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiosolaredge.v2 import (
+    BatteryEnergy,
+    BatteryTelemetry,
+    Inventory,
+    MeterTelemetry,
+    Overview,
+    Reading,
+    Resolution,
+    Site,
+)
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
+from pytest_homeassistant.common import MockConfigEntry
 from solaredge_web import EnergyData
 
 from homeassistant.components.application_credentials import (
@@ -84,36 +94,149 @@ def mock_config_entry_web_login() -> MockConfigEntry:
     )
 
 
-@pytest.fixture(name="solaredge_api")
-def mock_solaredge_api_fixture() -> Generator[Mock]:
-    """Mock a successful SolarEdge V2 API."""
-    api = Mock()
-    api.get_details = AsyncMock(
-        return_value=load_json_object_fixture("details.json", DOMAIN)
+def readings(*values: float | None) -> list[Reading]:
+    """Return quarter-hour readings ending now, oldest first."""
+    now = dt_util.utcnow()
+    return [
+        Reading(value, now - timedelta(minutes=15 * (len(values) - 1 - i)))
+        for i, value in enumerate(values)
+    ]
+
+
+def meter(
+    *,
+    production: float | None = None,
+    consumption: float | None = None,
+    imported: float | None = None,
+    exported: float | None = None,
+) -> MeterTelemetry:
+    """Return meter telemetry with one sample per given value."""
+    return MeterTelemetry(
+        production_power=[] if production is None else readings(production),
+        consumption_power=[] if consumption is None else readings(consumption),
+        import_power=[] if imported is None else readings(imported),
+        export_power=[] if exported is None else readings(exported),
+        raw={},
     )
-    api.get_overview = AsyncMock(
-        return_value=load_json_object_fixture("overview.json", DOMAIN)
+
+
+def battery(
+    *,
+    charge: float | None = None,
+    discharge: float | None = None,
+    level: float | None = None,
+) -> BatteryTelemetry:
+    """Return battery telemetry with one sample per given value."""
+    return BatteryTelemetry(
+        charge_power=[] if charge is None else readings(charge),
+        discharge_power=[] if discharge is None else readings(discharge),
+        state_of_energy=[] if level is None else readings(level),
+        raw={},
     )
-    api.get_inventory = AsyncMock(
-        return_value=load_json_object_fixture("inventory.json", DOMAIN)
+
+
+def counters(charged: list[float], discharged: list[float]) -> BatteryEnergy:
+    """Return battery lifetime counters."""
+    return BatteryEnergy(readings(*charged), readings(*discharged), raw={})
+
+
+SITE = {
+    "siteId": int(SITE_ID),
+    "name": "Test Site",
+    "activationStatus": "Active",
+    "peakPower": 5.5,
+    "installationDate": "2024-01-01T00:00:00Z",
+    "location": {"timezone": "UTC"},
+}
+DEVICES = [
+    {
+        "type": "METER",
+        "serialNumber": "M-001",
+        "name": "Production meter",
+        "manufacturer": "Acme",
+    },
+    {
+        "type": "METER",
+        "serialNumber": "M-002",
+        "name": "Consumption meter",
+        "manufacturer": "Acme",
+    },
+    {"type": "GATEWAY", "serialNumber": "G-001", "name": "Gateway1"},
+    {
+        "type": "BATTERY",
+        "serialNumber": "BAT001",
+        "name": "Battery1",
+        "manufacturer": "Acme",
+    },
+    {
+        "type": "INVERTER",
+        "serialNumber": "INV-001",
+        "name": "Inverter1",
+        "manufacturer": "Acme",
+    },
+    {
+        "type": "INVERTER",
+        "serialNumber": "INV-002",
+        "name": "Inverter2",
+        "manufacturer": "Acme",
+    },
+    {
+        "type": "INVERTER",
+        "serialNumber": "INV-003",
+        "name": "Inverter3",
+        "manufacturer": "Acme",
+    },
+]
+OVERVIEW = {
+    "production": {
+        "unit": "WH",
+        "total": 12345.0,
+        "toSelfConsumption": 5432.0,
+        "toGrid": 6913.0,
+    },
+    "consumption": {"unit": "WH", "total": 9876.0, "fromGrid": 4444.0},
+}
+
+
+@pytest.fixture(name="solaredge_client")
+def mock_solaredge_client_fixture() -> Generator[Mock]:
+    """Mock the aiosolaredge V2 client for a site with a meter and a battery."""
+
+    async def energy(
+        site_id: str, start: datetime, end: datetime, resolution: Resolution
+    ) -> list[Reading]:
+        # The year starts in January; outside January, so does no month.
+        is_year = start.month == 1 and dt_util.now().month != 1
+        return readings(50000.0 if is_year else 10000.0)
+
+    client = Mock()
+    client.site = AsyncMock(return_value=Site.from_api(SITE))
+    client.inventory = AsyncMock(return_value=Inventory.from_api(DEVICES))
+    client.overview = AsyncMock(return_value=Overview.from_api(OVERVIEW))
+    client.energy = AsyncMock(side_effect=energy)
+    client.lifetime_energy = AsyncMock(return_value=Reading(100000.0, dt_util.utcnow()))
+    client.power = AsyncMock(return_value=readings(1234.5))
+    client.meter_telemetry = AsyncMock(
+        return_value={
+            "M-001": meter(
+                production=1500.0, consumption=1500.0, imported=250.0, exported=0.0
+            )
+        }
     )
-    api.get_current_power_flow = AsyncMock(
-        return_value=load_json_object_fixture("power_flow.json", DOMAIN)
+    client.storage_telemetry = AsyncMock(
+        return_value={"BAT001": battery(charge=250.0, discharge=0.0, level=75.0)}
     )
-    api.get_energy_details = AsyncMock(
-        return_value=load_json_object_fixture("energy_details.json", DOMAIN)
-    )
-    api.get_storage_data = AsyncMock(
-        return_value=load_json_object_fixture("storage_data.json", DOMAIN)
+    client.storage_lifetime_energy = AsyncMock(
+        return_value={"BAT001": counters([1000.0, 1500.0], [500.0, 800.0])}
     )
     with (
         patch(
             "homeassistant.components.solaredge.config_flow.SolarEdgeV2",
-            return_value=api,
+            return_value=client,
         ),
         patch(
             "homeassistant.components.solaredge.SolarEdgeV2",
-            return_value=api,
+            return_value=client,
         ),
         patch(
             "homeassistant.components.solaredge.config_entry_oauth2_flow."
@@ -126,7 +249,7 @@ def mock_solaredge_api_fixture() -> Generator[Mock]:
     ):
         oauth_session.return_value.token = TOKEN
         oauth_session.return_value.async_ensure_token_valid = AsyncMock()
-        yield api
+        yield client
 
 
 @pytest.fixture(name="solaredge_web_api")
