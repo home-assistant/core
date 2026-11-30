@@ -358,6 +358,7 @@ homeassistant.components.isal.*
 homeassistant.components.iseo_argo_ble.*
 homeassistant.components.islamic_prayer_times.*
 homeassistant.components.isy994.*
+homeassistant.components.izone.*
 homeassistant.components.jellyfin.*
 homeassistant.components.jewish_calendar.*
 homeassistant.components.jvc_projector.*
