@@ -84,8 +84,10 @@ class InfraredConsumerConfigFlowTests:
         result = await hass.config_entries.flow.async_init(
             self.DOMAIN, context={"source": SOURCE_USER}
         )
+        # Only the emitter, so a receiver conflict can't cause the abort
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {**self.USER_INPUT, **self._infrared_input()}
+            result["flow_id"],
+            {**self.USER_INPUT, self.EMITTER_KEY: EMITTER_ENTITY_ID},
         )
 
         assert result["type"] is FlowResultType.ABORT
@@ -257,6 +259,33 @@ class InfraredReceiverConsumerConfigFlowTests(InfraredConsumerConfigFlowTests):
 
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "already_configured"
+
+    @pytest.mark.usefixtures(
+        "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+    )
+    async def test_reconfigure_flow_add_receiver(
+        self, hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    ) -> None:
+        """Test reconfiguring adds a receiver to an entry without one."""
+        mock_config_entry.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry,
+            data={
+                key: value
+                for key, value in mock_config_entry.data.items()
+                if key != self.RECEIVER_KEY
+            },
+        )
+
+        result = await mock_config_entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**self.RECONFIGURE_INPUT, **self._infrared_input()}
+        )
+        await hass.async_block_till_done()
+
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "reconfigure_successful"
+        assert mock_config_entry.data[self.RECEIVER_KEY] == RECEIVER_ENTITY_ID
 
     async def test_reconfigure_flow_remove_receiver(
         self, hass: HomeAssistant, init_integration: MockConfigEntry
