@@ -137,8 +137,15 @@ class FloorExtension(BaseTemplateExtension):
 
     def floor_occupied(self, floor_id_or_name: str) -> bool | None:
         """Return if any area on a given floor ID or name is occupied."""
-        if (_floor_id := self._floor_id_or_name(floor_id_or_name)) is None:
-            return None
+        floor_registry = fr.async_get(self.hass)
+        lookup = str(floor_id_or_name)
+        if (floor := floor_registry.async_get_floor(lookup)) is None and (
+            floor := floor_registry.async_get_floor_by_name(lookup)
+        ) is None:
+            if not (floors := floor_registry.async_get_floors_by_alias(lookup)):
+                return None
+            floor = floors[0]
+        _floor_id = floor.floor_id
 
         area_reg = ar.async_get(self.hass)
         # Track every occupancy entity so the template renders again on any change

@@ -362,3 +362,26 @@ async def test_floor_occupied_limited(
     tmpl = template.Template(template_string, hass)
     with pytest.raises(TemplateError, match="not supported in limited templates"):
         tmpl.async_render(limited=True)
+
+
+async def test_floor_occupied_floor_and_area_share_name(
+    hass: HomeAssistant,
+    floor_registry: fr.FloorRegistry,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """Test floor_occupied finds a floor that has an area with the same name."""
+    floor = floor_registry.async_create("First floor", aliases={"Upstairs"})
+    hass.states.async_set(
+        "binary_sensor.first_floor",
+        "on",
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+    )
+    area_registry.async_create(
+        "First floor",
+        floor_id=floor.floor_id,
+        occupancy_entity_id="binary_sensor.first_floor",
+    )
+
+    for lookup in (floor.floor_id, "First floor", "Upstairs"):
+        info = render_to_info(hass, f"{{{{ floor_occupied('{lookup}') }}}}")
+        assert_result_info(info, True, ["binary_sensor.first_floor"])
