@@ -320,7 +320,7 @@ async def test_deprecated_switch_issue(
     )
 
     assert hass.states.get(entity_id) is not None
-    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{entity_id}")
+    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_xyz12_{key}")
     assert issue is not None
     assert issue.translation_key == "deprecated_entity"
     assert issue.translation_placeholders == {"entity_id": entity_id}
@@ -368,7 +368,7 @@ async def test_deprecated_switch_issue_used(
 
     await _setup_with_registry_entry(hass, entity_registry, mock_config_entry, key)
 
-    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{entity_id}")
+    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_xyz12_{key}")
     assert issue is not None
     assert issue.translation_key == "deprecated_entity_used"
     assert issue.translation_placeholders == {
@@ -439,10 +439,8 @@ async def test_deprecated_switch_issue_lifecycle(
     key: str,
 ) -> None:
     """Test the issue survives a reload and is removed with the config entry."""
-    entity_id = await _setup_with_registry_entry(
-        hass, entity_registry, mock_config_entry, key
-    )
-    issue_id = f"deprecated_entity_{entity_id}"
+    await _setup_with_registry_entry(hass, entity_registry, mock_config_entry, key)
+    issue_id = f"deprecated_entity_xyz12_{key}"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
@@ -464,10 +462,8 @@ async def test_deprecated_switch_issue_removed_with_subentry(
     key: str,
 ) -> None:
     """Test the issue is removed when the profile subentry is removed."""
-    entity_id = await _setup_with_registry_entry(
-        hass, entity_registry, mock_config_entry, key
-    )
-    issue_id = f"deprecated_entity_{entity_id}"
+    await _setup_with_registry_entry(hass, entity_registry, mock_config_entry, key)
+    issue_id = f"deprecated_entity_xyz12_{key}"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
     subentry_id = next(iter(mock_config_entry.subentries))
@@ -490,7 +486,7 @@ async def test_deprecated_switch_issue_removed_when_disabled(
     entity_id = await _setup_with_registry_entry(
         hass, entity_registry, mock_config_entry, key
     )
-    issue_id = f"deprecated_entity_{entity_id}"
+    issue_id = f"deprecated_entity_xyz12_{key}"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
     entity_registry.async_update_entity(
@@ -501,6 +497,54 @@ async def test_deprecated_switch_issue_removed_when_disabled(
 
     assert entity_registry.async_get(entity_id) is None
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_nextdns_client")
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+async def test_deprecated_switch_issue_removed_when_entity_removed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    key: str,
+) -> None:
+    """Test the issue is deleted when the user removes the switch by hand."""
+    entity_id = await _setup_with_registry_entry(
+        hass, entity_registry, mock_config_entry, key
+    )
+    assert issue_registry.issues
+
+    entity_registry.async_remove(entity_id)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity_id) is None
+    assert not issue_registry.issues
+
+
+@pytest.mark.usefixtures("mock_nextdns_client")
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+async def test_deprecated_switch_issue_follows_renamed_entity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    key: str,
+) -> None:
+    """Test a renamed switch keeps a single issue with the new entity id."""
+    entity_id = await _setup_with_registry_entry(
+        hass, entity_registry, mock_config_entry, key
+    )
+    new_entity_id = f"switch.renamed_{key}"
+
+    entity_registry.async_update_entity(entity_id, new_entity_id=new_entity_id)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert len(issue_registry.issues) == 1
+    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_xyz12_{key}")
+    assert issue is not None
+    assert issue.translation_placeholders == {"entity_id": new_entity_id}
 
 
 DEFERRED_KEY = "dga_protection"
@@ -547,7 +591,9 @@ async def test_deprecated_switch_disabled_used_kept_during_startup(
     await _finish_startup(hass)
 
     assert entity_registry.async_get(entity_id) is not None
-    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{entity_id}")
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_entity_xyz12_{DEFERRED_KEY}"
+    )
     assert issue is not None
     assert issue.translation_key == "deprecated_entity_used"
     assert issue.translation_placeholders == {
@@ -573,7 +619,9 @@ async def test_deprecated_switch_issue_after_startup(
 
     await _finish_startup(hass)
 
-    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{entity_id}")
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_entity_xyz12_{DEFERRED_KEY}"
+    )
     assert issue is not None
     assert issue.translation_key == "deprecated_entity"
 

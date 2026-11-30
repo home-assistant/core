@@ -621,10 +621,11 @@ def _async_check_deprecated_switch(
     description: NextDnsSwitchEntityDescription,
 ) -> bool:
     """Return whether the deprecated switch should still be created."""
-    entity_id = entity_registry.async_get_entity_id(
-        Platform.SWITCH, DOMAIN, f"{profile_id}_{description.key}"
-    )
+    unique_id = f"{profile_id}_{description.key}"
+    issue_id = f"deprecated_entity_{unique_id}"
+    entity_id = entity_registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
     if entity_id is None:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
         return False
 
     items = [
@@ -639,7 +640,6 @@ def _async_check_deprecated_switch(
     if TYPE_CHECKING:
         assert entity_entry is not None
 
-    issue_id = f"deprecated_entity_{entity_id}"
     if entity_entry.disabled_by is er.RegistryEntryDisabler.USER and not items:
         entity_registry.async_remove(entity_id)
         ir.async_delete_issue(hass, DOMAIN, issue_id)
