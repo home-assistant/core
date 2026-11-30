@@ -4,9 +4,16 @@ from dataclasses import dataclass
 from http import HTTPStatus
 import secrets
 import time
-from typing import Any, cast, override
+from typing import Any, override
 
-from aiohttp import ClientError, web
+from aiohttp import ClientResponseError, web
+from aiosolaredge.v2 import (
+    AUTHORIZE_URL,
+    SCOPE,
+    TOKEN_URL,
+    SolarEdgeV2Error,
+    async_request_token,
+)
 from yarl import URL
 
 from homeassistant.components.application_credentials import (
@@ -24,14 +31,7 @@ from homeassistant.helpers import config_entry_oauth2_flow, http, oauth2
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util.hass_dict import HassKey
 
-from .const import (
-    DOMAIN,
-    LOGGER,
-    OAUTH2_AUTHORIZE,
-    OAUTH2_AUTHORIZE_PATH,
-    OAUTH2_CALLBACK_PATH,
-    OAUTH2_TOKEN,
-)
+from .const import DOMAIN, OAUTH2_AUTHORIZE_PATH, OAUTH2_CALLBACK_PATH
 
 
 @dataclass
@@ -238,10 +238,7 @@ class SolarEdgeOAuth2Implementation(AuthImplementation):
     @override
     def extra_authorize_data(self) -> dict[str, Any]:
         """Return extra authorization parameters."""
-        return {
-            "scope": "SITE_DATA DEVICE_DATA",
-            "access_duration": "24",
-        }
+        return {"scope": SCOPE, "access_duration": "24"}
 
     @override
     async def async_generate_authorize_url(self, flow_id: str) -> str:
@@ -300,38 +297,32 @@ class SolarEdgeOAuth2Implementation(AuthImplementation):
 
     @override
     async def _token_request(self, data: dict[str, Any]) -> dict[str, Any]:
-        """Make a JSON token request."""
+        """Make a token request through the library."""
         try:
-            response = await async_get_clientsession(self.hass).post(
-                self.token_url,
-                json={
+            return await async_request_token(
+                async_get_clientsession(self.hass),
+                {
                     **data,
                     "client_id": self.client_id,
                     "client_secret": self.client_secret,
                 },
             )
-            if response.status >= HTTPStatus.BAD_REQUEST:
-                error_data: dict[str, Any] = {}
-                try:
-                    parsed = await response.json(content_type=None)
-                    if isinstance(parsed, dict):
-                        error_data = parsed
-                except ClientError, ValueError:
-                    pass
-                LOGGER.debug(
-                    "SolarEdge token exchange failed (%s): %s: %s",
-                    response.status,
-                    error_data.get("error", "unknown error"),
-                    error_data.get("error_description", "no description"),
-                )
-            response.raise_for_status()
-            result = cast(dict[str, Any], await response.json())
-        except ClientError as err:
-            oauth2.raise_mapped_token_error(err, self.service_domain)
-        except (TimeoutError, ValueError) as err:
-            raise OAuth2TokenRequestConnectionError(domain=self.service_domain) from err
-
-        return result
+        except SolarEdgeV2Error as err:
+            if (
+                err.request_info is None
+                or err.http_status is None
+                or err.http_status < HTTPStatus.BAD_REQUEST
+            ):
+                # No response, or a successful status with an unusable body.
+                raise OAuth2TokenRequestConnectionError(
+                    domain=self.service_domain
+                ) from err
+            # Home Assistant maps the status: 4xx starts reauthentication,
+            # 429 and 5xx are retried.
+            oauth2.raise_mapped_token_error(
+                ClientResponseError(err.request_info, (), status=err.http_status),
+                self.service_domain,
+            )
 
 
 async def async_get_auth_implementation(
@@ -349,8 +340,8 @@ async def async_get_auth_implementation(
         auth_domain,
         credential,
         AuthorizationServer(
-            authorize_url=OAUTH2_AUTHORIZE,
-            token_url=OAUTH2_TOKEN,
+            authorize_url=AUTHORIZE_URL,
+            token_url=TOKEN_URL,
         ),
     )
 
