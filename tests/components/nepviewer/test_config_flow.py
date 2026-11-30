@@ -2,7 +2,6 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
-from aiohttp import ClientError
 from aionepviewer import AuthData, NepAuthError, NepConnectionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -49,8 +48,6 @@ async def test_form_creates_entry(
     [
         pytest.param(NepAuthError, "invalid_auth", id="invalid_auth"),
         pytest.param(NepConnectionError, "cannot_connect", id="cannot_connect"),
-        pytest.param(ClientError, "cannot_connect", id="client_error"),
-        pytest.param(TimeoutError, "cannot_connect", id="timeout"),
         pytest.param(Exception, "unknown", id="unknown"),
     ],
 )
@@ -125,8 +122,6 @@ async def test_reauth_flow_success(
     [
         pytest.param(NepAuthError, "invalid_auth", id="invalid_auth"),
         pytest.param(NepConnectionError, "cannot_connect", id="cannot_connect"),
-        pytest.param(ClientError, "cannot_connect", id="client_error"),
-        pytest.param(TimeoutError, "cannot_connect", id="timeout"),
         pytest.param(Exception, "unknown", id="unknown"),
     ],
 )

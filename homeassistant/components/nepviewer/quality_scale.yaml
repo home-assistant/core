@@ -46,9 +46,7 @@ rules:
     status: todo
     comment: The library reports zero for missing values, so they are not unknown.
   integration-owner: done
-  log-when-unavailable:
-    status: todo
-    comment: API errors and interrupted responses are logged as errors instead of info.
+  log-when-unavailable: done
   parallel-updates: done
   reauthentication-flow: done
   test-coverage: done

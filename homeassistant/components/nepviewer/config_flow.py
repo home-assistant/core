@@ -4,7 +4,6 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
-import aiohttp
 from aionepviewer import NepAuthError, NepConnectionError, NepViewer
 import probatio
 
@@ -99,7 +98,7 @@ class NEPViewerConfigFlow(ConfigFlow, domain=DOMAIN):
             uid = (await client.authenticate()).user_info.uid
         except NepAuthError:
             errors["base"] = "invalid_auth"
-        except NepConnectionError, aiohttp.ClientError, TimeoutError:
+        except NepConnectionError:
             errors["base"] = "cannot_connect"
         except Exception:
             _LOGGER.exception("Unexpected exception while logging in")
