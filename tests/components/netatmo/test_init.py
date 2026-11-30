@@ -294,10 +294,15 @@ async def test_deprecated_webhook_service(
 @pytest.mark.parametrize("service", ["register_webhook", "unregister_webhook"])
 async def test_deprecated_webhook_service_not_loaded(
     hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    netatmo_auth: AsyncMock,
     service: str,
 ) -> None:
     """Test calling a webhook action without a loaded entry raises."""
-    await async_setup_component(hass, DOMAIN, {})
+    with selected_platforms([Platform.CLIMATE]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, service, blocking=True)
