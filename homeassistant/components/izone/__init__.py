@@ -213,6 +213,31 @@ async def async_migrate_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> N
 
 
 @callback
+def _async_legacy_entry_uids(hass: HomeAssistant, entry: IZoneConfigEntry) -> set[str]:
+    """Return a fresh set of registry controller identities not owned by other entries."""
+    uids = {
+        identifier[1]
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        )
+        for identifier in device.identifiers
+        if identifier[0] == DOMAIN
+    } or {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+        if entity.domain == Platform.CLIMATE and "_" not in entity.unique_id
+    }
+    uids -= {
+        other.unique_id
+        for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+        if other.entry_id != entry.entry_id
+    }
+    return uids
+
+
+@callback
 def async_bind_legacy_entry(hass: HomeAssistant, uid: str) -> IZoneConfigEntry | None:
     """Bind only a legacy entry whose registry unambiguously matches ``uid``.
 
@@ -223,25 +248,7 @@ def async_bind_legacy_entry(hass: HomeAssistant, uid: str) -> IZoneConfigEntry |
     for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False):
         if entry.unique_id != DOMAIN:
             continue
-        uids = {
-            identifier[1]
-            for device in dr.async_entries_for_config_entry(
-                dr.async_get(hass), entry.entry_id
-            )
-            for identifier in device.identifiers
-            if identifier[0] == DOMAIN
-        } or {
-            entity.unique_id
-            for entity in er.async_entries_for_config_entry(
-                er.async_get(hass), entry.entry_id
-            )
-            if entity.domain == Platform.CLIMATE and "_" not in entity.unique_id
-        }
-        uids -= {
-            other.unique_id
-            for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
-            if other.entry_id != entry.entry_id
-        }
+        uids = _async_legacy_entry_uids(hass, entry)
         if uid in uids:
             matches.append((entry, uids))
     if not matches:
@@ -270,25 +277,7 @@ async def _async_resolve_legacy_entry(
 
     Entries with no such controller, or several, can't be bound and are removed.
     """
-    uids = {
-        identifier[1]
-        for device in dr.async_entries_for_config_entry(
-            dr.async_get(hass), entry.entry_id
-        )
-        for identifier in device.identifiers
-        if identifier[0] == DOMAIN
-    } or {
-        entity.unique_id
-        for entity in er.async_entries_for_config_entry(
-            er.async_get(hass), entry.entry_id
-        )
-        if entity.domain == Platform.CLIMATE and "_" not in entity.unique_id
-    }
-    uids -= {
-        other.unique_id
-        for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
-        if other.entry_id != entry.entry_id
-    }
+    uids = _async_legacy_entry_uids(hass, entry)
 
     if len(uids) == 1:
         uid = uids.pop()
