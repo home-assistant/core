@@ -158,6 +158,14 @@ NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
             device_class=NumberDeviceClass.TEMPERATURE,
         ),
     ),
+    DeviceCategory.GYD: (
+        TuyaNumberEntityDescription(
+            key=DPCode.PIR_DELAY,
+            translation_key="motion_delay",
+            device_class=NumberDeviceClass.DURATION,
+            entity_category=EntityCategory.CONFIG,
+        ),
+    ),
     DeviceCategory.HPS: (
         TuyaNumberEntityDescription(
             key=DPCode.SENSITIVITY,

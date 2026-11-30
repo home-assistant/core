@@ -416,6 +416,13 @@ SWITCHES: dict[DeviceCategory, tuple[TuyaSwitchEntityDescription, ...]] = {
         )
         for index in range(1, 9)
     ),
+    DeviceCategory.GYD: (
+        TuyaSwitchEntityDescription(
+            key=DPCode.SWITCH_PIR,
+            translation_key="motion_sensor",
+            entity_category=EntityCategory.CONFIG,
+        ),
+    ),
     DeviceCategory.HXD: (
         TuyaSwitchEntityDescription(
             key=DPCode.SWITCH_1,
