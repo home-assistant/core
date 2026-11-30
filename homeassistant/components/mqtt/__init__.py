@@ -10,14 +10,7 @@ import probatio
 from homeassistant import config as conf_util
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_DISCOVERY,
-    CONF_PLATFORM,
-    CONF_PORT,
-    CONF_PROTOCOL,
-    SERVICE_RELOAD,
-    Platform,
-)
+from homeassistant.const import CONF_DISCOVERY, CONF_PLATFORM, SERVICE_RELOAD, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import (
@@ -27,7 +20,6 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_loaded_integration
 from homeassistant.setup import SetupPhases, async_pause_setup
@@ -43,7 +35,6 @@ from .client import (
     async_subscribe_internal,
     publish,
     subscribe,
-    try_connection,
 )
 from .config import MQTT_BASE_SCHEMA, MQTT_RO_SCHEMA, MQTT_RW_SCHEMA
 from .config_integration import CONFIG_SCHEMA_BASE
@@ -72,17 +63,16 @@ from .const import (
     CONFIG_ENTRY_VERSION,
     DEFAULT_DISCOVERY,
     DEFAULT_ENCODING,
-    DEFAULT_PORT,
     DEFAULT_PREFIX,
     DEFAULT_QOS,
     DEFAULT_RETAIN,
     DOMAIN,
     ENTITY_PLATFORMS,
     MQTT_CONNECTION_STATE,
-    PROTOCOL_5,
-    PROTOCOL_311,
     SERVICE_PUBLISH,
     TEMPLATE_ERRORS,
+    MqttService,
+    MqttServiceArgument,
 )
 from .models import (
     DATA_MQTT,
@@ -95,6 +85,7 @@ from .models import (
     ReceiveMessage,
     convert_outgoing_mqtt_payload,
 )
+from .repairs import async_setup_client_certificate_check
 from .services import async_setup_services
 from .subscription import (
     EntitySubscription,
@@ -158,6 +149,8 @@ __all__ = [
     "EntitySubscription",
     "MqttCommandTemplate",
     "MqttData",
+    "MqttService",
+    "MqttServiceArgument",
     "MqttValueTemplate",
     "PayloadSentinel",
     "PublishPayloadType",
@@ -313,48 +306,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Load a config entry."""
     mqtt_data: MqttData
 
-    if (protocol := entry.data.get(CONF_PROTOCOL, PROTOCOL_311)) != PROTOCOL_5:
-        # Automatically migrate the broker protocol to v5 if possible
-        # Can be removed with HA Core 2027.1
-        new_entry_data = entry.data.copy()
-        new_entry_data[CONF_PROTOCOL] = PROTOCOL_5
-        # Create temporary certificate files from entry
-        await async_create_certificate_temp_files(hass, new_entry_data)
-        # Try the connection with protocol version 5
-        # And update the protocol if successful
-        if await hass.async_add_executor_job(
-            try_connection,
-            {CONF_PORT: DEFAULT_PORT} | new_entry_data,
-        ):
-            hass.config_entries.async_update_entry(
-                entry,
-                data=new_entry_data,
-            )
-            ir.async_delete_issue(hass, DOMAIN, "protocol_5_migration")
-            _LOGGER.info(
-                "The MQTT protocol version was successfully updated to version 5"
-            )
-        else:
-            broker: str = entry.data[CONF_BROKER]
-            async_create_issue(
-                hass,
-                DOMAIN,
-                "protocol_5_migration",
-                issue_domain=DOMAIN,
-                is_fixable=False,
-                breaks_in_ha_version="2027.1.0",
-                severity=IssueSeverity.WARNING,
-                learn_more_url="https://www.home-assistant.io/integrations/mqtt/"
-                "#mqtt-protocol",
-                data={
-                    "entry_id": entry.entry_id,
-                    "broker": broker,
-                    "protocol": protocol,
-                },
-                translation_placeholders={"broker": broker, "protocol": protocol},
-                translation_key="protocol_5_migration",
-            )
-
     async def _setup_client() -> tuple[MqttData, dict[str, Any]]:
         """Set up the MQTT client."""
         # Fetch configuration
@@ -365,6 +316,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         client = MQTT(hass, entry, conf)
         if DOMAIN in hass.data:
             mqtt_data = hass.data[DATA_MQTT]
+            # A client that failed to start is not unloaded, so keep its
+            # subscriptions to restore them on the new client
+            if not mqtt_data.client.client_initialized:
+                mqtt_data.subscriptions_to_restore |= mqtt_data.client.subscriptions
             mqtt_data.config = mqtt_yaml
             mqtt_data.client = client
         else:
@@ -418,6 +373,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await discovery.async_start(
             hass, conf.get(CONF_DISCOVERY_PREFIX, DEFAULT_PREFIX), entry
         )
+
+    await async_setup_client_certificate_check(
+        hass, entry, conf, mqtt_data.client_certificate
+    )
 
 
 @websocket_api.websocket_command(
@@ -521,9 +480,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # Stop the discovery
     await discovery.async_stop(hass)
     try:
-        # Unload the platforms
+        # Unload the entity platforms
+        loaded_entity_platforms = mqtt_data.platforms_loaded - {
+            "device_automation",
+            "tag",
+        }
         await hass.config_entries.async_unload_platforms_or_raise(
-            entry, mqtt_data.platforms_loaded
+            entry, loaded_entity_platforms
         )
     finally:
         mqtt_data.platforms_loaded = set()

@@ -1,5 +1,6 @@
 """Provide functionality to keep track of devices."""
 
+from collections.abc import Collection
 import logging
 from typing import TYPE_CHECKING, Any, final, override
 
@@ -7,11 +8,8 @@ from propcache.api import cached_property
 
 from homeassistant.components import zone
 from homeassistant.components.zone import ZoneEntityStateAttribute
-from homeassistant.const import (  # noqa: F401
+from homeassistant.const import (
     ATTR_BATTERY_LEVEL,
-    ATTR_GPS_ACCURACY,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     STATE_HOME,
     STATE_NOT_HOME,
     EntityCategory,
@@ -31,19 +29,16 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import CalculatedState, Entity, EntityDescription
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.frame import ReportBehavior, report_usage
 from homeassistant.loader import async_suggest_report_issue
 
-from .const import (  # noqa: F401
+from .const import (
     ATTR_HOST_NAME,
-    ATTR_IN_ZONES,
     ATTR_IP,
     ATTR_MAC,
-    ATTR_SOURCE_TYPE,
-    ATTR_TRACKING_TYPE,
     CONF_ASSOCIATED_ZONE,
     CONNECTED_DEVICE_REGISTERED,
     DOMAIN,
-    LOGGER,
     DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
     ScannerEntityStateAttribute,
@@ -175,6 +170,9 @@ class TrackerEntity(
     # If we reported setting deprecated _attr_location_name
     __deprecated_attr_location_name_reported = False
     __in_zones: list[str] | None = None
+    # Zones the device was last found in, used by improved zone presence
+    # detection to resolve ambiguous locations; survives unavailability
+    __previous_in_zones: Collection[str] = ()
 
     @override
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -217,7 +215,8 @@ class TrackerEntity(
 
         The list may be in any order; the base class sorts it by zone radius
         and discards zones which do not exist. Takes precedence over latitude
-        and longitude when set (including when set to an empty list).
+        and longitude when set (including when set to an empty list), with
+        both the default and the improved zone presence detection.
         """
         return self._attr_in_zones
 
@@ -283,6 +282,21 @@ class TrackerEntity(
         self._async_update_zones()
         return super()._async_calculate_state()
 
+    @final
+    @callback
+    def async_internal_zone_presence_detection_changed(self) -> None:
+        """Recalculate active zones from the current location alone."""
+        self.__previous_in_zones = ()
+        calculated = self._async_calculate_state()
+        # Avoid rewriting the state if it didn't change to avoid person
+        # entities recalculating their source tracker
+        if (
+            (current := self.hass.states.get(self.entity_id)) is None
+            or current.state != calculated.state
+            or current.attributes != calculated.attributes
+        ):
+            self.async_write_ha_state()
+
     @callback
     def _async_update_zones(self) -> None:
         """Calculate active zones."""
@@ -303,13 +317,20 @@ class TrackerEntity(
                 ),
                 None,
             )
-            self.__in_zones = [z.entity_id for z in zone_states]
+            self.__in_zones = self.__previous_in_zones = [
+                z.entity_id for z in zone_states
+            ]
         elif (
             self.available and self.latitude is not None and self.longitude is not None
         ):
             self.__active_zone, self.__in_zones = zone.async_in_zones(
-                self.hass, self.latitude, self.longitude, self.location_accuracy
+                self.hass,
+                self.latitude,
+                self.longitude,
+                self.location_accuracy,
+                self.__previous_in_zones,
             )
+            self.__previous_in_zones = self.__in_zones
         else:
             self.__active_zone = None
             self.__in_zones = None
@@ -599,8 +620,9 @@ class ScannerEntity(
     def _async_set_default_device_info(self) -> None:
         """Describe the tracked device for an integration which does not.
 
-        To be removed in HA Core 2027.5, integrations should provide device info
-        with the MAC address of the tracked device as a connection.
+        To be removed in HA Core 2027.11, integrations should provide device info
+        with the MAC address of the tracked device as a connection, or an empty
+        device info for a tracker without a device.
         """
         if TYPE_CHECKING:
             assert self.mac_address is not None
@@ -609,6 +631,18 @@ class ScannerEntity(
             self._attr_device_info = DeviceInfo(connections=connections)
         else:
             self._attr_device_info = DeviceInfo(connections=connections, name=name)
+        # An integration overriding device_info is not affected
+        if self.device_info is None:
+            return
+        report_usage(
+            "does not provide device info for its ScannerEntity device tracker, "
+            "it should provide device info with the MAC address of the tracked "
+            "device in its connections, or an empty DeviceInfo() if the tracker "
+            "should not have a device",
+            breaks_in_ha_version="2027.11.0",
+            core_integration_behavior=ReportBehavior.ERROR,
+            integration_domain=self.platform.platform_name,
+        )
 
     @override
     async def async_prepare_to_add_to_hass(self) -> None:
