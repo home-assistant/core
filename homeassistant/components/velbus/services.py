@@ -51,7 +51,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="scan_failed",
-                translation_placeholders={"error": str(exc)},
             ) from exc
 
     async def syn_clock(call: ServiceCall) -> None:
@@ -65,7 +64,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="sync_clock_failed",
-                translation_placeholders={"error": str(exc)},
             ) from exc
 
     async def set_memo_text(call: ServiceCall) -> None:
@@ -88,7 +86,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="set_memo_text_failed",
-                translation_placeholders={"error": str(exc)},
             ) from exc
 
     async def clear_cache(call: ServiceCall) -> None:
