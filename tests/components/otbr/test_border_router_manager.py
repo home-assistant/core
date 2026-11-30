@@ -13,6 +13,7 @@ from python_otbr_api.tlv_parser import MeshcopTLVType
 from homeassistant.components import otbr
 from homeassistant.components.thread import (
     async_add_dataset,
+    async_change_channel,
     async_get_store,
     async_list_managed_networks,
     async_merge_network,
@@ -170,6 +171,44 @@ async def test_rotate_network_key(hass: HomeAssistant) -> None:
         pending[MeshcopTLVType.NETWORKKEY].data
         != active[MeshcopTLVType.NETWORKKEY].data
     )
+
+
+async def test_change_channel(hass: HomeAssistant) -> None:
+    """The router gets its own dataset on the new channel."""
+    with (
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs", new_callable=AsyncMock
+        ) as set_pending,
+    ):
+        assert await async_change_channel(hass, XPAN_CH16, 20) == 300
+
+    (tlvs,) = set_pending.call_args.args
+    pending = tlv_parser.parse_tlv(tlvs.hex())
+    channel = pending[MeshcopTLVType.CHANNEL]
+    assert isinstance(channel, tlv_parser.Channel)
+    assert channel.channel == 20
+    assert str(pending[MeshcopTLVType.EXTPANID]).lower() == XPAN_CH16
+
+
+async def test_change_channel_off_a_pinned_channel(
+    hass: HomeAssistant,
+    multiprotocol_addon_manager_mock: Mock,
+) -> None:
+    """A radio shared with Zigbee keeps the network on its channel."""
+    multiprotocol_addon_manager_mock.async_get_channel = Mock(return_value=16)
+    with (
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs", new_callable=AsyncMock
+        ) as set_pending,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await async_change_channel(hass, XPAN_CH16, 20)
+
+    assert exc_info.value.translation_key == "channel_pinned"
+    assert exc_info.value.translation_placeholders == {"pinned": "16"}
+    set_pending.assert_not_awaited()
 
 
 async def test_merge_refused_with_pending_dataset(hass: HomeAssistant) -> None:

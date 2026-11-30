@@ -6,7 +6,8 @@ changes and Thread stays up. Integrations that can write a pending dataset to
 their border routers register a manager for them.
 
 Merging a network into the preferred one hands it the preferred dataset;
-rotating its network key, its own dataset with a new key.
+rotating its network key, its own dataset with a new key; moving it to another
+channel, its own dataset on that channel.
 """
 
 from abc import ABC, abstractmethod
@@ -443,6 +444,16 @@ async def _async_check_no_pending_on(
             )
 
 
+async def _async_pinned_off(
+    hass: HomeAssistant, extended_pan_id: str, channel: int
+) -> set[int]:
+    """Return the other channels radios of the network shared with another protocol keep."""
+    pins: set[int] = set()
+    for each in _managers(hass):
+        pins |= await each.async_get_pinned_channels(extended_pan_id, channel)
+    return pins - {channel}
+
+
 async def _async_stamp(
     hass: HomeAssistant, dataset: Dataset, active: Dataset, extended_pan_ids: set[str]
 ) -> Dataset:
@@ -640,12 +651,7 @@ async def _async_move(
                 else "dataset_changed",
             )
 
-        pins: set[int] = set()
-        for each in _managers(hass):
-            pins |= await each.async_get_pinned_channels(
-                extended_pan_id, channel.channel
-            )
-        if missed := pins - {channel.channel}:
+        if missed := await _async_pinned_off(hass, extended_pan_id, channel.channel):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="channel_conflict",
@@ -751,6 +757,77 @@ async def _async_rotate(hass: HomeAssistant, extended_pan_id: str) -> int:
     _LOGGER.info(
         "Rotating the network key of Thread network %s through %s in %s s",
         extended_pan_id,
+        router.name,
+        delay,
+    )
+    return delay
+
+
+async def async_change_channel(
+    hass: HomeAssistant, extended_pan_id: str, channel: int
+) -> int:
+    """Move a network to another channel; return the seconds until it switches.
+
+    Refused like a key rotation, while any router of the network holds a
+    pending dataset, and off a channel a radio of the network shared with
+    another protocol keeps. The network's dataset on the new channel is
+    stamped above the network and everything the store knows of it, and
+    stored once the router took it. The change runs to its end, whatever
+    becomes of its caller.
+    """
+    return await async_run_dataset_change(
+        hass, partial(_async_change_channel, hass, extended_pan_id.lower(), channel)
+    )
+
+
+async def _async_change_channel(
+    hass: HomeAssistant, extended_pan_id: str, channel: int
+) -> int:
+    if not 11 <= channel <= 26:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_channel",
+            translation_placeholders={"channel": str(channel)},
+        )
+    async with async_get_dataset_lock(hass):
+        windows = await async_get_propagation_windows(hass)
+        _check_not_propagating(windows, (extended_pan_id,))
+        manager, router, active, unchanged = await _async_router_on(
+            hass, extended_pan_id
+        )
+        await _async_check_no_pending_on(hass, extended_pan_id, checked=router)
+        if any(tag not in active for tag in REQUIRED_TLVS):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="router_dataset_incomplete",
+            )
+        current = active[MeshcopTLVType.CHANNEL]
+        if isinstance(current, tlv_parser.Channel) and current.channel == channel:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="channel_unchanged",
+                translation_placeholders={"channel": str(channel)},
+            )
+        if pinned := await _async_pinned_off(hass, extended_pan_id, channel):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="channel_pinned",
+                translation_placeholders={
+                    "pinned": ", ".join(str(pin) for pin in sorted(pinned))
+                },
+            )
+        moved = dict(active)
+        moved[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
+        pending = await _async_stamp(hass, moved, active, {extended_pan_id})
+        changed, result, delay = await _async_write(
+            hass, windows, manager, router, {extended_pan_id}, pending, unchanged
+        )
+
+    await _async_changed(hass, changed, result, {extended_pan_id})
+    _LOGGER.info(
+        "Moving Thread network %s to channel %s through %s in %s s",
+        extended_pan_id,
+        channel,
         router.name,
         delay,
     )

@@ -19,6 +19,12 @@
     "channel_conflict": {
       "message": "The preferred network uses channel {channel}, but a radio on this network shares its channel with another protocol and must stay on {pinned}."
     },
+    "channel_pinned": {
+      "message": "A radio on this network shares its channel with another protocol and must stay on {pinned}. Change the channel in that radio's multiprotocol settings instead."
+    },
+    "channel_unchanged": {
+      "message": "The network is on channel {channel} already."
+    },
     "dataset_changed": {
       "message": "The Thread dataset to move onto changed while the change was being prepared. Try again."
     },
@@ -33,6 +39,9 @@
     },
     "dataset_propagating": {
       "message": "A change to one of these Thread networks is still spreading to its devices. Try again in {remaining} seconds."
+    },
+    "invalid_channel": {
+      "message": "The channel must be between 11 and 26, not {channel}."
     },
     "invalid_dataset": {
       "message": "Invalid dataset"
@@ -68,7 +77,7 @@
       "message": "Must set preferred extended address with preferred border agent ID"
     },
     "router_dataset_incomplete": {
-      "message": "The border router's Thread dataset is incomplete, so its network key cannot be rotated."
+      "message": "The border router's Thread dataset is incomplete, so its network cannot be changed."
     },
     "router_dataset_invalid": {
       "message": "The border router reported a malformed Thread dataset."

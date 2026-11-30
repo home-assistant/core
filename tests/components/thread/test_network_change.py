@@ -23,6 +23,7 @@ from homeassistant.components.thread import (
     discovery,
 )
 from homeassistant.components.thread.network_change import (
+    async_change_channel,
     async_list_managed_networks,
     async_merge_network,
     async_move_network,
@@ -1075,6 +1076,7 @@ async def test_websocket_rotate_network_key(
         {"type": "thread/list_managed_networks"},
         {"type": "thread/merge_network", "extended_pan_id": XPAN_2},
         {"type": "thread/rotate_network_key", "extended_pan_id": XPAN_2},
+        {"type": "thread/change_channel", "extended_pan_id": XPAN_2, "channel": 20},
     ],
 )
 async def test_websocket_requires_admin(
@@ -1248,3 +1250,150 @@ async def test_rotate_ends_without_its_caller(
         if entry.extended_pan_id.lower() == XPAN_2
     )
     assert _network_key(entry.dataset) == _network_key(_parsed(written))
+
+
+def _channel(dataset: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]) -> int:
+    channel = dataset[MeshcopTLVType.CHANNEL]
+    assert isinstance(channel, tlv_parser.Channel)
+    return channel.channel
+
+
+async def test_change_channel(hass: HomeAssistant, preferred: str) -> None:
+    """The router gets its own dataset on the new channel, stamped above the store's."""
+    other = _register(hass, {"a": DATASET_1})
+    manager = _register(hass, {"b": _with_timestamp(DATASET_2, 70)})
+    await async_add_dataset(hass, "test", _with_timestamp(DATASET_2, 70))
+
+    assert await async_change_channel(hass, XPAN_2.upper(), 20) == 300
+
+    assert [name for name, _ in manager.written] == ["b"]
+    assert other.written == []
+    active = tlv_parser.parse_tlv(DATASET_2)
+    pending = _parsed(manager.written[0][1])
+    assert _channel(pending) == 20
+    stamp = pending[MeshcopTLVType.ACTIVETIMESTAMP]
+    assert isinstance(stamp, tlv_parser.Timestamp)
+    assert stamp.seconds == 71
+    delay = pending[MeshcopTLVType.DELAYTIMER]
+    assert isinstance(delay, tlv_parser.DelayTimer)
+    assert delay.delay == 300_000
+    changed = {
+        MeshcopTLVType.CHANNEL,
+        MeshcopTLVType.ACTIVETIMESTAMP,
+        MeshcopTLVType.PENDINGTIMESTAMP,
+        MeshcopTLVType.DELAYTIMER,
+    }
+    assert {tag: item for tag, item in pending.items() if tag not in changed} == {
+        tag: item for tag, item in active.items() if tag not in changed
+    }
+
+    store = await async_get_store(hass)
+    assert store.preferred_dataset == preferred
+    stored = next(
+        entry
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == XPAN_2
+    )
+    assert _channel(stored.dataset) == 20
+    assert MeshcopTLVType.DELAYTIMER not in stored.dataset
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left(XPAN_2) == 300
+    assert windows.seconds_left(XPAN_1) == 0
+    assert [_parsed(dataset) for dataset in manager.merged] == [stored.dataset]
+
+
+@pytest.mark.parametrize(
+    ("channel", "translation_key"),
+    [(10, "invalid_channel"), (27, "invalid_channel"), (15, "channel_unchanged")],
+)
+async def test_change_channel_to_an_unusable_channel(
+    hass: HomeAssistant, channel: int, translation_key: str
+) -> None:
+    """A channel outside 11 to 26, or the one the network is on, is refused."""
+    manager = _register(hass, {"b": DATASET_2})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_change_channel(hass, XPAN_2, channel)
+
+    assert exc_info.value.translation_key == translation_key
+    assert manager.written == []
+
+
+async def test_change_channel_off_a_pinned_channel(hass: HomeAssistant) -> None:
+    """A radio of the network shared with another protocol keeps its channel."""
+    manager = _register(hass, {"b": DATASET_2})
+    manager.pins["b"] = 15
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_change_channel(hass, XPAN_2, 20)
+
+    assert exc_info.value.translation_key == "channel_pinned"
+    assert exc_info.value.translation_placeholders == {"pinned": "15"}
+    assert manager.written == []
+
+
+async def test_change_channel_while_another_router_changes(
+    hass: HomeAssistant,
+) -> None:
+    """A pending dataset on any router of the network refuses the change."""
+    manager = _register(hass, {"b": DATASET_2, "c": DATASET_2})
+    manager.pending["c"] = bytes.fromhex(DATASET_3)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_change_channel(hass, XPAN_2, 20)
+
+    assert exc_info.value.translation_key == "pending_dataset_in_place"
+    assert exc_info.value.translation_placeholders == {"router": "c"}
+    assert manager.written == []
+
+
+async def test_change_channel_incomplete_dataset(hass: HomeAssistant) -> None:
+    """A router whose dataset does not name the whole network is refused."""
+    tlvs = tlv_parser.parse_tlv(DATASET_2)
+    del tlvs[MeshcopTLVType.PSKC]
+    manager = _register(hass, {"b": tlv_parser.encode_tlv(tlvs)})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_change_channel(hass, XPAN_2, 20)
+
+    assert exc_info.value.translation_key == "router_dataset_incomplete"
+    assert manager.written == []
+
+
+async def test_change_channel_while_propagating(
+    hass: HomeAssistant, preferred: str
+) -> None:
+    """A change of the network still propagating refuses another channel."""
+    manager = _register(hass, {"b": DATASET_2})
+    await async_merge_network(hass, XPAN_2)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_change_channel(hass, XPAN_1, 20)
+
+    assert exc_info.value.translation_key == "dataset_propagating"
+    assert len(manager.written) == 1
+
+
+async def test_websocket_change_channel(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """The panel moves a network to another channel, within 11 to 26."""
+    assert await async_setup_component(hass, "thread", {})
+    manager = _register(hass, {"b": DATASET_2})
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {"type": "thread/change_channel", "extended_pan_id": XPAN_2, "channel": 27}
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+
+    await client.send_json_auto_id(
+        {"type": "thread/change_channel", "extended_pan_id": XPAN_2, "channel": 20}
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"] == {"delay": 300}
+    assert _channel(_parsed(manager.written[0][1])) == 20
