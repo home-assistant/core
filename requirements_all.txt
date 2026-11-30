@@ -2939,7 +2939,7 @@ pytomorrowio==0.3.6
 pytouchline_extended==1.4.0
 
 # homeassistant.components.touchline_sl
-pytouchlinesl==0.6.0
+pytouchlinesl==0.6.2
 
 # homeassistant.components.traccar
 # homeassistant.components.traccar_server
