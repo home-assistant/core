@@ -68,6 +68,7 @@ class FloorExtension(BaseTemplateExtension):
                     as_global=True,
                     as_filter=True,
                     requires_hass=True,
+                    limited_ok=False,
                 ),
             ],
         )

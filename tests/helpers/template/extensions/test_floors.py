@@ -1,15 +1,18 @@
 """Test floor template functions."""
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
     floor_registry as fr,
+    template,
 )
 
 from tests.helpers.template.helpers import assert_result_info, render_to_info
@@ -342,3 +345,20 @@ async def test_floor_occupied(
 
     info = render_to_info(hass, f"{{{{ '{floor.name}' | floor_occupied }}}}")
     assert_result_info(info, True, tracked)
+
+
+@pytest.mark.parametrize(
+    "template_string",
+    [
+        pytest.param("{{ floor_occupied('First floor') }}", id="function"),
+        pytest.param("{{ 'First floor' | floor_occupied }}", id="filter"),
+    ],
+)
+async def test_floor_occupied_limited(
+    hass: HomeAssistant, floor_registry: fr.FloorRegistry, template_string: str
+) -> None:
+    """Test floor_occupied does not expose states in limited templates."""
+    floor_registry.async_create("First floor")
+    tmpl = template.Template(template_string, hass)
+    with pytest.raises(TemplateError, match="not supported in limited templates"):
+        tmpl.async_render(limited=True)
