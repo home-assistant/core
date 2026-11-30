@@ -337,6 +337,9 @@
       "minimum_brightness": {
         "name": "Minimum brightness"
       },
+      "motion_delay": {
+        "name": "Motion detection delay"
+      },
       "move_down": {
         "name": "Move down"
       },
@@ -621,6 +624,14 @@
           "0": "[%key:common::state::low%]",
           "1": "[%key:common::state::medium%]",
           "2": "[%key:common::state::high%]"
+        }
+      },
+      "motion_sensor_sensitivity": {
+        "name": "Motion sensor sensitivity",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "middle": "[%key:common::state::medium%]"
         }
       },
       "odor_elimination_mode": {
@@ -1275,6 +1286,9 @@
       },
       "motion_recording": {
         "name": "Motion recording"
+      },
+      "motion_sensor": {
+        "name": "Motion sensor"
       },
       "motion_tracking": {
         "name": "Motion tracking"

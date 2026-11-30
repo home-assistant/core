@@ -440,3 +440,29 @@ async def test_ggq_deprecated_switch_not_created(
 
     assert not entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
     assert not issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{unique_id}")
+
+
+@pytest.mark.parametrize("mock_device_code", ["gyd_lgekqfxdabipm3tn"])
+@pytest.mark.usefixtures("no_quirk")
+async def test_gyd_without_pir_has_no_pir_entities(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test no PIR entities are created when the device has no PIR datapoints."""
+    for dpcode in ("switch_pir", "pir_state", "pir_sensitivity", "pir_delay"):
+        mock_device.status.pop(dpcode)
+        mock_device.function.pop(dpcode, None)
+        mock_device.status_range.pop(dpcode)
+
+    with patch(
+        "homeassistant.components.tuya.PLATFORMS",
+        [Platform.SWITCH, Platform.BINARY_SENSOR, Platform.SELECT, Platform.NUMBER],
+    ):
+        await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )

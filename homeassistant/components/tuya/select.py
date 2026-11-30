@@ -177,6 +177,13 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
             translation_key="countdown",
         ),
     ),
+    DeviceCategory.GYD: (
+        TuyaSelectEntityDescription(
+            key=DPCode.PIR_SENSITIVITY,
+            translation_key="motion_sensor_sensitivity",
+            entity_category=EntityCategory.CONFIG,
+        ),
+    ),
     DeviceCategory.HWSB: (
         TuyaSelectEntityDescription(
             key=DPCode.MODE,
