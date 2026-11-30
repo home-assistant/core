@@ -29,24 +29,13 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_TRACK,
     ATTR_MEDIA_VOLUME_LEVEL,
     ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.components.onkyo.media_player import (
@@ -61,11 +50,6 @@ from homeassistant.components.onkyo.services import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     SERVICE_VOLUME_DOWN,
@@ -78,6 +62,7 @@ from homeassistant.const import (
     STATE_PLAYING,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -188,8 +173,8 @@ async def test_select_source(hass: HomeAssistant, writes: list[Instruction]) -> 
     """Test select source."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "TV"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "TV"},
         blocking=True,
     )
     assert writes[0] == command.InputSource(Zone.MAIN, command.InputSource.Param("12"))
@@ -198,8 +183,11 @@ async def test_select_source(hass: HomeAssistant, writes: list[Instruction]) -> 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "InvalidSource"},
+            MediaPlayerService.SELECT_SOURCE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "InvalidSource",
+            },
             blocking=True,
         )
     assert not writes
@@ -211,8 +199,8 @@ async def test_select_sound_mode(
     """Test select sound mode."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SOUND_MODE: "THX"},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOUND_MODE: "THX"},
         blocking=True,
     )
     assert writes[0] == command.ListeningMode(
@@ -223,8 +211,11 @@ async def test_select_sound_mode(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOUND_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SOUND_MODE: "InvalidMode"},
+            MediaPlayerService.SELECT_SOUND_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOUND_MODE: "InvalidMode",
+            },
             blocking=True,
         )
     assert not writes
@@ -234,11 +225,11 @@ async def test_play_media(hass: HomeAssistant, writes: list[Instruction]) -> Non
     """Test play media (radio preset)."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "radio",
-            ATTR_MEDIA_CONTENT_ID: "5",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "radio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
         },
         blocking=True,
     )
@@ -247,11 +238,11 @@ async def test_play_media(hass: HomeAssistant, writes: list[Instruction]) -> Non
     writes.clear()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "music",
-            ATTR_MEDIA_CONTENT_ID: "5",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
         },
         blocking=True,
     )
@@ -260,11 +251,11 @@ async def test_play_media(hass: HomeAssistant, writes: list[Instruction]) -> Non
     writes.clear()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID_ZONE_2,
-            ATTR_MEDIA_CONTENT_TYPE: "radio",
-            ATTR_MEDIA_CONTENT_ID: "5",
+            TargetKey.ENTITY_ID: ENTITY_ID_ZONE_2,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "radio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
         },
         blocking=True,
     )
@@ -273,11 +264,11 @@ async def test_play_media(hass: HomeAssistant, writes: list[Instruction]) -> Non
     writes.clear()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID_ZONE_3,
-            ATTR_MEDIA_CONTENT_TYPE: "radio",
-            ATTR_MEDIA_CONTENT_ID: "5",
+            TargetKey.ENTITY_ID: ENTITY_ID_ZONE_3,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "radio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "5",
         },
         blocking=True,
     )
@@ -448,13 +439,16 @@ async def test_net_playback(
     assert (state := hass.states.get(ENTITY_ID)) is not None
     assert state.state == STATE_PLAYING
     assert state.attributes[ATTR_SUPPORTED_FEATURES] & NET_FEATURES == NET_FEATURES
-    assert state.attributes[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Title"
-    assert state.attributes[ATTR_MEDIA_ARTIST] == "Artist"
-    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "Album"
-    assert state.attributes[ATTR_MEDIA_TRACK] == 3
-    assert state.attributes[ATTR_MEDIA_DURATION] == 200
-    assert state.attributes[ATTR_MEDIA_POSITION] == 10
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == MediaType.MUSIC
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Title"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST] == "Artist"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME] == "Album"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TRACK] == 3
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 200
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 10
 
     await receive_messages(read_queue, _net_play_status(NetPlaybackState.PAUSED))
     assert (state := hass.states.get(ENTITY_ID)) is not None
@@ -482,9 +476,9 @@ async def test_net_blank_text(
     )
 
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert ATTR_MEDIA_TITLE not in state.attributes
-    assert ATTR_MEDIA_ARTIST not in state.attributes
-    assert ATTR_MEDIA_ALBUM_NAME not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_ARTIST not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME not in state.attributes
 
     await receive_messages(
         read_queue,
@@ -493,7 +487,7 @@ async def test_net_blank_text(
         ),
     )
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Title"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Title"
 
 
 async def test_net_not_available(
@@ -521,13 +515,16 @@ async def test_net_not_available(
 
     assert (state := hass.states.get(ENTITY_ID)) is not None
     assert state.state == STATE_PLAYING
-    assert ATTR_MEDIA_TITLE not in state.attributes
-    assert ATTR_MEDIA_ARTIST not in state.attributes
-    assert ATTR_MEDIA_ALBUM_NAME not in state.attributes
-    assert ATTR_MEDIA_TRACK not in state.attributes
-    assert ATTR_MEDIA_DURATION not in state.attributes
-    assert ATTR_MEDIA_POSITION not in state.attributes
-    assert ATTR_MEDIA_POSITION_UPDATED_AT not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_ARTIST not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TRACK not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_DURATION not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_POSITION not in state.attributes
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+        not in state.attributes
+    )
 
 
 async def test_net_position(
@@ -540,42 +537,50 @@ async def test_net_position(
     await receive_messages(read_queue, *NET_TRACK_MESSAGES)
 
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    updated_at = state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
+    updated_at = state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ]
 
     # The receiver reports every second while playing
     freezer.tick(timedelta(seconds=1))
     await receive_messages(read_queue, _net_time(11, 200))
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert state.attributes[ATTR_MEDIA_POSITION] == 10
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == updated_at
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 10
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == updated_at
+    )
 
     # A seek on the receiver moves the position
     freezer.tick(timedelta(seconds=1))
     await receive_messages(read_queue, _net_time(100, 200))
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert state.attributes[ATTR_MEDIA_POSITION] == 100
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] != updated_at
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 100
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        != updated_at
+    )
 
     # Pausing anchors the position where playback stopped
     freezer.tick(timedelta(seconds=5))
     await receive_messages(read_queue, _net_play_status(NetPlaybackState.PAUSED))
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert state.attributes[ATTR_MEDIA_POSITION] == 105
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 105
 
     freezer.tick(timedelta(seconds=5))
     await receive_messages(read_queue, _net_time(105, 200))
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert state.attributes[ATTR_MEDIA_POSITION] == 105
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 105
 
 
 @pytest.mark.parametrize(
     ("action", "param"),
     [
-        (SERVICE_MEDIA_PLAY, command.NetOperation.Param.PLAY),
-        (SERVICE_MEDIA_PAUSE, command.NetOperation.Param.PAUSE),
-        (SERVICE_MEDIA_STOP, command.NetOperation.Param.STOP),
-        (SERVICE_MEDIA_NEXT_TRACK, command.NetOperation.Param.NEXT),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, command.NetOperation.Param.PREVIOUS),
+        (MediaPlayerService.MEDIA_PLAY, command.NetOperation.Param.PLAY),
+        (MediaPlayerService.MEDIA_PAUSE, command.NetOperation.Param.PAUSE),
+        (MediaPlayerService.MEDIA_STOP, command.NetOperation.Param.STOP),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, command.NetOperation.Param.NEXT),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, command.NetOperation.Param.PREVIOUS),
     ],
 )
 async def test_net_actions(
@@ -592,7 +597,7 @@ async def test_net_actions(
     writes.clear()
 
     await hass.services.async_call(
-        MEDIA_PLAYER_DOMAIN, action, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MEDIA_PLAYER_DOMAIN, action, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
     assert writes == [command.NetOperation(param)]
 
@@ -631,8 +636,8 @@ async def test_net_playback_cleared(
     assert (state := hass.states.get(ENTITY_ID)) is not None
     assert state.state == STATE_ON
     assert not state.attributes[ATTR_SUPPORTED_FEATURES] & NET_FEATURES
-    assert ATTR_MEDIA_TITLE not in state.attributes
-    assert ATTR_MEDIA_POSITION not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_POSITION not in state.attributes
 
 
 async def test_net_input_switch(
@@ -654,13 +659,13 @@ async def test_net_input_switch(
     assert query.NetPlayStatus() not in writes
     assert (state := hass.states.get(ENTITY_ID)) is not None
     assert state.state == STATE_PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Title"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Title"
 
     # Switching from NETWORK to USB drops the old track
     await receive_messages(read_queue, _input_source("29"))
     assert (state := hass.states.get(ENTITY_ID)) is not None
     assert state.state == STATE_ON
-    assert ATTR_MEDIA_TITLE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
     assert not state.attributes[ATTR_SUPPORTED_FEATURES] & NET_FEATURES
 
     freezer.tick(timedelta(seconds=QUERY_NET_DELAY))
@@ -701,7 +706,7 @@ async def test_net_status_ignored_on_other_source(
 
     assert (state := hass.states.get(ENTITY_ID)) is not None
     assert state.state == STATE_ON
-    assert ATTR_MEDIA_TITLE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
 
 
 async def test_net_playback_cleared_on_disconnect(
@@ -718,4 +723,4 @@ async def test_net_playback_cleared_on_disconnect(
     await _select_net_source(hass, freezer, read_queue)
     assert query.NetPlayStatus() in writes
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert ATTR_MEDIA_TITLE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes

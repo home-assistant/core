@@ -14,12 +14,13 @@ from homeassistant.setup import async_setup_component
 
 async def setup_platform(hass: HomeAssistant, platform: Platform) -> None:
     """Set up the ring platform and prerequisites."""
-    if not hass.config_entries.async_has_entries(DOMAIN):
-        MockConfigEntry(
-            domain=DOMAIN, data={"username": "foo", "token": {}}
-        ).add_to_hass(hass)
+    if entries := hass.config_entries.async_entries(DOMAIN):
+        entry = entries[0]
+    else:
+        entry = MockConfigEntry(domain=DOMAIN, data={"username": "foo", "token": {}})
+        entry.add_to_hass(hass)
     with patch("homeassistant.components.ring.PLATFORMS", [platform]):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
