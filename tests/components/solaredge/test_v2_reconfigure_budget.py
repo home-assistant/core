@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiosolaredge.v2 import RateLimitError
 import pytest
@@ -17,13 +17,13 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from .conftest import SolarEdgeV2Api
 from .test_community import register_basic
-from .test_v2_runtime import BASE, coordinator, entry_data
+from .test_v2_runtime import coordinator, entry_data
 
 # Arbitrary synthetic clock and quota.
 NOW = datetime(2032, 4, 5, tzinfo=UTC)
 CLOCK = "homeassistant.components.solaredge.v2_budget.dt_util.utcnow"
-V1_DETAILS = "https://monitoringapi.solaredge.com/site/123/details"
 
 
 def _entry(hass: HomeAssistant) -> MockConfigEntry:
@@ -36,7 +36,7 @@ def _entry(hass: HomeAssistant) -> MockConfigEntry:
 @pytest.mark.parametrize("limit", ["provider", "minute", "month"])
 async def test_local_refusal_preserves_shared_budget(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
     caller: str,
     limit: str,
 ) -> None:
@@ -60,7 +60,7 @@ async def test_local_refusal_preserves_shared_budget(
             coord = coordinator(hass, _entry(hass))
             # Earlier genuine provider evidence for this entry must survive.
             coord.state.update(quota={"synthetic": 1}, quota_kind="monthly")
-            # No API method mock: the actual client must hit the shared guard.
+            # No configured response: the client's auth must hit the shared guard.
             with pytest.raises(UpdateFailed, match="quota exceeded"):
                 await coord._async_update_data()
             # Entry reservations are not refunded; it waits only the local remainder.
@@ -82,7 +82,7 @@ async def test_local_refusal_preserves_shared_budget(
             result = await flow.async_oauth_create_entry(entry_data())
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == "cannot_connect"
-    assert aioclient_mock.call_count == 0
+    assert v2_api.calls == []
     assert budget.state == before
     # A fresh budget instance reads exactly the same persisted quota/reservations.
     restored = type(budget)(hass)
@@ -94,20 +94,16 @@ async def test_local_refusal_preserves_shared_budget(
 
 
 async def test_staggered_entries_do_not_extend_provider_pause(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
 ) -> None:
     """Two native entries cannot keep each other paused with zero provider I/O."""
     budget = get_budget(hass)
     first = coordinator(hass, _entry(hass))
     second = coordinator(hass, _entry(hass))
-    aioclient_mock.get(
-        BASE + "/sites/123/lifetime-energy",
-        status=429,
-        headers={"Retry-After": "120", "x-ratelimit-remaining-minute": "0"},
-    )
+    v2_api.responses["lifetime_energy"] = RateLimitError(120, monthly_exhausted=False)
     with patch(CLOCK, return_value=NOW), pytest.raises(UpdateFailed):
         await first._async_update_data()
-    assert aioclient_mock.call_count == 1
+    assert len(v2_api.calls) == 1
     deadline = (NOW + timedelta(hours=1)).timestamp()
     assert budget.state["blocked"] == deadline
     assert first.state["next_poll"] == deadline
@@ -118,30 +114,30 @@ async def test_staggered_entries_do_not_extend_provider_pause(
         pytest.raises(UpdateFailed, match="quota exceeded"),
     ):
         await second._async_update_data()
-    assert aioclient_mock.call_count == 1
+    assert len(v2_api.calls) == 1
     assert budget.state == evidence
     assert second.state["next_poll"] == deadline
 
     # The original deadline, not a refusal-extended one, governs the next real read.
     resumed = NOW + timedelta(hours=1, seconds=1)
-    aioclient_mock.clear_requests()
-    register_basic(aioclient_mock, resumed)
+    v2_api.calls.clear()
+    register_basic(v2_api, resumed)
     with patch(CLOCK, return_value=resumed):
         data = await first._async_update_data()
     assert data["lifetime_energy"].value == 12000
-    assert aioclient_mock.call_count == 8
+    assert len(v2_api.calls) == 8
     assert budget.state["blocked"] == deadline
 
 
 async def test_mid_batch_local_cpm_refusal_is_not_provider_pause(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
 ) -> None:
     """The local rolling-minute guard stops I/O but never starts an hour-long pause."""
     budget = get_budget(hass)
     budget.state = {"calls": [(NOW - timedelta(seconds=30)).timestamp()] * 4}
     budget.state["blocked"] = 0
     await budget.store.async_save(budget.state)
-    register_basic(aioclient_mock, NOW)
+    register_basic(v2_api, NOW)
     coord = coordinator(hass, _entry(hass))
     with (
         patch(CLOCK, return_value=NOW),
@@ -149,7 +145,7 @@ async def test_mid_batch_local_cpm_refusal_is_not_provider_pause(
     ):
         await coord._async_update_data()
     # Six real reads fit beside four earlier reservations; the seventh is refused.
-    assert aioclient_mock.call_count == 6
+    assert len(v2_api.calls) == 6
     assert len(budget.state["calls"]) == 10
     assert budget.state["blocked"] == 0
     assert "quota" not in budget.state
@@ -159,12 +155,11 @@ async def test_mid_batch_local_cpm_refusal_is_not_provider_pause(
 
 @pytest.mark.parametrize("caller", ["coordinator", "config_flow"])
 async def test_transport_429_still_pauses_every_entry(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caller: str
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api, caller: str
 ) -> None:
-    """Actual HTTP 429 remains authoritative account-wide quota evidence."""
-    headers = {"Retry-After": "7200", "x-ratelimit-remaining-month": "0"}
-    path = "/sites/123/lifetime-energy" if caller == "coordinator" else "/sites/123"
-    aioclient_mock.get(BASE + path, status=429, headers=headers)
+    """A 429 from SolarEdge remains account-wide quota evidence."""
+    method = "lifetime_energy" if caller == "coordinator" else "site"
+    v2_api.responses[method] = RateLimitError(7200, monthly_exhausted=True)
     budget = get_budget(hass)
     deadline = (NOW + timedelta(hours=2)).timestamp()
     with patch(CLOCK, return_value=NOW):
@@ -181,7 +176,7 @@ async def test_transport_429_still_pauses_every_entry(
             flow._oauth_site_id = "123"
             result = await flow.async_oauth_create_entry(entry_data())
             assert result["reason"] == "cannot_connect"
-    assert aioclient_mock.call_count == 1
+    assert len(v2_api.calls) == 1
     assert budget.state["blocked"] == deadline
     restored = type(budget)(hass)
     assert (await restored._load())["blocked"] == deadline
@@ -289,7 +284,7 @@ async def test_v2_web_reconfigure_keeps_oauth(
 )
 async def test_v2_protocol_switch_requires_explicit_valid_v1(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    solaredge_api: Mock,
     case: str,
     use_oauth: bool,
     details: dict | None,
@@ -306,7 +301,7 @@ async def test_v2_protocol_switch_requires_explicit_valid_v1(
     else:
         submitted["api_auth"] = {"api_key": "synthetic-v1-key"}
     if details is not None:
-        aioclient_mock.get(V1_DETAILS, json=details)
+        solaredge_api.get_details.return_value = details
     with (
         patch.object(SolarEdgeConfigFlow, "_async_check_web_login") as web,
         patch.object(hass.config_entries, "async_reload", return_value=True) as reload,
@@ -316,7 +311,7 @@ async def test_v2_protocol_switch_requires_explicit_valid_v1(
         )
         await hass.async_block_till_done()
     web.assert_not_awaited()
-    assert aioclient_mock.call_count == (0 if details is None else 1)
+    assert solaredge_api.get_details.await_count == (0 if details is None else 1)
     if error:
         assert result["type"] is FlowResultType.FORM
         assert result["errors"] == {error[0]: error[1]}

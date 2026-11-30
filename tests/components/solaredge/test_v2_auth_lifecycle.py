@@ -4,7 +4,12 @@ import asyncio
 import copy
 from unittest.mock import AsyncMock, patch
 
-from aiosolaredge.v2 import RateLimitError
+from aiosolaredge.v2 import (
+    AuthenticationError,
+    RateLimitError,
+    Site,
+    SolarEdgeV2ConnectionError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -32,6 +37,7 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
+from .conftest import SolarEdgeV2Api
 from .test_community import register_basic
 from .test_oauth_callback import start_flow
 from .test_v2_runtime import coordinator, entry_data
@@ -71,7 +77,8 @@ async def test_saved_credential_appearing_while_form_open(hass: HomeAssistant) -
 @pytest.mark.usefixtures("recorder_mock")
 async def test_successful_native_reauth_repairs_auth_failure_pause(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
+    token_request: AsyncMock,
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test successful native reauth repairs auth failure pause."""
@@ -84,9 +91,7 @@ async def test_successful_native_reauth_repairs_auth_failure_pause(
     entry.add_to_hass(hass)
     old = SolarEdgeV2Coordinator(hass, entry, oauth.OAuth2Session(hass, entry, impl))
     now = dt_util.utcnow()
-    aioclient_mock.get(
-        "https://monitoringapi.solaredge.com/v2/sites/123/lifetime-energy", status=401
-    )
+    v2_api.responses["lifetime_energy"] = AuthenticationError(http_status=401)
     with pytest.raises(ConfigEntryAuthFailed):
         await old._async_update_data()
     assert old.state["failed"] is True
@@ -97,18 +102,14 @@ async def test_successful_native_reauth_repairs_auth_failure_pause(
         result["flow_id"], {"implementation": "solaredge"}
     )
     query = URL(result["url"]).query
-    aioclient_mock.post(
-        "https://monitoringapi.solaredge.com/v2/oauth2/token",
-        json={
-            "access_token": "new-valid",
-            "refresh_token": "new-rotation",
-            "token_type": "Bearer",
-            "expires_in": 7200,
-        },
-    )
-    aioclient_mock.get(
-        "https://monitoringapi.solaredge.com/v2/sites/123",
-        json={"siteId": 123, "location": {"timezone": "Europe/Amsterdam"}},
+    token_request.return_value = {
+        "access_token": "new-valid",
+        "refresh_token": "new-rotation",
+        "token_type": "Bearer",
+        "expires_in": 7200,
+    }
+    v2_api.responses["site"] = Site.from_api(
+        {"siteId": 123, "location": {"timezone": "Europe/Amsterdam"}}
     )
     client = await hass_client()
     response = await client.get(
@@ -128,13 +129,13 @@ async def test_successful_native_reauth_repairs_auth_failure_pause(
         hass, entry, oauth.OAuth2Session(hass, entry, impl)
     )
     await restored._async_setup()
-    aioclient_mock.clear_requests()
-    register_basic(aioclient_mock, now)
+    v2_api.calls.clear()
+    register_basic(v2_api, now)
     entry._async_set_state(hass, ConfigEntryState.SETUP_IN_PROGRESS, None)
     await restored.async_config_entry_first_refresh()
     assert restored.last_update_success
     assert restored.data["lifetime_energy"].value == 12000
-    assert aioclient_mock.call_count == 7
+    assert len(v2_api.calls) == 7
     assert len(restored.budget.state["calls"]) == 10
     assert len(restored.state["calls"]) == 15
     assert entry.title == "Preserved"
@@ -142,10 +143,10 @@ async def test_successful_native_reauth_repairs_auth_failure_pause(
     assert restored.state["failed"] is False
 
 
-async def test_actual_json_refresh_is_serialized_and_rotated(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+async def test_refresh_is_serialized_and_rotated(
+    hass: HomeAssistant, token_request: AsyncMock
 ) -> None:
-    """Test actual json refresh is serialized and rotated."""
+    """Concurrent refreshes make one token request and keep the rotated token."""
     impl = await async_get_auth_implementation(
         hass, "solaredge", ClientCredential("synthetic", "synthetic")
     )
@@ -154,26 +155,23 @@ async def test_actual_json_refresh_is_serialized_and_rotated(
     entry = MockConfigEntry(domain="solaredge", data=data)
     entry.add_to_hass(hass)
     session = oauth.OAuth2Session(hass, entry, impl)
-    aioclient_mock.post(
-        "https://monitoringapi.solaredge.com/v2/oauth2/token",
-        json={
-            "access_token": "synthetic-new",
-            "refresh_token": "synthetic-rotated",
-            "expires_in": 7200,
-            "token_type": "Bearer",
-        },
-    )
+    token_request.return_value = {
+        "access_token": "synthetic-new",
+        "refresh_token": "synthetic-rotated",
+        "expires_in": 7200,
+        "token_type": "Bearer",
+    }
     await asyncio.gather(*(session.async_ensure_token_valid() for _ in range(8)))
-    assert aioclient_mock.call_count == 1
+    token_request.assert_awaited_once()
     assert entry.data["token"]["refresh_token"] == "synthetic-rotated"
     assert len(get_budget(hass).state["calls"]) == 1
-    assert aioclient_mock.mock_calls[0][2]["refresh_token"] == "synthetic-refresh"
+    assert token_request.call_args.args[1]["refresh_token"] == "synthetic-refresh"
 
 
-async def test_actual_refresh_429_does_not_reauth_and_persists_pause(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+async def test_refresh_429_does_not_reauth_and_persists_pause(
+    hass: HomeAssistant, token_request: AsyncMock
 ) -> None:
-    """Test actual refresh 429 does not reauth and persists pause."""
+    """A throttled token refresh pauses the shared budget without reauth."""
     impl = await async_get_auth_implementation(
         hass, "solaredge", ClientCredential("synthetic", "synthetic")
     )
@@ -182,17 +180,12 @@ async def test_actual_refresh_429_does_not_reauth_and_persists_pause(
     entry = MockConfigEntry(domain="solaredge", data=data)
     entry.add_to_hass(hass)
     coord = SolarEdgeV2Coordinator(hass, entry, oauth.OAuth2Session(hass, entry, impl))
-    aioclient_mock.post(
-        "https://monitoringapi.solaredge.com/v2/oauth2/token",
-        status=429,
-        headers={"Retry-After": "7200"},
-        text="synthetic-secret-do-not-log",
-    )
+    token_request.side_effect = RateLimitError(7200, monthly_exhausted=False)
     with patch.object(entry, "async_start_reauth_if_available") as reauth:
         with pytest.raises(UpdateFailed, match="polling backed off"):
             await coord._async_update_data()
         reauth.assert_not_called()
-    assert aioclient_mock.call_count == 1
+    token_request.assert_awaited_once()
     restored = SolarEdgeBudget(hass)
     with pytest.raises(RateLimitError):
         await restored.reserve()
@@ -266,7 +259,7 @@ async def test_two_open_forms_reconcile_intent(
 
 @pytest.mark.parametrize("cause", ["quota", "timeout", "monthly"])
 async def test_authorization_repair_preserves_non_auth_pause(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, cause: str
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api, cause: str
 ) -> None:
     """Test authorization repair preserves non auth pause."""
     entry = MockConfigEntry(domain="solaredge", data=entry_data())
@@ -274,16 +267,11 @@ async def test_authorization_repair_preserves_non_auth_pause(
     coord = coordinator(hass, entry)
     coord.state["auth_failed_jobs"] = ["lifetime"]
     if cause == "quota":
-        aioclient_mock.get(
-            "https://monitoringapi.solaredge.com/v2/sites/123/lifetime-energy",
-            status=429,
-            headers={"Retry-After": "7200"},
+        v2_api.responses["lifetime_energy"] = RateLimitError(
+            7200, monthly_exhausted=False
         )
     elif cause == "timeout":
-        aioclient_mock.get(
-            "https://monitoringapi.solaredge.com/v2/sites/123/lifetime-energy",
-            exc=TimeoutError(),
-        )
+        v2_api.responses["lifetime_energy"] = SolarEdgeV2ConnectionError()
     else:
         coord.state["calls"] = [dt_util.utcnow().timestamp()] * 1500
     with pytest.raises(UpdateFailed):

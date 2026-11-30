@@ -3,14 +3,19 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+from aiosolaredge.v2 import (
+    AuthenticationError,
+    InvalidResponseError,
+    RateLimitError,
+    SolarEdgeV2ConnectionError,
+    SolarEdgeV2Error,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
 from homeassistant.components.application_credentials import ClientCredential
 from homeassistant.components.solaredge.application_credentials import (
-    TOKEN_URL,
     async_get_auth_implementation,
 )
 from homeassistant.core import HomeAssistant
@@ -23,23 +28,19 @@ from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.network import NoURLAvailableError
 
 
-async def test_json_exchange_and_refresh(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+async def test_exchange_and_refresh(
+    hass: HomeAssistant, token_request: AsyncMock
 ) -> None:
-    """Both requests must use JSON and retain the rotated refresh token."""
+    """Both requests carry the client credentials and keep the rotated token."""
     implementation = await async_get_auth_implementation(
         hass, "solaredge", ClientCredential("synthetic-client", "synthetic-secret")
     )
-    aioclient_mock.post(
-        TOKEN_URL,
-        json={
-            "access_token": "synthetic-access",
-            "refresh_token": "synthetic-refresh",
-            "expires_in": 7200,
-            "token_type": "Bearer",
-        },
-    )
-    # aiosolaredge sends the token request as JSON; check what goes in it.
+    token_request.return_value = {
+        "access_token": "synthetic-access",
+        "refresh_token": "synthetic-refresh",
+        "expires_in": 7200,
+        "token_type": "Bearer",
+    }
     result = await implementation.async_resolve_external_data(
         {
             "code": "synthetic-code",
@@ -47,57 +48,60 @@ async def test_json_exchange_and_refresh(
         }
     )
     assert result["refresh_token"] == "synthetic-refresh"
-    body = aioclient_mock.mock_calls[0][2]
+    body = token_request.call_args.args[1]
     assert body["grant_type"] == "authorization_code"
     assert body["redirect_uri"] == "https://example.com/callback"
     assert body["client_id"] == "synthetic-client"
     assert body["client_secret"] == "synthetic-secret"
-    aioclient_mock.clear_requests()
-    aioclient_mock.post(
-        TOKEN_URL,
-        json={
-            "access_token": "synthetic-access-2",
-            "refresh_token": "synthetic-refresh-2",
-            "expires_in": 7200,
-            "token_type": "Bearer",
-        },
-    )
+    token_request.return_value = {
+        "access_token": "synthetic-access-2",
+        "refresh_token": "synthetic-refresh-2",
+        "expires_in": 7200,
+        "token_type": "Bearer",
+    }
     result = await implementation.async_refresh_token(result)
     assert result["refresh_token"] == "synthetic-refresh-2"
-    assert aioclient_mock.mock_calls[0][2]["grant_type"] == "refresh_token"
-    assert aioclient_mock.mock_calls[0][2]["refresh_token"] == "synthetic-refresh"
+    assert token_request.call_args.args[1]["grant_type"] == "refresh_token"
+    assert token_request.call_args.args[1]["refresh_token"] == "synthetic-refresh"
 
 
 @pytest.mark.parametrize(
-    ("status", "error"),
+    ("raised", "error"),
     [
-        (400, OAuth2TokenRequestReauthError),
-        (401, OAuth2TokenRequestReauthError),
-        (429, OAuth2TokenRequestTransientError),
-        (503, OAuth2TokenRequestTransientError),
-        (302, OAuth2TokenRequestConnectionError),
+        (AuthenticationError(http_status=400), OAuth2TokenRequestReauthError),
+        (AuthenticationError(http_status=401), OAuth2TokenRequestReauthError),
+        (
+            RateLimitError(None, monthly_exhausted=False),
+            OAuth2TokenRequestTransientError,
+        ),
+        (
+            SolarEdgeV2ConnectionError(http_status=503),
+            OAuth2TokenRequestTransientError,
+        ),
+        (SolarEdgeV2Error(http_status=302), OAuth2TokenRequestConnectionError),
+        (SolarEdgeV2ConnectionError(), OAuth2TokenRequestConnectionError),
+        (InvalidResponseError(http_status=200), OAuth2TokenRequestConnectionError),
     ],
 )
-async def test_token_errors_redacted(
+async def test_token_errors_mapped(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    status: int,
+    token_request: AsyncMock,
+    raised: Exception,
     error: type[Exception],
 ) -> None:
-    """Do not forward potentially secret-bearing provider error bodies."""
+    """Library errors map to Home Assistant's token errors."""
     implementation = await async_get_auth_implementation(
         hass, "solaredge", ClientCredential("synthetic-client", "synthetic-secret")
     )
-    aioclient_mock.post(TOKEN_URL, status=status, text="synthetic-secret-echo")
-    with pytest.raises(error) as err:
+    token_request.side_effect = raised
+    with pytest.raises(error):
         await implementation.async_refresh_token({"refresh_token": "synthetic-refresh"})
-    assert "synthetic-secret" not in str(err.value)
-    assert aioclient_mock.call_count == 1
+    token_request.assert_awaited_once()
 
 
 async def test_authorize_preserves_signed_state_and_generated_redirect(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    token_request: AsyncMock,
 ) -> None:
     """Never work around a provider by removing HA's CSRF state."""
     implementation = await async_get_auth_implementation(
@@ -119,19 +123,16 @@ async def test_authorize_preserves_signed_state_and_generated_redirect(
     assert state["nonce"]
     assert url.query["scope"] == "SITE_DATA DEVICE_DATA"
     assert "synthetic-secret" not in str(url)
-    aioclient_mock.post(
-        TOKEN_URL,
-        json={
-            "access_token": "synthetic-access",
-            "refresh_token": "synthetic-refresh",
-            "expires_in": 7200,
-            "token_type": "Bearer",
-        },
-    )
+    token_request.return_value = {
+        "access_token": "synthetic-access",
+        "refresh_token": "synthetic-refresh",
+        "expires_in": 7200,
+        "token_type": "Bearer",
+    }
     await implementation.async_resolve_external_data(
         {"code": "synthetic-code", "state": state}
     )
-    assert aioclient_mock.mock_calls[0][2]["redirect_uri"] == url.query["redirect_uri"]
+    assert token_request.call_args.args[1]["redirect_uri"] == url.query["redirect_uri"]
     assert (
         config_entry_oauth2_flow._decode_jwt(hass, url.query["state"] + "tampered")
         is None
@@ -202,7 +203,7 @@ async def test_direct_callback_does_not_fall_back_to_relay(
 )
 async def test_malformed_token_is_not_logged_or_persisted(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    token_request: AsyncMock,
     field: str,
     value: object,
 ) -> None:
@@ -217,7 +218,7 @@ async def test_malformed_token_is_not_logged_or_persisted(
         "token_type": "Bearer",
     }
     token[field] = value
-    aioclient_mock.post(TOKEN_URL, json=token)
+    token_request.return_value = token
     with pytest.raises(OAuth2TokenRequestConnectionError):
         await implementation.async_resolve_external_data(
             {

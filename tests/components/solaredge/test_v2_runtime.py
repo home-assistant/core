@@ -1,6 +1,6 @@
 """Synthetic V2 runtime/config-flow regressions; no live provider responses."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiosolaredge.v2 import (
@@ -13,7 +13,6 @@ from aiosolaredge.v2 import (
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 from yarl import URL
 
@@ -36,7 +35,19 @@ from homeassistant.helpers import (
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 
-BASE = "https://monitoringapi.solaredge.com/v2"
+from .conftest import SolarEdgeV2Api
+
+
+def poll_responses(
+    api: SolarEdgeV2Api, now: datetime, energy: float, power: float | None
+) -> None:
+    """Answer one full poll: lifetime, power, site details and inventory."""
+    api.responses.update(
+        lifetime_energy=Reading(float(energy), now),
+        power=[Reading(power, now - timedelta(minutes=15))],
+        site=Site.from_api({"siteId": 123}),
+        inventory=Inventory.from_api([]),
+    )
 
 
 def entry_data() -> dict:
@@ -63,41 +74,26 @@ def coordinator(hass: HomeAssistant, entry: MockConfigEntry) -> SolarEdgeV2Coord
     return SolarEdgeV2Coordinator(hass, entry, session)
 
 
-async def test_http_poll_and_reload_cache(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+async def test_poll_and_reload_cache(
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
 ) -> None:
-    """Actual client transport, normalized units and disk cache prevent restart bursts."""
+    """One poll per cadence, and the disk cache prevents restart bursts."""
     entry = MockConfigEntry(domain="solaredge", data=entry_data())
     entry.add_to_hass(hass)
     now = dt_util.utcnow()
-    aioclient_mock.get(
-        BASE + "/sites/123/lifetime-energy",
-        json={"energy": 12, "unit": "KWH", "lastUpdateTime": now.isoformat()},
-    )
-    aioclient_mock.get(
-        BASE + "/sites/123/power",
-        json={
-            "unit": "W",
-            "resolution": "QUARTER_HOUR",
-            "values": [
-                {"timestamp": (now - timedelta(minutes=15)).isoformat(), "value": None}
-            ],
-        },
-    )
-    aioclient_mock.get(BASE + "/sites/123", json={"siteId": 123})
-    aioclient_mock.get(BASE + "/sites/123/devices", json=[])
+    poll_responses(v2_api, now, 12000, None)
     coord = coordinator(hass, entry)
     assert coord.update_interval == timedelta(hours=1)
     await coord._async_setup()
     data = await coord._async_update_data()
     assert data["lifetime_energy"].value == 12000
     assert data["average_power"].value is None
-    assert aioclient_mock.call_count == 4
+    assert len(v2_api.calls) == 4
     assert len(coord.state["calls"]) == 8
     coord2 = coordinator(hass, entry)
     await coord2._async_setup()
     assert await coord2._async_update_data() == data
-    assert aioclient_mock.call_count == 4
+    assert len(v2_api.calls) == 4
     assert coord2.state["next_poll"] == coord.state["next_poll"]
 
 
@@ -184,7 +180,8 @@ async def test_unavailable_recovery_and_identity(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_RECONFIGURE, SOURCE_REAUTH])
 async def test_native_oauth_flow(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
+    token_request: AsyncMock,
     source: str,
     hass_client: ClientSessionGenerator,
 ) -> None:
@@ -234,16 +231,13 @@ async def test_native_oauth_flow(
         url.query["redirect_uri"]
         == "https://ha.example.com/auth/external/callback/solaredge"
     )
-    aioclient_mock.post(
-        BASE + "/oauth2/token",
-        json={
-            "access_token": "synthetic-new",
-            "refresh_token": "synthetic-rotation",
-            "expires_in": 7200,
-            "token_type": "Bearer",
-        },
-    )
-    aioclient_mock.get(BASE + "/sites/123", json={"siteId": 123})
+    token_request.return_value = {
+        "access_token": "synthetic-new",
+        "refresh_token": "synthetic-rotation",
+        "expires_in": 7200,
+        "token_type": "Bearer",
+    }
+    v2_api.responses["site"] = Site.from_api({"siteId": 123})
     client = await hass_client()
     response = await client.get(
         "/auth/external/callback/solaredge",
@@ -278,7 +272,7 @@ async def test_native_oauth_flow(
 @pytest.mark.usefixtures("recorder_mock")
 async def test_runtime_setup_keeps_registry(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Actual platform setup/unload keeps entity IDs and old instantaneous placeholder."""
@@ -303,32 +297,16 @@ async def test_runtime_setup_keeps_registry(
         hass, "solaredge", ClientCredential("synthetic", "synthetic")
     )
     oauth.async_register_implementation(hass, "solaredge", impl)
-    now = dt_util.utcnow()
-    aioclient_mock.get(
-        BASE + "/sites/123/lifetime-energy",
-        json={"energy": 1234, "unit": "WH", "lastUpdateTime": now.isoformat()},
-    )
-    aioclient_mock.get(
-        BASE + "/sites/123/power",
-        json={
-            "unit": "W",
-            "resolution": "QUARTER_HOUR",
-            "values": [
-                {"timestamp": (now - timedelta(minutes=15)).isoformat(), "value": 25}
-            ],
-        },
-    )
-    aioclient_mock.get(BASE + "/sites/123", json={"siteId": 123})
-    aioclient_mock.get(BASE + "/sites/123/devices", json=[])
+    poll_responses(v2_api, dt_util.utcnow(), 1234, 25)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(old.entity_id).state == "1234.0"
     assert hass.states.get(instantaneous.entity_id).state == "unavailable"
     assert registry.async_get(old.entity_id).unique_id == "123_lifetime_energy"
-    assert aioclient_mock.call_count == 4
+    assert len(v2_api.calls) == 4
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert aioclient_mock.call_count == 4
+    assert len(v2_api.calls) == 4
     assert hass.states.get(old.entity_id).state == "1234.0"
 
 
@@ -359,14 +337,14 @@ async def test_site_id_rejected_before_oauth(hass: HomeAssistant, site_id: str) 
 
 
 async def test_authorized_site_mismatch(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
 ) -> None:
     """A successful HTTP request alone does not authorize a different site's binding."""
     flow = SolarEdgeConfigFlow()
     flow.hass = hass
     flow._oauth_site_id = "123"
     flow.context = {"source": SOURCE_USER}
-    aioclient_mock.get(BASE + "/sites/123", json={"siteId": 999})
+    v2_api.responses["site"] = Site.from_api({"siteId": 999})
     result = await flow.async_oauth_create_entry(entry_data())
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "invalid_site"

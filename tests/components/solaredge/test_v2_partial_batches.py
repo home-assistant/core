@@ -4,9 +4,9 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
+from aiosolaredge.v2 import AuthenticationError, RateLimitError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.solaredge.coordinator import SolarEdgeV2Coordinator
 from homeassistant.components.solaredge.v2_budget import get_budget
@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from .conftest import SolarEdgeV2Api
 from .test_community import register_basic
 from .test_v2_runtime import coordinator, entry_data
 
@@ -38,12 +39,8 @@ def _coordinator(hass: HomeAssistant) -> SolarEdgeV2Coordinator:
     return coordinator(hass, entry)
 
 
-def _paths(aioclient_mock: AiohttpClientMocker) -> list[str]:
-    return sorted(call[1].path for call in aioclient_mock.mock_calls)
-
-
 async def test_throttled_batch_keeps_completed_cadence(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
 ) -> None:
     """Five reads succeed, the shared minute limit stops the rest; retry the rest."""
     budget = get_budget(hass)
@@ -52,13 +49,13 @@ async def test_throttled_batch_keeps_completed_cadence(
     budget.state["blocked"] = 0
     await budget.store.async_save(budget.state)
     coord = _coordinator(hass)
-    register_basic(aioclient_mock, NOW)
+    register_basic(v2_api, NOW)
     with (
         patch(CLOCK, return_value=NOW),
         pytest.raises(UpdateFailed, match="quota exceeded"),
     ):
         await coord._async_update_data()
-    assert aioclient_mock.call_count == 5
+    assert len(v2_api.calls) == 5
     retry = (NOW + timedelta(seconds=30)).timestamp()
     done = ("lifetime", "power", "metadata", "inventory", "day")
     assert coord.state["due"] == {
@@ -73,15 +70,15 @@ async def test_throttled_batch_keeps_completed_cadence(
     assert budget.state["blocked"] == 0
 
     later = NOW + timedelta(minutes=2)
-    aioclient_mock.clear_requests()
-    register_basic(aioclient_mock, later)
+    v2_api.calls.clear()
+    register_basic(v2_api, later)
     with patch(CLOCK, return_value=later):
         data = await coord._async_update_data()
     # Only the unfinished jobs are requested again.
-    assert _paths(aioclient_mock) == [
-        "/v2/sites/123/overview",
-        "/v2/sites/123/overview",
-        "/v2/sites/123/storage/lifetime-energy",
+    assert sorted(v2_api.calls) == [
+        "overview",
+        "overview",
+        "storage_lifetime_energy",
     ]
     assert data["energy_this_month"].value == 2000
     assert data["energy_this_year"].value == 2000
@@ -95,7 +92,6 @@ async def test_throttled_batch_keeps_completed_cadence(
     assert coord.state["failed"] is False
 
 
-INVENTORY_URL = "https://monitoringapi.solaredge.com/v2/sites/123/devices"
 DONE = ("lifetime", "power", "metadata")
 UNFINISHED = ["inventory", "day", "month", "year", "storage"]
 
@@ -111,30 +107,26 @@ UNFINISHED = ["inventory", "day", "month", "year", "storage"]
 )
 async def test_failure_after_partial_batch_retries_only_unfinished(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
     failure: str,
     raised: type[BaseException],
     http_calls: int,
 ) -> None:
     """Three jobs finish, the fourth fails; finished cadence and reservations stay."""
     coord = _coordinator(hass)
+    register_basic(v2_api, NOW)
     if failure == "provider_429":
-        aioclient_mock.get(
-            INVENTORY_URL,
-            status=429,
-            headers={"Retry-After": "7200", "x-ratelimit-remaining-month": "0"},
-        )
+        v2_api.responses["inventory"] = RateLimitError(7200, monthly_exhausted=True)
     elif failure == "auth_401":
-        aioclient_mock.get(INVENTORY_URL, status=401)
+        v2_api.responses["inventory"] = AuthenticationError(http_status=401)
     else:
         error = RuntimeError("synthetic") if failure == "unexpected" else None
         coord.api.inventory = AsyncMock(side_effect=error or asyncio.CancelledError())
-    register_basic(aioclient_mock, NOW)
     with patch(CLOCK, return_value=NOW), pytest.raises(raised):
         await coord._async_update_data()
     # The scheduled save after cancellation/unexpected errors is drained.
     await hass.async_block_till_done()
-    assert aioclient_mock.call_count == http_calls
+    assert len(v2_api.calls) == http_calls
     saved = await coord.store.async_load()
     assert saved == coord.state
     retry = saved["next_poll"]
@@ -160,21 +152,21 @@ async def test_failure_after_partial_batch_retries_only_unfinished(
 
 
 async def test_concurrent_entries_complete_every_job(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
 ) -> None:
     """Two full batches sharing ten requests per minute finish in two rounds."""
     coords = [_coordinator(hass), _coordinator(hass)]
     requests = 0
     for minutes in (0, 2):
         when = NOW + timedelta(minutes=minutes)
-        aioclient_mock.clear_requests()
-        register_basic(aioclient_mock, when)
+        v2_api.calls.clear()
+        register_basic(v2_api, when)
         with patch(CLOCK, return_value=when):
             await asyncio.gather(
                 *(coord._async_update_data() for coord in coords),
                 return_exceptions=True,
             )
-        requests += aioclient_mock.call_count
+        requests += len(v2_api.calls)
     # Each of the 16 jobs ran exactly once; none was repeated or starved.
     assert requests == 16
     for coord in coords:

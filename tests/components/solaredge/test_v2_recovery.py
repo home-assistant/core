@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientResponseError
+from aiosolaredge.v2 import AuthenticationError, Site
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -26,28 +27,26 @@ from homeassistant.helpers import config_entry_oauth2_flow as oauth
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from .conftest import SolarEdgeV2Api
 from .test_community import register_basic
-from .test_v2_runtime import BASE, coordinator, entry_data
+from .test_v2_runtime import coordinator, entry_data
 
 # Arbitrary synthetic clock and credentials.
 NOW = datetime(2034, 2, 3, 8, tzinfo=UTC)
 CLOCK = "homeassistant.components.solaredge.coordinator.dt_util.utcnow"
 WEB_OLD = {"username": "synthetic-old-web", "password": "synthetic-old-password"}
 WEB_NEW = {"username": "synthetic-new-web", "password": "synthetic-new-password"}
+# Each job, its cadence in hours, and the client method it calls.
 ORDER = [
-    ("lifetime", 24, "/v2/sites/123/lifetime-energy"),
-    ("power", 2, "/v2/sites/123/power"),
-    ("metadata", 168, "/v2/sites/123"),
-    ("inventory", 168, "/v2/sites/123/devices"),
-    ("day", 4, "/v2/sites/123/overview"),
-    ("month", 4, "/v2/sites/123/overview"),
-    ("year", 4, "/v2/sites/123/overview"),
-    ("storage", 4, "/v2/sites/123/storage/lifetime-energy"),
+    ("lifetime", 24, "lifetime_energy"),
+    ("power", 2, "power"),
+    ("metadata", 168, "site"),
+    ("inventory", 168, "inventory"),
+    ("day", 4, "overview"),
+    ("month", 4, "overview"),
+    ("year", 4, "overview"),
+    ("storage", 4, "storage_lifetime_energy"),
 ]
-
-
-def _paths(aioclient_mock: AiohttpClientMocker) -> list[str]:
-    return sorted(call[1].path for call in aioclient_mock.mock_calls)
 
 
 @pytest.mark.usefixtures("recorder_mock", "mock_setup_entry")
@@ -128,7 +127,7 @@ async def test_v2_reconfigure_web_section_semantics(
     [pytest.param(0, id="before-first-job"), pytest.param(3, id="after-three-jobs")],
 )
 async def test_interrupted_batch_snapshot_resumes_only_unfinished(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, completed: int
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api, completed: int
 ) -> None:
     """A durable mid-batch save restored after abrupt process death resumes safely."""
     entry = MockConfigEntry(domain="solaredge", data=entry_data())
@@ -139,13 +138,13 @@ async def test_interrupted_batch_snapshot_resumes_only_unfinished(
     async def capture(state: dict[str, Any]) -> None:
         snapshots.append(deepcopy(state))
 
-    register_basic(aioclient_mock, NOW)
+    register_basic(v2_api, NOW)
     with (
         patch(CLOCK, return_value=NOW),
         patch.object(first.store, "async_save", side_effect=capture),
     ):
         await first._async_update_data()
-    assert aioclient_mock.call_count == 8
+    assert len(v2_api.calls) == 8
     # Save 0 is the pre-I/O reservation; save n follows the n-th completed job.
     snapshot = snapshots[completed]
     assert snapshot["failed"] is True
@@ -155,26 +154,26 @@ async def test_interrupted_batch_snapshot_resumes_only_unfinished(
     fresh = coordinator(hass, entry)
 
     early = NOW + timedelta(minutes=30)
-    aioclient_mock.clear_requests()
-    register_basic(aioclient_mock, early)
+    v2_api.calls.clear()
+    register_basic(v2_api, early)
     with patch(CLOCK, return_value=early):
         await fresh._async_setup()
         with pytest.raises(UpdateFailed, match="paused"):
             await fresh._async_update_data()
-    assert aioclient_mock.call_count == 0
+    assert v2_api.calls == []
 
     later = NOW + timedelta(hours=2, seconds=1)
-    aioclient_mock.clear_requests()
-    register_basic(aioclient_mock, later)
+    v2_api.calls.clear()
+    register_basic(v2_api, later)
     with patch(CLOCK, return_value=later):
         await fresh._async_update_data()
     done = {key for key, _, _ in ORDER[:completed]}
     expected = [
-        path
-        for key, hours, path in ORDER
+        method
+        for key, hours, method in ORDER
         if key not in done or NOW + timedelta(hours=hours) <= later
     ]
-    assert _paths(aioclient_mock) == sorted(expected)
+    assert sorted(v2_api.calls) == sorted(expected)
     for key, hours, _ in ORDER:
         start = NOW if key in done and NOW + timedelta(hours=hours) > later else later
         assert fresh.state["due"][key] == (start + timedelta(hours=hours)).timestamp()
@@ -186,7 +185,8 @@ async def test_interrupted_batch_snapshot_resumes_only_unfinished(
 @pytest.mark.usefixtures("recorder_mock")
 async def test_successful_reauth_clears_only_metadata_denial(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
+    token_request: AsyncMock,
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Reused reauthorization site metadata is current; other denials remain."""
@@ -199,7 +199,7 @@ async def test_successful_reauth_clears_only_metadata_denial(
     entry.add_to_hass(hass)
     old = SolarEdgeV2Coordinator(hass, entry, oauth.OAuth2Session(hass, entry, impl))
     old.state["permissions"] = {"metadata": "denied", "inventory": "denied"}
-    aioclient_mock.get(BASE + "/sites/123/lifetime-energy", status=401)
+    v2_api.responses["lifetime_energy"] = AuthenticationError(http_status=401)
     with patch(CLOCK, return_value=NOW), pytest.raises(ConfigEntryAuthFailed):
         await old._async_update_data()
     result = await entry.start_reauth_flow(hass)
@@ -207,22 +207,18 @@ async def test_successful_reauth_clears_only_metadata_denial(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"implementation": "solaredge"}
     )
-    aioclient_mock.post(
-        BASE + "/oauth2/token",
-        json={
-            "access_token": "synthetic-new-access",
-            "refresh_token": "synthetic-new-refresh",
-            "token_type": "Bearer",
-            "expires_in": 7200,
-        },
-    )
-    aioclient_mock.get(
-        BASE + "/sites/123",
-        json={
+    token_request.return_value = {
+        "access_token": "synthetic-new-access",
+        "refresh_token": "synthetic-new-refresh",
+        "token_type": "Bearer",
+        "expires_in": 7200,
+    }
+    v2_api.responses["site"] = Site.from_api(
+        {
             "siteId": 123,
             "activationStatus": "Active",
             "location": {"timezone": "Europe/Amsterdam"},
-        },
+        }
     )
     client = await hass_client()
     response = await client.get(
@@ -255,10 +251,10 @@ async def test_successful_reauth_clears_only_metadata_denial(
     assert sensor.available
     assert sensor.native_value == "active"
 
-    aioclient_mock.clear_requests()
-    register_basic(aioclient_mock, NOW)
+    v2_api.calls.clear()
+    register_basic(v2_api, NOW)
     with patch(CLOCK, return_value=NOW):
         await restored._async_update_data()
     # The reauthorization response is reused: no extra site metadata request.
-    assert "/v2/sites/123" not in _paths(aioclient_mock)
-    assert "/v2/sites/123/devices" in _paths(aioclient_mock)
+    assert "site" not in v2_api.calls
+    assert "inventory" in v2_api.calls

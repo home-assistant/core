@@ -1,13 +1,20 @@
 """Community acceptance: real native client, sensors, cache and shared budget."""
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
-from aiosolaredge.v2 import PermissionDeniedError, RateLimitError, Reading
+from aiosolaredge.v2 import (
+    BatteryEnergy,
+    Inventory,
+    Overview,
+    PermissionDeniedError,
+    RateLimitError,
+    Reading,
+    Site,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.application_credentials import ClientCredential
 from homeassistant.components.solaredge.application_credentials import (
@@ -28,84 +35,68 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import OAuth2TokenRequestTransientError
 from homeassistant.util import dt as dt_util
 
-from .test_v2_runtime import BASE, coordinator, entry_data
+from .conftest import SolarEdgeV2Api
+from .test_v2_runtime import coordinator, entry_data
 
 
-def register_basic(mock, now):
-    """Synthetic official shapes only; no network permitted by HA test fixture."""
-    mock.get(
-        BASE + "/sites/123",
-        json={
-            "siteId": 123,
-            "activationStatus": "ACTIVE",
-            "location": {"timezone": "Europe/Amsterdam", "address": "PRIVATE"},
-            "name": "Synthetic",
-        },
-    )
-    mock.get(
-        BASE + "/sites/123/devices", json=[{"type": "BATTERY", "serialNumber": "B1"}]
-    )
-    mock.get(
-        BASE + "/sites/123/lifetime-energy",
-        json={"energy": 12, "unit": "KWH", "lastUpdateTime": now.isoformat()},
-    )
-    mock.get(
-        BASE + "/sites/123/power",
-        json={
-            "unit": "W",
-            "resolution": "QUARTER_HOUR",
-            "values": [
-                {"timestamp": (now - timedelta(minutes=15)).isoformat(), "value": 42}
-            ],
-        },
-    )
-    mock.get(
-        BASE + "/sites/123/overview",
-        json={
-            "siteId": 123,
-            "production": {
-                "unit": "KWH",
-                "total": 2,
-                "toGrid": 0,
-                "toSelfConsumption": None,
-            },
-            "consumption": {"unit": "WH", "total": None, "fromGrid": 3},
-        },
-    )
+def register_basic(api: SolarEdgeV2Api, now: datetime) -> None:
+    """Answer a full poll with synthetic data shaped like the real API's."""
     samples = [
         {"timestamp": (now - timedelta(minutes=15)).isoformat(), "value": 100},
         {"timestamp": now.isoformat(), "value": 130},
     ]
-    mock.get(
-        BASE + "/sites/123/storage/lifetime-energy",
-        json={
-            "batteries": [
+    api.responses.update(
+        site=Site.from_api(
+            {
+                "siteId": 123,
+                "activationStatus": "ACTIVE",
+                "location": {"timezone": "Europe/Amsterdam", "address": "PRIVATE"},
+                "name": "Synthetic",
+            }
+        ),
+        inventory=Inventory.from_api([{"type": "BATTERY", "serialNumber": "B1"}]),
+        lifetime_energy=Reading(12000.0, now),
+        power=[Reading(42.0, now - timedelta(minutes=15))],
+        overview=Overview.from_api(
+            {
+                "siteId": 123,
+                "production": {
+                    "unit": "KWH",
+                    "total": 2,
+                    "toGrid": 0,
+                    "toSelfConsumption": None,
+                },
+                "consumption": {"unit": "WH", "total": None, "fromGrid": 3},
+            }
+        ),
+        storage_lifetime_energy={
+            "B1": BatteryEnergy.from_api(
                 {
                     "serialNumber": "B1",
                     "unit": "WH",
                     "lifetimeEnergyCharged": samples,
                     "lifetimeEnergyDischarged": samples,
                 }
-            ]
+            )
         },
     )
 
 
 async def test_community_complete_poll_identity_cache(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
 ) -> None:
     """Every equivalent native site reading is mapped; no paid endpoint is requested."""
     entry = MockConfigEntry(domain="solaredge", data=entry_data())
     entry.add_to_hass(hass)
     now = dt_util.utcnow().replace(hour=12)
-    register_basic(aioclient_mock, now)
+    register_basic(v2_api, now)
     coord = coordinator(hass, entry)
     with patch(
         "homeassistant.components.solaredge.coordinator.dt_util.utcnow",
         return_value=now,
     ):
         data = await coord._async_update_data()
-        assert len(aioclient_mock.mock_calls) == 8
+        assert len(v2_api.calls) == 8
         assert data["energy_today"].value == 2000
         assert data["energy_this_month"].value == 2000
         assert data["energy_this_year"].value == 2000
@@ -135,18 +126,18 @@ async def test_community_complete_poll_identity_cache(
         restored = coordinator(hass, entry)
         await restored._async_setup()
         assert await restored._async_update_data() == data
-        assert aioclient_mock.call_count == 8
+        assert len(v2_api.calls) == 8
         assert len(get_budget(hass).state["calls"]) == 8
 
 
 async def test_device_scope_denial_keeps_production(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
 ) -> None:
     """A SITE_DATA-only existing grant does not force renewed consent."""
     entry = MockConfigEntry(domain="solaredge", data=entry_data())
     entry.add_to_hass(hass)
     now = dt_util.utcnow().replace(hour=12)
-    register_basic(aioclient_mock, now)
+    register_basic(v2_api, now)
     coord = coordinator(hass, entry)
     coord.api.inventory = AsyncMock(side_effect=PermissionDeniedError())
     with patch(
@@ -246,7 +237,7 @@ async def test_old_trial_storage_migration_and_stale_power(hass: HomeAssistant) 
 
 
 async def test_token_budget_no_network_when_paused(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant, token_request: AsyncMock
 ) -> None:
     """Refresh and code exchange share persisted backoff with data/setup reads."""
     implementation = await async_get_auth_implementation(
@@ -257,4 +248,4 @@ async def test_token_budget_no_network_when_paused(
         await implementation._token_request(
             {"grant_type": "refresh_token", "refresh_token": "synthetic"}
         )
-    assert aioclient_mock.call_count == 0
+    token_request.assert_not_awaited()

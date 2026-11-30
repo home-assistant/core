@@ -5,6 +5,7 @@ from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientResponseError
+from aiosolaredge.v2 import Site
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -20,7 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow as oauth
 
-from .test_v2_runtime import BASE
+from .conftest import SolarEdgeV2Api
 
 V1_ENTRY = {
     "site_id": "123",
@@ -62,7 +63,8 @@ async def _register_implementation(hass: HomeAssistant) -> None:
 async def _authorize(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
+    token_request: AsyncMock,
     result: ConfigFlowResult,
     site: int = 123,
 ) -> ConfigFlowResult:
@@ -72,16 +74,13 @@ async def _authorize(
         result["flow_id"], {"implementation": "solaredge"}
     )
     assert result["type"] is FlowResultType.EXTERNAL_STEP
-    aioclient_mock.post(
-        BASE + "/oauth2/token",
-        json={
-            "access_token": "synthetic-access",
-            "refresh_token": "synthetic-refresh",
-            "expires_in": 7200,
-            "token_type": "Bearer",
-        },
-    )
-    aioclient_mock.get(BASE + "/sites/123", json={"siteId": site})
+    token_request.return_value = {
+        "access_token": "synthetic-access",
+        "refresh_token": "synthetic-refresh",
+        "expires_in": 7200,
+        "token_type": "Bearer",
+    }
+    v2_api.responses["site"] = Site.from_api({"siteId": site})
     client = await hass_client()
     response = await client.get(
         "/auth/external/callback/solaredge",
@@ -98,7 +97,8 @@ async def _authorize(
 async def test_new_v2_entry_keeps_validated_web_login(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
+    token_request: AsyncMock,
     web_login: MagicMock,
 ) -> None:
     """Optional module-statistics login is validated first, saved after consent."""
@@ -113,7 +113,7 @@ async def test_new_v2_entry_keeps_validated_web_login(
     assert web_login.call_args.kwargs["username"] == NEW_WEB["username"]
     assert web_login.call_args.kwargs["password"] == NEW_WEB["password"]
     assert not hass.config_entries.async_entries("solaredge")
-    result = await _authorize(hass, hass_client, aioclient_mock, result)
+    result = await _authorize(hass, hass_client, v2_api, token_request, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     entry = result["result"]
     assert entry.data["api_version"] == 2
@@ -161,7 +161,8 @@ async def test_new_v2_invalid_web_login_stays_on_form(
 async def test_v1_to_v2_reconfigure_applies_web_settings_after_consent(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
+    token_request: AsyncMock,
     web_login: MagicMock,
     web: dict[str, str] | None,
     site: int,
@@ -184,7 +185,9 @@ async def test_v1_to_v2_reconfigure_applies_web_settings_after_consent(
     assert web_login.called is validated
     assert entry.data == V1_ENTRY
     with patch.object(hass.config_entries, "async_reload", return_value=True):
-        result = await _authorize(hass, hass_client, aioclient_mock, result, site)
+        result = await _authorize(
+            hass, hass_client, v2_api, token_request, result, site
+        )
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
     if expected_web is None:
@@ -224,7 +227,8 @@ async def test_v1_to_v2_invalid_web_login_keeps_entry(
 async def test_duplicate_site_v2_entry_aborts_without_saving(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
+    v2_api: SolarEdgeV2Api,
+    token_request: AsyncMock,
     web_login: MagicMock,
 ) -> None:
     """An already configured site is not duplicated and keeps its own settings."""
@@ -237,7 +241,7 @@ async def test_duplicate_site_v2_entry_aborts_without_saving(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"site_id": "123", "use_oauth": True, "web_auth": NEW_WEB}
     )
-    result = await _authorize(hass, hass_client, aioclient_mock, result)
+    result = await _authorize(hass, hass_client, v2_api, token_request, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert hass.config_entries.async_entries("solaredge") == [existing]
