@@ -6,17 +6,33 @@ from http import HTTPStatus
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import python_otbr_api
-from python_otbr_api import ActiveDataSet, Timestamp, tlv_parser
+from python_otbr_api import (
+    ActiveDataSet,
+    OTBRError,
+    PendingDatasetOutcomeUnknownError,
+    PendingDatasetRejectedError,
+    Timestamp,
+    tlv_parser,
+)
 
 from homeassistant.components import otbr
-from homeassistant.components.thread import async_get_dataset_lock, dataset_store
+from homeassistant.components.otbr.const import WRITE_WINDOW_S
+from homeassistant.components.thread import (
+    PropagationWindows,
+    async_get_dataset_lock,
+    async_get_propagation_windows,
+    dataset_store,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import BASE_URL, DATASET_CH16
+from . import BASE_URL, DATASET_CH15, DATASET_CH16
+
+from tests.components.thread import LATE_TAKE_S, async_open_window
 
 OTBR_MULTIPAN_URL = "http://core-silabs-multiprotocol:8081"
 OTBR_NON_MULTIPAN_URL = "/dev/ttyAMA1"
@@ -168,11 +184,11 @@ def router_on_its_network() -> Generator[None]:
         yield
 
 
-async def _set_channel(hass: HomeAssistant, channel: int) -> None:
+async def _set_channel(hass: HomeAssistant, channel: int, delay: float = 300) -> None:
     """Change the router's channel as its websocket command does."""
     (entry,) = hass.config_entries.async_entries(otbr.DOMAIN)
     async with async_get_dataset_lock(hass):
-        await entry.runtime_data.set_channel(hass, channel, delay=300)
+        await entry.runtime_data.set_channel(hass, channel, delay=delay)
 
 
 def _puts(aioclient_mock: AiohttpClientMocker) -> list[Any]:
@@ -214,6 +230,8 @@ async def test_a_failed_pending_dataset_read_writes_nothing(
         await _set_channel(hass, 15)
 
     assert _puts(aioclient_mock) == []
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 0
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan", "router_on_its_network")
@@ -252,6 +270,8 @@ async def test_a_router_behind_the_store_is_refused(hass: HomeAssistant) -> None
 
     assert exc_info.value.translation_key == "router_dataset_outdated"
     mock_set_pending.assert_not_awaited()
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 0
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
@@ -317,3 +337,207 @@ async def test_a_router_without_an_active_timestamp_is_behind_the_store(
 
     assert exc_info.value.translation_key == "router_dataset_outdated"
     mock_set_pending.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_an_unanswered_change_is_reported(hass: HomeAssistant) -> None:
+    """A change whose outcome is unknown is reported as such."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
+            side_effect=PendingDatasetOutcomeUnknownError("no answer"),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15)
+
+    assert exc_info.value.translation_key == "pending_dataset_unanswered"
+    # The leader may take it late, so the window stays open a while longer.
+    windows = await async_get_propagation_windows(hass)
+    assert (
+        windows.seconds_left("f642646da209b1c0") == 300 + WRITE_WINDOW_S + LATE_TAKE_S
+    )
+
+
+async def test_a_channel_change_records_the_window(
+    hass: HomeAssistant, otbr_config_entry_multipan: str
+) -> None:
+    """The change is recorded as propagating on the mesh for its delay."""
+    with patch("python_otbr_api.OTBR.set_pending_dataset_tlvs"):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 5 * 300
+
+
+async def test_a_channel_change_refuses_while_a_change_propagates(
+    hass: HomeAssistant,
+    otbr_config_entry_multipan: str,
+) -> None:
+    """A change still propagating on the mesh refuses another."""
+    await async_open_window(hass, "f642646da209b1c0", 300)
+
+    with (
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as mock_set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    assert exc_info.value.translation_key == "dataset_propagating"
+    assert exc_info.value.translation_placeholders == {"remaining": "300"}
+    mock_set_channel.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("unreadable", "translation_key"),
+    [(False, "router_dataset_changed"), (True, "router_unreadable")],
+)
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_router_changed_before_the_write_is_not_written(
+    hass: HomeAssistant,
+    get_active_dataset_tlvs: AsyncMock,
+    unreadable: bool,
+    translation_key: str,
+) -> None:
+    """The router is read again right before the write: another controller may move it."""
+    original = PropagationWindows._async_set
+    changed = False
+
+    async def change_then_save(
+        self: PropagationWindows, until: dict[str, float | None]
+    ) -> None:
+        nonlocal changed
+        if not changed:
+            changed = True
+            if unreadable:
+                get_active_dataset_tlvs.side_effect = python_otbr_api.OTBRError
+            else:
+                get_active_dataset_tlvs.return_value = DATASET_CH15
+        await original(self, until)
+
+    with (
+        patch.object(PropagationWindows, "_async_set", change_then_save),
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    assert exc_info.value.translation_key == translation_key
+    set_channel.assert_not_awaited()
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 0
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_dataset_stored_before_the_write_calls_it_off(
+    hass: HomeAssistant,
+) -> None:
+    """A dataset of the network stored after the router was judged refuses the write."""
+    newer = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    newer[tlv_parser.MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        tlv_parser.MeshcopTLVType.ACTIVETIMESTAMP, seconds=2
+    )
+    original = PropagationWindows._async_set
+    imported = False
+
+    async def import_then_save(
+        self: PropagationWindows, until: dict[str, float | None]
+    ) -> None:
+        nonlocal imported
+        if not imported:
+            imported = True
+            await dataset_store.async_add_dataset(
+                hass, "test", tlv_parser.encode_tlv(newer)
+            )
+        await original(self, until)
+
+    with (
+        patch.object(PropagationWindows, "_async_set", import_then_save),
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    set_channel.assert_not_awaited()
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 0
+
+
+@pytest.mark.parametrize(
+    ("registers", "pending", "window"),
+    [
+        (True, None, 5 * 300 + WRITE_WINDOW_S + LATE_TAKE_S),
+        (
+            False,
+            bytes.fromhex(DATASET_CH16_PENDING),
+            5 * 300 + WRITE_WINDOW_S + LATE_TAKE_S,
+        ),
+        (False, None, 0),
+        (OTBRError("down"), None, 5 * 300 + WRITE_WINDOW_S + LATE_TAKE_S),
+    ],
+    ids=["leader_registering", "holds_pending", "holds_none", "unreachable"],
+)
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_dropped_change_keeps_its_window_while_it_may_propagate(
+    hass: HomeAssistant,
+    registers: bool | Exception,
+    pending: bytes | None,
+    window: int,
+) -> None:
+    """A change whose connection dropped asks the router what it holds.
+
+    The first answer lets the change through; the second is the router's
+    after the dropped write.
+    """
+    with (
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
+            side_effect=aiohttp.ServerDisconnectedError(),
+        ),
+        patch(
+            "python_otbr_api.OTBR.registers_pending_dataset_with_leader",
+            side_effect=[True, registers],
+        ),
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=pending),
+        pytest.raises(HomeAssistantError),
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == window
+    store = await dataset_store.async_get_store(hass)
+    assert [entry.tlv for entry in store.datasets.values()] == [DATASET_CH16.hex()]
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_rejected_change_hands_its_window_back(hass: HomeAssistant) -> None:
+    """A change the router or the leader rejected leaves no window behind."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
+            side_effect=PendingDatasetRejectedError("rejected by leader"),
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 0
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_a_change_timing_out_before_the_write_hands_its_window_back(
+    hass: HomeAssistant,
+) -> None:
+    """A timeout before the write leaves no window behind."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs", side_effect=TimeoutError
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 0

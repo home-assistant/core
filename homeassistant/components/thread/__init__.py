@@ -16,9 +16,11 @@ from .dataset_store import (
 )
 from .pending_dataset import (
     DatasetChangeRefused,
+    PropagationWindows,
     async_check_not_stopping,
     async_dataset_change_lock,
     async_get_dataset_lock,
+    async_get_propagation_windows,
     async_run_dataset_change,
     async_setup_dataset_changes,
 )
@@ -29,12 +31,14 @@ __all__ = [
     "DatasetAddResult",
     "DatasetChangeRefused",
     "DatasetEntry",
+    "PropagationWindows",
     "async_add_dataset",
     "async_check_not_stopping",
     "async_dataset_change_lock",
     "async_get_dataset",
     "async_get_dataset_lock",
     "async_get_preferred_dataset",
+    "async_get_propagation_windows",
     "async_get_store",
     "async_run_dataset_change",
 ]

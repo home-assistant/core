@@ -38,6 +38,9 @@
     "dataset_changed": {
       "message": "The Thread dataset was changed while the border router was being prepared. Try again."
     },
+    "dataset_propagating": {
+      "message": "This network is still mid-change: a pending dataset sent from Home Assistant has {remaining} seconds of its delay left. Wait for it to complete, then try again."
+    },
     "pending_dataset_in_place": {
       "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
     },
@@ -50,6 +53,9 @@
     "pending_dataset_unsupported": {
       "message": "The OTBR is too old to change the Thread network reliably. Update the OTBR, then restart Home Assistant and try again."
     },
+    "router_dataset_changed": {
+      "message": "The border router's Thread dataset changed while the change was being prepared, so it was not sent. Try again."
+    },
     "router_dataset_invalid": {
       "message": "The OTBR returned a dataset that could not be parsed"
     },
@@ -61,6 +67,9 @@
     },
     "router_reloaded": {
       "message": "The border router was unloaded or set up again while the change was being prepared, so it was not sent. Try again."
+    },
+    "router_unreadable": {
+      "message": "The border router could not be read right before the change, so it was not sent. Try again."
     }
   },
   "issues": {

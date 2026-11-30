@@ -19,6 +19,7 @@ from homeassistant.components.thread import (
     async_check_not_stopping,
     async_dataset_change_lock,
     async_get_dataset,
+    async_get_propagation_windows,
     async_run_dataset_change,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -218,13 +219,29 @@ def _check_before_write(hass: HomeAssistant, data: OTBRData) -> None:
 
 
 async def _async_check_not_mid_change(hass: HomeAssistant, data: OTBRData) -> None:
-    """Refuse a write while the router holds a pending dataset."""
+    """Refuse a write while the mesh is mid-change.
+
+    Mid-change: the router holds a pending dataset, or a window is open.
+    """
     try:
         pending = await data.get_pending_dataset_tlvs()
     except HomeAssistantError as exc:
         raise _WriteRefused("get_dataset_failed", exc) from exc
     if pending is not None:
         raise _WriteRefused("pending_dataset_in_place")
+
+    try:
+        active = await data.get_active_dataset()
+    except HomeAssistantError as exc:
+        raise _WriteRefused("get_dataset_failed", exc) from exc
+    if active is None:
+        return
+    if (xpan := active.get(MeshcopTLVType.EXTPANID)) is None:
+        # No network to check a window for.
+        raise _WriteRefused("router_dataset_invalid")
+    windows = await async_get_propagation_windows(hass)
+    if remaining := windows.seconds_left(str(xpan).lower()):
+        raise _WriteRefused("dataset_propagating", remaining=str(remaining))
 
 
 async def _async_write[_R](
@@ -353,6 +370,12 @@ async def websocket_set_network(
                     f"Can't connect to network on channel {thread_dataset_channel}, ZHA is "
                     f"using channel {allowed_channel}",
                 )
+
+            # Until its window closes, the mesh is leaving the stored dataset.
+            if xpan := dataset.get(MeshcopTLVType.EXTPANID):
+                windows = await async_get_propagation_windows(hass)
+                if remaining := windows.seconds_left(str(xpan).lower()):
+                    raise _WriteRefused("dataset_propagating", remaining=str(remaining))
 
             await _async_check_not_mid_change(hass, data)
             _check_before_write(hass, data)
