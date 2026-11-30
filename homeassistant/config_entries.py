@@ -3215,7 +3215,15 @@ class ConfigEntries:
         for entry, kept_entry in removed_entries:
             removed_entry = _config_entry_from_storage(entry, kept_entry.domain)
             async with removed_entry.setup_lock:
-                await removed_entry.async_remove(self.hass)
+                try:
+                    await removed_entry.async_remove(self.hass)
+                except Exception:
+                    _LOGGER.exception(
+                        "Error removing config entry '%s' (%s) of integration %s",
+                        entry["title"],
+                        entry["entry_id"],
+                        kept_entry.domain,
+                    )
         for entry, kept_entry in removed_entries:
             self._async_clear_registries(entry["entry_id"], kept_entry.domain)
         ir.async_create_issue(

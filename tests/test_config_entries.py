@@ -11834,6 +11834,52 @@ async def test_load_unique_id_collisions_finish_at_started(
     assert [entry["entry_id"] for entry in saved_entries] == ["a1"]
 
 
+@pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
+async def test_load_unique_id_collisions_integration_import_fails(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test colliding entries are removed when an integration can't be imported."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    broken_integration = mock_integration(hass, MockModule("broken"))
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
+    hass_storage[config_entries.STORAGE_KEY] = {
+        "version": config_entries.STORAGE_VERSION,
+        "minor_version": config_entries.STORAGE_VERSION_MINOR,
+        "data": {
+            "entries": [
+                _stored_entry("a1", "broken", "uid"),
+                _stored_entry("a2", "broken", "uid"),
+                _stored_entry("b1", "test", "uid"),
+                _stored_entry("b2", "test", "uid"),
+            ]
+        },
+    }
+
+    manager = config_entries.ConfigEntries(hass, {})
+    with patch.object(
+        broken_integration, "async_get_component", side_effect=ImportError("Boom")
+    ):
+        await manager.async_initialize()
+        await hass.async_block_till_done()
+
+    assert (
+        "Error removing config entry 'Title a2' (a2) of integration broken"
+    ) in caplog.text
+    assert _removed_entries(remove_entry) == [("b2", "test", {"host": "b2"})]
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, "config_entry_unique_id_collisions_removed_20261103123456"
+    )
+    await flush_store(manager._store)
+    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a1", "b1"]
+
+
 @pytest.mark.parametrize("mode", ["recovery_mode", "safe_mode"])
 async def test_load_unique_id_collisions_recovery_mode(
     hass: HomeAssistant,
