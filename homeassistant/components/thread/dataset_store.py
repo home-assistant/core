@@ -459,6 +459,16 @@ class DatasetStore:
         return DatasetAddResult.STORED
 
     @callback
+    def async_network_tlvs(self, extended_pan_id: str) -> frozenset[str]:
+        """Return the TLVs of the datasets stored for a network."""
+        key = extended_pan_id.lower()
+        return frozenset(
+            entry.tlv
+            for entry in self.datasets.values()
+            if entry.extended_pan_id.lower() == key
+        )
+
+    @callback
     def async_would_discard(
         self, dataset: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
     ) -> bool:
