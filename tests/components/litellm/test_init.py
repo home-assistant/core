@@ -46,7 +46,10 @@ async def test_load_unload_entry(
             ),
             ConfigEntryState.SETUP_ERROR,
         ),
-        (APIConnectionError(request=None), ConfigEntryState.SETUP_RETRY),
+        (
+            APIConnectionError(request=httpx2.Request("GET", "http://localhost")),
+            ConfigEntryState.SETUP_RETRY,
+        ),
     ],
 )
 async def test_setup_error(
