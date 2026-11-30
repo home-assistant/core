@@ -59,6 +59,9 @@ BAN_2_EPEX_CURRENT_HOUR_UNIQUE_ID = f"{BAN_2}_epex_current_hour"
 BAN_2_EPEX_TOMORROW_AVAILABLE_UNIQUE_ID = f"{BAN_2}_epex_tomorrow_available"
 BAN_2_PRICE_UNIQUE_ID = f"{BAN_2}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
 BAN_2_PEAK_UNIQUE_ID = f"{BAN_2}_capacity_tariff_daily_power_peak"
+NOT_LOADED_MESSAGE = (
+    "ENGIE Belgium is not loaded. Try again once the integration is running"
+)
 
 
 def _current_hour_price(
@@ -461,9 +464,7 @@ async def test_remove_device_while_not_loaded(
     response = await client.remove_device(device.id)
 
     assert not response["success"]
-    assert response["error"]["message"] == (
-        "ENGIE Belgium is not loaded. Try again once the integration is running"
-    )
+    assert response["error"]["message"] == NOT_LOADED_MESSAGE
     assert device_registry.async_get(device.id) is not None
 
 
@@ -1486,9 +1487,7 @@ async def test_remove_device_waiting_for_lock_during_unload(
     mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
 
     assert not response["success"]
-    assert response["error"]["message"] == (
-        "ENGIE Belgium is not loaded. Try again once the integration is running"
-    )
+    assert response["error"]["message"] == NOT_LOADED_MESSAGE
     assert OFFTAKE_TOTAL_HOURS_UNIQUE_ID in _unique_ids(
         entity_registry, mock_config_entry, BAN
     )
