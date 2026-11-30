@@ -1,5 +1,6 @@
 """Coordinator for the Tractive integration."""
 
+from datetime import datetime, timedelta
 import logging
 from typing import override
 
@@ -11,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
@@ -18,6 +20,7 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 NEW_TRACKABLES_COOLDOWN = 300
+TRACKABLES_RECHECK_INTERVAL = timedelta(hours=6)
 
 type TractiveConfigEntry = ConfigEntry[TractiveCoordinator]
 
@@ -72,6 +75,13 @@ class TractiveCoordinator(DataUpdateCoordinator[TractiveStatus]):
         self._async_register_devices(self.trackables)
         self._checked_tracker_ids = {t.tracker_id for t in self.trackables}
         self.client.subscribe_updates(self._async_handle_update)
+        self.config_entry.async_on_unload(
+            async_track_time_interval(
+                self.hass,
+                self._async_recheck_trackables,
+                TRACKABLES_RECHECK_INTERVAL,
+            )
+        )
 
     @override
     async def _async_update_data(self) -> TractiveStatus:
@@ -120,18 +130,23 @@ class TractiveCoordinator(DataUpdateCoordinator[TractiveStatus]):
             )
 
     @callback
+    def _async_recheck_trackables(self, now: datetime) -> None:
+        """Recheck the pet to tracker assignments."""
+        self._new_trackables_debouncer.async_schedule_call()
+
+    @callback
     def _async_check_new_trackers(self) -> None:
         """Fetch the trackables when a push update reports an unknown tracker."""
         if not (
             new_ids := self.client.status.trackers.keys() - self._checked_tracker_ids
         ):
             return
-        # Shared trackers are never added, so each tracker is checked only once.
+        # Reassignments of known trackers are caught by the periodic recheck.
         self._checked_tracker_ids.update(new_ids)
         self._new_trackables_debouncer.async_schedule_call()
 
     async def _async_add_new_trackables(self) -> None:
-        """Fetch the trackables and add the new ones."""
+        """Fetch the trackables, add new pets and reload when assignments changed."""
         try:
             trackables = await self.client.async_fetch_trackables()
         except UnauthorizedError:
@@ -144,9 +159,10 @@ class TractiveCoordinator(DataUpdateCoordinator[TractiveStatus]):
             return
         known_trackers = {t.pet_id: t.tracker_id for t in self.trackables}
         self.trackables = trackables
+        current_trackers = {t.pet_id: t.tracker_id for t in trackables}
         if any(
-            t.pet_id in known_trackers and known_trackers[t.pet_id] != t.tracker_id
-            for t in trackables
+            current_trackers.get(pet_id) != tracker_id
+            for pet_id, tracker_id in known_trackers.items()
         ):
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
             return
