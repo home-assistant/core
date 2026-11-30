@@ -196,6 +196,20 @@ async def test_sensor(
 
 
 @pytest.mark.usefixtures("valid_response")
+@pytest.mark.parametrize(
+    "already_started",
+    [pytest.param(False, id="before_startup"), pytest.param(True, id="after_startup")],
+)
+async def test_first_reading(hass: HomeAssistant, already_started: bool) -> None:
+    """Test that the first route refresh publishes a sensor reading."""
+    await _setup_and_start(hass, already_started=already_started)
+
+    state = hass.states.get("sensor.test_distance")
+    assert state is not None
+    assert state.state == "13.682"
+
+
+@pytest.mark.usefixtures("valid_response")
 async def test_circular_ref(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
