@@ -110,6 +110,8 @@ def mock_anylist_client_fixture() -> Generator[MagicMock]:
     client.sync.add_status_listener.side_effect = add_sync_status_listener
 
     lists = MagicMock()
+    lists.queue.pending_count = 0
+    lists.legacy_queue.pending_count = 0
     lists.item.side_effect = client.state.get_item
     lists.add_item = AsyncMock()
     lists.rename_item = AsyncMock()

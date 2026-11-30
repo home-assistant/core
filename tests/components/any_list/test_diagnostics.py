@@ -39,6 +39,7 @@ async def test_diagnostics(
         "realtime": {"connected": True},
         "shopping_lists": {
             "count": 1,
+            "pending_operations": 0,
             "item_count": 2,
             "completed_item_count": 1,
         },
@@ -119,3 +120,26 @@ async def test_diagnostics_after_sync_failure_and_recovery(
     assert diagnostics["sync"]["last_update_success"] is True
     assert diagnostics["sync"]["error_type"] is None
     assert diagnostics["realtime"]["connected"] is True
+
+
+async def test_pending_shopping_list_operations(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_anylist_client: MagicMock,
+) -> None:
+    """Report pending writes without disclosing their contents."""
+    await setup_integration(hass, mock_config_entry)
+    mock_anylist_client.lists.queue.pending_count = 2
+    mock_anylist_client.lists.legacy_queue.pending_count = 1
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert diagnostics["shopping_lists"]["pending_operations"] == 3
+
+    mock_anylist_client.lists = None
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert diagnostics["shopping_lists"]["pending_operations"] is None

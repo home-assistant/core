@@ -14,6 +14,7 @@ async def async_get_config_entry_diagnostics(
     coordinator = config_entry.runtime_data
     client = coordinator.client
     state = coordinator.data
+    lists = client.lists
 
     return {
         "sync": {
@@ -30,6 +31,11 @@ async def async_get_config_entry_diagnostics(
         "realtime": {"connected": client.realtime.connected.is_set()},
         "shopping_lists": {
             "count": len(state.shopping_lists),
+            "pending_operations": (
+                lists.queue.pending_count + lists.legacy_queue.pending_count
+                if lists is not None
+                else None
+            ),
             "item_count": sum(
                 len(shopping_list.items)
                 for shopping_list in state.shopping_lists.values()
