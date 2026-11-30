@@ -10,7 +10,9 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.led_ble.const import DOMAIN
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
+    ATTR_EFFECT,
     ATTR_RGB_COLOR,
+    ATTR_WHITE,
     DOMAIN as LIGHT_DOMAIN,
 )
 from homeassistant.const import ATTR_ENTITY_ID, CONF_ADDRESS, SERVICE_TURN_ON
@@ -32,7 +34,7 @@ def mock_device() -> MagicMock:
     device.brightness = 255
     device.rgb_unscaled = (255, 255, 255)
     device.effect = None
-    device.effect_list = []
+    device.effect_list = ["colorstrobe"]
     device.speed = None
     device.update = AsyncMock()
     device.stop = AsyncMock()
@@ -40,6 +42,8 @@ def mock_device() -> MagicMock:
     device.turn_off = AsyncMock()
     device.set_rgb = AsyncMock()
     device.set_brightness = AsyncMock()
+    device.set_white = AsyncMock()
+    device.async_set_effect = AsyncMock()
 
     def _register_callback(callback: Callable[..., None]) -> Callable[[], None]:
         # Report a first state straight away so setup does not wait for it.
@@ -79,6 +83,8 @@ async def setup_entry(hass: HomeAssistant, mock_device: MagicMock) -> None:
     [
         ({ATTR_BRIGHTNESS: 38}, "set_brightness"),
         ({ATTR_RGB_COLOR: (255, 0, 0), ATTR_BRIGHTNESS: 38}, "set_rgb"),
+        ({ATTR_WHITE: 128}, "set_white"),
+        ({ATTR_EFFECT: "colorstrobe"}, "async_set_effect"),
     ],
 )
 async def test_turn_on_with_data_powers_on_first_when_off(
@@ -87,9 +93,9 @@ async def test_turn_on_with_data_powers_on_first_when_off(
     service_data: dict[str, Any],
     write_method: str,
 ) -> None:
-    """Test colour and brightness commands power on a device that is off.
+    """Test colour, brightness, white and effect commands power on an off device.
 
-    The device ignores colour and brightness writes while it is off.
+    The device ignores colour, brightness, white and effect writes while it is off.
     """
     calls = MagicMock()
     calls.attach_mock(mock_device.turn_on, "turn_on")
