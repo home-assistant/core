@@ -233,45 +233,37 @@ def areas(
 @pytest.mark.parametrize(
     ("registry", "expected"),
     [
-        pytest.param(
-            {"area_id": "kitchen"}, ("Kitchen", "first_floor", None), id="area_id"
-        ),
+        pytest.param({"area_id": "kitchen"}, ("Kitchen", "first_floor"), id="area_id"),
         pytest.param(
             {"area_from_space": "R-1"},
-            ("Kitchen", "first_floor", None),
+            ("Kitchen", "first_floor"),
             id="existing_area_keeps_its_floor",
         ),
-        # an existing floor keeps its level
         pytest.param(
             {"area_from_space": "R-2"},
-            ("Bath", "ground_floor", None),
+            ("Bath", "ground_floor"),
             id="new_area_on_existing_floor",
         ),
         pytest.param(
-            {"area_from_space": "S-1"},
-            ("Bath", "ground_floor", None),
-            id="area_of_segment",
+            {"area_from_space": "S-1"}, ("Bath", "ground_floor"), id="area_of_segment"
         ),
-        # a new floor has no level - ETS has none
         pytest.param(
             {"area_from_space": "R-3"},
-            ("Attic", "second_floor", None),
-            id="new_area_on_new_floor",
+            ("Attic", None),
+            id="new_area_on_missing_floor",
         ),
         pytest.param(
             {"area_from_space": "R-5"},
-            ("Living room", "ground_floor", None),
+            ("Living room", "ground_floor"),
             id="existing_area_without_floor_on_existing_floor",
         ),
         pytest.param(
             {"area_from_space": "R-6"},
-            ("Bedroom", "second_floor", None),
-            id="existing_area_without_floor_on_new_floor",
+            ("Bedroom", None),
+            id="existing_area_without_floor_on_missing_floor",
         ),
         pytest.param(
-            {"area_from_space": "R-4"},
-            ("Garden", None, None),
-            id="new_area_without_floor",
+            {"area_from_space": "R-4"}, ("Garden", None), id="new_area_without_floor"
         ),
     ],
 )
@@ -283,9 +275,9 @@ async def test_create_entity_area(
     floor_registry: fr.FloorRegistry,
     entity_registry: er.EntityRegistry,
     registry: dict[str, str],
-    expected: tuple[str, str | None, int | None],
+    expected: tuple[str, str | None],
 ) -> None:
-    """Test an entity is created in an existing or a new area."""
+    """Test an entity is created in an existing or a new area, on an existing floor."""
     await knx.setup_integration()
     client = await hass_ws_client(hass)
 
@@ -301,12 +293,12 @@ async def test_create_entity_area(
     assert res["success"], res
     entity = entity_registry.async_get(res["result"]["entity_id"])
     area_entry = area_registry.async_get_area(entity.area_id)
-    floor_entry = floor_registry.async_get_floor(area_entry.floor_id or "")
-    assert (
-        area_entry.name,
-        area_entry.floor_id,
-        floor_entry.level if floor_entry else None,
-    ) == expected
+    assert (area_entry.name, area_entry.floor_id) == expected
+    # floors are never created
+    assert [floor.name for floor in floor_registry.async_list_floors()] == [
+        "First floor",
+        "Ground floor",
+    ]
 
 
 @pytest.mark.usefixtures("areas")
