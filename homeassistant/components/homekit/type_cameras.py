@@ -171,13 +171,37 @@ def with_input_flag(input_source: str) -> str:
 
 
 def with_default_input_timeout(input_source: str) -> str:
-    """Add a socket I/O timeout to RTSP inputs unless one is already set."""
-    lowered = input_source.lower()
-    if "rtsp://" not in lowered and "rtsps://" not in lowered:
-        return input_source
-    if "-timeout" in lowered or "-rw_timeout" in lowered:
-        return input_source
-    return f"-timeout {FFMPEG_INPUT_TIMEOUT_US} {input_source}"
+    """Add a socket I/O timeout to each RTSP input unless one is already set."""
+    tokens = shlex.split(input_source)
+    result: list[str] = []
+    input_options: list[str] = []
+    index = 0
+
+    while index < len(tokens):
+        token = tokens[index]
+
+        if token != "-i" or index + 1 >= len(tokens):
+            input_options.append(token)
+            index += 1
+            continue
+
+        input_url = tokens[index + 1]
+        has_timeout = any(
+            option in ("-timeout", "-rw_timeout")
+            or option.startswith(("-timeout=", "-rw_timeout="))
+            for option in input_options
+        )
+
+        if input_url.lower().startswith(("rtsp://", "rtsps://")) and not has_timeout:
+            input_options.extend(("-timeout", str(FFMPEG_INPUT_TIMEOUT_US)))
+
+        result.extend(input_options)
+        input_options.clear()
+        result.extend(("-i", input_url))
+        index += 2
+
+    result.extend(input_options)
+    return shlex.join(result) if result != tokens else input_source
 
 
 def recording_ffmpeg_args(
