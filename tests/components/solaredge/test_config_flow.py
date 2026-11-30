@@ -5,7 +5,12 @@ import logging
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiohttp import ClientError, ClientResponseError
-from aiosolaredge.v2 import AUTHORIZE_URL as OAUTH2_AUTHORIZE, AuthenticationError
+from aiosolaredge.v2 import (
+    AUTHORIZE_URL as OAUTH2_AUTHORIZE,
+    AuthenticationError,
+    Site,
+    SolarEdgeV2 as SolarEdgeV2Client,
+)
 import multidict
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -40,8 +45,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
 
 from .conftest import SITE_ID, TOKEN
-
-API_BASE_URL = "https://monitoringapi.solaredge.com/v2"
 
 
 async def _complete_oauth(
@@ -321,26 +324,30 @@ async def test_oauth_uses_access_token_for_site_validation(
     mock_setup_entry: AsyncMock,
 ) -> None:
     """Test the OAuth access token is used to validate the selected site."""
-    aioclient_mock.get(
-        f"{API_BASE_URL}/sites/{SITE_ID}",
-        json={"siteId": int(SITE_ID), "activationStatus": "Active"},
-    )
+    tokens: list[str] = []
+
+    async def site(client: SolarEdgeV2Client, site_id: str) -> Site:
+        tokens.append(await client._auth.async_get_access_token())
+        return Site.from_api({"siteId": int(site_id), "activationStatus": "Active"})
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_SITE_ID: SITE_ID}
     )
-    result = await _complete_oauth(
-        hass,
-        hass_client_no_auth,
-        aioclient_mock,
-        result["flow_id"],
-        result["url"],
-    )
+    with patch.object(SolarEdgeV2Client, "site", autospec=True, side_effect=site):
+        result = await _complete_oauth(
+            hass,
+            hass_client_no_auth,
+            aioclient_mock,
+            result["flow_id"],
+            result["url"],
+        )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == SITE_ID
+    assert tokens == [TOKEN["access_token"]]
 
 
 @pytest.mark.parametrize(
