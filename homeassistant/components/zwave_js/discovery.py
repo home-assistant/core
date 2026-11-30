@@ -971,17 +971,6 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_registry_enabled_default=False,
     ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.BATTERY,
-                CommandClass.SENSOR_ALARM,
-            },
-            type={ValueType.BOOLEAN},
-        ),
-    ),
     # binary sensor for Indicator CC
     ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
