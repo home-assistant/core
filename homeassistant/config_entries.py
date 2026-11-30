@@ -2549,8 +2549,8 @@ class ConfigEntries:
             ]
             self._unloaded_colliding_entries = [entry for entry, _ in removed_entries]
 
-            # Only Home Assistant itself removes the entries, not scripts which load
-            # the config entries, and only once the registries are loaded
+            # Remove at start, when the registries have loaded; scripts such as
+            # check_config load config entries but never start
             async def _async_remove_collisions(hass: HomeAssistant) -> None:
                 await self._async_remove_unique_id_collisions(removed_entries)
 
