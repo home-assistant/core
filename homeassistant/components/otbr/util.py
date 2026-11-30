@@ -1,8 +1,10 @@
 """Utility functions for the OpenThread Border Router integration."""
 
+import asyncio
 from collections.abc import Callable, Coroutine, Iterable
 from contextlib import suppress
 import dataclasses
+from datetime import datetime
 from functools import partial, wraps
 import logging
 import random
@@ -23,13 +25,15 @@ from homeassistant.components.thread import (
     DatasetAddResult,
     DatasetEntry,
     async_add_dataset,
+    async_get_dataset_lock,
     async_get_propagation_windows,
     async_get_store,
 )
 from homeassistant.config_entries import SOURCE_USER
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_call_later
 
 from .const import DOMAIN, WRITE_WINDOW_S
 
@@ -41,6 +45,10 @@ _LOGGER = logging.getLogger(__name__)
 
 # The one reason ot-br-posix gives for a rejected pending dataset.
 _REJECTED_BY_LEADER = "rejected by leader"
+
+# A router that cannot be read back is tried this often, this far apart.
+READ_BACK_TRIES = 5
+READ_BACK_RETRY_S = 60
 
 
 def parse_dataset(
@@ -137,6 +145,82 @@ def _stored_tlvs(
         for entry in entries
         if entry.extended_pan_id.lower() == extended_pan_id
     )
+
+
+@callback
+def async_read_back_later(
+    hass: HomeAssistant, data: OTBRData, delay: float
+) -> CALLBACK_TYPE:
+    """Store the dataset a router runs once a change it may have taken is through.
+
+    For a change the leader may have taken unanswered, one from before a
+    restart too; a router that cannot be read, or runs nothing newer than
+    the store yet, is tried again. Return a function that calls it off, a
+    read under way included.
+    """
+    cancel: CALLBACK_TYPE | None = None
+    task: asyncio.Task[None] | None = None
+    tries = 0
+
+    async def read_back() -> None:
+        nonlocal tries
+        tries += 1
+        try:
+            async with async_get_dataset_lock(hass):
+                if await _async_store_if_newer(hass, data):
+                    return
+        except HomeAssistantError as err:
+            _LOGGER.debug("Could not read back %s: %s", data.url, err)
+        if tries < READ_BACK_TRIES:
+            schedule(READ_BACK_RETRY_S)
+
+    @callback
+    def run(_now: datetime) -> None:
+        nonlocal task
+        task = hass.async_create_background_task(read_back(), "otbr read-back")
+
+    @callback
+    def schedule(seconds: float) -> None:
+        nonlocal cancel
+        cancel = async_call_later(hass, seconds, run)
+
+    @callback
+    def call_off() -> None:
+        if cancel is not None:
+            cancel()
+        if task is not None:
+            task.cancel()
+
+    schedule(delay)
+    return call_off
+
+
+async def _async_store_if_newer(hass: HomeAssistant, data: OTBRData) -> bool:
+    """Store the router's active dataset if it is newer than its network's stored one.
+
+    Whichever network the router runs, one a change moved it onto included, as
+    long as the store knows it. Return whether there is nothing left to read
+    back: it was stored, or the store does not know the network.
+    """
+    if (tlvs := await data.get_active_dataset_tlvs()) is None:
+        return False
+    active = parse_dataset(tlvs)
+    if (xpan := active.get(MeshcopTLVType.EXTPANID)) is None:
+        return False
+    extended_pan_id = str(xpan).lower()
+    store = await async_get_store(hass)
+    stored = [
+        timestamp_parts(entry.dataset, MeshcopTLVType.ACTIVETIMESTAMP)
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == extended_pan_id
+    ]
+    if not stored:
+        return True
+    if timestamp_parts(active, MeshcopTLVType.ACTIVETIMESTAMP) <= max(stored):
+        return False
+    await async_add_dataset(hass, DOMAIN, tlvs.hex())
+    await store.async_save()
+    return True
 
 
 def compose_default_network_name(pan_id: int) -> str:
@@ -338,9 +422,15 @@ class OTBRData:
             )
         except HomeAssistantError as err:
             if _write_may_have_landed(err):
+                stored = False
                 # Report the write's error, not a failed read.
                 with suppress(HomeAssistantError):
-                    await self._async_store_channel_change(hass, moved, False)
+                    stored = await self._async_store_channel_change(hass, moved, False)
+                if not stored and (remaining := windows.seconds_left(extended_pan_id)):
+                    # The leader may take it yet.
+                    call_off = async_read_back_later(hass, self, remaining)
+                    if entry := hass.config_entries.async_get_entry(self.entry_id):
+                        entry.async_on_unload(call_off)
             raise
         await self._async_store_channel_change(hass, moved, True)
 
