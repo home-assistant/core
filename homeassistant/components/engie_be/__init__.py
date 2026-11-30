@@ -403,7 +403,7 @@ def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) ->
     )
 
 
-def _raise_if_not_loaded(entry: EngieBeConfigEntry) -> None:
+def _raise_if_removal_not_allowed(entry: EngieBeConfigEntry) -> None:
     """Refuse a device removal while the entry is not loaded."""
     if not _is_loaded(entry):
         raise HomeAssistantError(
@@ -415,11 +415,11 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: EngieBeConfigEntry, device_entry: dr.AnyDeviceEntry
 ) -> bool:
     """Allow removing the device of a business agreement that is no longer active."""
-    _raise_if_not_loaded(entry)
+    _raise_if_removal_not_allowed(entry)
     runtime_data = entry.runtime_data
     bans = {ban for domain, ban in device_entry.identifiers if domain == DOMAIN}
     async with runtime_data.household_lock:
-        _raise_if_not_loaded(entry)
+        _raise_if_removal_not_allowed(entry)
         if not bans.isdisjoint(runtime_data.relations.data):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
