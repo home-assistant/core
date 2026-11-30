@@ -1,7 +1,7 @@
 """Tests for the flux_led component."""
 
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -24,7 +24,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
 from . import (
@@ -41,6 +40,11 @@ from . import (
 )
 
 
+def _broadcast_scans(scan: MagicMock) -> list:
+    """Return the discovery scans, leaving out the entry's own directed scan."""
+    return [call for call in scan.mock_calls if call.kwargs["address"] != IP_ADDRESS]
+
+
 @pytest.mark.usefixtures("mock_single_broadcast_address")
 async def test_configuring_flux_led_causes_discovery(hass: HomeAssistant) -> None:
     """Test that specifying empty config does discovery."""
@@ -53,14 +57,19 @@ async def test_configuring_flux_led_causes_discovery(hass: HomeAssistant) -> Non
         ) as discover,
     ):
         discover.return_value = [FLUX_DISCOVERY]
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        config_entry = MockConfigEntry(
+            domain=DOMAIN, data={CONF_HOST: IP_ADDRESS}, unique_id=MAC_ADDRESS
+        )
+        config_entry.add_to_hass(hass)
+        with _patch_wifibulb():
+            await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
-        assert len(scan.mock_calls) == 1
+        assert len(_broadcast_scans(scan)) == 1
 
         async_fire_time_changed(hass, utcnow() + flux_led.DISCOVERY_INTERVAL)
         await hass.async_block_till_done()
-        assert len(scan.mock_calls) == 2
+        assert len(_broadcast_scans(scan)) == 2
 
 
 @pytest.mark.usefixtures("mock_multiple_broadcast_addresses")
@@ -77,13 +86,18 @@ async def test_configuring_flux_led_causes_discovery_multiple_addresses(
         ) as discover,
     ):
         discover.return_value = [FLUX_DISCOVERY]
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        config_entry = MockConfigEntry(
+            domain=DOMAIN, data={CONF_HOST: IP_ADDRESS}, unique_id=MAC_ADDRESS
+        )
+        config_entry.add_to_hass(hass)
+        with _patch_wifibulb():
+            await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
-        assert len(scan.mock_calls) == 2
+        assert len(_broadcast_scans(scan)) == 2
 
         async_fire_time_changed(hass, utcnow() + flux_led.DISCOVERY_INTERVAL)
         await hass.async_block_till_done()
-        assert len(scan.mock_calls) == 4
+        assert len(_broadcast_scans(scan)) == 4
 
 
 async def test_config_entry_reload(hass: HomeAssistant) -> None:
