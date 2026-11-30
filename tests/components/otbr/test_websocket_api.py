@@ -1,14 +1,24 @@
 """Test OTBR Websocket API."""
 
-from unittest.mock import AsyncMock, patch
+import asyncio
+from collections.abc import Generator
+from typing import Any, cast
+from unittest.mock import AsyncMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 import python_otbr_api
+from python_otbr_api import tlv_parser
+from python_otbr_api.tlv_parser import MeshcopTLVType
 
 from homeassistant.components import otbr, thread
 from homeassistant.components.otbr import DOMAIN
+from homeassistant.components.thread import (
+    async_get_dataset_lock,
+    async_get_propagation_windows,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -19,6 +29,8 @@ from . import (
     TEST_BORDER_AGENT_EXTENDED_ADDRESS,
     TEST_BORDER_AGENT_ID,
 )
+
+from tests.components.thread import async_open_window
 
 
 @pytest.fixture
@@ -32,6 +44,16 @@ async def websocket_client(
 @pytest.fixture(autouse=True)
 def mock_supervisor_client(supervisor_client: AsyncMock) -> None:
     """Mock supervisor client."""
+
+
+@pytest.fixture(autouse=True)
+def mesh_not_mid_change() -> Generator[None]:
+    """Have the router report no dataset change in flight."""
+    with (
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        patch("python_otbr_api.OTBR.get_active_dataset", return_value=None),
+    ):
+        yield
 
 
 async def test_get_info(
@@ -167,6 +189,80 @@ async def test_create_network(
     assert set_enabled_mock.mock_calls[1][1][0] is True
     get_active_dataset_tlvs_mock.assert_called_once()
     mock_add.assert_called_once_with(otbr.DOMAIN, DATASET_CH16.hex(), None, None)
+
+
+async def test_create_network_resets_a_router_stuck_mid_change(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """A router holding a pending dataset that never completes can be reset.
+
+    Also while a change on its network propagates: it leaves that mesh.
+    """
+    await async_open_window(hass, "abcd1234abcd1234", 300)
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=DATASET_CH16
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset",
+            return_value=python_otbr_api.ActiveDataSet(
+                channel=15, extended_pan_id="ABCD1234ABCD1234"
+            ),
+        ),
+        patch("python_otbr_api.OTBR.set_enabled"),
+        patch("python_otbr_api.OTBR.factory_reset") as factory_reset_mock,
+        patch("python_otbr_api.OTBR.create_active_dataset"),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=DATASET_CH16
+        ),
+    ):
+        msg = await _dataset_write(hass, websocket_client, "create_network")
+
+    assert msg["success"]
+    factory_reset_mock.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize(
+    ("held", "refused"),
+    [("f642646da209b1c0", True), ("1111111122222222", False)],
+)
+async def test_create_network_refused_while_devices_move(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+    held: str,
+    refused: bool,
+) -> None:
+    """The router is not reset while devices move onto or off its network."""
+    windows = await async_get_propagation_windows(hass)
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        # DATASET_CH16's extended PAN ID is f642646da209b1c0.
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=DATASET_CH16
+        ),
+        patch("python_otbr_api.OTBR.set_enabled"),
+        patch("python_otbr_api.OTBR.factory_reset") as factory_reset_mock,
+        patch("python_otbr_api.OTBR.create_active_dataset"),
+    ):
+        async with windows.async_hold((held,), 300):
+            msg = await _dataset_write(hass, websocket_client, "create_network")
+
+    assert msg["success"] is not refused
+    if refused:
+        assert msg["error"]["code"] == "devices_moving"
+        factory_reset_mock.assert_not_awaited()
+    else:
+        factory_reset_mock.assert_awaited_once_with()
 
 
 async def test_create_network_no_entry(
@@ -464,6 +560,80 @@ async def test_set_network(
     assert set_enabled_mock.mock_calls[1][1][0] is True
 
 
+async def test_set_network_refused_while_its_network_propagates(
+    hass: HomeAssistant,
+    otbr_config_entry_multipan,
+    websocket_client,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A router is not moved onto a network whose stored dataset still propagates."""
+    await async_open_window(hass, "f642646da209b1d0", 300)
+    await thread.async_add_dataset(hass, "test", DATASET_CH15.hex())
+    dataset_store = await thread.dataset_store.async_get_store(hass)
+    dataset_id = list(dataset_store.datasets)[1]
+
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.set_active_dataset_tlvs"
+        ) as set_active_dataset_tlvs_mock,
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/set_network",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "dataset_id": dataset_id,
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "dataset_propagating"
+    assert msg["error"]["translation_placeholders"] == {"remaining": "300"}
+    set_active_dataset_tlvs_mock.assert_not_called()
+    set_enabled_mock.assert_not_called()
+
+
+async def test_set_network_onto_a_network_devices_move_onto(
+    hass: HomeAssistant,
+    otbr_config_entry_multipan,
+    websocket_client,
+) -> None:
+    """Devices moved onto a network keep no router off it."""
+    windows = await async_get_propagation_windows(hass)
+    await thread.async_add_dataset(hass, "test", DATASET_CH15.hex())
+    dataset_store = await thread.dataset_store.async_get_store(hass)
+    dataset_id = list(dataset_store.datasets)[1]
+
+    # Held for DATASET_CH15's extended PAN ID
+    async with windows.async_hold(("f642646da209b1d0",), 300):
+        with (
+            patch(
+                "python_otbr_api.OTBR.get_extended_address",
+                return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+            ),
+            patch(
+                "python_otbr_api.OTBR.set_active_dataset_tlvs"
+            ) as set_active_dataset_tlvs_mock,
+            patch("python_otbr_api.OTBR.set_enabled"),
+        ):
+            await websocket_client.send_json_auto_id(
+                {
+                    "type": "otbr/set_network",
+                    "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                    "dataset_id": dataset_id,
+                }
+            )
+            msg = await websocket_client.receive_json()
+
+    assert msg["success"]
+    set_active_dataset_tlvs_mock.assert_called_once_with(DATASET_CH15)
+
+
 async def test_set_network_no_entry(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -515,6 +685,42 @@ async def test_set_network_channel_conflict(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "channel_conflict"
+
+
+async def test_set_network_without_a_channel_on_a_pinned_router(
+    hass: HomeAssistant,
+    multiprotocol_addon_manager_mock: Mock,
+    otbr_config_entry_multipan: str,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """A dataset naming no channel is refused on a pinned router."""
+    # A different network, so the store keeps it as a second entry.
+    without_channel = tlv_parser.parse_tlv(DATASET_CH15.hex())
+    del without_channel[MeshcopTLVType.CHANNEL]
+    await thread.async_add_dataset(hass, "test", tlv_parser.encode_tlv(without_channel))
+    dataset_store = await thread.dataset_store.async_get_store(hass)
+    dataset_id = list(dataset_store.datasets)[1]
+    multiprotocol_addon_manager_mock.async_get_channel.return_value = 15
+
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch("python_otbr_api.OTBR.set_active_dataset_tlvs") as set_active_dataset,
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/set_network",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "dataset_id": dataset_id,
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "channel_conflict"
+    set_active_dataset.assert_not_called()
 
 
 async def test_set_network_unknown_dataset(
@@ -712,7 +918,7 @@ async def test_set_channel(
             "python_otbr_api.OTBR.get_extended_address",
             return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
         ),
-        patch("python_otbr_api.OTBR.set_channel"),
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs"),
     ):
         await websocket_client.send_json_auto_id(
             {
@@ -740,7 +946,7 @@ async def test_set_channel_multiprotocol(
             "python_otbr_api.OTBR.get_extended_address",
             return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
         ),
-        patch("python_otbr_api.OTBR.set_channel"),
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs"),
     ):
         await websocket_client.send_json_auto_id(
             {
@@ -789,7 +995,7 @@ async def test_set_channel_fails_1(
             return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
         ),
         patch(
-            "python_otbr_api.OTBR.set_channel",
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
             side_effect=python_otbr_api.OTBRError,
         ),
     ):
@@ -804,6 +1010,37 @@ async def test_set_channel_fails_1(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "set_channel_failed"
+
+
+async def test_set_channel_while_a_pending_dataset_is_in_flight(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """A channel change refused for a pending dataset in flight says so."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
+            side_effect=python_otbr_api.PendingDatasetConflictError,
+        ),
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/set_channel",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "channel": 12,
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "set_channel_failed"
+    assert "a change is propagating" in msg["error"]["message"]
 
 
 async def test_set_channel_fails_2(
@@ -852,3 +1089,432 @@ async def test_set_channel_fails_3(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "unknown_router"
+
+
+@pytest.mark.usefixtures("otbr_config_entry_thread")
+async def test_set_channel_outside_the_thread_band_is_refused(
+    hass: HomeAssistant, websocket_client: MockHAClientWebSocket
+) -> None:
+    """A channel outside 11 to 26 is refused by the command's schema."""
+    with patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_pending_mock:
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/set_channel",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "channel": 27,
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+    set_pending_mock.assert_not_called()
+
+
+async def _dataset_write(
+    hass: HomeAssistant, websocket_client: MockHAClientWebSocket, command: str
+) -> dict[str, Any]:
+    """Send one of the commands that write a dataset, and return the reply."""
+    msg: dict[str, Any] = {
+        "type": f"otbr/{command}",
+        "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+    }
+    if command == "set_network":
+        await thread.async_add_dataset(hass, "test", DATASET_CH15.hex())
+        dataset_store = await thread.dataset_store.async_get_store(hass)
+        msg["dataset_id"] = list(dataset_store.datasets)[1]
+    if command == "set_channel":
+        msg["channel"] = 12
+    await websocket_client.send_json_auto_id(msg)
+    return await websocket_client.receive_json()
+
+
+@pytest.mark.parametrize("command", ["set_network", "set_channel"])
+async def test_dataset_write_with_an_active_dataset_naming_no_network(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+    command: str,
+) -> None:
+    """An active dataset without an extended PAN ID refuses every write."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset",
+            return_value=python_otbr_api.ActiveDataSet(channel=15),
+        ),
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_pending_mock,
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
+    ):
+        msg = await _dataset_write(hass, websocket_client, command)
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "router_dataset_invalid"
+    set_pending_mock.assert_not_called()
+    set_enabled_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["set_network", "set_channel"])
+async def test_dataset_write_while_a_pending_dataset_is_in_place(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+    command: str,
+) -> None:
+    """A router holding a pending dataset is left alone."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=DATASET_CH16
+        ),
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_pending_mock,
+    ):
+        msg = await _dataset_write(hass, websocket_client, command)
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "pending_dataset_in_place"
+    assert "already in place" in msg["error"]["message"]
+    set_enabled_mock.assert_not_called()
+    set_pending_mock.assert_not_called()
+
+
+async def test_a_pending_dataset_refusal_is_not_hidden_by_a_failed_read(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """The refusal is known once the pending dataset is; nothing after it can mask it."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=DATASET_CH16
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset",
+            side_effect=python_otbr_api.OTBRError,
+        ),
+    ):
+        msg = await _dataset_write(hass, websocket_client, "set_network")
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "pending_dataset_in_place"
+
+
+@pytest.mark.parametrize("command", ["set_network", "set_channel"])
+async def test_dataset_write_while_a_change_propagates(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+    freezer: FrozenDateTimeFactory,
+    command: str,
+) -> None:
+    """A router on a mesh with a change still propagating is left alone."""
+    await async_open_window(hass, "abcd1234abcd1234", 300)
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset",
+            return_value=python_otbr_api.ActiveDataSet(
+                channel=15, extended_pan_id="ABCD1234ABCD1234"
+            ),
+        ),
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_pending_mock,
+    ):
+        msg = await _dataset_write(hass, websocket_client, command)
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "dataset_propagating"
+    assert msg["error"]["translation_placeholders"] == {"remaining": "300"}
+    assert "300 seconds" in msg["error"]["message"]
+    set_enabled_mock.assert_not_called()
+    set_pending_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["set_network", "set_channel"])
+async def test_dataset_write_while_devices_move(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+    command: str,
+) -> None:
+    """A router on a mesh devices are moved onto is left alone, and says why."""
+    windows = await async_get_propagation_windows(hass)
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset",
+            return_value=python_otbr_api.ActiveDataSet(
+                channel=15, extended_pan_id="ABCD1234ABCD1234"
+            ),
+        ),
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_pending_mock,
+    ):
+        async with windows.async_hold(("abcd1234abcd1234",), 900):
+            msg = await _dataset_write(hass, websocket_client, command)
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "network_devices_moving"
+    set_enabled_mock.assert_not_called()
+    set_pending_mock.assert_not_called()
+
+
+async def test_a_channel_change_records_its_propagation_window(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """A channel change records the window it opens on its mesh."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset",
+            return_value=python_otbr_api.ActiveDataSet(
+                channel=16,
+                extended_pan_id="F642646DA209B1C0",
+                active_timestamp=python_otbr_api.Timestamp(seconds=1, ticks=0),
+            ),
+        ),
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs"),
+    ):
+        msg = await _dataset_write(hass, websocket_client, "set_channel")
+
+    assert msg["success"]
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 300
+
+
+@pytest.mark.usefixtures("otbr_config_entry_thread")
+async def test_a_channel_change_stores_the_dataset_it_moves_to(
+    hass: HomeAssistant,
+    websocket_client: MockHAClientWebSocket,
+    hass_storage: dict[str, Any],
+) -> None:
+    """The store follows a channel change, as it does the multiprotocol one."""
+    # Stamped one second above the active dataset.
+    pending = tlv_parser.parse_tlv(DATASET_CH16.hex())
+    pending[MeshcopTLVType.CHANNEL] = tlv_parser.MeshcopTLVItem(
+        MeshcopTLVType.CHANNEL, bytes.fromhex("00000c")
+    )
+    pending[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, seconds=2
+    )
+    pending[MeshcopTLVType.DELAYTIMER] = tlv_parser.DelayTimer.from_milliseconds(
+        300_000
+    )
+    pending[MeshcopTLVType.PENDINGTIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.PENDINGTIMESTAMP, seconds=2
+    )
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset",
+            return_value=python_otbr_api.ActiveDataSet(
+                channel=16,
+                extended_pan_id="F642646DA209B1C0",
+                active_timestamp=python_otbr_api.Timestamp(seconds=1, ticks=0),
+            ),
+        ),
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs"),
+        patch(
+            "python_otbr_api.OTBR.get_pending_dataset_tlvs",
+            side_effect=[None, bytes.fromhex(tlv_parser.encode_tlv(pending))],
+        ),
+    ):
+        msg = await _dataset_write(hass, websocket_client, "set_channel")
+
+    assert msg["success"]
+    store = await thread.dataset_store.async_get_store(hass)
+    stored = next(
+        tlv_parser.parse_tlv(entry.tlv)
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == "f642646da209b1c0"
+    )
+    assert cast(tlv_parser.Channel, stored[MeshcopTLVType.CHANNEL]).channel == 12
+    assert MeshcopTLVType.DELAYTIMER not in stored
+    assert MeshcopTLVType.PENDINGTIMESTAMP not in stored
+    on_disk = [
+        cast(
+            tlv_parser.Channel,
+            tlv_parser.parse_tlv(saved["tlv"])[MeshcopTLVType.CHANNEL],
+        ).channel
+        for saved in hass_storage[thread.dataset_store.STORAGE_KEY]["data"]["datasets"]
+    ]
+    assert on_disk == [12]
+
+
+async def test_a_refused_channel_change_records_nothing(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """A channel change the router refused leaves no window behind."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset",
+            return_value=python_otbr_api.ActiveDataSet(
+                channel=16, extended_pan_id="F642646DA209B1C0"
+            ),
+        ),
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
+            side_effect=python_otbr_api.PendingDatasetRejectedError("not attached"),
+        ),
+    ):
+        msg = await _dataset_write(hass, websocket_client, "set_channel")
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "set_channel_failed"
+    assert "not attached" in msg["error"]["message"]
+    windows = await async_get_propagation_windows(hass)
+    assert windows.seconds_left("f642646da209b1c0") == 0
+
+
+async def test_set_network_refused_when_its_dataset_changes_meanwhile(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """A dataset replaced while the router is prepared is not written.
+
+    The router is enabled again.
+    """
+    newer = tlv_parser.parse_tlv(DATASET_CH15.hex())
+    newer[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, seconds=100
+    )
+
+    async def disable_and_import(enabled: bool) -> None:
+        if not enabled:
+            await thread.async_add_dataset(hass, "test", tlv_parser.encode_tlv(newer))
+
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        patch(
+            "python_otbr_api.OTBR.set_enabled", side_effect=disable_and_import
+        ) as set_enabled,
+        patch("python_otbr_api.OTBR.set_active_dataset_tlvs") as set_active_dataset,
+    ):
+        msg = await _dataset_write(hass, websocket_client, "set_network")
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "dataset_changed"
+    set_active_dataset.assert_not_called()
+    assert [call.args for call in set_enabled.call_args_list] == [(False,), (True,)]
+
+
+@pytest.mark.parametrize("command", ["set_network", "set_channel"])
+@pytest.mark.parametrize(
+    "failing_read", ["get_pending_dataset_tlvs", "get_active_dataset"]
+)
+async def test_a_failed_read_before_a_dataset_write_is_reported(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+    command: str,
+    failing_read: str,
+) -> None:
+    """A router that cannot say whether its mesh is mid-change is left alone."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+        patch(
+            f"python_otbr_api.OTBR.{failing_read}",
+            side_effect=python_otbr_api.OTBRError,
+        ),
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_pending_mock,
+    ):
+        msg = await _dataset_write(hass, websocket_client, command)
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "get_dataset_failed"
+    set_enabled_mock.assert_not_called()
+    set_pending_mock.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("command", "first_call"),
+    [
+        ("create_network", "set_enabled"),
+        ("set_network", "get_pending_dataset_tlvs"),
+        ("set_channel", "get_pending_dataset_tlvs"),
+    ],
+)
+async def test_a_dataset_write_waits_for_the_dataset_lock(
+    hass: HomeAssistant,
+    otbr_config_entry_thread: None,
+    websocket_client: MockHAClientWebSocket,
+    command: str,
+    first_call: str,
+) -> None:
+    """A dataset write does not touch the router while another write holds the lock."""
+    reached_router = asyncio.Event()
+
+    async def extended_address() -> bytes:
+        reached_router.set()
+        return TEST_BORDER_AGENT_EXTENDED_ADDRESS
+
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_extended_address", side_effect=extended_address
+        ),
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        patch(
+            "python_otbr_api.OTBR.set_enabled", side_effect=python_otbr_api.OTBRError
+        ),
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
+            side_effect=python_otbr_api.OTBRError,
+        ),
+    ):
+        first = getattr(python_otbr_api.OTBR, first_call)
+        async with async_get_dataset_lock(hass):
+            task = hass.async_create_task(
+                _dataset_write(hass, websocket_client, command)
+            )
+            # The router is identified before the lock, and used only after it.
+            await reached_router.wait()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert not task.done()
+            first.assert_not_awaited()
+
+        msg = await task
+
+    assert not msg["success"]
+    first.assert_awaited_once()
