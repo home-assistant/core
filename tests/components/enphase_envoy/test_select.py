@@ -1,17 +1,24 @@
 """Test Enphase Envoy select."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from pyenphase.exceptions import EnvoyError
 from pyenphase.models.acb import ACBChargeStatus, EnvoyACB
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.enphase_envoy.const import (
     DEFAULT_ACB_SLEEP_SOC_BAND,
     Platform,
 )
+from homeassistant.components.enphase_envoy.coordinator import SCAN_INTERVAL
 from homeassistant.components.enphase_envoy.select import (
     RELAY_ACTION_MAP,
     RELAY_MODE_MAP,
@@ -25,12 +32,21 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import TargetKey
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_OPTION,
+    SERVICE_SELECT_OPTION,
+    STATE_UNAVAILABLE,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 
 from . import setup_integration
+
+GENERATOR_EXERCISE_DAY_ENTITY = "select.generator_1234_exercise_day"
 
 
 @pytest.mark.parametrize(
@@ -338,3 +354,118 @@ async def test_select_storage_modes_if_none(
 
     assert (entity_state := hass.states.get(test_entity))
     assert entity_state.state == "unknown"
+
+
+@pytest.mark.parametrize("mock_envoy", ["envoy_metered_batt_relay"], indirect=True)
+@pytest.mark.parametrize("day", ["mon", "tue", "wed", "fri", "sat", "sun"])
+async def test_select_generator_exercise_day(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+    day: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the standby generator exercise day select entity operation."""
+    with patch("homeassistant.components.enphase_envoy.PLATFORMS", [Platform.SELECT]):
+        await setup_integration(hass, config_entry)
+
+    assert (entity_state := hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY))
+    assert entity_state.state == "thu"
+
+    # set new value as pyenphase is mocked
+    mock_envoy.data.generator_schedule.exercise_day = day
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {
+            ATTR_ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+            ATTR_OPTION: day,
+        },
+        blocking=True,
+    )
+    mock_envoy.update_generator_schedule.assert_awaited_once_with(
+        {"exercise_day": day}, refresh=True
+    )
+    mock_envoy.update_generator_schedule.reset_mock()
+
+    # skip any debouncer time
+    freezer.tick(timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN))
+    async_fire_time_changed(hass)
+
+    # value didn't change as raw didn't change
+    assert (entity_state := hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY))
+    assert entity_state.state == "thu"
+
+    # repeat update so data refresh runs, simulate raw changed by update
+    mock_envoy.data.generator_schedule.exercise_day = day
+    mock_envoy.data.raw = {"changed": "1"}
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {
+            ATTR_ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+            ATTR_OPTION: day,
+        },
+        blocking=True,
+    )
+    mock_envoy.update_generator_schedule.assert_awaited_once_with(
+        {"exercise_day": day}, refresh=True
+    )
+    mock_envoy.update_generator_schedule.reset_mock()
+
+    # value should update, raw changed and and updatecoordinator has a deepcopy that didn't change along
+    assert (entity_state := hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY))
+    assert entity_state.state == day
+
+    # verify value is unavailable if data is none
+    mock_envoy.data.generator_schedule = None
+    mock_envoy.data.raw = {"changed": "2"}
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (entity_state := hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY))
+    assert entity_state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("mock_envoy", ["envoy_metered_batt_relay"], indirect=True)
+async def test_select_generator_exercise_day_with_error(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test the standby generator exercise day select entity with error returned."""
+    with patch("homeassistant.components.enphase_envoy.PLATFORMS", [Platform.SELECT]):
+        await setup_integration(hass, config_entry)
+
+    mock_envoy.update_generator_schedule.side_effect = EnvoyError("Test")
+    with pytest.raises(
+        HomeAssistantError,
+        match=(
+            "Failed to execute async_select_option for "
+            f"{GENERATOR_EXERCISE_DAY_ENTITY}, host"
+        ),
+    ):
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SERVICE_SELECT_OPTION,
+            {
+                ATTR_ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+                ATTR_OPTION: "mon",
+            },
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize("mock_envoy", ["envoy_metered_batt_relay"], indirect=True)
+async def test_no_select_generator_exercise_day(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test the exercise day select entity is not created without a schedule."""
+    mock_envoy.data.generator_schedule = None
+    with patch("homeassistant.components.enphase_envoy.PLATFORMS", [Platform.SELECT]):
+        await setup_integration(hass, config_entry)
+
+    assert hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY) is None
