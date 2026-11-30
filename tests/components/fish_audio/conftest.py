@@ -36,24 +36,24 @@ def mock_subentries() -> list[ConfigSubentryDataWithId]:
         ConfigSubentryDataWithId(
             data={
                 CONF_VOICE_ID: "voice-123",
-                CONF_BACKEND: "s1",
+                CONF_BACKEND: "s2.1-pro",
                 CONF_LATENCY: "balanced",
             },
             subentry_type="tts",
             title="Test Voice",
             subentry_id="test-subentry-id",
-            unique_id="voice-123-s1",
+            unique_id="voice-123-s2.1-pro",
         ),
         ConfigSubentryDataWithId(
             data={
                 CONF_VOICE_ID: "voice-beta",
-                CONF_BACKEND: "s1",
+                CONF_BACKEND: "s2.1-pro",
                 CONF_LATENCY: "normal",
             },
             subentry_type="tts",
             title="Second Voice",
             subentry_id="test-subentry-id-2",
-            unique_id="voice-beta-s1",
+            unique_id="voice-beta-s2.1-pro",
         ),
     ]
 

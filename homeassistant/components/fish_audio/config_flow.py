@@ -120,7 +120,7 @@ def get_model_selection_schema(
             ),
             probatio.Required(
                 CONF_BACKEND,
-                default=options.get(CONF_BACKEND, "s2-pro"),
+                default=options.get(CONF_BACKEND, "s2.1-pro"),
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=[

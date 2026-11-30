@@ -236,7 +236,7 @@ async def test_subflow_happy_path(
         result["flow_id"],
         user_input={
             CONF_VOICE_ID: "voice-alpha",
-            CONF_BACKEND: "s1",
+            CONF_BACKEND: "s2.1-pro",
             CONF_LATENCY: "balanced",
             CONF_SPEED: 1.5,
             CONF_NAME: "My Custom Voice",
@@ -246,10 +246,10 @@ async def test_subflow_happy_path(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "My Custom Voice"
     assert result["data"][CONF_VOICE_ID] == "voice-alpha"
-    assert result["data"][CONF_BACKEND] == "s1"
+    assert result["data"][CONF_BACKEND] == "s2.1-pro"
     assert result["data"][CONF_LATENCY] == "balanced"
     assert result["data"][CONF_SPEED] == 1.5
-    assert result["unique_id"] == "voice-alpha-s1"
+    assert result["unique_id"] == "voice-alpha-s2.1-pro"
 
     entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
     assert len(entry.subentries) == 3  # Two originals + new one
@@ -342,7 +342,7 @@ async def test_subflow_reconfigure(
         result["flow_id"],
         user_input={
             CONF_VOICE_ID: "voice-gamma",
-            CONF_BACKEND: "s1",
+            CONF_BACKEND: "s2.1-pro",
             CONF_LATENCY: "normal",
             CONF_SPEED: 1.3,
             CONF_NAME: "Updated Voice",
@@ -396,7 +396,7 @@ async def test_subflow_reconfigure_already_configured(
         result["flow_id"],
         user_input={
             CONF_VOICE_ID: "voice-beta",
-            CONF_BACKEND: "s1",
+            CONF_BACKEND: "s2.1-pro",
             CONF_LATENCY: "normal",
             CONF_NAME: "Test Voice Updated",
         },
