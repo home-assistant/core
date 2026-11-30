@@ -42,6 +42,7 @@ from .conftest import (
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
     OFFTAKE_ONLY_EAN,
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
+    BlockedContracts,
     advance_time,
     build_contracts,
     build_epex_payload,
@@ -829,13 +830,8 @@ async def test_contracts_retry_in_flight_is_cancelled_on_unload(
     client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
     await setup_entry(hass, mock_config_entry)
 
-    release = asyncio.Event()
-
-    async def _slow_dynamic_contracts(_ban: str) -> EnergyContractsResponse:
-        await release.wait()
-        return build_contracts(dynamic=True)
-
-    client.async_get_energy_contracts.side_effect = _slow_dynamic_contracts
+    contracts = BlockedContracts(dynamic=True)
+    client.async_get_energy_contracts.side_effect = contracts.lookup
     freezer.tick(CONTRACTS_RETRY_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -843,7 +839,7 @@ async def test_contracts_retry_in_flight_is_cancelled_on_unload(
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    release.set()
+    contracts.release.set()
     await hass.async_block_till_done(wait_background_tasks=True)
 
     for _ in range(3):
@@ -870,19 +866,14 @@ async def test_contracts_retry_finishing_while_unloading_adds_no_entities(
     client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
     await setup_entry(hass, mock_config_entry)
 
-    release = asyncio.Event()
-
-    async def _slow_dynamic_contracts(_ban: str) -> EnergyContractsResponse:
-        await release.wait()
-        return build_contracts(dynamic=True)
-
-    client.async_get_energy_contracts.side_effect = _slow_dynamic_contracts
+    contracts = BlockedContracts(dynamic=True)
+    client.async_get_energy_contracts.side_effect = contracts.lookup
     freezer.tick(CONTRACTS_RETRY_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
-    release.set()
+    contracts.release.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
 
@@ -986,19 +977,14 @@ async def test_queued_contracts_retry_after_stop_does_nothing(
     client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
     await setup_entry(hass, mock_config_entry)
 
-    release = asyncio.Event()
-
-    async def _slow_fixed_contracts(_ban: str) -> EnergyContractsResponse:
-        await release.wait()
-        return build_contracts()
-
-    client.async_get_energy_contracts.side_effect = _slow_fixed_contracts
+    contracts = BlockedContracts()
+    client.async_get_energy_contracts.side_effect = contracts.lookup
     for _ in range(2):
         freezer.tick(CONTRACTS_RETRY_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
-    release.set()
+    contracts.release.set()
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert client.async_get_energy_contracts.call_count == 2
@@ -1475,18 +1461,11 @@ async def test_remove_device_waiting_for_lock_during_unload(
     )
     assert device is not None
 
-    release = asyncio.Event()
-    retry_started = asyncio.Event()
-
-    async def _slow_contracts(_ban: str) -> EnergyContractsResponse:
-        retry_started.set()
-        await release.wait()
-        return build_contracts()
-
-    client.async_get_energy_contracts.side_effect = _slow_contracts
+    contracts = BlockedContracts()
+    client.async_get_energy_contracts.side_effect = contracts.lookup
     freezer.tick(CONTRACTS_RETRY_INTERVAL)
     async_fire_time_changed(hass)
-    await retry_started.wait()
+    await contracts.started.wait()
     ws_client = await hass_ws_client(
         hass, hass.auth.async_create_access_token(refresh_token)
     )
@@ -1501,7 +1480,7 @@ async def test_remove_device_waiting_for_lock_during_unload(
     await ws_client.send_json_auto_id({"type": "ping"})
     assert (await ws_client.receive_json())["type"] == "pong"
     mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
-    release.set()
+    contracts.release.set()
     response = await ws_client.receive_json()
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
@@ -1628,13 +1607,8 @@ async def test_new_agreement_while_unloading_adds_no_entities(
     """Test a new agreement whose lookup returns while the entry unloads adds no entities."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
-    release = asyncio.Event()
-
-    async def _slow_contracts(_ban: str) -> EnergyContractsResponse:
-        await release.wait()
-        return build_contracts()
-
-    client.async_get_energy_contracts.side_effect = _slow_contracts
+    contracts = BlockedContracts()
+    client.async_get_energy_contracts.side_effect = contracts.lookup
     client.async_get_customer_account_relations.return_value = build_relations(
         BAN, BAN_2
     )
@@ -1643,7 +1617,7 @@ async def test_new_agreement_while_unloading_adds_no_entities(
     await hass.async_block_till_done()
 
     mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
-    release.set()
+    contracts.release.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
 
