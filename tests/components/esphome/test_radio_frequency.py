@@ -217,7 +217,12 @@ async def test_radio_frequency_receiver_signal_dispatched(
     receiver = hass.data[DATA_COMPONENT].get_entity(ENTITY_ID)
     assert isinstance(receiver, RadioFrequencyReceiverEntity)
     received_signals: list[RadioFrequencyReceivedSignal] = []
-    receiver.async_subscribe_received_signal(received_signals.append)
+
+    def signal_callback(signal: RadioFrequencyReceivedSignal) -> bool:
+        received_signals.append(signal)
+        return True
+
+    receiver.async_subscribe_received_signal(signal_callback)
 
     timings = [350, -1050, 350, -350]
     on_event(InfraredRFReceiveEventModel(key=1, device_id=0, timings=timings))
