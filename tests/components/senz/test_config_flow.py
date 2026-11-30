@@ -33,7 +33,7 @@ async def test_full_flow(
     access_token: str,
 ) -> None:
     """Check full flow."""
-    await async_setup_component(hass, DOMAIN, {})
+    await async_setup_component(hass, "application_credentials", {})
     await hass.async_block_till_done()
 
     await async_import_client_credential(
