@@ -125,7 +125,7 @@ class InfraredConsumerConfigFlowTests:
         """Test reconfiguring updates the entry, keeps its other data and reloads it."""
         original_data = dict(init_integration.data)
         original_title = init_integration.title
-        unload_callback = Mock()
+        unload_callback = Mock(return_value=None)
         init_integration.async_on_unload(unload_callback)
 
         result = await init_integration.start_reconfigure_flow(hass)
