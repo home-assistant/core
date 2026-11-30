@@ -120,6 +120,45 @@ async def test_setup_and_properties(
     assert entity_entry.unique_id == f"{mock_config_entry.entry_id}_tis_1_2_3_ch1"
 
 
+async def test_initial_status_request_error_adds_unavailable_switch(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_tis_api: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed initial status request leaves the switch available for recovery."""
+    mock_tis_api.get_entities.return_value = MOCK_RAW_API_RESPONSE
+
+    with patch(
+        "homeassistant.components.tis_control.switch.TISAPISwitch"
+    ) as mock_api_switch_cls:
+        mock_switch_wrapper = mock_api_switch_cls.return_value
+        mock_switch_wrapper.name = "Test Switch"
+        mock_switch_wrapper.unique_id = "tis_1_2_3_ch1"
+        mock_switch_wrapper.device_id = [1, 2, 3]
+        mock_switch_wrapper.gateway = "mock_gateway"
+        mock_switch_wrapper.channel_number = 1
+        mock_switch_wrapper.is_on = False
+        mock_switch_wrapper.available = True
+        mock_switch_wrapper.request_update = AsyncMock(
+            side_effect=OSError("Network unreachable")
+        )
+        mock_switch_wrapper.register_callback = MagicMock()
+
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert mock_switch_wrapper.request_update.await_count == 1
+
+    freezer.tick(RECOVERY_PROBE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_switch_wrapper.request_update.await_count == 2
+
+
 async def test_setup_empty_gateway(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -264,10 +303,7 @@ async def test_send_error_raises_translated_error(
     getattr(tis_switch, method).assert_awaited_once()
     assert error.translation_domain == DOMAIN
     assert error.translation_key == "command_send_failed"
-    assert error.translation_placeholders == {
-        "entity": ENTITY_ID,
-        "error": "Network unreachable",
-    }
+    assert error.translation_placeholders == {"entity": ENTITY_ID}
     # Nothing reached the device, so the entity is marked unavailable.
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
