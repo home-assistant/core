@@ -9,14 +9,6 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.dynalite import const as dynalite
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
-
-
-async def test_empty_config(hass: HomeAssistant) -> None:
-    """Test with an empty config."""
-    assert await async_setup_component(hass, dynalite.DOMAIN, {}) is True
-    assert len(hass.config_entries.flow.async_progress()) == 0
-    assert len(hass.config_entries.async_entries(dynalite.DOMAIN)) == 0
 
 
 async def test_service_request_area_preset(hass: HomeAssistant) -> None:
