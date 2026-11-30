@@ -83,6 +83,10 @@
       "description": "The vendor's API refused the username or password of the evohome configuration in your `configuration.yaml` file. Correct them, then restart Home Assistant.",
       "title": "The evohome configuration could not be set up"
     },
+    "yaml_import_failed_location_idx_invalid": {
+      "description": "The `location_idx` of the evohome configuration in your `configuration.yaml` file doesn't select a location of the account that has a heating system. Correct it, then restart Home Assistant.",
+      "title": "The evohome configuration could not be set up"
+    },
     "yaml_import_failed_no_systems": {
       "description": "The account of the evohome configuration in your `configuration.yaml` file has no location with a heating system. Check the account in the vendor's app, then restart Home Assistant.",
       "title": "The evohome configuration could not be set up"

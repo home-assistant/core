@@ -479,6 +479,30 @@ async def test_import_yaml_no_systems(
     assert issue_registry.async_get_issue(DOMAIN, "yaml_import_failed_no_systems")
 
 
+@pytest.mark.parametrize(
+    ("install", "location_idx"),
+    [
+        pytest.param("default", 1, id="out_of_range"),  # it has only one location
+        pytest.param("sys_004", 3, id="no_tcs"),  # its 4th location has no TCS
+    ],
+)
+async def test_import_yaml_location_idx_invalid(
+    hass: HomeAssistant,
+    config: ConfigType,
+    install: str,
+    location_idx: int,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the YAML isn't imported if location_idx doesn't select a TCS location."""
+
+    await _async_setup_yaml(hass, config | {CONF_LOCATION_IDX: location_idx}, install)
+
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert issue_registry.async_get_issue(
+        DOMAIN, "yaml_import_failed_location_idx_invalid"
+    )
+
+
 _STALE_ISSUES = {  # issue_id: translation_key
     "deprecated_clear_zone_override_service": "deprecated_clear_zone_override_service",
     "deprecated_preset_reset": "deprecated_preset_reset",
