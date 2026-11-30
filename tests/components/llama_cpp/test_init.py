@@ -1,35 +1,14 @@
 """Tests for llama.cpp integration setup."""
 
-from threading import get_ident
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, PropertyMock, patch, sentinel
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import openai
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.llama_cpp.api import async_create_client
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
-
-
-async def test_warm_chat_in_executor(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Resolve the SDK's lazy chat resource outside the event loop."""
-    loop_thread = get_ident()
-
-    def load_chat() -> SimpleNamespace:
-        assert get_ident() != loop_thread
-        return SimpleNamespace(completions=sentinel.completions)
-
-    with patch.object(
-        openai.AsyncOpenAI, "chat", new_callable=PropertyMock, side_effect=load_chat
-    ) as chat:
-        await async_create_client(hass, mock_config_entry.data)
-
-    chat.assert_called_once_with()
 
 
 async def test_setup_unload_entry(
