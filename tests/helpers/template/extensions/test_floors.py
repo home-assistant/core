@@ -2,6 +2,8 @@
 
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -296,3 +298,47 @@ async def test_floor_entities(
     info = render_to_info(hass, f"{{{{ '{floor.name}' | floor_entities }}}}")
     assert_result_info(info, expected)
     assert info.rate_limit is None
+
+
+async def test_floor_occupied(
+    hass: HomeAssistant,
+    floor_registry: fr.FloorRegistry,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """Test floor_occupied function."""
+    info = render_to_info(hass, "{{ floor_occupied('skyring') }}")
+    assert_result_info(info, None)
+
+    info = render_to_info(hass, "{{ 42 | floor_occupied }}")
+    assert_result_info(info, None)
+
+    floor = floor_registry.async_create("First floor")
+    info = render_to_info(hass, f"{{{{ floor_occupied('{floor.floor_id}') }}}}")
+    assert_result_info(info, None)
+
+    for entity_id in ("binary_sensor.kitchen", "binary_sensor.bedroom"):
+        hass.states.async_set(
+            entity_id,
+            "off",
+            {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        )
+    area_registry.async_create(
+        "Kitchen", floor_id=floor.floor_id, occupancy_entity_id="binary_sensor.kitchen"
+    )
+    area_registry.async_create(
+        "Bedroom", floor_id=floor.floor_id, occupancy_entity_id="binary_sensor.bedroom"
+    )
+    area_registry.async_create("Hallway", floor_id=floor.floor_id)
+    tracked = ["binary_sensor.kitchen", "binary_sensor.bedroom"]
+
+    info = render_to_info(hass, f"{{{{ floor_occupied('{floor.floor_id}') }}}}")
+    assert_result_info(info, False, tracked)
+    assert info.rate_limit is None
+
+    hass.states.async_set("binary_sensor.bedroom", "on")
+
+    info = render_to_info(hass, f"{{{{ floor_occupied('{floor.name}') }}}}")
+    assert_result_info(info, True, tracked)
+
+    info = render_to_info(hass, f"{{{{ '{floor.name}' | floor_occupied }}}}")
+    assert_result_info(info, True, tracked)

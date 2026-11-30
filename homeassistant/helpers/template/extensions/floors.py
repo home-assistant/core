@@ -10,6 +10,7 @@ from homeassistant.helpers import (
     floor_registry as fr,
 )
 from homeassistant.helpers.template.helpers import resolve_area_id
+from homeassistant.helpers.template.states import _collect_state
 
 from .base import BaseTemplateExtension, TemplateFunction
 
@@ -57,6 +58,13 @@ class FloorExtension(BaseTemplateExtension):
                 TemplateFunction(
                     "floor_entities",
                     self.floor_entities,
+                    as_global=True,
+                    as_filter=True,
+                    requires_hass=True,
+                ),
+                TemplateFunction(
+                    "floor_occupied",
+                    self.floor_occupied,
                     as_global=True,
                     as_filter=True,
                     requires_hass=True,
@@ -125,6 +133,18 @@ class FloorExtension(BaseTemplateExtension):
         area_reg = ar.async_get(self.hass)
         entries = ar.async_entries_for_floor(area_reg, _floor_id)
         return [entry.id for entry in entries if entry.id]
+
+    def floor_occupied(self, floor_id_or_name: str) -> bool | None:
+        """Return if any area on a given floor ID or name is occupied."""
+        if (_floor_id := self._floor_id_or_name(floor_id_or_name)) is None:
+            return None
+
+        area_reg = ar.async_get(self.hass)
+        # Track every occupancy entity so the template renders again on any change
+        for area in ar.async_entries_for_floor(area_reg, _floor_id):
+            if area.occupancy_entity_id is not None:
+                _collect_state(self.hass, area.occupancy_entity_id)
+        return ar.async_get_floor_occupancy(self.hass, _floor_id)
 
     def floor_entities(self, floor_id_or_name: str) -> Iterable[str]:
         """Return entity_ids for a given floor ID or name."""
