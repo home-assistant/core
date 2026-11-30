@@ -21,12 +21,17 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, async_noop, callback
 from homeassistant.helpers import aiohttp_client, discovery_flow
+from homeassistant.helpers.dispatcher import SignalType, async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DISCOVERY_IDLE_SECONDS, DISCOVERY_SCAN_INTERVAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+SIGNAL_ENDPOINT_DISCOVERED = SignalType[pizone.ControllerEndpoint](
+    "izone_endpoint_discovered"
+)
 
 
 @dataclass(slots=True)
@@ -64,6 +69,9 @@ def async_note_integration_discovery(
     hass: HomeAssistant, endpoint: pizone.ControllerEndpoint
 ) -> None:
     """Start a config flow when discovery reports an unclaimed endpoint."""
+    # Search must see real replies even when an identical old card deduplicates
+    # the new discovery flow before its entry-ownership checks can run.
+    async_dispatcher_send(hass, SIGNAL_ENDPOINT_DISCOVERED, endpoint)
     discovery_flow.async_create_flow(
         hass,
         DOMAIN,

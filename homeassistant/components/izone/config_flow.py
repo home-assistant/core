@@ -37,7 +37,11 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.network import is_host_valid, is_ipv6_address
 
-from . import async_bind_legacy_entry, discovery as izone_discovery
+from . import (
+    _async_legacy_entry_uids,
+    async_bind_legacy_entry,
+    discovery as izone_discovery,
+)
 from .const import DOMAIN, VERIFY_FAILURE_KEYS
 
 _LOGGER = logging.getLogger(__name__)
@@ -151,8 +155,35 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         def note_conflict(uid: str, title: str) -> None:
             conflicts[uid] = title
 
+        @callback
+        def note_endpoint(endpoint: pizone.ControllerEndpoint) -> None:
+            if self.hass.config.recovery_mode:
+                return
+            matches = [
+                (entry, uids)
+                for entry in self.hass.config_entries.async_entries(
+                    DOMAIN, include_ignore=False
+                )
+                if entry.unique_id == DOMAIN
+                and endpoint.uid in (uids := _async_legacy_entry_uids(self.hass, entry))
+            ]
+            if not matches:
+                return
+            entry, uids = matches[0]
+            if (
+                len(matches) != 1
+                or uids != {endpoint.uid}
+                or self.hass.config_entries.async_entry_for_domain_unique_id(
+                    DOMAIN, endpoint.uid
+                )
+            ):
+                conflicts[endpoint.uid] = entry.title
+
         unsubscribe = async_dispatcher_connect(
             self.hass, _SIGNAL_LEGACY_CONFLICT, note_conflict
+        )
+        unsubscribe_endpoints = async_dispatcher_connect(
+            self.hass, izone_discovery.SIGNAL_ENDPOINT_DISCOVERED, note_endpoint
         )
         try:
             try:
@@ -164,6 +195,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             # Observe only discovery conflicts during this scan's reply window.
             await asyncio.sleep(USER_SCAN_WAIT_SECONDS)
         finally:
+            unsubscribe_endpoints()
             unsubscribe()
 
     async def async_step_discover(
@@ -199,7 +231,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._user_discovery_failed:
             return self.async_abort(reason="discovery_failed")
 
-        candidates = self._async_user_candidates()
+        candidates = self._async_search_candidates()
         if not candidates:
             if conflicts := self._user_discovery_conflicts:
                 if len(conflicts) > 1:
@@ -268,7 +300,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_discovery_done()
         selected_uid = user_input[SELECTED_CONTROLLER_UID]
         by_uid = {
-            candidate.uid: candidate for candidate in self._async_user_candidates()
+            candidate.uid: candidate for candidate in self._async_search_candidates()
         }
         if (selected := by_uid.get(selected_uid)) is not None:
             return self.async_abort(
@@ -516,6 +548,28 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 _ShelfCandidate(uid=uid, host=host, flow_id=flow["flow_id"])
             )
         return sorted(candidates, key=lambda candidate: (candidate.uid, candidate.host))
+
+    @callback
+    def _async_search_candidates(self) -> list[_ShelfCandidate]:
+        """Exclude stale cards that fresh conflicts or current ownership block."""
+        conflicts = self._user_discovery_conflicts or {}
+        legacy_uids = {
+            uid
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False
+            )
+            if entry.unique_id == DOMAIN
+            for uid in _async_legacy_entry_uids(self.hass, entry)
+        }
+        return [
+            candidate
+            for candidate in self._async_user_candidates()
+            if candidate.uid not in conflicts
+            and candidate.uid not in legacy_uids
+            and not self.hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, candidate.uid
+            )
+        ]
 
     @callback
     def _async_shelf_candidate_for_host(self, host: str) -> _ShelfCandidate | None:
