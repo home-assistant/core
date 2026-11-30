@@ -4,7 +4,6 @@ import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
-from aiosolaredge.monitoring import period_start
 from aiosolaredge.v2 import PermissionDeniedError, RateLimitError, Reading
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -24,6 +23,7 @@ from homeassistant.components.solaredge.v2_budget import (
     SolarEdgeBudget,
     get_budget,
 )
+from homeassistant.components.solaredge.v2_runtime import period_start
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import OAuth2TokenRequestTransientError
 from homeassistant.util import dt as dt_util
@@ -204,18 +204,10 @@ async def test_shared_budget_concurrency_restart_and_quota(hass: HomeAssistant) 
     restored = SolarEdgeBudget(hass)
     with pytest.raises(RateLimitError):
         await restored.reserve()
-    await budget.pause(
-        RateLimitError(
-            "7200",
-            monthly_exhausted=True,
-            quota={"x-ratelimit-remaining-month": 0},
-            http_status=429,
-        )
-    )
+    await budget.pause(RateLimitError(7200, monthly_exhausted=True))
     restored = SolarEdgeBudget(hass)
     with pytest.raises(RateLimitError):
         await restored.reserve()
-    assert restored.state["quota"]["x-ratelimit-remaining-month"] == 0
     now = dt_util.utcnow().timestamp()
     budget.state = {"calls": [now - 120] * MAX_CALLS, "blocked": 0}
     await budget.store.async_save(budget.state)
@@ -260,7 +252,7 @@ async def test_token_budget_no_network_when_paused(
     implementation = await async_get_auth_implementation(
         hass, "solaredge", ClientCredential("synthetic", "synthetic")
     )
-    await get_budget(hass).pause(RateLimitError("7200", http_status=429))
+    await get_budget(hass).pause(RateLimitError(7200, monthly_exhausted=False))
     with pytest.raises(OAuth2TokenRequestTransientError):
         await implementation._token_request(
             {"grant_type": "refresh_token", "refresh_token": "synthetic"}

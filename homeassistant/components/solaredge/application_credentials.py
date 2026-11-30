@@ -1,12 +1,18 @@
 """SolarEdge Site Access application credentials."""
 
-import asyncio
 import secrets
 import time
 from typing import override
 
-from aiohttp import ClientError, RequestInfo
-from aiosolaredge.v2 import RateLimitError
+from aiohttp import RequestInfo
+from aiosolaredge.v2 import (
+    AUTHORIZE_URL,
+    SCOPE,
+    TOKEN_URL,
+    RateLimitError,
+    SolarEdgeV2Error,
+    async_request_token,
+)
 from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
 
@@ -28,9 +34,6 @@ from homeassistant.helpers.network import get_url
 from .const import DOMAIN
 from .oauth_callback import CALLBACK_PATH, STATE_LIFETIME
 from .v2_budget import get_budget
-
-AUTHORIZE_URL = "https://connect.solaredge.com/authorize"
-TOKEN_URL = "https://monitoringapi.solaredge.com/v2/oauth2/token"
 
 
 async def async_get_auth_implementation(
@@ -99,7 +102,7 @@ class SolarEdgeAuthImplementation(AuthImplementation):
     @override
     def extra_authorize_data(self) -> dict[str, str]:
         """Request only site-level data for the Basic site sensors."""
-        return {"scope": "SITE_DATA DEVICE_DATA"}
+        return {"scope": SCOPE}
 
     @override
     async def _token_request(self, data: dict) -> dict:
@@ -109,29 +112,23 @@ class SolarEdgeAuthImplementation(AuthImplementation):
             await budget.reserve()
         except RateLimitError:
             _check_status(429)
-        session = async_get_clientsession(self.hass)
         try:
-            async with asyncio.timeout(30):
-                async with session.post(
-                    self.token_url,
-                    json={
-                        **data,
-                        "client_id": self.client_id,
-                        "client_secret": self.client_secret,
-                    },
-                    allow_redirects=False,
-                ) as response:
-                    if response.status == 429:
-                        await budget.pause(
-                            RateLimitError(
-                                response.headers.get("Retry-After"), http_status=429
-                            )
-                        )
-                    _check_status(response.status)
-                    result = await response.json()
-        except OAuth2TokenRequestReauthError, OAuth2TokenRequestTransientError:
-            raise
-        except ClientError, TimeoutError, ValueError:
+            result = await async_request_token(
+                async_get_clientsession(self.hass),
+                {
+                    **data,
+                    "client_id": self.client_id,
+                    "client_secret": self.client_secret,
+                },
+            )
+        except RateLimitError as err:
+            await budget.pause(err)
+            _check_status(429)
+        except SolarEdgeV2Error as err:
+            if err.http_status is None:
+                raise OAuth2TokenRequestConnectionError(domain=DOMAIN) from None
+            _check_status(err.http_status)
+            # A successful status with an unusable body.
             raise OAuth2TokenRequestConnectionError(domain=DOMAIN) from None
 
         if (

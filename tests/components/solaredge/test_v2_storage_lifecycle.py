@@ -3,7 +3,14 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
-from aiosolaredge.v2 import PermissionDeniedError, Reading
+from aiosolaredge.v2 import (
+    Inventory,
+    Overview,
+    PermissionDeniedError,
+    Production,
+    Reading,
+    Site,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -35,6 +42,21 @@ def _battery_ids(registry: er.EntityRegistry, entry: MockConfigEntry) -> list[st
         for item in er.async_entries_for_config_entry(registry, entry.entry_id)
         if "_battery_" in item.unique_id
     ]
+
+
+def overview(total: float) -> Overview:
+    """Return an overview with only the production total reported."""
+    return Overview(
+        production=Production(
+            total=total,
+            to_grid=None,
+            to_self_consumption=None,
+            to_storage=None,
+            raw={},
+        ),
+        consumption=None,
+        raw={},
+    )
 
 
 def battery(serial: str, values: tuple[int, ...] = (100, 130)) -> dict:
@@ -91,8 +113,8 @@ async def test_new_active_battery_does_not_disable_site_polling(
         "inventory": (NOW + timedelta(days=6)).timestamp(),
     }
     coord.api.lifetime_energy = AsyncMock(return_value=Reading(1000, NOW))
-    coord.api.power = AsyncMock(return_value=Reading(50, NOW))
-    coord.api.overview = AsyncMock(return_value={"energy_today": Reading(100, NOW)})
+    coord.api.power = AsyncMock(return_value=[Reading(50, NOW)])
+    coord.api.overview = AsyncMock(return_value=overview(100))
     coord.api._get = AsyncMock(
         return_value={"batteries": [battery("B1"), battery("B2")]}
     )
@@ -117,12 +139,12 @@ async def test_new_active_battery_does_not_disable_site_polling(
     assert restored.state["readings"]["storage_charge_energy"]["value"] is None
     # No forced inventory fetch: only the existing weekly deadline discovers B2.
     restored.api.inventory = AsyncMock(
-        return_value={
-            "batteries": [
-                {"serialNumber": "B1", "active": True},
-                {"serialNumber": "B2", "active": True},
+        return_value=Inventory.from_api(
+            [
+                {"type": "BATTERY", "serialNumber": "B1", "active": True},
+                {"type": "BATTERY", "serialNumber": "B2", "active": True},
             ]
-        }
+        )
     )
     restored.api._get = AsyncMock(
         return_value={"batteries": [battery("B1"), battery("B2")]}
@@ -163,12 +185,12 @@ async def test_inventory_denial_invalidates_cached_storage(hass: HomeAssistant) 
         NOW,
     )
     coord.api.lifetime_energy = AsyncMock(return_value=Reading(1000, NOW))
-    coord.api.power = AsyncMock(return_value=Reading(50, NOW))
+    coord.api.power = AsyncMock(return_value=[Reading(50, NOW)])
     coord.api.site = AsyncMock(
-        return_value={"siteId": 123, "location": {"timezone": "UTC"}}
+        return_value=Site.from_api({"siteId": 123, "location": {"timezone": "UTC"}})
     )
     coord.api.inventory = AsyncMock(side_effect=PermissionDeniedError())
-    coord.api.overview = AsyncMock(return_value={"energy_today": Reading(100, NOW)})
+    coord.api.overview = AsyncMock(return_value=overview(100))
     with patch(
         "homeassistant.components.solaredge.coordinator.dt_util.utcnow",
         return_value=NOW,
@@ -202,8 +224,10 @@ async def test_no_active_inventory_clears_all_dependent_cache(
         },
         NOW,
     )
-    coord.api.storage_daily = AsyncMock()
-    coord.api.inventory = AsyncMock(return_value={"batteries": devices})
+    coord.api.storage_lifetime_energy = AsyncMock()
+    coord.api.inventory = AsyncMock(
+        return_value=Inventory.from_api([{"type": "BATTERY", **d} for d in devices])
+    )
     await coord._read_job("inventory", NOW)
     await coord._read_job("storage", NOW)
     assert all(
@@ -211,7 +235,7 @@ async def test_no_active_inventory_clears_all_dependent_cache(
         for item in coord.state["readings"].values()
     )
     assert not coord.state["periods"]
-    coord.api.storage_daily.assert_not_called()
+    coord.api.storage_lifetime_energy.assert_not_called()
 
 
 @pytest.mark.usefixtures("recorder_mock")

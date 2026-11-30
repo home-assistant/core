@@ -5,8 +5,10 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from aiosolaredge.v2 import (
     AuthenticationError,
+    Inventory,
     RateLimitError,
     Reading,
+    Site,
     SolarEdgeV2Error,
 )
 import pytest
@@ -103,9 +105,9 @@ async def test_http_poll_and_reload_cache(
     ("error", "hours"),
     [
         # These fixtures model transport HTTP 429, not a local reservation refusal.
-        (RateLimitError("30", http_status=429), 1),
-        (RateLimitError(None, http_status=429), 768),
-        (RateLimitError("7200", http_status=429), 2),
+        (RateLimitError(30, monthly_exhausted=False), 1),
+        (RateLimitError(None, monthly_exhausted=False), 768),
+        (RateLimitError(7200, monthly_exhausted=False), 2),
         (SolarEdgeV2Error(), 1),
     ],
 )
@@ -330,12 +332,16 @@ async def test_runtime_setup_keeps_registry(
     assert hass.states.get(old.entity_id).state == "1234.0"
 
 
-def test_retry_http_date() -> None:
-    """Respect HTTP dates, not just seconds, for provider quota deadlines."""
+def test_retry_deadline() -> None:
+    """Provider delays in seconds; an unknown delay waits the whole window.
+
+    aiosolaredge already turns Retry-After dates into seconds.
+    """
     now = dt_util.utcnow()
-    assert retry_deadline("garbage", now) == now + timedelta(days=32)
-    assert retry_deadline("Wed, 21 Oct 2037 12:00:00 GMT", now).year == 2037
-    assert retry_deadline("3456000", now) == now + timedelta(days=40)
+    assert retry_deadline(None, now) == now + timedelta(days=32)
+    assert retry_deadline(float("nan"), now) == now + timedelta(days=32)
+    assert retry_deadline(60, now) == now + timedelta(hours=1)
+    assert retry_deadline(3456000, now) == now + timedelta(days=40)
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -388,9 +394,9 @@ async def test_outage_exponential_recovery(hass: HomeAssistant) -> None:
         assert coord.state["next_poll"] == (now + timedelta(hours=hours)).timestamp()
         now += timedelta(hours=hours)
     coord.api.lifetime_energy = AsyncMock(return_value=Reading(17, now))
-    coord.api.power = AsyncMock(return_value=Reading(0, now))
-    coord.api.site = AsyncMock(return_value={"siteId": 123})
-    coord.api.inventory = AsyncMock(return_value={"batteries": []})
+    coord.api.power = AsyncMock(return_value=[Reading(0, now)])
+    coord.api.site = AsyncMock(return_value=Site.from_api({"siteId": 123}))
+    coord.api.inventory = AsyncMock(return_value=Inventory.from_api([]))
     with patch(
         "homeassistant.components.solaredge.coordinator.dt_util.utcnow",
         return_value=now,

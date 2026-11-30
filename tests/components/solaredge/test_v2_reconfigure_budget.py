@@ -22,7 +22,6 @@ from .test_v2_runtime import BASE, coordinator, entry_data
 
 # Arbitrary synthetic clock and quota.
 NOW = datetime(2032, 4, 5, tzinfo=UTC)
-QUOTA = {"x-ratelimit-remaining-month": 17}
 CLOCK = "homeassistant.components.solaredge.v2_budget.dt_util.utcnow"
 V1_DETAILS = "https://monitoringapi.solaredge.com/site/123/details"
 
@@ -45,13 +44,13 @@ async def test_local_refusal_preserves_shared_budget(
     budget = get_budget(hass)
     with patch(CLOCK, return_value=NOW):
         if limit == "provider":
-            await budget.pause(RateLimitError("120", quota=QUOTA, http_status=429))
+            await budget.pause(RateLimitError(120, monthly_exhausted=False))
             later = NOW + timedelta(minutes=30)
             wait_until = NOW + timedelta(hours=1)
         else:
             stamp = NOW if limit == "minute" else NOW - timedelta(days=1)
             calls = [stamp.timestamp()] * (10 if limit == "minute" else MAX_CALLS)
-            budget.state = {"calls": calls, "blocked": 0, "quota": QUOTA.copy()}
+            budget.state = {"calls": calls, "blocked": 0}
             await budget.store.async_save(budget.state)
             later = NOW + timedelta(seconds=1)
             wait_until = stamp + (timedelta(minutes=1) if limit == "minute" else WINDOW)
@@ -90,7 +89,6 @@ async def test_local_refusal_preserves_shared_budget(
     assert await restored._load() == before
     if limit == "provider":
         assert budget.state["blocked"] == (NOW + timedelta(hours=1)).timestamp()
-        assert budget.state["quota"] == QUOTA
     else:
         assert budget.state["blocked"] == 0
 
@@ -174,7 +172,6 @@ async def test_transport_429_still_pauses_every_entry(
             coord = coordinator(hass, _entry(hass))
             with pytest.raises(UpdateFailed, match="quota exceeded"):
                 await coord._async_update_data()
-            assert coord.state["quota"] == {"x-ratelimit-remaining-month": 0}
             assert coord.state["quota_kind"] == "monthly"
             assert coord.state["next_poll"] == deadline
         else:
@@ -186,7 +183,6 @@ async def test_transport_429_still_pauses_every_entry(
             assert result["reason"] == "cannot_connect"
     assert aioclient_mock.call_count == 1
     assert budget.state["blocked"] == deadline
-    assert budget.state["quota"] == {"x-ratelimit-remaining-month": 0}
     restored = type(budget)(hass)
     assert (await restored._load())["blocked"] == deadline
 

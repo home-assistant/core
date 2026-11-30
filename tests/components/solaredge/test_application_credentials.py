@@ -20,7 +20,6 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestTransientError,
 )
 from homeassistant.helpers import config_entry_oauth2_flow
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError
 
 
@@ -40,21 +39,13 @@ async def test_json_exchange_and_refresh(
             "token_type": "Bearer",
         },
     )
-    with patch(
-        "homeassistant.components.solaredge.application_credentials.async_get_clientsession",
-        wraps=async_get_clientsession,
-    ) as get_session:
-        session = get_session(hass)
-        with patch.object(session, "post", wraps=session.post) as post:
-            result = await implementation.async_resolve_external_data(
-                {
-                    "code": "synthetic-code",
-                    "state": {"redirect_uri": "https://example.com/callback"},
-                }
-            )
-            assert "json" in post.call_args.kwargs
-            assert "data" not in post.call_args.kwargs
-            assert post.call_args.kwargs["allow_redirects"] is False
+    # aiosolaredge sends the token request as JSON; check what goes in it.
+    result = await implementation.async_resolve_external_data(
+        {
+            "code": "synthetic-code",
+            "state": {"redirect_uri": "https://example.com/callback"},
+        }
+    )
     assert result["refresh_token"] == "synthetic-refresh"
     body = aioclient_mock.mock_calls[0][2]
     assert body["grant_type"] == "authorization_code"

@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from aiosolaredge import SolarEdge
-from aiosolaredge.monitoring import INVENTORY
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -35,7 +34,7 @@ from .coordinator import (
     SolarEdgeV2Coordinator,
 )
 from .types import SolarEdgeConfigEntry
-from .v2_runtime import PERIODS
+from .v2_runtime import INVENTORY, PERIODS
 
 
 @dataclass(frozen=True, kw_only=True)

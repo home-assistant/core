@@ -2,7 +2,6 @@
 
 import asyncio
 from datetime import datetime, timedelta
-from email.utils import parsedate_to_datetime
 import math
 from typing import Any
 
@@ -16,23 +15,22 @@ WINDOW = timedelta(days=32)
 MAX_CALLS = 1600
 
 
+class BudgetExhausted(RateLimitError):
+    """Refused locally before any request; not new evidence from SolarEdge."""
+
+    def __init__(self, retry_after: float) -> None:
+        """Initialize with the remaining local delay in seconds."""
+        super().__init__(retry_after, monthly_exhausted=False)
+        self.http_status = None
+
+
 def retry_deadline(
-    value: str | None, now: datetime, *, provider: bool = True
+    seconds: float | None, now: datetime, *, provider: bool = True
 ) -> datetime:
     """Fail closed for providers; local refusals retain their remaining delay."""
     minimum = timedelta(hours=1) if provider else timedelta()
-    if value is not None:
-        try:
-            seconds = float(value)
-            if math.isfinite(seconds) and seconds >= 0:
-                return now + max(minimum, timedelta(seconds=seconds))
-        except ValueError, OverflowError:
-            try:
-                deadline = parsedate_to_datetime(value)
-                if deadline.utcoffset() is not None:
-                    return max(now + minimum, deadline)
-            except ValueError, TypeError, OverflowError:
-                pass
+    if seconds is not None and math.isfinite(seconds) and seconds >= 0:
+        return now + max(minimum, timedelta(seconds=seconds))
     return now + WINDOW
 
 
@@ -73,13 +71,13 @@ class SolarEdgeBudget:
                 if stamp > now - WINDOW.total_seconds()
             ]
             if state["blocked"] > now:
-                raise RateLimitError(str(state["blocked"] - now))
+                raise BudgetExhausted(state["blocked"] - now)
             if len(calls) >= MAX_CALLS:
-                raise RateLimitError(str(calls[0] + WINDOW.total_seconds() - now))
+                raise BudgetExhausted(calls[0] + WINDOW.total_seconds() - now)
             recent = [stamp for stamp in calls if stamp > now - 60]
             if len(recent) >= 10:
                 # Exact local wait; never a provider-style one-hour deadline.
-                raise RateLimitError(str(min(recent) + 60 - now))
+                raise BudgetExhausted(min(recent) + 60 - now)
             state["calls"] = [*calls, now]
             await self.store.async_save(state)
 
@@ -94,7 +92,6 @@ class SolarEdgeBudget:
             # Monthly exhaustion without a verifiable reset waits a whole window.
             deadline = retry_deadline(error.retry_after, now).timestamp()
             state["blocked"] = max(state["blocked"], deadline)
-            state["quota"] = error.quota
             await self.store.async_save(state)
 
 

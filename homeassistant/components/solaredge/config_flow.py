@@ -47,7 +47,7 @@ from .const import (
 )
 from .oauth_callback import CALLBACK_VALIDATED, async_register_pending
 from .v2_budget import get_budget
-from .v2_runtime import async_repair_authorization, safe_metadata
+from .v2_runtime import BudgetAuth, async_repair_authorization, safe_metadata
 
 
 class SolarEdgeConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
@@ -416,10 +416,10 @@ class SolarEdgeConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
 
         budget = get_budget(self.hass)
         api = SolarEdgeV2(
-            async_get_clientsession(self.hass), access_token, budget.reserve
+            BudgetAuth(async_get_clientsession(self.hass), access_token, budget.reserve)
         )
         try:
-            metadata = await api.site(self._oauth_site_id)
+            site = await api.site(self._oauth_site_id)
         except RateLimitError as err:
             if err.http_status == 429:
                 # Local reservation refusals must not extend the shared deadline.
@@ -427,8 +427,9 @@ class SolarEdgeConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         except SolarEdgeV2Error:
             return self.async_abort(reason="cannot_connect")
-        if str(metadata.get("siteId")) != self._oauth_site_id:
+        if str(site.site_id) != self._oauth_site_id:
             return self.async_abort(reason="invalid_site")
+        metadata = site.raw
         data.update(
             {
                 CONF_SITE_ID: self._oauth_site_id,

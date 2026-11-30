@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientResponseError
 from aiosolaredge import SolarEdge
-from aiosolaredge.monitoring import BasicMonitoring, period_start
 from aiosolaredge.v2 import (
     AuthenticationError,
     InvalidResponseError,
     PermissionDeniedError,
     RateLimitError,
     Reading,
+    SolarEdgeV2,
     SolarEdgeV2Error,
 )
 from solaredge_web import EnergyData, SolarEdgeWeb
@@ -59,7 +59,20 @@ from .const import (
     STORAGE_DATA_UPDATE_DELAY,
 )
 from .v2_budget import get_budget, retry_deadline
-from .v2_runtime import HOUR, MAX_CALLS, PERIODS, WINDOW, safe_metadata
+from .v2_runtime import (
+    HOUR,
+    MAX_CALLS,
+    PERIODS,
+    POWER_WINDOW,
+    WINDOW,
+    BudgetAuth,
+    inventory_state,
+    latest_power,
+    overview_readings,
+    period_start,
+    safe_metadata,
+    storage_daily,
+)
 
 if TYPE_CHECKING:
     from .types import SolarEdgeConfigEntry
@@ -812,8 +825,10 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
         self.site_id = entry.data[CONF_SITE_ID]
         self.oauth = oauth
         self.budget = get_budget(hass)
-        self.api = BasicMonitoring(
-            async_get_clientsession(hass), self._access_token, self.budget.reserve
+        self.api = SolarEdgeV2(
+            BudgetAuth(
+                async_get_clientsession(hass), self._access_token, self.budget.reserve
+            )
         )
         self.store: Store[dict[str, Any]] = Store(
             hass, 1, f"solaredge.v2.{entry.entry_id}"
@@ -909,14 +924,16 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
         if key == "lifetime":
             readings["lifetime_energy"] = await self.api.lifetime_energy(self.site_id)
         elif key == "power":
-            readings["average_power"] = await self.api.power(self.site_id, now)
+            readings["average_power"] = latest_power(
+                await self.api.power(self.site_id, now - POWER_WINDOW, now), now
+            )
         elif key == "metadata":
-            metadata = await self.api.site(self.site_id)
-            if str(metadata.get("siteId")) != self.site_id:
+            site = await self.api.site(self.site_id)
+            if str(site.site_id) != self.site_id:
                 raise SolarEdgeV2Error("Site mismatch")
-            self.state["metadata"] = safe_metadata(metadata)
+            self.state["metadata"] = safe_metadata(site.raw)
         elif key == "inventory":
-            inventory = await self.api.inventory(self.site_id)
+            inventory = inventory_state(await self.api.inventory(self.site_id))
             if inventory != self.state["inventory"]:
                 self._invalidate_storage(now)
             self.state["inventory"] = inventory
@@ -931,9 +948,15 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
             if not serials or not (zone := self.state["metadata"].get("timezone")):
                 self._invalidate_storage(now)
             else:
+                start = period_start(now, zone, "day")
                 try:
-                    readings = await self.api.storage_daily(
-                        self.site_id, now, zone, serials
+                    readings = storage_daily(
+                        await self.api.storage_lifetime_energy(
+                            self.site_id, start, now
+                        ),
+                        serials,
+                        start,
+                        now,
                     )
                 except InvalidResponseError:
                     # Valid new membership waits for the normal inventory cadence;
@@ -942,7 +965,13 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
                     self._invalidate_storage(now)
         elif zone := self.state["metadata"].get("timezone"):
             if key in ("day", "month", "year"):
-                readings = await self.api.overview(self.site_id, now, zone, key)
+                readings = overview_readings(
+                    await self.api.overview(
+                        self.site_id, period_start(now, zone, key), now
+                    ),
+                    key,
+                    now,
+                )
         return readings
 
     @override
@@ -1038,7 +1067,6 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
             if provider := err.http_status == 429:
                 # Only an actual provider response is new account-wide evidence.
                 await self.budget.pause(err)
-                self.state["quota"] = err.quota
                 self.state["quota_kind"] = (
                     "monthly" if err.monthly_exhausted else "throughput_or_unknown"
                 )
