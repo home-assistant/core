@@ -48,21 +48,27 @@ rules:
   discovery-update-info:
     status: exempt
     comment: |
-      This integration does use a cloud service.
+      This integration does use a cloud service without a local discovery protocol.
   discovery:
     status: exempt
     comment: |
-      This integration does use a cloud service.
+      This integration does use a cloud service without a local discovery protocol.
   docs-data-update: done
-  docs-examples: todo
-  docs-known-limitations: done
+  docs-examples: done
+  docs-known-limitations:
+    status: exempt
+    comment: |
+      This integration has no known limitations.
   docs-supported-devices:
     status: exempt
     comment: |
       This integration exposes Home Assistant devices only for logical grouping and does not integrate specific physical devices that need to be documented as supported hardware.
   docs-supported-functions: done
-  docs-troubleshooting: todo
-  docs-use-cases: todo
+  docs-troubleshooting:
+    status: exempt
+    comment: |
+      No known issues that could be resolved by the user.
+  docs-use-cases: done
   dynamic-devices: done
   entity-category: done
   entity-device-class: done
@@ -75,11 +81,7 @@ rules:
     status: exempt
     comment: |
       This integration does not use issues.
-  stale-devices:
-    status: exempt
-    comment: |
-      This integration does not use devices.
-
+  stale-devices: done
   # Platinum
   async-dependency: todo
   inject-websession: todo
