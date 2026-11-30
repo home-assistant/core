@@ -358,16 +358,13 @@ class KNXConfigStore:
                 raise Invalid(f"Area {area_id} not found", path=["registry", "area_id"])
             area = area_id
         elif (space_id := options.get("area_from_space")) is not None:
-            if space_id not in space_names(locations):
-                raise Invalid(
-                    f"Space {space_id} not found",
-                    path=["registry", "area_from_space"],
-                )
             if (
                 area := async_suggested_areas(self.hass, locations).get(space_id)
             ) is None:
                 raise Invalid(
-                    f"Space {space_id} has no area",
+                    f"Space {space_id} has no area"
+                    if space_id in space_names(locations)
+                    else f"Space {space_id} not found",
                     path=["registry", "area_from_space"],
                 )
         entity = data.entity

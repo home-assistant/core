@@ -177,6 +177,19 @@ def _space(type_: str, identifier: str, name: str, *spaces: dict) -> dict[str, A
     }
 
 
+def _project_data(locations: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "info": {
+            "xknxproject_version": "3.11.1",
+            "group_address_style": "ThreeLevel",
+        },
+        "group_addresses": {},
+        "devices": {},
+        "communication_objects": {},
+        "locations": locations,
+    }
+
+
 @pytest.fixture
 def areas(
     area_registry: ar.AreaRegistry,
@@ -194,15 +207,8 @@ def areas(
     area_registry.async_create("Bedroom")
     hass_storage[KNX_PROJECT_STORAGE_KEY] = {
         "version": 1,
-        "data": {
-            "info": {
-                "xknxproject_version": "3.11.1",
-                "group_address_style": "ThreeLevel",
-            },
-            "group_addresses": {},
-            "devices": {},
-            "communication_objects": {},
-            "locations": {
+        "data": _project_data(
+            {
                 "B-1": _space(
                     "Building",
                     "B-1",
@@ -224,8 +230,8 @@ def areas(
                     ),
                     _space("Room", "R-4", "Garden"),
                 )
-            },
-        },
+            }
+        ),
     }
 
 
@@ -299,6 +305,73 @@ async def test_create_entity_area(
         "First floor",
         "Ground floor",
     ]
+
+
+async def test_create_entity_area_after_project_update(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a room getting a namesake in an updated project.
+
+    The area is resolved once, when an entity is created: existing entities keep
+    their area, a new one resolves to the area of the new, prefixed name.
+    """
+    ground_floor = _space("Floor", "F-0", "EG", _space("Room", "A", "Flur"))
+    hass_storage[KNX_PROJECT_STORAGE_KEY] = {
+        "version": 1,
+        "data": _project_data({"B-1": _space("Building", "B-1", "Haus", ground_floor)}),
+    }
+    await knx.setup_integration()
+    client = await hass_ws_client(hass)
+
+    async def _create_entity_in_space_a() -> str:
+        await client.send_json_auto_id(
+            {
+                "type": "knx/create_entity",
+                "platform": Platform.SWITCH,
+                "data": SWITCH_ENTITY_DATA,
+                "registry": {"area_from_space": "A"},
+            }
+        )
+        res = await client.receive_json()
+        assert res["success"], res
+        return res["result"]["entity_id"]
+
+    def _area_name(entity_id: str) -> str:
+        entity = entity_registry.async_get(entity_id)
+        return area_registry.async_get_area(entity.area_id).name
+
+    first_entity_id = await _create_entity_in_space_a()
+    assert _area_name(first_entity_id) == "Flur"
+
+    await hass.data[KNX_MODULE_KEY].project.async_store_project(
+        _project_data(
+            {
+                "B-1": _space(
+                    "Building",
+                    "B-1",
+                    "Haus",
+                    ground_floor,
+                    _space("Floor", "F-1", "OG", _space("Room", "B", "Flur")),
+                )
+            }
+        )
+    )
+    await client.send_json_auto_id({"type": "knx/get_suggested_areas"})
+    res = await client.receive_json()
+    assert [(area["space_id"], area["name"]) for area in res["result"]] == [
+        ("A", "EG / Flur"),
+        ("B", "OG / Flur"),
+    ]
+
+    second_entity_id = await _create_entity_in_space_a()
+    assert _area_name(second_entity_id) == "EG / Flur"
+    # existing assignments are never touched
+    assert _area_name(first_entity_id) == "Flur"
 
 
 @pytest.mark.usefixtures("areas")
