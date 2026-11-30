@@ -155,6 +155,7 @@ class TISSwitch(SwitchEntity):
 
         # Unsubscribe handle for the recovery probe; None while no probe runs.
         self._unsub_recovery_probe: CALLBACK_TYPE | None = None
+        self._recovery_probe_enabled = False
 
         dev_id_str = "_".join(str(i) for i in self.device_api.device_id)
         gateway = getattr(self.device_api, "gateway", "")
@@ -190,11 +191,9 @@ class TISSwitch(SwitchEntity):
     @callback
     def _update_recovery_probe(self) -> None:
         """Run the recovery probe while the entity is unavailable."""
-        # `hass` is always set here: the platform assigns it before the
-        # `update_before_add` refresh and before `async_added_to_hass` runs.
         if self._attr_available:
             self._stop_recovery_probe()
-        elif self._unsub_recovery_probe is None:
+        elif self._recovery_probe_enabled and self._unsub_recovery_probe is None:
             self._unsub_recovery_probe = async_track_time_interval(
                 self.hass,
                 self._async_probe_device,
@@ -208,6 +207,12 @@ class TISSwitch(SwitchEntity):
         if self._unsub_recovery_probe is not None:
             self._unsub_recovery_probe()
             self._unsub_recovery_probe = None
+
+    @callback
+    def _disable_recovery_probe(self) -> None:
+        """Disable and stop the recovery probe when the entity is removed."""
+        self._recovery_probe_enabled = False
+        self._stop_recovery_probe()
 
     async def _async_probe_device(self, _now: datetime) -> None:
         """Ask an unavailable device for its status.
@@ -241,9 +246,9 @@ class TISSwitch(SwitchEntity):
             )
         )
 
-        # Make sure the probe never outlives the entity, and start it right away
-        # if the entity was already unavailable when it got added.
-        self.async_on_remove(self._stop_recovery_probe)
+        # Register cleanup before allowing the probe to start.
+        self.async_on_remove(self._disable_recovery_probe)
+        self._recovery_probe_enabled = True
         self._update_recovery_probe()
 
     @callback
@@ -272,7 +277,13 @@ class TISSwitch(SwitchEntity):
 
     async def async_update(self) -> None:
         """Update the entity state."""
-        await self.device_api.request_update()
+        try:
+            await self.device_api.request_update()
+        except OSError as err:
+            _LOGGER.debug("Initial status request for %s failed: %s", self.name, err)
+            self._set_available(False)
+            return
+
         self._attr_is_on = self.device_api.is_on
         self._set_available(self.device_api.available)
 
