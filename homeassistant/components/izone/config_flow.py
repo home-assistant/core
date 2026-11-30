@@ -304,7 +304,19 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
 
         host = user_input[CONF_HOST].strip()
         # Placeholder host is good enough to skip a probe; after probe, match UID.
-        if (candidate := self._async_shelf_candidate_for_host(host)) is not None:
+        if (
+            (candidate := self._async_shelf_candidate_for_host(host)) is not None
+            and not self.hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, candidate.uid
+            )
+            and not any(
+                entry.unique_id == DOMAIN
+                and candidate.uid in _async_legacy_entry_uids(self.hass, entry)
+                for entry in self.hass.config_entries.async_entries(
+                    DOMAIN, include_ignore=False
+                )
+            )
+        ):
             return self._async_handoff_to_shelf(candidate)
 
         endpoint, errors = await self._async_probe_host(host)

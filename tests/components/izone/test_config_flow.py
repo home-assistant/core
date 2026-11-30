@@ -4202,3 +4202,264 @@ async def test_user_search_recovery_transition_ignores_discovery_ownership(
         for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
             hass.config_entries.flow.async_abort(flow["flow_id"])
         await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("entry_uid", "original_data", "expected_before_confirmation", "expected_old_host"),
+    [
+        pytest.param(
+            "000000001",
+            {CONF_HOST: "192.0.2.2", "retained": True},
+            {CONF_HOST: "192.0.2.2", "retained": True},
+            "192.0.2.2",
+            id="modern-stale-host",
+        ),
+        pytest.param(
+            "000000001",
+            {"retained": True},
+            {"retained": True},
+            "",
+            id="modern-hostless",
+        ),
+        pytest.param(
+            DOMAIN,
+            {CONF_HOST: "192.0.2.2", "retained": True},
+            {"retained": True},
+            "",
+            id="uniquely-claimed-legacy",
+        ),
+    ],
+)
+async def test_manual_host_stale_card_verifies_current_owner_before_host_update(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    entry_uid: str,
+    original_data: dict,
+    expected_before_confirmation: dict,
+    expected_old_host: str,
+) -> None:
+    """A cached card cannot bypass verified host update for a restored owner."""
+    new_host = "izone.example"
+    stale_card = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000001",
+        },
+        data={CONF_HOST: new_host},
+    )
+    other_card = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000009",
+        },
+        data={CONF_HOST: "192.0.2.9"},
+    )
+    assert stale_card["type"] is FlowResultType.FORM
+    assert other_card["type"] is FlowResultType.FORM
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=entry_uid,
+        title="Restored AC",
+        data=original_data,
+        options={"retained_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "000000001")}
+    )
+    device_registry.async_update_device(device.id, name_by_user="My AC")
+    climate = entity_registry.async_get_or_create(
+        "climate",
+        DOMAIN,
+        "000000001_z1",
+        config_entry=entry,
+        device_id=device.id,
+        suggested_object_id="my_zone",
+    )
+    entity_registry.async_update_entity(climate.entity_id, name="My Zone")
+    devices_before = {device.id: device for device in device_registry.devices}
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with (
+        patch_discovered_controllers(create_mock_controller("000000001", new_host)),
+        patch.object(
+            izone_discovery,
+            "async_discover_by_host",
+            wraps=izone_discovery.async_discover_by_host,
+        ) as probe,
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: new_host}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_update_host"
+    probe.assert_awaited_once_with(hass, new_host)
+    remove.assert_not_called()
+    assert result["description_placeholders"] == {
+        "controller_uid": "000000001",
+        "title": "Restored AC",
+        "old_host": expected_old_host,
+        "new_host": new_host,
+    }
+    assert entry.data == expected_before_confirmation
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    reload.assert_not_called()
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.unique_id == "000000001"
+    assert entry.title == "Restored AC"
+    assert entry.data == {"retained": True, CONF_HOST: new_host}
+    assert entry.options == {"retained_option": True}
+    assert entry.disabled_by is ConfigEntryDisabler.USER
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert {device.id: device for device in device_registry.devices} == devices_before
+    restored = entity_registry.async_get(climate.entity_id)
+    assert restored is not None
+    assert restored.config_entry_id == entry.entry_id
+    assert restored.device_id == device.id
+    assert restored.name == "My Zone"
+    assert other_card["flow_id"] in {
+        flow["flow_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    }
+    assert DOMAIN not in hass.config.components
+    for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("extra_uids", "ignored_uids"),
+    [
+        pytest.param(["000000002"], [], id="ambiguous-history"),
+        pytest.param([], ["000000001"], id="matching-ignore-and-legacy"),
+    ],
+)
+async def test_manual_host_stale_card_retains_unresolved_legacy_policy(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    extra_uids: list[str],
+    ignored_uids: list[str],
+) -> None:
+    """A stale card cannot bypass the current unresolved-ownership safety gate."""
+    host = "izone.example"
+    card = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000001",
+        },
+        data={CONF_HOST: host},
+    )
+    assert card["type"] is FlowResultType.FORM
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        title="Restored AC",
+        data={"retained": True},
+        options={"retained_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    for uid in ("000000001", *extra_uids):
+        device_registry.async_get_or_create(
+            config_entry_id=legacy.entry_id, identifiers={(DOMAIN, uid)}
+        )
+    for uid in ignored_uids:
+        MockConfigEntry(
+            domain=DOMAIN, source=config_entries.SOURCE_IGNORE, unique_id=uid, data={}
+        ).add_to_hass(hass)
+    entries_before = hass.config_entries.async_entries(DOMAIN)
+    devices_before = {device.id: device for device in device_registry.devices}
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with (
+        patch_discovered_controllers(create_mock_controller("000000001", host)),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: host}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "legacy_entry_conflict"
+    remove.assert_not_called()
+    assert hass.config_entries.async_entries(DOMAIN) == entries_before
+    assert legacy.unique_id == DOMAIN
+    assert legacy.data == {"retained": True}
+    assert legacy.options == {"retained_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert {device.id: device for device in device_registry.devices} == devices_before
+    for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_manual_host_stale_owned_card_does_not_replace_verified_uid(
+    hass: HomeAssistant,
+) -> None:
+    """A verified different controller at the typed host cannot update the old owner."""
+    host = "izone.example"
+    card = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000001",
+        },
+        data={CONF_HOST: host},
+    )
+    assert card["type"] is FlowResultType.FORM
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000001",
+        title="Restored AC",
+        data={CONF_HOST: "192.0.2.2", "retained": True},
+        options={"retained_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with (
+        patch_discovered_controllers(create_mock_controller("000000002", host)),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: host}
+        )
+        result = await async_follow_user_handoff(hass, result)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm"
+    assert result["description_placeholders"] == {
+        "controller_uid": "000000002",
+        "host": host,
+    }
+    remove.assert_not_called()
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.unique_id == "000000001"
+    assert entry.data == {CONF_HOST: "192.0.2.2", "retained": True}
+    assert entry.options == {"retained_option": True}
+    assert entry.disabled_by is ConfigEntryDisabler.USER
+    for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+    await hass.async_block_till_done()
