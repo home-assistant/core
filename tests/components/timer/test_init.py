@@ -26,6 +26,7 @@ from homeassistant.components.timer import (
     DOMAIN,
     Timer,
     TimerEntityStateAttribute,
+    TimerStorageCollection,
 )
 from homeassistant.components.timer.const import (
     EVENT_TIMER_CANCELLED,
@@ -55,7 +56,9 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.helpers.collection import IDManager
 from homeassistant.helpers.restore_state import StoredState, async_get
+from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
@@ -190,6 +193,24 @@ async def test_ws_create_with_device_id_links_entity_to_device(
     entity_entry = entity_registry.async_get("timer.new_timer")
     assert entity_entry is not None
     assert entity_entry.device_id == device.id
+
+    await client.send_json(
+        {
+            "id": 2,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+        }
+    )
+    resp = await client.receive_json()
+    assert resp["success"]
+    assert resp["result"][CONF_DEVICE_ID] == device.id
+
+    store = Store(hass, 1, DOMAIN)
+    await store.async_save({"items": [resp["result"]]})
+    restored_collection = TimerStorageCollection(Store(hass, 1, DOMAIN), IDManager())
+    await restored_collection.async_load()
+    assert restored_collection.data["new_timer"][CONF_DEVICE_ID] == device.id
 
 
 @pytest.mark.freeze_time("2023-06-05 17:47:50")

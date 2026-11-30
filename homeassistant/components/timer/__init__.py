@@ -164,6 +164,8 @@ class TimerStorageCollection(collection.DictStorageCollection):
     async def _update_data(self, item: dict, update_data: dict) -> dict:
         """Return a new updated data object."""
         data = {CONF_ID: item[CONF_ID]} | self.CREATE_UPDATE_SCHEMA(update_data)
+        if CONF_DEVICE_ID not in update_data and CONF_DEVICE_ID in item:
+            data[CONF_DEVICE_ID] = item[CONF_DEVICE_ID]
         # make duration JSON serializeable
         if CONF_DURATION in update_data:
             data[CONF_DURATION] = _format_timedelta(data[CONF_DURATION])
