@@ -36,11 +36,7 @@ async def test_setup_entry(hass: HomeAssistant) -> None:
         patch.object(insteon, "async_close") as mock_close,
         patch.object(insteon, "devices", new=MockDevices()),
     ):
-        assert await async_setup_component(
-            hass,
-            insteon.DOMAIN,
-            {},
-        )
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()
@@ -59,11 +55,7 @@ async def test_setup_entry_failed_connection(
         patch.object(insteon, "async_connect", new=mock_failed_connection),
         patch.object(insteon, "devices", new=MockDevices(connected=False)),
     ):
-        assert await async_setup_component(
-            hass,
-            insteon.DOMAIN,
-            {},
-        )
+        assert not await hass.config_entries.async_setup(config_entry.entry_id)
         assert "Could not connect to Insteon modem" in caplog.text
 
 
@@ -82,11 +74,7 @@ async def test_import_frontend_dev_url(hass: HomeAssistant) -> None:
             insteon.api, "async_register_insteon_frontend", new=AsyncMock()
         ) as mock_register_frontend,
     ):
-        assert await async_setup_component(
-            hass,
-            insteon.DOMAIN,
-            {},
-        )
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
         mock_register_frontend.assert_awaited_once_with(hass, "/some/path")
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
