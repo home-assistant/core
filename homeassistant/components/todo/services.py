@@ -12,7 +12,6 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    ATTR_DUE,
     DATA_COMPONENT,
     DOMAIN,
     TodoItemStatus,
@@ -44,13 +43,13 @@ TODO_ITEM_FIELDS = [
     TodoItemFieldDescription(
         service_field=TodoServiceArgument.DUE_DATE,
         validation=probatio.Any(cv.date, None),
-        todo_item_field=ATTR_DUE,
+        todo_item_field="due",
         required_feature=TodoListEntityFeature.SET_DUE_DATE_ON_ITEM,
     ),
     TodoItemFieldDescription(
         service_field=TodoServiceArgument.DUE_DATETIME,
         validation=probatio.Any(probatio.All(cv.datetime, dt_util.as_local), None),
-        todo_item_field=ATTR_DUE,
+        todo_item_field="due",
         required_feature=TodoListEntityFeature.SET_DUE_DATETIME_ON_ITEM,
     ),
     TodoItemFieldDescription(
