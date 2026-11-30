@@ -16,9 +16,6 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE,
-    ATTR_PARENT_UID,
     DATA_COMPONENT,
     DOMAIN,
     TodoItemStatus,
@@ -50,25 +47,25 @@ TODO_ITEM_FIELDS = [
     TodoItemFieldDescription(
         service_field=TodoServiceArgument.DUE_DATE,
         validation=probatio.Any(cv.date, None),
-        todo_item_field=ATTR_DUE,
+        todo_item_field="due",
         required_feature=TodoListEntityFeature.SET_DUE_DATE_ON_ITEM,
     ),
     TodoItemFieldDescription(
         service_field=TodoServiceArgument.DUE_DATETIME,
         validation=probatio.Any(probatio.All(cv.datetime, dt_util.as_local), None),
-        todo_item_field=ATTR_DUE,
+        todo_item_field="due",
         required_feature=TodoListEntityFeature.SET_DUE_DATETIME_ON_ITEM,
     ),
     TodoItemFieldDescription(
         service_field=TodoServiceArgument.DESCRIPTION,
         validation=probatio.Any(cv.string, None),
-        todo_item_field=ATTR_DESCRIPTION,
+        todo_item_field="description",
         required_feature=TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM,
     ),
     TodoItemFieldDescription(
         service_field=TodoServiceArgument.PARENT,
         validation=probatio.Any(cv.string, None),
-        todo_item_field=ATTR_PARENT_UID,
+        todo_item_field="parent_uid",
         required_feature=TodoListEntityFeature.SET_PARENT_ON_ITEM,
     ),
 ]
@@ -168,7 +165,7 @@ def _todo_item_fields(
         if desc.service_field in call.data
     }
     if TodoServiceArgument.PARENT in call.data:
-        fields[ATTR_PARENT_UID] = _resolve_parent_uid(
+        fields["parent_uid"] = _resolve_parent_uid(
             entity, call.data[TodoServiceArgument.PARENT], item
         )
     return fields

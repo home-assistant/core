@@ -2,10 +2,12 @@
 
 import asyncio
 from datetime import timedelta
+import gc
 import logging
 from typing import Any
 from unittest.mock import Mock, patch
 
+import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -974,6 +976,64 @@ async def test_logging_script_error(
     assert err.value.domain == "non"
     assert err.value.service == "existing"
     assert "Error executing script" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("script_config", "mock_service_kwargs", "error_message"),
+    [
+        pytest.param(
+            {"sequence": [{"action": "test.script"}]},
+            {"schema": probatio.Schema({probatio.Required("volume_level"): float})},
+            "test: Error executing script. Invalid data for call_service at pos 1: "
+            "required key not provided at 'volume_level'",
+            id="invalid_action_data",
+        ),
+        pytest.param(
+            {"sequence": [{"action": "test.script"}]},
+            {"raise_exception": ValueError("Boom")},
+            "test: Error executing script. Unexpected error for call_service "
+            "at pos 1: Boom",
+            id="unexpected_action_error",
+        ),
+        pytest.param(
+            {
+                "variables": {"value": "{{ 1 / 0 }}"},
+                "sequence": [{"action": "test.script"}],
+            },
+            {},
+            "test: Error rendering variables: ZeroDivisionError: division by zero",
+            id="variables_error",
+        ),
+    ],
+)
+async def test_turn_on_logs_error_of_run_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    script_config: dict[str, Any],
+    mock_service_kwargs: dict[str, Any],
+    error_message: str,
+) -> None:
+    """Test only the script logs the error of a run script.turn_on doesn't wait for."""
+    async_mock_service(hass, "test", "script", **mock_service_kwargs)
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {"test": script_config}})
+
+    async with asyncio.timeout(1):
+        await hass.services.async_call(
+            DOMAIN,
+            ScriptService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+    # The exception of a task is reported when the task is garbage collected
+    gc.collect()
+    await asyncio.sleep(0)
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR
+    ] == [error_message]
 
 
 async def test_turning_no_scripts_off(hass: HomeAssistant) -> None:

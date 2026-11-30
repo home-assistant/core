@@ -208,7 +208,7 @@ async def setup_apple_push_receiver(
     )
     entry.add_to_hass(hass)
 
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
 
@@ -1142,7 +1142,7 @@ async def test_notify_live_activity_start(
         version=1,
     )
     entry.add_to_hass(hass)
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     await hass.services.async_call(
@@ -1292,7 +1292,7 @@ async def test_notify_clear_notification_allows_same_tag_to_start_again(
         version=1,
     )
     entry.add_to_hass(hass)
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     hass.data[DOMAIN][DATA_LIVE_ACTIVITY_TOKENS]["ios-webhook-1"] = {
@@ -1457,7 +1457,7 @@ async def test_notify_non_apple_device_skips_live_activity(
         version=1,
     )
     entry.add_to_hass(hass)
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     # A stored token would be resolved on an Apple device, but must be ignored here.
