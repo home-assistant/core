@@ -5,12 +5,14 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyenergiedock import EdAPIError, EdAuthError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant import config_entries
 from homeassistant.components.wws.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.setup import async_setup_component
 
 
 async def test_config_flow(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
@@ -190,6 +192,61 @@ async def test_setup_entry(hass: HomeAssistant) -> None:
     assert mock_entry.state is config_entries.ConfigEntryState.LOADED
 
 
+@pytest.mark.parametrize(
+    ("failed_call", "error", "expected_state"),
+    [
+        (
+            "prices",
+            EdAuthError("Invalid credentials"),
+            config_entries.ConfigEntryState.SETUP_ERROR,
+        ),
+        (
+            "prices",
+            EdAPIError("API unavailable"),
+            config_entries.ConfigEntryState.SETUP_RETRY,
+        ),
+        (
+            "measurements",
+            EdAuthError("Invalid credentials"),
+            config_entries.ConfigEntryState.SETUP_ERROR,
+        ),
+    ],
+)
+async def test_setup_entry_api_errors(
+    hass: HomeAssistant,
+    failed_call: str,
+    error: Exception,
+    expected_state: config_entries.ConfigEntryState,
+) -> None:
+    """Test API errors during setup set the expected config entry state."""
+    mock_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="WestfalenWIND Ökostrom smart",
+        data={"username": "test@example.com", "password": "test-password"},
+        unique_id="test@example.com",
+    )
+    mock_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.wws.DynamiT.async_get_latest_prices",
+            new_callable=AsyncMock,
+            side_effect=error if failed_call == "prices" else None,
+            return_value=[],
+        ),
+        patch(
+            "homeassistant.components.wws.DynamiT.async_get_latest_measurements",
+            new_callable=AsyncMock,
+            side_effect=error if failed_call == "measurements" else None,
+            return_value=[],
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_entry.state is expected_state
+
+
 async def test_setup_entry_fetches_data_on_startup(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -235,6 +292,65 @@ async def test_setup_entry_fetches_data_on_startup(
 
     assert hass.states.get("sensor.wws_price_eur_kwh").state == "0.35"
     assert hass.states.get("sensor.wws_next_price_eur_kwh").state == "0.35"
+    assert hass.states.get("sensor.wws_consumption_kwh").state == "0.03"
+
+
+@pytest.mark.parametrize("error", [EdAPIError("API unavailable"), TimeoutError])
+async def test_measurement_fetch_failure_recovers(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, error: Exception
+) -> None:
+    """Test consumption recovers after a measurement fetch failure."""
+    freezer.move_to(datetime(2024, 1, 1, 12, 7, tzinfo=UTC))
+    assert await async_setup_component(hass, "homeassistant", {})
+    mock_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="WestfalenWIND Ökostrom smart",
+        data={"username": "test@example.com", "password": "test-password"},
+        unique_id="test@example.com",
+    )
+    mock_entry.add_to_hass(hass)
+    prices = [
+        {
+            "start": (start := datetime(2024, 1, 1, 12, minute, tzinfo=UTC)),
+            "end": start + timedelta(minutes=15),
+            "price_eur_kwh": 35,
+        }
+        for minute in (0, 15, 30, 45)
+    ]
+    measurements = [
+        {
+            "start": datetime(2023, 12, 31, 12, 0, tzinfo=UTC),
+            "end": datetime(2023, 12, 31, 12, 15, tzinfo=UTC),
+            "consumption_kwh": 0.03,
+        }
+    ]
+
+    with (
+        patch(
+            "homeassistant.components.wws.DynamiT.async_get_latest_prices",
+            new_callable=AsyncMock,
+            return_value=prices,
+        ),
+        patch(
+            "homeassistant.components.wws.DynamiT.async_get_latest_measurements",
+            new_callable=AsyncMock,
+            side_effect=[error, measurements],
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert hass.states.get("sensor.wws_price_eur_kwh").state == "0.35"
+        assert hass.states.get("sensor.wws_consumption_kwh").state == "unknown"
+
+        await hass.services.async_call(
+            "homeassistant",
+            "update_entity",
+            {"entity_id": "sensor.wws_consumption_kwh"},
+            blocking=True,
+        )
+
+    assert hass.states.get("sensor.wws_price_eur_kwh").state == "0.35"
     assert hass.states.get("sensor.wws_consumption_kwh").state == "0.03"
 
 
