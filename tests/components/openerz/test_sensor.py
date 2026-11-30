@@ -1,5 +1,7 @@
 """Tests for the Open ERZ sensor."""
 
+from dataclasses import replace
+from datetime import date
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -10,7 +12,7 @@ from homeassistant.components.openerz.const import DOMAIN
 from homeassistant.components.openerz.coordinator import SCAN_INTERVAL
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -20,14 +22,15 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import NEXT_PICKUP, set_api_failure
+from .conftest import NEXT_PICKUP, PICKUP, set_api_failure
 
 
+@pytest.mark.freeze_time("2026-12-01 05:00:00+00:00")
 async def test_sensor_state(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    mock_openerz_connector: MagicMock,
+    mock_openerz_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the sensor shows the next pickup date."""
@@ -45,16 +48,30 @@ async def test_sensor_state(
     assert device is not None
     assert device.name == "Paper 8001"
     assert device.entry_type is dr.DeviceEntryType.SERVICE
-    mock_openerz_connector.assert_called_once_with(8001, "paper")
-    mock_openerz_connector.return_value.find_next_pickup.assert_called_once_with(
-        day_offset=365
+    assert state.attributes["device_class"] == "date"
+    # 05:00 UTC is still the previous day in the time zone of Home Assistant
+    mock_openerz_client.return_value.get_next_pickup.assert_called_once_with(
+        "paper", zip_code=8001, days=365, today=date(2026, 11, 30)
     )
 
 
-@pytest.mark.parametrize("failure", ["connection_error", "http_error", "invalid_json"])
+async def test_sensor_no_pickup(
+    hass: HomeAssistant,
+    mock_openerz_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the sensor is unknown when no pickup is scheduled."""
+    mock_openerz_client.return_value.get_next_pickup.return_value = None
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.paper_8001").state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("failure", ["connection_error", "response_error"])
 async def test_sensor_unavailable_when_api_unreachable(
     hass: HomeAssistant,
-    mock_openerz_connector: MagicMock,
+    mock_openerz_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     failure: str,
@@ -62,22 +79,22 @@ async def test_sensor_unavailable_when_api_unreachable(
     """Test the sensor is unavailable during an outage and recovers after it."""
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    connector = mock_openerz_connector.return_value
+    client = mock_openerz_client.return_value
 
-    set_api_failure(mock_openerz_connector, failure)
+    set_api_failure(mock_openerz_client, failure)
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("sensor.paper_8001").state == STATE_UNAVAILABLE
 
-    set_api_failure(mock_openerz_connector, None)
-    connector.find_next_pickup.return_value = "2026-12-23"
+    set_api_failure(mock_openerz_client, None)
+    client.get_next_pickup.return_value = replace(PICKUP, date=date(2026, 12, 23))
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("sensor.paper_8001").state == "2026-12-23"
-    # Every update uses a new connector, so no response is reused
-    assert mock_openerz_connector.call_count == 3
+    # The coordinator keeps one client for all updates
+    assert mock_openerz_client.call_count == 1
 
 
 @pytest.mark.parametrize(
@@ -95,7 +112,7 @@ async def test_sensor_unavailable_when_api_unreachable(
 async def test_yaml_import(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
-    mock_openerz_connector: MagicMock,
+    mock_openerz_client: MagicMock,
     yaml_config: dict[str, str | int],
     entity_id: str,
     title: str,
@@ -120,7 +137,7 @@ async def test_yaml_import(
 
 
 async def test_yaml_import_same_zip_and_type(
-    hass: HomeAssistant, mock_openerz_connector: MagicMock
+    hass: HomeAssistant, mock_openerz_client: MagicMock
 ) -> None:
     """Test named YAML sensors with the same postcode and waste type are all kept."""
     yaml_config = {

@@ -1,11 +1,13 @@
 """Support for OpenERZ API for Zurich city waste disposal system."""
 
+from datetime import date
 from typing import override
 
 import probatio
 
 from homeassistant.components.sensor import (
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
+    SensorDeviceClass,
     SensorEntity,
 )
 from homeassistant.config_entries import SOURCE_IMPORT
@@ -78,6 +80,7 @@ async def async_setup_entry(
 class OpenERZSensor(CoordinatorEntity[OpenERZCoordinator], SensorEntity):
     """Sensor holding the date of the next pickup."""
 
+    _attr_device_class = SensorDeviceClass.DATE
     _attr_has_entity_name = True
     _attr_name = None
 
@@ -95,6 +98,6 @@ class OpenERZSensor(CoordinatorEntity[OpenERZCoordinator], SensorEntity):
 
     @property
     @override
-    def native_value(self) -> str | None:
+    def native_value(self) -> date | None:
         """Return the date of the next pickup."""
-        return self.coordinator.data
+        return self.coordinator.data.date if self.coordinator.data else None

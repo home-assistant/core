@@ -4,10 +4,12 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
+from openerz_api_async import OpenERZClient, OpenERZError
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_NAME
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
@@ -22,7 +24,7 @@ from .const import (
     WASTE_TYPE_NAMES,
     ZIP_CODES,
 )
-from .coordinator import CannotConnect, async_fetch_next_pickup
+from .coordinator import async_get_next_pickup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,11 +69,12 @@ class OpenERZConfigFlow(ConfigFlow, domain=DOMAIN):
             waste_type = user_input[CONF_WASTE_TYPE]
             await self.async_set_unique_id(f"{zip_code}_{waste_type}")
             self._abort_if_unique_id_configured()
+            client = OpenERZClient(async_get_clientsession(self.hass))
             try:
                 # No pickup (None) is accepted: the next year's calendar is
                 # published only toward the end of the year
-                await async_fetch_next_pickup(self.hass, zip_code, waste_type)
-            except CannotConnect:
+                await async_get_next_pickup(client, zip_code, waste_type)
+            except OpenERZError:
                 errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception")
