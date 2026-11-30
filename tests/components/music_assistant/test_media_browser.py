@@ -610,11 +610,40 @@ async def test_search_media_music_class_searches_music(
     assert search_results.result
 
 
+async def test_search_media_channel_class_searches_radio(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test that filtering by channel searches radio stations."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+
+    mock = MockSearchResults(["radio"])
+
+    with patch.object(
+        music_assistant_client.music,
+        "search",
+        return_value=SearchResults(radio=mock.radio),
+    ) as mock_search:
+        search_results = await async_search_media(
+            music_assistant_client,
+            SearchMediaQuery(
+                search_query="HR-Info",
+                media_filter_classes={MediaClass.CHANNEL},
+            ),
+        )
+
+    assert mock_search.call_args.kwargs["media_types"] == [MASSMediaType.RADIO]
+    assert [item.media_content_id for item in search_results.result] == [
+        f"library://radio/{i}" for i in range(5)
+    ]
+
+
 @pytest.mark.parametrize(
     ("media_content_id", "media_filter_classes"),
     [
-        # an artist holds no playlists, so there is nothing to find
+        # an artist holds no playlists or radio stations, so there is nothing to find
         ("library://artist/127", {MediaClass.PLAYLIST}),
+        ("library://artist/127", {MediaClass.CHANNEL}),
         # nothing we can search for is an image
         ("library://artist/127", {MediaClass.IMAGE}),
         (None, {MediaClass.IMAGE}),

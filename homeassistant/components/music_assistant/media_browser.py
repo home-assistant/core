@@ -89,6 +89,7 @@ MEDIA_CLASS_MASS_MEDIA_TYPE_MAP = {
     MediaClass.ALBUM: [MASSMediaType.ALBUM],
     MediaClass.TRACK: [MASSMediaType.TRACK],
     MediaClass.PLAYLIST: [MASSMediaType.PLAYLIST],
+    MediaClass.CHANNEL: [MASSMediaType.RADIO],
     # music is the class a voice assistant picks for a plain "play something"
     # request, so it has to mean music rather than the radio stations we
     # happen to hand back to HA under the same class
