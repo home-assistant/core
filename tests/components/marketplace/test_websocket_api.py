@@ -58,6 +58,7 @@ from .const import (
     FROZEN_TIME,
     REPOSITORY_INTEGRATION,
     REPOSITORY_INTEGRATION_ID,
+    REPOSITORY_PLUGIN,
     REPOSITORY_PLUGIN_ID,
     TOKEN,
     WARNING_ACCEPTANCE,
@@ -1161,6 +1162,57 @@ async def test_repositories_refresh_stops_when_rate_limited(
     assert response["error"]["code"] == "github_rate_limited"
     assert response["error"]["translation_key"] == "github_rate_limited"
     assert update_integration.call_count + update_plugin.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("github_token", "code", "translation_key"),
+    [
+        pytest.param(
+            None, "github_rate_limited", "github_rate_limited", id="anonymous"
+        ),
+        pytest.param(TOKEN, "github_rate_limited", "rate_limited", id="connected"),
+    ],
+)
+async def test_repositories_refresh_stops_at_github_refusal(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    response_mocker: MarketplaceResponses,
+    aioclient_mock: AiohttpClientMocker,
+    code: str,
+    translation_key: str,
+) -> None:
+    """Test GitHub refusing the first repository stops the refresh there.
+
+    A connected account's refusal is kept from a refresh that ignores issues,
+    so it is injected where GitHub answers, not on the repository.
+    """
+    marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID).data.installed = True
+    marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID).data.installed = True
+    for repository in (REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN):
+        url = f"https://api.github.com/repos/{repository}"
+        response_mocker.add(
+            url,
+            mocked_response(
+                url, status=HTTPStatus.FORBIDDEN, json_content=RATE_LIMITED
+            ),
+            keep=True,
+        )
+    calls_before = len(github_api_calls(aioclient_mock))
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "marketplace/repositories/refresh"})
+    response = await client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["code"] == code
+    assert response["error"]["translation_key"] == translation_key
+    # Only the first repository asked GitHub, the second was never refreshed
+    asked = {
+        "/".join(url.parts[2:4])
+        for url in github_api_calls(aioclient_mock)[calls_before:]
+    }
+    assert len(asked) == 1
 
 
 async def test_repository_install(
