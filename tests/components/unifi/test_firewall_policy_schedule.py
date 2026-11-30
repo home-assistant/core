@@ -31,7 +31,7 @@ from homeassistant.components.time import (
     TimeServiceArgument,
 )
 from homeassistant.components.unifi.const import CONF_SITE_ID, DOMAIN
-from homeassistant.components.unifi.coordinator import POLL_INTERVAL
+from homeassistant.components.unifi.coordinator import FIREWALL_POLICY_POLL_INTERVAL
 from homeassistant.const import CONF_HOST, CONTENT_TYPE_JSON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -238,7 +238,7 @@ async def test_schedule_entities_follow_polling(
         "time_range_start": "19:00",
         "time_range_end": "06:30",
     }
-    freezer.tick(POLL_INTERVAL)
+    freezer.tick(FIREWALL_POLICY_POLL_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -316,7 +316,7 @@ async def test_poll_sent_before_a_write_does_not_undo_it(
     )
     controller.hold_gets = True
 
-    freezer.tick(POLL_INTERVAL)
+    freezer.tick(FIREWALL_POLICY_POLL_INTERVAL)
     async_fire_time_changed(hass)
     poll = await controller.held_gets.get()
 
@@ -650,7 +650,7 @@ async def test_switch_turned_off_during_a_poll_that_turns_it_on(
     controller.policy["schedule"] = {**WEEKLY, **changed}
     controller.hold_gets = True
 
-    freezer.tick(POLL_INTERVAL)
+    freezer.tick(FIREWALL_POLICY_POLL_INTERVAL)
     async_fire_time_changed(hass)
     poll = await controller.held_gets.get()
 
