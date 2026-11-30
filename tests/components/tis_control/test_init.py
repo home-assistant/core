@@ -1,12 +1,18 @@
 """Test setting up and unloading TIS Control."""
 
 import asyncio
+from datetime import timedelta
 from unittest.mock import MagicMock
 
-from pytest_homeassistant.common import MockConfigEntry
+from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from tis_smartbus import TISConnectionError
 
-from homeassistant.components.tis_control.const import DOMAIN, MAX_PARALLEL_READS
+from homeassistant.components.tis_control.const import (
+    DOMAIN,
+    MAX_PARALLEL_READS,
+    POLL_INTERVAL,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICES, CONF_HOST, CONF_PORT, STATE_ON
 from homeassistant.core import HomeAssistant
@@ -25,6 +31,46 @@ async def test_setup_and_unload(
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     mock_gateway.close.assert_awaited_once()
+
+
+async def test_unload_stops_a_running_scan(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_gateway: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Unloading while a scan waits on a reply stops the scan before the connection closes."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    read = mock_gateway.read_channels.side_effect
+    release = asyncio.Event()
+    finished = False
+
+    async def slow_read(
+        subnet: int, device: int, timeout: float = 2.0
+    ) -> list[int] | None:
+        nonlocal finished
+        await release.wait()
+        finished = True
+        return await read(subnet, device, timeout)
+
+    mock_gateway.read_channels.side_effect = slow_read
+    freezer.tick(POLL_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    calls = mock_gateway.read_channels.call_count
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    mock_gateway.close.assert_awaited_once()
+    assert not finished
+    assert mock_gateway.read_channels.call_count == calls
 
 
 async def test_setup_retries_when_port_unavailable(

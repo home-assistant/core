@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from tis_smartbus import Telegram, TISGateway, commands as cmd
@@ -52,22 +53,25 @@ class TISHub:
         self._read_slots = asyncio.Semaphore(MAX_PARALLEL_READS)
         # Loop time of the last level telegram heard from each module.
         self._heard: dict[Address, float] = {}
-        self._scanning = False
+        self._scan: asyncio.Task[None] | None = None
 
     async def async_start(self) -> None:
-        """Start listening to the bus and read every module once."""
+        """Start listening to the bus, read every module once, then keep reading them."""
         self._unsubs.append(self.gateway.add_listener(self._on_telegram))
+        await self._async_scan()
         self._unsubs.append(
             async_track_time_interval(
-                self.hass, self._async_poll, POLL_INTERVAL, name="TIS Control poll"
+                self.hass, self._start_scan, POLL_INTERVAL, name="TIS Control poll"
             )
         )
-        await self._async_poll()
 
     async def async_stop(self) -> None:
-        """Stop listening and close the connection."""
+        """Stop listening, stop a scan in progress, then close the connection."""
         while self._unsubs:
             self._unsubs.pop()()
+        if self._scan is not None:
+            self._scan.cancel()
+            await asyncio.wait([self._scan])
         await self.gateway.close()
 
     @callback
@@ -85,23 +89,26 @@ class TISHub:
         """Return whether the module answered its last read."""
         return self.online.get(address, False)
 
-    async def _async_poll(self, _now: datetime | None = None) -> None:
-        """Read every module to learn which ones answer.
+    @callback
+    def _start_scan(self, _now: datetime | None = None) -> None:
+        """Start a scan, unless the previous one is still running.
 
-        A scan of many silent modules can outlast POLL_INTERVAL, and the timer does not wait for the
-        previous run, so a scan that is still running makes the next tick skip instead of queueing
-        another batch of reads.
+        A scan of many silent modules can outlast POLL_INTERVAL, and the timer does not wait for it,
+        so a running scan makes this tick skip instead of queueing another batch of reads. The scan
+        is a task so that async_stop can stop it before the connection closes.
         """
-        if self._scanning:
+        if self._scan is not None and not self._scan.done():
             _LOGGER.debug("Previous TIS scan still running, skipping this one")
             return
-        self._scanning = True
-        try:
-            await asyncio.gather(
-                *(self._async_check(address) for address in sorted(self._modules))
-            )
-        finally:
-            self._scanning = False
+        self._scan = self.entry.async_create_background_task(
+            self.hass, self._async_scan(), "TIS Control scan"
+        )
+
+    async def _async_scan(self) -> None:
+        """Read every module to learn which ones answer."""
+        await asyncio.gather(
+            *(self._async_check(address) for address in sorted(self._modules))
+        )
 
     async def _async_check(self, address: Address) -> None:
         """Read one module and record whether it answers.
@@ -114,7 +121,7 @@ class TISHub:
         async with self._read_slots:  # a few at a time: each timeout runs from its send
             sent = self.hass.loop.time()
             levels = await self.gateway.read_channels(*address)
-        if levels is None and self._heard.get(address, float("-inf")) >= sent:
+        if levels is None and self._heard.get(address, -math.inf) >= sent:
             return
         was_online = self.online.get(address)
         self.online[address] = levels is not None
