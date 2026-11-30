@@ -1754,3 +1754,37 @@ async def test_coordinator_reaches_back_for_lagging_hourly_cost(
     assert mock_opower_api.async_get_cost_reads.await_args.args[2] == datetime(
         2023, 4, 16, 12, tzinfo=tz
     )
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_resumes_from_a_far_back_row(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test compensation whose last row is long before the window continues its sum instead of restarting."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    kwh = UnitOfEnergy.KILO_WATT_HOUR
+    far_back = dt_util.as_utc(datetime(2023, 1, 1, 8)) - timedelta(days=70)
+    async_add_external_statistics(
+        hass, _metadata(CONSUMPTION_ID, kwh), [_stat(8, 1.0, 1.0)]
+    )
+    async_add_external_statistics(hass, _metadata(RETURN_ID, kwh), [_stat(8, 0.0, 0.0)])
+    async_add_external_statistics(hass, _metadata(COST_ID), [_stat(8, 0.5, 0.5)])
+    async_add_external_statistics(
+        hass,
+        _metadata(COMPENSATION_ID),
+        [StatisticData(start=far_back, state=5.0, sum=5.0)],
+    )
+    await async_wait_recording_done(hass)
+
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(8, 1.0, 0.5),
+        _hour_read(9, 1.0, -0.3),
+    ]
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {COMPENSATION_ID})
+    assert [s["sum"] for s in stats[COMPENSATION_ID]] == pytest.approx([5.0, 5.0, 5.3])
