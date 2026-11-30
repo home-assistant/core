@@ -7,6 +7,7 @@ from typing import Any, override
 from pyfibaro.fibaro_device import DeviceModel
 
 from homeassistant.const import ATTR_ARMED, ATTR_BATTERY_LEVEL
+from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity
 from homeassistant.util import slugify
 
@@ -21,21 +22,28 @@ class FibaroEntity(Entity):
     _attr_should_poll = False
 
     def __init__(
-        self, fibaro_device: DeviceModel, controller: FibaroController
+        self,
+        fibaro_device: DeviceModel,
+        controller: FibaroController,
+        use_child_device_info: bool = False,
     ) -> None:
         """Initialize the device."""
         self.fibaro_device = fibaro_device
         self.controller = controller
 
         room_name = controller.get_room_name(fibaro_device.room_id)
-        self.ha_id = f"{slugify(room_name)}_{slugify(fibaro_device.name)}_{fibaro_device.fibaro_id}"
 
         self._attr_name = f"{room_name} {fibaro_device.name}"
         self._attr_unique_id = (
             f"{slugify(controller.hub_serial)}.{fibaro_device.fibaro_id}"
         )
 
-        self._attr_device_info = self.controller.get_device_info(fibaro_device)
+        if use_child_device_info:
+            self._attr_device_info = self.controller.get_child_device_info(
+                fibaro_device
+            )
+        else:
+            self._attr_device_info = self.controller.get_device_info(fibaro_device)
         # propagate hidden attribute set in fibaro home center to HA
         if not fibaro_device.visible:
             self._attr_entity_registry_visible_default = False
@@ -49,9 +57,18 @@ class FibaroEntity(Entity):
             )
         )
 
+        # Calculate initial state
+        self._async_update_data()
+
     def _update_callback(self, fibaro_device: DeviceModel) -> None:
-        """Update the state."""
-        self.schedule_update_ha_state(True)
+        """Update and write the state by delegating to the event loop."""
+
+        @callback
+        def update_and_write() -> None:
+            self._async_update_data()
+            self.async_write_ha_state()
+
+        self.hass.loop.call_soon_threadsafe(update_and_write)
 
     @property
     def level(self) -> int | None:
@@ -121,7 +138,7 @@ class FibaroEntity(Entity):
 
         return attr
 
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the available state of the entity."""
         if self.fibaro_device.has_dead:
             self._attr_available = not self.fibaro_device.dead

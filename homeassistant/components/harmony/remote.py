@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 import json
 import logging
+from pathlib import Path
 from typing import Any, override
 
 from homeassistant.components.remote import (
@@ -25,6 +26,8 @@ from .const import (
     ATTR_ACTIVITY_STARTING,
     ATTR_DEVICES_LIST,
     ATTR_LAST_ACTIVITY,
+    CONF_ACTIVITY,
+    CONF_DELAY_SECS,
     DOMAIN,
     HARMONY_OPTIONS_UPDATE,
     PREVIOUS_ACTIVE_ACTIVITY,
@@ -32,6 +35,7 @@ from .const import (
 from .data import HarmonyConfigEntry, HarmonyData
 from .entity import HarmonyEntity
 from .subscriber import HarmonyCallback
+from .util import config_file_path
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,11 +53,12 @@ async def async_setup_entry(
 
     _LOGGER.debug("HarmonyData : %s", data)
 
-    default_activity: str | None = entry.options.get(ATTR_ACTIVITY)
-    delay_secs: float = entry.options.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
+    default_activity: str | None = entry.options.get(CONF_ACTIVITY)
+    delay_secs: float = entry.options.get(CONF_DELAY_SECS, DEFAULT_DELAY_SECS)
 
-    harmony_conf_file = hass.config.path(f"harmony_{entry.unique_id}.conf")
-    device = HarmonyRemote(data, default_activity, delay_secs, harmony_conf_file)
+    device = HarmonyRemote(
+        data, default_activity, delay_secs, config_file_path(hass, entry.unique_id)
+    )
     async_add_entities([device])
 
 
@@ -81,11 +86,11 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
 
     async def _async_update_options(self, data: dict[str, Any]) -> None:
         """Change options when the options flow does."""
-        if ATTR_DELAY_SECS in data:
-            self.delay_secs = data[ATTR_DELAY_SECS]
+        if CONF_DELAY_SECS in data:
+            self.delay_secs = data[CONF_DELAY_SECS]
 
-        if ATTR_ACTIVITY in data:
-            self.default_activity = data[ATTR_ACTIVITY]
+        if CONF_ACTIVITY in data:
+            self.default_activity = data[CONF_ACTIVITY]
 
     def _setup_callbacks(self) -> None:
         self.async_on_remove(
@@ -257,6 +262,7 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
             return
 
         try:
+            Path(self._config_path).parent.mkdir(parents=True, exist_ok=True)
             with open(self._config_path, "w+", encoding="utf-8") as file_out:
                 json.dump(json_config, file_out, sort_keys=True, indent=4)
         except OSError as exc:
