@@ -113,10 +113,26 @@ async def test_empty_response_is_retried(
         "remaining": "0",
     }
     mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    with (
+        patch(
+            "homeassistant.components.tado.coordinator.dt_util.now",
+            return_value=datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+        ),
+        patch("homeassistant.config_entries.async_call_later") as mock_call,
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert len(mock_call.mock_calls) == 1
+    _, retry_after, _ = mock_call.mock_calls[0][1]
+    assert (
+        timedelta(hours=5).total_seconds()
+        <= retry_after
+        < timedelta(hours=5, milliseconds=500).total_seconds()
+    )
 
 
 @pytest.mark.parametrize(

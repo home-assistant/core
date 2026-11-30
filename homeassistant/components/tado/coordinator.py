@@ -122,7 +122,8 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._calculate_update_interval()
             raise UpdateFailed(
                 "Tado returned no home information, the daily API call limit has "
-                "most likely been reached"
+                "most likely been reached",
+                retry_after=self._current_interval,
             )
 
         tado_home = tado_home_call["homes"][0]
