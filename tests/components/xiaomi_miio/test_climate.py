@@ -10,23 +10,19 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.xiaomi_miio.const import CONF_FLOW_TYPE, DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
     CONF_DEVICE,
     CONF_HOST,
     CONF_MAC,
     CONF_MODEL,
     CONF_TOKEN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -119,8 +115,8 @@ async def test_set_temperature(
     await setup_component(hass, model_code)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 24},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 24},
         blocking=True,
     )
     mock_heater.set_target_temperature.assert_called_once_with(24)
@@ -134,8 +130,8 @@ async def test_set_temperature_fahrenheit(
     await setup_component(hass, model_code)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 75},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 75},
         blocking=True,
     )
     # 75 °F is 23.9 °C
@@ -157,8 +153,12 @@ async def test_set_temperature_with_hvac_mode(
     await setup_component(hass, model_code)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 24, ATTR_HVAC_MODE: hvac_mode},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 24,
+            ClimateServiceArgument.HVAC_MODE: hvac_mode,
+        },
         blocking=True,
     )
     getattr(mock_heater, method).assert_called_once_with()
@@ -176,10 +176,18 @@ async def test_setup_without_unique_id(
 @pytest.mark.parametrize(
     ("service", "data", "method"),
     [
-        (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.HEAT}, "on"),
-        (SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.OFF}, "off"),
-        (SERVICE_TURN_ON, {}, "on"),
-        (SERVICE_TURN_OFF, {}, "off"),
+        (
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            "on",
+        ),
+        (
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            "off",
+        ),
+        (ClimateService.TURN_ON, {}, "on"),
+        (ClimateService.TURN_OFF, {}, "off"),
     ],
 )
 async def test_power(
@@ -195,7 +203,7 @@ async def test_power(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **data},
         blocking=True,
     )
     getattr(mock_heater, method).assert_called_once_with()
@@ -210,8 +218,8 @@ async def test_command_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 24},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 24},
             blocking=True,
         )
     assert exc_info.value.translation_key == "heater_command_failed"
