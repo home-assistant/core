@@ -111,7 +111,12 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Checking rate limit")
             ratelimit = self.get_rate_limit()
             if ratelimit.get("remaining") == "0":
-                raise UpdateFailed(f"Tado API rate limit reached: {err}") from err
+                self.data["rate_limit"] = ratelimit
+                self._calculate_update_interval()
+                raise UpdateFailed(
+                    f"Tado API rate limit reached: {err}",
+                    retry_after=self._current_interval,
+                ) from err
             raise UpdateFailed(f"Error during Tado setup: {err}") from err
 
         if "homes" not in tado_home_call or not tado_home_call["homes"]:

@@ -11,6 +11,7 @@ from freezegun.api import FrozenDateTimeFactory
 from PyTado.http import Http
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from requests import HTTPError
 import requests_mock
 
 from homeassistant.components.tado import DOMAIN
@@ -93,20 +94,23 @@ async def test_refresh_token_threading_lock(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    "me_response",
+    ("get_me_response", "get_me_side_effect"),
     [
-        pytest.param({}, id="missing-homes"),
-        pytest.param({"homes": []}, id="empty-homes"),
+        pytest.param({}, None, id="missing-homes"),
+        pytest.param({"homes": []}, None, id="empty-homes"),
+        pytest.param(None, HTTPError("Too many requests"), id="rate-limit-error"),
     ],
 )
 async def test_empty_response_is_retried(
     hass: HomeAssistant,
     mock_tado_api: MagicMock,
     mock_config_entry: MockConfigEntry,
-    me_response: dict[str, list[dict[str, int | str]]],
+    get_me_response: dict[str, list[dict[str, int | str]]] | None,
+    get_me_side_effect: HTTPError | None,
 ) -> None:
     """Test that an empty response from Tado is retried instead of raising."""
-    mock_tado_api.get_me.return_value = me_response
+    mock_tado_api.get_me.return_value = get_me_response
+    mock_tado_api.get_me.side_effect = get_me_side_effect
     mock_tado_api.rate_limit_info.return_value = {
         "per-day": "1000",
         "window-seconds": "86400",
