@@ -14,20 +14,12 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.apple_tv import RECONNECT_INTERVAL
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
@@ -81,8 +73,8 @@ async def test_reconnect_after_wake_from_standby(
     # after the reconnect signal was already sent.
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_atv.remote_control.play.assert_awaited()
@@ -439,8 +431,8 @@ async def test_command_while_reconnecting_raises(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_MEDIA_PLAY,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            MediaPlayerService.MEDIA_PLAY,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
     mock_atv.remote_control.play.assert_not_awaited()
@@ -449,11 +441,11 @@ async def test_command_while_reconnecting_raises(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_ID: "https://example.com/video.mp4",
-                ATTR_MEDIA_CONTENT_TYPE: "url",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "https://example.com/video.mp4",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "url",
             },
             blocking=True,
         )
@@ -462,14 +454,14 @@ async def test_command_while_reconnecting_raises(
     # The power commands skip a cleared transport as well, so they must fail
     # rather than report success for a change that never reached the device
     for service, method in (
-        (SERVICE_TURN_ON, mock_atv.power.turn_on),
-        (SERVICE_TURN_OFF, mock_atv.power.turn_off),
+        (MediaPlayerService.TURN_ON, mock_atv.power.turn_on),
+        (MediaPlayerService.TURN_OFF, mock_atv.power.turn_off),
     ):
         with pytest.raises(HomeAssistantError):
             await hass.services.async_call(
                 MEDIA_PLAYER_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: ENTITY_ID},
+                {TargetKey.ENTITY_ID: ENTITY_ID},
                 blocking=True,
             )
         method.assert_not_awaited()
@@ -480,8 +472,8 @@ async def test_command_while_reconnecting_raises(
     # Once the replacement is connected the same command goes through
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_atv.remote_control.play.assert_awaited()
