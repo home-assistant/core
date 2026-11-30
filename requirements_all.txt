@@ -2912,7 +2912,7 @@ python-songpal==0.16.2
 python-swisscom-internet-box==0.2.0
 
 # homeassistant.components.tado
-python-tado==0.18.16
+python-tado==0.18.17
 
 # homeassistant.components.technove
 python-technove==2.1.3
