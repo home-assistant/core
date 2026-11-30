@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothScanningMode
 from homeassistant.components.shelly.const import CONF_BLE_SCANNER_MODE, BLEScannerMode
-from homeassistant.config_entries import ConfigEntryDisabler
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .. import init_integration, inject_rpc_device_event
@@ -219,11 +219,9 @@ async def test_scanner_skipped_when_bluetooth_entry_disabled(
         unique_id="12:34:56:78:9A:BE",
         disabled_by=ConfigEntryDisabler.USER,
     ).add_to_hass(hass)
-    with patch(
-        "homeassistant.components.shelly.coordinator.async_connect_scanner"
-    ) as connect_mock:
-        await init_integration(
-            hass, 2, options={CONF_BLE_SCANNER_MODE: BLEScannerMode.ACTIVE}
-        )
+    entry = await init_integration(
+        hass, 2, options={CONF_BLE_SCANNER_MODE: BLEScannerMode.ACTIVE}
+    )
+    assert entry.state is ConfigEntryState.LOADED
     assert mock_rpc_device.initialized is True
-    connect_mock.assert_not_called()
+    assert bluetooth.async_scanner_by_source(hass, "12:34:56:78:9A:BE") is None
