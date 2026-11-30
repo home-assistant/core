@@ -19,7 +19,7 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     diagnostics: dict[str, Any] = {
-        "entry_data": async_redact_data(dict(entry.data), TO_REDACT),
+        "entry_data": async_redact_data(entry.data, TO_REDACT),
     }
 
     # An entry that is not loaded has no coordinator, so report the entry alone.
