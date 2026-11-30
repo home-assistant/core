@@ -16,6 +16,7 @@ from homeassistant.components.camera import (
     async_get_image,
     async_get_stream_source,
 )
+from homeassistant.components.stream import CONF_USE_WALLCLOCK_AS_TIMESTAMPS
 from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -169,6 +170,10 @@ async def test_image_from_stream(
 
     assert image.content == b"frame"
     assert mock_create_stream.call_args.args[1] == STREAM_URL
+    # The video of some printers has timestamps that jump.
+    assert mock_create_stream.call_args.kwargs["options"] == {
+        CONF_USE_WALLCLOCK_AS_TIMESTAMPS: True
+    }
 
 
 @pytest.mark.usefixtures("mock_stream_camera")
@@ -224,3 +229,35 @@ async def test_mjpeg_from_stream_without_images(
         body = await response.read()
 
     assert b"frame" not in body
+
+
+async def test_webrtc_provider_follows_stream(
+    hass: HomeAssistant,
+    mock_stream_camera: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the camera looks for a WebRTC provider when the stream comes or goes."""
+    mock_stream_camera.state = replace(
+        mock_stream_camera.state, camera_stream_enabled=False
+    )
+    mock_stream_camera.camera_stream_url = None
+    await setup_integration(hass, mock_config_entry)
+
+    with patch(
+        "homeassistant.components.bambu_lab.camera.BambuLabStreamCamera"
+        ".async_refresh_providers"
+    ) as mock_refresh_providers:
+        # Nothing about the stream changed.
+        push_update(mock_stream_camera)
+        await hass.async_block_till_done()
+        assert mock_refresh_providers.call_count == 0
+
+        mock_stream_camera.camera_stream_url = STREAM_URL
+        push_update(mock_stream_camera)
+        await hass.async_block_till_done()
+        assert mock_refresh_providers.call_count == 1
+
+        mock_stream_camera.camera_stream_url = None
+        push_update(mock_stream_camera)
+        await hass.async_block_till_done()
+        assert mock_refresh_providers.call_count == 2

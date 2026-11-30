@@ -7,7 +7,8 @@ from typing import override
 from aiobambulab import BambuLabClient, BambuLabError
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
-from homeassistant.core import HomeAssistant
+from homeassistant.components.stream import CONF_USE_WALLCLOCK_AS_TIMESTAMPS
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BambuLabConfigEntry
@@ -66,6 +67,27 @@ class BambuLabStreamCamera(BambuLabCamera):
     """The camera of a printer that serves a video stream."""
 
     _attr_supported_features = CameraEntityFeature.STREAM
+
+    def __init__(self, client: BambuLabClient) -> None:
+        """Initialize the camera."""
+        super().__init__(client)
+        # The video of some printers starts at zero and then jumps by hours.
+        self.stream_options[CONF_USE_WALLCLOCK_AS_TIMESTAMPS] = True
+        self._stream_url = client.camera_stream_url
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Follow whether the printer serves its video stream."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self._client.add_listener(self._async_stream_changed))
+
+    @callback
+    def _async_stream_changed(self) -> None:
+        """Look for a WebRTC provider again when the video stream comes or goes."""
+        if (stream_url := self._client.camera_stream_url) == self._stream_url:
+            return
+        self._stream_url = stream_url
+        self.hass.async_create_task(self.async_refresh_providers())
 
     @override
     @property
