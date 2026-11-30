@@ -354,10 +354,7 @@ class TISSwitch(SwitchEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_send_failed",
-                translation_placeholders={
-                    "entity": str(self.entity_id),
-                    "error": str(err),
-                },
+                translation_placeholders={"entity": str(self.entity_id)},
             ) from err
 
         self._async_handle_command_result(result, is_on)

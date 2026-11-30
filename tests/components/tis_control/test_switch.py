@@ -303,10 +303,7 @@ async def test_send_error_raises_translated_error(
     getattr(tis_switch, method).assert_awaited_once()
     assert error.translation_domain == DOMAIN
     assert error.translation_key == "command_send_failed"
-    assert error.translation_placeholders == {
-        "entity": ENTITY_ID,
-        "error": "Network unreachable",
-    }
+    assert error.translation_placeholders == {"entity": ENTITY_ID}
     # Nothing reached the device, so the entity is marked unavailable.
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
