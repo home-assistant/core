@@ -143,7 +143,7 @@ async def init_integration(
         if mock_rate_limit
         else nullcontext()
     )
-    with requests_mock.mock() as m, rate_limit_context:
+    with rate_limit_context, requests_mock.mock() as m:
         m.post(
             "https://auth.tado.com/oauth/token",
             text=await async_load_fixture(hass, token_fixture, DOMAIN),
