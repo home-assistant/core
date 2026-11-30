@@ -1549,6 +1549,7 @@ class Repository:
                 raise GitHubAnonymousRateLimitError from exception
             # Like every other GitHub call, the Marketplace pauses until the
             # rate limit check finds requests left
+            self.marketplace.github_rate_limit_refusals += 1
             self.marketplace.disable(DisabledReason.RATE_LIMIT)
             raise GitHubRateLimitError from exception
         except GitHubAuthenticationException as exception:

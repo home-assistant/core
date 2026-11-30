@@ -7,7 +7,7 @@ import probatio
 from homeassistant.components import websocket_api
 import homeassistant.helpers.config_validation as cv
 
-from ..enums import DisabledReason, MarketplaceSignal
+from ..enums import MarketplaceSignal
 from ..exceptions import (
     AppRepositoryError,
     CoreRepositoryError,
@@ -176,6 +176,7 @@ async def marketplace_repositories_refresh(
     """
     failed: list[str] = []
     for repository in marketplace.repositories.list_installed:
+        refusals = marketplace.github_rate_limit_refusals
         try:
             await repository.update_repository(ignore_issues=True, force=True)
         except GitHubRateLimitError as exception:
@@ -186,8 +187,8 @@ async def marketplace_repositories_refresh(
             continue
         else:
             # A connected account's refusal is kept from a refresh that ignores
-            # issues, it pauses the Marketplace instead
-            if marketplace.system.disabled_reason != DisabledReason.RATE_LIMIT:
+            # issues, only the count shows GitHub refused this one
+            if marketplace.github_rate_limit_refusals == refusals:
                 continue
             rate_limit_key = GitHubRateLimitError.rate_limit_translation_key
 

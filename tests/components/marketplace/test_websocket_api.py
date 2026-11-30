@@ -22,6 +22,7 @@ from homeassistant.components.marketplace.const import (
     WARNING_VERSION,
 )
 from homeassistant.components.marketplace.enums import (
+    DisabledReason,
     MarketplaceSignal,
     RepositoryCategory,
 )
@@ -1213,6 +1214,31 @@ async def test_repositories_refresh_stops_at_github_refusal(
         for url in github_api_calls(aioclient_mock)[calls_before:]
     }
     assert len(asked) == 1
+
+
+async def test_repositories_refresh_while_paused_for_the_reserve(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a pause that only keeps a reserve of requests does not stop it."""
+    marketplace.disable(DisabledReason.RATE_LIMIT)
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    integration.data.installed = True
+    plugin.data.installed = True
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(integration, "update_repository") as update_integration,
+        patch.object(plugin, "update_repository") as update_plugin,
+    ):
+        await client.send_json_auto_id({"type": "marketplace/repositories/refresh"})
+        response = await client.receive_json()
+
+    assert response["success"]
+    update_integration.assert_called_once()
+    update_plugin.assert_called_once()
 
 
 async def test_repository_install(
