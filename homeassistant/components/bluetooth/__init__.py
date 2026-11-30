@@ -385,6 +385,11 @@ async def async_update_device(
         device_registry.async_update_device(device_entry.id, **kwargs)
 
 
+# A source entry can connect its scanner while its setup is in progress.
+# The reload waits for that setup to finish.
+_SOURCE_RELOAD_STATES = (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry for a bluetooth scanner."""
     if source_entry_id := entry.data.get(CONF_SOURCE_CONFIG_ENTRY_ID):
@@ -419,7 +424,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             details,
             entry.data.get(CONF_SOURCE_DEVICE_ID),
         )
-        if source_entry.state is ConfigEntryState.LOADED and not _get_manager(
+        if source_entry.state in _SOURCE_RELOAD_STATES and not _get_manager(
             hass
         ).async_scanner_by_source(address):
             # The source entry skipped the scanner while this entry was
@@ -475,7 +480,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         entry.disabled_by
         and (source_entry_id := entry.data.get(CONF_SOURCE_CONFIG_ENTRY_ID))
         and (source_entry := hass.config_entries.async_get_entry(source_entry_id))
-        and source_entry.state is ConfigEntryState.LOADED
+        and source_entry.state in _SOURCE_RELOAD_STATES
     ):
         # Reload the source entry so it releases the scanner and the device
         hass.config_entries.async_schedule_reload(source_entry_id)

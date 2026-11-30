@@ -3820,12 +3820,16 @@ async def test_remote_scanner_enabled(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "source_state",
+    [ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS],
+)
 @pytest.mark.usefixtures("enable_bluetooth")
 async def test_toggle_remote_scanner_entry_reloads_source(
-    hass: HomeAssistant,
+    hass: HomeAssistant, source_state: ConfigEntryState
 ) -> None:
     """Test toggling a remote scanner entry reloads the source entry."""
-    source_entry = MockConfigEntry(domain="test", state=ConfigEntryState.LOADED)
+    source_entry = MockConfigEntry(domain="test", state=source_state)
     source_entry.add_to_hass(hass)
     connector = HaBluetoothConnector(
         MockBleakClient, "mock_bleak_client", lambda: False
