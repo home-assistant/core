@@ -65,7 +65,7 @@ pyopenssl==26.4.0
 pyroute2==0.9.6
 pyserial==3.5
 pyspeex-noise==1.0.2
-python-otbr-api==3.1.0
+python-otbr-api==3.2.0
 python-slugify==9.2.0
 PyTurboJPEG==1.8.3
 PyYAML==6.0.4
