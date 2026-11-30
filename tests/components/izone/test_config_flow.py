@@ -3353,3 +3353,56 @@ async def test_homekit_legacy_conflict_records_ignore_rediscovery_key(
     assert removed[0].discovery_keys == {"zeroconf": (key,)}
     assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
     assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@DISCOVERY_SOURCES
+async def test_discovery_updates_default_legacy_title_without_replacing_identity(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    disabled_legacy_registry: tuple[
+        MockConfigEntry, dr.DeviceEntry | None, er.RegistryEntry
+    ],
+    context: dict,
+    discovery_data: dict | SimpleNamespace,
+    mock_discovery_service: Mock,
+) -> None:
+    """Discovery renames the default legacy title while retaining its registry identity."""
+    legacy, _, climate = disabled_legacy_registry
+    original_entry_id = legacy.entry_id
+    hass.config_entries.async_update_entry(legacy, title="iZone Aircon")
+    devices_before = {
+        device.id: device.name_by_user
+        for device in dr.async_entries_for_config_entry(
+            device_registry, legacy.entry_id
+        )
+    }
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context=context.copy(), data=deepcopy(discovery_data)
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == "000000001"
+    assert legacy.entry_id == original_entry_id
+    assert legacy.title == "iZone 000000001"
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.data == {"preserved_data": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.state is ConfigEntryState.NOT_LOADED
+    assert DOMAIN not in hass.config.components
+    restored = entity_registry.async_get(climate.entity_id)
+    assert restored is not None
+    assert restored.config_entry_id == legacy.entry_id
+    assert restored.name == "My AC"
+    assert restored.device_id == climate.device_id
+    assert {
+        device.id: device.name_by_user
+        for device in dr.async_entries_for_config_entry(
+            device_registry, legacy.entry_id
+        )
+    } == devices_before
+    mock_discovery_service.create_controller.assert_not_called()
