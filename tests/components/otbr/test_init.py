@@ -12,7 +12,7 @@ import python_otbr_api
 from zeroconf.asyncio import AsyncServiceInfo
 
 from homeassistant.components import otbr, thread
-from homeassistant.components.thread import discovery
+from homeassistant.components.thread import async_get_dataset_lock, discovery
 from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -258,6 +258,9 @@ async def test_import_insecure_dataset(
 
 
 @pytest.mark.parametrize(
+    "failing_read", ["get_extended_address", "get_active_dataset_tlvs"]
+)
+@pytest.mark.parametrize(
     "error",
     [
         TimeoutError,
@@ -266,9 +269,12 @@ async def test_import_insecure_dataset(
     ],
 )
 async def test_config_entry_not_ready(
-    hass: HomeAssistant, get_active_dataset_tlvs: AsyncMock, error
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    failing_read: str,
+    error: type[Exception],
 ) -> None:
-    """Test raising ConfigEntryNotReady ."""
+    """Test raising ConfigEntryNotReady, before the dataset lock and under it."""
 
     config_entry = MockConfigEntry(
         data=CONFIG_ENTRY_DATA_MULTIPAN,
@@ -278,7 +284,7 @@ async def test_config_entry_not_ready(
         unique_id=TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
     )
     config_entry.add_to_hass(hass)
-    get_active_dataset_tlvs.side_effect = error
+    request.getfixturevalue(failing_read).side_effect = error
     assert not await hass.config_entries.async_setup(config_entry.entry_id)
 
 
@@ -313,6 +319,44 @@ async def test_border_agent_id_not_supported(
     assert not issue_registry.async_get_issue(
         domain=otbr.DOMAIN,
         issue_id=f"get_get_border_agent_id_unsupported_{config_entry.entry_id}",
+    )
+
+
+@pytest.mark.usefixtures("multiprotocol_addon_manager_mock")
+async def test_setup_waits_for_the_dataset_lock(
+    hass: HomeAssistant, get_active_dataset_tlvs: AsyncMock
+) -> None:
+    """Setup reads the router and stores its dataset under the dataset lock."""
+    config_entry = MockConfigEntry(
+        data=CONFIG_ENTRY_DATA_MULTIPAN,
+        domain=otbr.DOMAIN,
+        options={},
+        title="My OTBR",
+        unique_id=TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.thread.dataset_store.DatasetStore.async_add"
+    ) as mock_add:
+        async with async_get_dataset_lock(hass):
+            task = hass.async_create_task(
+                hass.config_entries.async_setup(config_entry.entry_id)
+            )
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert not task.done()
+            get_active_dataset_tlvs.assert_not_awaited()
+            mock_add.assert_not_called()
+
+        assert await task
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    mock_add.assert_called_once_with(
+        otbr.DOMAIN,
+        DATASET_CH16.hex(),
+        TEST_BORDER_AGENT_ID.hex(),
+        TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
     )
 
 

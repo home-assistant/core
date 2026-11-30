@@ -9,7 +9,7 @@ from homeassistant.components.homeassistant_hardware.helpers import (
     async_notify_firmware_info,
     async_register_firmware_info_provider,
 )
-from homeassistant.components.thread import async_add_dataset
+from homeassistant.components.thread import async_add_dataset, async_get_dataset_lock
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryError,
@@ -51,7 +51,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
     otbrdata = OTBRData(entry.data["url"], api, entry.entry_id)
     try:
         border_agent_id = await otbrdata.get_border_agent_id()
-        dataset_tlvs = await otbrdata.get_active_dataset_tlvs()
         extended_address = await otbrdata.get_extended_address()
     except GetBorderAgentIdNotSupported as err:
         ir.async_create_issue(
@@ -77,15 +76,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
             translation_domain=DOMAIN, translation_key="cannot_connect"
         ) from err
     await update_unique_id(hass, entry, border_agent_id)
-    if dataset_tlvs:
-        await update_issues(hass, otbrdata, dataset_tlvs)
-        await async_add_dataset(
-            hass,
-            DOMAIN,
-            dataset_tlvs.hex(),
-            preferred_border_agent_id=border_agent_id.hex(),
-            preferred_extended_address=extended_address.hex(),
-        )
+    # No other writer may land between the dataset read and the store write;
+    # the reads above stay outside, so an unreachable router holds no one up.
+    async with async_get_dataset_lock(hass):
+        try:
+            dataset_tlvs = await otbrdata.get_active_dataset_tlvs()
+        except (
+            HomeAssistantError,
+            aiohttp.ClientError,
+            TimeoutError,
+        ) as err:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from err
+        if dataset_tlvs:
+            await update_issues(hass, otbrdata, dataset_tlvs)
+            await async_add_dataset(
+                hass,
+                DOMAIN,
+                dataset_tlvs.hex(),
+                preferred_border_agent_id=border_agent_id.hex(),
+                preferred_extended_address=extended_address.hex(),
+            )
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     entry.runtime_data = otbrdata
