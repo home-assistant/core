@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import SolarEdgeV2Coordinator
 from .types import SolarEdgeConfigEntry
-from .v2_runtime import INVENTORY, PERIODS
+from .v2_runtime import INVENTORY, PERIODS, battery_serials
 
 SENSOR_TYPES = [
     SensorEntityDescription(
@@ -253,8 +253,9 @@ async def async_setup_entry(
     def discover_batteries() -> None:
         """Add serial-bound entities once, including recovered inventory."""
         battery_entities = []
-        for device in (coordinator.state["inventory"] or {}).get("batteries", []):
-            serial = device["serialNumber"]
+        for serial in battery_serials(
+            coordinator.state["inventory"], active_only=False
+        ):
             for description in BATTERY_SENSOR_TYPES:
                 identity = (serial, description.key)
                 if identity in discovered:
@@ -352,11 +353,8 @@ class SolarEdgeV2Sensor(CoordinatorEntity[SolarEdgeV2Coordinator], SensorEntity)
     @override
     def available(self) -> bool:
         """Unsupported current readings stay unavailable, not fabricated zero."""
-        if self.serial and not any(
-            device["serialNumber"] == self.serial and device.get("active", True)
-            for device in (self.coordinator.state["inventory"] or {}).get(
-                "batteries", []
-            )
+        if self.serial and self.serial not in battery_serials(
+            self.coordinator.state["inventory"]
         ):
             return False
         return not self.unsupported and super().available

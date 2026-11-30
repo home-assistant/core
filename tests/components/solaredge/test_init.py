@@ -1,6 +1,6 @@
 """Tests for the SolarEdge integration."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientError
 import pytest
@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.recorder import Recorder
+from homeassistant.components.solaredge import async_remove_config_entry_device
 from homeassistant.components.solaredge.const import CONF_SITE_ID, DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_API_KEY, CONF_PASSWORD, CONF_USERNAME
@@ -126,3 +127,24 @@ async def test_remove_device(
     response = await client.remove_device(device_entry.id)
     assert response["success"]
     assert device_registry.async_get(device_entry.id) is None
+
+
+async def test_remove_device_v2(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """The site and active batteries cannot be removed; stale devices can."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_SITE_ID: "123", "api_version": 2})
+    entry.add_to_hass(hass)
+    coordinator = Mock(
+        state={"inventory": {"batteries": [{"serialNumber": "B1", "active": True}]}}
+    )
+    entry.runtime_data = {"v2_coordinator": coordinator}
+
+    def device(identifier: str) -> dr.DeviceEntry:
+        return device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, identifier)}
+        )
+
+    assert not await async_remove_config_entry_device(hass, entry, device("123"))
+    assert not await async_remove_config_entry_device(hass, entry, device("123_B1"))
+    assert await async_remove_config_entry_device(hass, entry, device("123_OLD"))

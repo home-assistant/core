@@ -381,3 +381,18 @@ async def test_outage_exponential_recovery(hass: HomeAssistant) -> None:
     assert result["average_power"].value == 0
     assert coord.state["failures"] == 0
     assert coord.state["failed"] is False
+
+
+async def test_empty_power_is_unknown(
+    hass: HomeAssistant, v2_api: SolarEdgeV2Api
+) -> None:
+    """No power sample yet gives an unknown reading; the rest of the poll runs."""
+    entry = MockConfigEntry(domain="solaredge", data=entry_data())
+    entry.add_to_hass(hass)
+    poll_responses(v2_api, dt_util.utcnow(), 1000, 0)
+    v2_api.responses["power"] = []
+    coord = coordinator(hass, entry)
+    data = await coord._async_update_data()
+    assert data["average_power"].value is None
+    assert data["lifetime_energy"].value == 1000
+    assert sorted(v2_api.calls) == ["inventory", "lifetime_energy", "power", "site"]

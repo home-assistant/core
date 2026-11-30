@@ -339,3 +339,26 @@ async def test_restored_missing_capability_never_republishes_old_storage(
     assert saved["readings"]["storage_charge_energy"]["value"] is None
     assert not saved["periods"]
     assert saved["next_poll"] == coord.state["next_poll"]
+
+
+async def test_unidentified_battery_keeps_storage_unknown(hass: HomeAssistant) -> None:
+    """A battery without a serial is skipped and site totals stay unknown."""
+    entry = MockConfigEntry(domain="solaredge", data=entry_data())
+    entry.add_to_hass(hass)
+    coord = coordinator(hass, entry)
+    coord.state["metadata"] = {"timezone": "UTC"}
+    coord.api.storage_lifetime_energy = AsyncMock()
+    coord.api.inventory = AsyncMock(
+        return_value=Inventory.from_api(
+            [
+                {"type": "BATTERY", "serialNumber": "B1", "active": True},
+                {"type": "BATTERY", "serialNumber": None, "active": True},
+            ]
+        )
+    )
+    await coord._read_job("inventory", NOW)
+    assert await coord._read_job("storage", NOW) == {}
+    coord.api.storage_lifetime_energy.assert_not_called()
+    readings = coord._cached()
+    assert readings["storage_charge_energy"].value is None
+    assert "B1_battery_charge_energy" not in readings

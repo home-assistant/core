@@ -53,6 +53,8 @@ from .v2_runtime import (
     POWER_WINDOW,
     WINDOW,
     BudgetAuth,
+    battery_serials,
+    has_unidentified_battery,
     overview_readings,
     period_start,
     safe_metadata,
@@ -381,11 +383,7 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
         now = dt_util.utcnow()
         result = {}
         zone = self.state["metadata"].get("timezone")
-        active = {
-            device["serialNumber"]
-            for device in (self.state["inventory"] or {}).get("batteries", [])
-            if device.get("active", True)
-        }
+        active = set(battery_serials(self.state["inventory"]))
         for key, item in self.state["readings"].items():
             timestamp = datetime.fromisoformat(item["timestamp"])
             value = item["value"]
@@ -436,9 +434,8 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
             readings["lifetime_energy"] = await self.api.lifetime_energy(self.site_id)
         elif key == "power":
             samples = await self.api.power(self.site_id, now - POWER_WINDOW, now)
-            if not samples:
-                raise InvalidResponseError("No power samples")
-            readings["average_power"] = samples[-1]
+            # No sample yet is an unknown reading, not a failed poll.
+            readings["average_power"] = samples[-1] if samples else Reading(None, now)
         elif key == "metadata":
             site = await self.api.site(self.site_id)
             if str(site.site_id) != self.site_id:
@@ -456,12 +453,14 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
         elif key == "storage":
             self._invalidate_storage(now)
             inventory = self.state["inventory"]
-            serials = [
-                device["serialNumber"]
-                for device in (inventory or {}).get("batteries", [])
-                if device.get("active", True)
-            ]
-            if not serials or not (zone := self.state["metadata"].get("timezone")):
+            serials = battery_serials(inventory)
+            # A battery without a serial cannot be matched to its counters, so
+            # site totals stay unknown rather than summing only some batteries.
+            if (
+                not serials
+                or has_unidentified_battery(inventory)
+                or not (zone := self.state["metadata"].get("timezone"))
+            ):
                 self._invalidate_storage(now)
             else:
                 start = period_start(now, zone, "day")

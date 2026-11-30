@@ -9,9 +9,10 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     async_get_config_entry_implementation,
 )
 
-from .const import DATA_MODULES_COORDINATOR, DOMAIN
+from .const import CONF_SITE_ID, DATA_MODULES_COORDINATOR, DOMAIN
 from .coordinator import SolarEdgeModulesCoordinator, SolarEdgeV2Coordinator
 from .types import SolarEdgeConfigEntry, SolarEdgeData
+from .v2_runtime import battery_serials
 
 PLATFORMS = [Platform.SENSOR]
 
@@ -54,5 +55,17 @@ async def async_remove_config_entry_device(
     config_entry: SolarEdgeConfigEntry,
     device_entry: dr.AnyDeviceEntry,
 ) -> bool:
-    """Remove a config entry from a device."""
-    return True
+    """Allow removing only devices the site no longer reports."""
+    if config_entry.data.get("api_version") != 2:
+        return True
+    site_id = config_entry.data[CONF_SITE_ID]
+    current = {site_id}
+    if coordinator := config_entry.runtime_data.get("v2_coordinator"):
+        current.update(
+            f"{site_id}_{serial}"
+            for serial in battery_serials(coordinator.state["inventory"])
+        )
+    return not any(
+        domain == DOMAIN and identifier in current
+        for domain, identifier in device_entry.identifiers
+    )

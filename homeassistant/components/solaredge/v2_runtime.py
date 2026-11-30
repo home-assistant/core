@@ -37,6 +37,30 @@ PERIODS = {
 
 
 INVENTORY = ("inverters", "meters", "batteries", "gateways")
+
+
+def battery_serials(
+    inventory: dict[str, Any] | None, *, active_only: bool = True
+) -> list[str]:
+    """Return battery serials; unidentified batteries are skipped."""
+    return [
+        serial
+        for device in (inventory or {}).get("batteries", [])
+        if (not active_only or device.get("active", True))
+        and isinstance(serial := device.get("serialNumber"), str)
+        and serial
+    ]
+
+
+def has_unidentified_battery(inventory: dict[str, Any] | None) -> bool:
+    """Return True if an active battery has no serial number."""
+    return any(
+        device.get("active", True)
+        and not (isinstance(serial := device.get("serialNumber"), str) and serial)
+        for device in (inventory or {}).get("batteries", [])
+    )
+
+
 POWER_WINDOW = timedelta(hours=2)
 
 
