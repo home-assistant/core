@@ -5,7 +5,7 @@
   "codeowners": ["@bdraco", "@tronikos"],
   "config_flow": true,
   "connectivity": ["cloud"],
-  "dependencies": ["application_credentials", "recorder"],
+  "dependencies": ["recorder"],
   "dhcp": [
     {
       "hostname": "target",
@@ -15,6 +15,6 @@
   "documentation": "https://www.home-assistant.io/integrations/solaredge",
   "integration_type": "device",
   "iot_class": "cloud_polling",
-  "loggers": ["solaredge_web"],
-  "requirements": ["solaredge-web==0.5.1"]
+  "loggers": ["aiosolaredge", "solaredge_web"],
+  "requirements": ["aiosolaredge==1.1.0", "solaredge-web==0.5.1"]
 }

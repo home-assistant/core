@@ -43,6 +43,7 @@ APPLICATION_CREDENTIALS = [
     "smartthings",
     "solaredge",
     "spotify",
+    "switchbot",
     "tesla_fleet",
     "teslemetry",
     "tibber",
