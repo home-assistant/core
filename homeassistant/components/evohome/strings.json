@@ -22,6 +22,17 @@
         "description": "The vendor's API refused the password of {username}. Enter the current one.",
         "title": "[%key:common::config_flow::title::reauth%]"
       },
+      "reconfigure": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::email%]"
+        },
+        "data_description": {
+          "password": "The password of your Total Connect Comfort account.",
+          "username": "The email address of your Total Connect Comfort account."
+        },
+        "description": "Update the credentials of your Total Connect Comfort account."
+      },
       "user": {
         "data": {
           "password": "[%key:common::config_flow::data::password%]",
