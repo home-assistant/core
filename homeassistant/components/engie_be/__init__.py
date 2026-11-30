@@ -60,6 +60,11 @@ class EngieBeRuntimeData:
     household_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     cancel_tariff_retry: Callable[[], None] | None = None
 
+    @property
+    def tariff_retry_active(self) -> bool:
+        """Return whether the tariff lookup is being retried."""
+        return self.cancel_tariff_retry is not None
+
     @callback
     def async_notify_households_changed(self) -> None:
         """Tell the platforms that households or their tariffs changed."""
@@ -340,14 +345,14 @@ def _async_stop_tariff_retry(runtime_data: EngieBeRuntimeData) -> None:
 def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> None:
     """Retry the tariff lookup of the households whose lookup failed."""
     runtime_data = entry.runtime_data
-    if runtime_data.cancel_tariff_retry is not None:
+    if runtime_data.tariff_retry_active:
         return
     households = runtime_data.households
 
     async def _async_retry_classification() -> None:
         """Classify the pending households and stop once none is left."""
         async with runtime_data.household_lock:
-            if runtime_data.cancel_tariff_retry is None:
+            if not runtime_data.tariff_retry_active:
                 return
             pending = [
                 ban
