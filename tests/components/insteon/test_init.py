@@ -10,7 +10,6 @@ from homeassistant.components.insteon.const import CONF_DEV_PATH, DOMAIN, Insteo
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.setup import async_setup_component
 
 from .const import MOCK_USER_INPUT_PLM
 from .mock_devices import MockDevices
@@ -85,7 +84,14 @@ async def test_import_frontend_dev_url(hass: HomeAssistant) -> None:
 
 async def test_action_not_loaded(hass: HomeAssistant) -> None:
     """Test calling an action when the config entry is not loaded."""
-    assert await async_setup_component(hass, DOMAIN, {})
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_INPUT_PLM)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch.object(insteon, "async_connect", new=mock_failed_connection),
+        patch.object(insteon, "devices", new=MockDevices(connected=False)),
+    ):
+        assert not await hass.config_entries.async_setup(config_entry.entry_id)
 
     with pytest.raises(ServiceValidationError, match="Insteon is not loaded"):
         await hass.services.async_call(
