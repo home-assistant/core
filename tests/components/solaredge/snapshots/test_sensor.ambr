@@ -11,7 +11,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h_BAT001')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567_BAT001')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -37,7 +37,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'battery_charge_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_BAT001_battery_charge_energy',
+    'unique_id': '1234567_BAT001_battery_charge_energy',
     'unit_of_measurement': <UnitOfEnergy.WATT_HOUR: 'Wh'>,
   })
 # ---
@@ -69,7 +69,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h_BAT001')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567_BAT001')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -95,7 +95,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'battery_discharge_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_BAT001_battery_discharge_energy',
+    'unique_id': '1234567_BAT001_battery_discharge_energy',
     'unit_of_measurement': <UnitOfEnergy.WATT_HOUR: 'Wh'>,
   })
 # ---
@@ -127,7 +127,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h_BAT001')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567_BAT001')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -153,7 +153,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '1a2b3c4d5e6f7g8h_BAT001_battery_power',
+    'unique_id': '1234567_BAT001_battery_power',
     'unit_of_measurement': <UnitOfPower.WATT: 'W'>,
   })
 # ---
@@ -185,7 +185,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h_BAT001')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567_BAT001')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -208,7 +208,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'battery_state_of_charge',
-    'unique_id': '1a2b3c4d5e6f7g8h_BAT001_battery_state_of_charge',
+    'unique_id': '1234567_BAT001_battery_state_of_charge',
     'unit_of_measurement': '%',
   })
 # ---
@@ -238,7 +238,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -261,7 +261,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'batteries',
-    'unique_id': '1a2b3c4d5e6f7g8h_batteries',
+    'unique_id': '1234567_batteries',
     'unit_of_measurement': None,
   })
 # ---
@@ -299,7 +299,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -325,7 +325,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'consumption_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_consumption_energy',
+    'unique_id': '1234567_consumption_energy',
     'unit_of_measurement': 'Wh',
   })
 # ---
@@ -358,7 +358,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -384,7 +384,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'current_power',
-    'unique_id': '1a2b3c4d5e6f7g8h_current_power',
+    'unique_id': '1234567_current_power',
     'unit_of_measurement': <UnitOfPower.WATT: 'W'>,
   })
 # ---
@@ -416,7 +416,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -442,7 +442,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'energy_this_month',
-    'unique_id': '1a2b3c4d5e6f7g8h_energy_this_month',
+    'unique_id': '1234567_energy_this_month',
     'unit_of_measurement': <UnitOfEnergy.WATT_HOUR: 'Wh'>,
   })
 # ---
@@ -474,7 +474,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -500,7 +500,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'energy_this_year',
-    'unique_id': '1a2b3c4d5e6f7g8h_energy_this_year',
+    'unique_id': '1234567_energy_this_year',
     'unit_of_measurement': <UnitOfEnergy.WATT_HOUR: 'Wh'>,
   })
 # ---
@@ -532,7 +532,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -558,7 +558,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'energy_today',
-    'unique_id': '1a2b3c4d5e6f7g8h_energy_today',
+    'unique_id': '1234567_energy_today',
     'unit_of_measurement': <UnitOfEnergy.WATT_HOUR: 'Wh'>,
   })
 # ---
@@ -590,7 +590,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -616,7 +616,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'feedin_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_feedin_energy',
+    'unique_id': '1234567_feedin_energy',
     'unit_of_measurement': 'Wh',
   })
 # ---
@@ -647,7 +647,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -670,7 +670,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'gateways',
-    'unique_id': '1a2b3c4d5e6f7g8h_gateways',
+    'unique_id': '1234567_gateways',
     'unit_of_measurement': None,
   })
 # ---
@@ -708,7 +708,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -731,7 +731,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'grid_flow_direction',
-    'unique_id': '1a2b3c4d5e6f7g8h_grid_flow_direction',
+    'unique_id': '1234567_grid_flow_direction',
     'unit_of_measurement': None,
   })
 # ---
@@ -765,7 +765,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -791,7 +791,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'grid_power',
-    'unique_id': '1a2b3c4d5e6f7g8h_grid_power',
+    'unique_id': '1234567_grid_power',
     'unit_of_measurement': 'W',
   })
 # ---
@@ -824,7 +824,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -850,7 +850,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'purchased_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_purchased_energy',
+    'unique_id': '1234567_purchased_energy',
     'unit_of_measurement': 'Wh',
   })
 # ---
@@ -881,7 +881,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -904,7 +904,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'inverters',
-    'unique_id': '1a2b3c4d5e6f7g8h_inverters',
+    'unique_id': '1234567_inverters',
     'unit_of_measurement': None,
   })
 # ---
@@ -953,7 +953,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -979,7 +979,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'lifetime_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_lifetime_energy',
+    'unique_id': '1234567_lifetime_energy',
     'unit_of_measurement': <UnitOfEnergy.WATT_HOUR: 'Wh'>,
   })
 # ---
@@ -1009,7 +1009,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1032,7 +1032,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'meters',
-    'unique_id': '1a2b3c4d5e6f7g8h_meters',
+    'unique_id': '1234567_meters',
     'unit_of_measurement': None,
   })
 # ---
@@ -1073,7 +1073,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1099,7 +1099,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'power_consumption',
-    'unique_id': '1a2b3c4d5e6f7g8h_power_consumption',
+    'unique_id': '1234567_power_consumption',
     'unit_of_measurement': 'W',
   })
 # ---
@@ -1132,7 +1132,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1158,7 +1158,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'production_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_production_energy',
+    'unique_id': '1234567_production_energy',
     'unit_of_measurement': 'Wh',
   })
 # ---
@@ -1191,7 +1191,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1217,7 +1217,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'selfconsumption_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_selfconsumption_energy',
+    'unique_id': '1234567_selfconsumption_energy',
     'unit_of_measurement': 'Wh',
   })
 # ---
@@ -1248,7 +1248,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1271,7 +1271,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'sensors',
-    'unique_id': '1a2b3c4d5e6f7g8h_sensors',
+    'unique_id': '1234567_sensors',
     'unit_of_measurement': None,
   })
 # ---
@@ -1298,7 +1298,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1321,7 +1321,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'site_details',
-    'unique_id': '1a2b3c4d5e6f7g8h',
+    'unique_id': '1234567',
     'unit_of_measurement': None,
   })
 # ---
@@ -1358,7 +1358,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1384,7 +1384,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'solar_power',
-    'unique_id': '1a2b3c4d5e6f7g8h_solar_power',
+    'unique_id': '1234567_solar_power',
     'unit_of_measurement': 'W',
   })
 # ---
@@ -1417,7 +1417,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1443,7 +1443,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'storage_charge_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_storage_charge_energy',
+    'unique_id': '1234567_storage_charge_energy',
     'unit_of_measurement': <UnitOfEnergy.WATT_HOUR: 'Wh'>,
   })
 # ---
@@ -1475,7 +1475,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1501,7 +1501,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'storage_discharge_energy',
-    'unique_id': '1a2b3c4d5e6f7g8h_storage_discharge_energy',
+    'unique_id': '1234567_storage_discharge_energy',
     'unit_of_measurement': <UnitOfEnergy.WATT_HOUR: 'Wh'>,
   })
 # ---
@@ -1536,7 +1536,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1559,7 +1559,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'storage_flow_direction',
-    'unique_id': '1a2b3c4d5e6f7g8h_storage_flow_direction',
+    'unique_id': '1234567_storage_flow_direction',
     'unit_of_measurement': None,
   })
 # ---
@@ -1593,7 +1593,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1616,7 +1616,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'storage_level',
-    'unique_id': '1a2b3c4d5e6f7g8h_storage_level',
+    'unique_id': '1234567_storage_level',
     'unit_of_measurement': '%',
   })
 # ---
@@ -1648,7 +1648,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('solaredge', '1a2b3c4d5e6f7g8h')]>,
+    'device_id': <DeviceEntry identifiers=[('solaredge', '1234567')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -1674,7 +1674,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'storage_power',
-    'unique_id': '1a2b3c4d5e6f7g8h_storage_power',
+    'unique_id': '1234567_storage_power',
     'unit_of_measurement': 'W',
   })
 # ---

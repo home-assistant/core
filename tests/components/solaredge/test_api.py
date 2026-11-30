@@ -3,30 +3,80 @@
 import asyncio
 from datetime import date, datetime, timedelta
 import time
-from unittest.mock import AsyncMock
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 
+from aiosolaredge.v2 import (
+    AuthenticationError,
+    BatteryTelemetry,
+    Consumption,
+    Device,
+    InvalidResponseError,
+    Inventory,
+    Overview,
+    PermissionDeniedError,
+    Production,
+    RateLimitError,
+    Reading,
+    Site,
+    SolarEdgeV2ConnectionError,
+    SolarEdgeV2Error,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.solaredge.api import (
+    SolarEdgeApiError,
+    SolarEdgeAuthError,
     SolarEdgeConnectionError,
+    SolarEdgeNotFoundError,
     SolarEdgeRateLimitError,
     SolarEdgeV2,
     _latest_storage_values,
 )
-from homeassistant.components.solaredge.const import (
-    API_BASE_URL,
-    CONF_SITE_ID,
-    DOMAIN,
-    OAUTH2_TOKEN,
-)
+from homeassistant.components.solaredge.const import CONF_SITE_ID, DOMAIN
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import (
+    OAuth2TokenRequestConnectionError,
+    OAuth2TokenRequestReauthError,
+    OAuth2TokenRequestTransientError,
+)
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .conftest import SITE_ID
+
+API_BASE_URL = "https://monitoringapi.solaredge.com/v2"
+NOW = datetime.fromisoformat("2026-10-21T12:15:00+00:00")
+
+
+def _metric(unit: str | None, *values: float | None) -> dict[str, Any]:
+    """Return a V2 metric with quarter-hour samples ending at NOW."""
+    samples = [
+        {
+            "timestamp": (
+                NOW - timedelta(minutes=15 * (len(values) - 1 - i))
+            ).isoformat(),
+            "value": value,
+        }
+        for i, value in enumerate(values)
+    ]
+    return {"values": samples} if unit is None else {"unit": unit, "values": samples}
+
+
+def _readings(*values: float | None) -> list[Reading]:
+    """Return readings with quarter-hour timestamps ending at NOW."""
+    return [
+        Reading(value, NOW - timedelta(minutes=15 * (len(values) - 1 - i)))
+        for i, value in enumerate(values)
+    ]
+
+
+def _site(**raw: Any) -> Site:
+    """Return a site model."""
+    return Site(int(SITE_ID), "Home", 5000.0, "UTC", "Active", None, raw)
 
 
 async def test_get_overview_translates_v2_data(
@@ -43,40 +93,36 @@ async def test_get_overview_translates_v2_data(
         json={
             "production": {
                 "total": 2.5,
-                "units": "KWH",
+                "unit": "KWH",
                 "toSelfConsumption": 1.0,
                 "toGrid": 1.5,
             },
-            "consumption": {
-                "total": 1.8,
-                "units": "KWH",
-                "fromGrid": 0.8,
-            },
+            "consumption": {"total": 1.8, "unit": "KWH", "fromGrid": 0.8},
         },
     )
     aioclient_mock.get(
         f"{API_BASE_URL}/sites/{SITE_ID}/energy",
-        json={"unit": "KWH", "values": [{"value": 12.0}]},
+        json={
+            "unit": "KWH",
+            "resolution": "TOTAL",
+            "values": [{"timestamp": NOW.isoformat(), "value": 12.0}],
+        },
     )
     aioclient_mock.get(
         f"{API_BASE_URL}/sites/{SITE_ID}/lifetime-energy",
-        json={"energy": 4.2, "unit": "MWH"},
+        json={"energy": 4.2, "unit": "MWH", "lastUpdateTime": NOW.isoformat()},
     )
     aioclient_mock.get(
         f"{API_BASE_URL}/sites/{SITE_ID}/meters/telemetry",
         json={
-            "meters": [
-                {
-                    "telemetry": [
-                        {
-                            "productionPower": 1234,
-                            "consumptionPower": 900,
-                            "importPower": 0,
-                            "exportPower": 334,
-                        }
-                    ]
+            "meters": {
+                "meter-1": {
+                    "productionPower": _metric("W", 1234),
+                    "consumptionPower": _metric("W", 900),
+                    "importPower": _metric("W", 0),
+                    "exportPower": _metric("W", 334),
                 }
-            ]
+            }
         },
     )
 
@@ -85,6 +131,7 @@ async def test_get_overview_translates_v2_data(
 
     assert result["overview"]["lifeTimeData"]["energy"] == 4_200_000
     assert result["overview"]["lastDayData"]["energy"] == 2500
+    assert result["overview"]["lastMonthData"]["energy"] == 12_000
     assert result["overview"]["currentPower"]["power"] == 1234
 
 
@@ -255,15 +302,15 @@ async def test_power_flow_falls_back_to_site_power(
         json={
             "meters": {
                 "meter-1": {
-                    "consumptionPower": {"values": [{"value": 500}]},
-                    "importPower": {"values": [{"value": 200}]},
+                    "consumptionPower": _metric(None, 500),
+                    "importPower": _metric(None, 200),
                 }
             }
         },
     )
     aioclient_mock.get(
         f"{API_BASE_URL}/sites/{SITE_ID}/power",
-        json={"values": [{"value": 700}, {"value": None}]},
+        json={"unit": "W", "resolution": "QUARTER_HOUR", **_metric(None, 700, None)},
     )
     api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
 
@@ -281,11 +328,11 @@ async def test_concurrent_cache_misses_are_coalesced(
         return "access-token"
 
     api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
-    api._request = AsyncMock(return_value={"site": {"siteId": SITE_ID}})
+    api._client.site = AsyncMock(return_value=_site())
 
     await asyncio.gather(api.get_details(SITE_ID), api.get_details(SITE_ID))
 
-    api._request.assert_awaited_once()
+    api._client.site.assert_awaited_once()
 
 
 async def test_dated_cache_entries_are_retired() -> None:
@@ -295,19 +342,11 @@ async def test_dated_cache_entries_are_retired() -> None:
         return "access-token"
 
     api = SolarEdgeV2(AsyncMock(), async_access_token)
-    api._request = AsyncMock(return_value={})
+    request = AsyncMock(return_value={})
 
-    await api._cached_request(
-        f"overview:{SITE_ID}:day:2026-10-21",
-        timedelta(hours=1),
-        "/overview",
-    )
+    await api._cached(f"overview:{SITE_ID}:day:2026-10-21", timedelta(hours=1), request)
     api._cache_locks[f"overview:{SITE_ID}:day:2026-10-20"] = asyncio.Lock()
-    await api._cached_request(
-        f"overview:{SITE_ID}:day:2026-10-22",
-        timedelta(hours=1),
-        "/overview",
-    )
+    await api._cached(f"overview:{SITE_ID}:day:2026-10-22", timedelta(hours=1), request)
 
     assert set(api._cache) == {f"overview:{SITE_ID}:day:2026-10-22"}
     assert set(api._cache_locks) == {f"overview:{SITE_ID}:day:2026-10-22"}
@@ -339,11 +378,10 @@ async def test_empty_meter_response_does_not_disable_future_polling(
         return "access-token"
 
     url = f"{API_BASE_URL}/sites/{SITE_ID}/meters/telemetry"
-    aioclient_mock.get(url, json={"meters": []})
+    aioclient_mock.get(url, json={"meters": {}})
     api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
-    now = datetime.fromisoformat("2026-10-21T12:15:00+00:00")
 
-    assert await api._get_meter_telemetry(SITE_ID, now) == {"meters": []}
+    assert await api._meter_telemetry(SITE_ID, NOW) == {}
     assert api._meter_supported
 
 
@@ -397,15 +435,13 @@ async def test_invalid_zero_lifetime_is_not_interpolated() -> None:
         return "access-token"
 
     api = SolarEdgeV2(AsyncMock(), async_access_token)
-    api._get_overview = AsyncMock(
-        return_value={"production": {"total": 100, "units": "WH"}}
+    api._client.overview = AsyncMock(
+        return_value=Overview(Production(100, None, None, None, {}), None, {})
     )
-    api._get_energy = AsyncMock(return_value={"total": 100, "unit": "WH"})
-    api._cached_request_with_status = AsyncMock(
-        return_value=({"energy": 0, "unit": "WH"}, True)
-    )
-    api._get_meter_telemetry = AsyncMock(return_value={})
-    api._get_site_power = AsyncMock(return_value={})
+    api._client.energy = AsyncMock(return_value=_readings(100))
+    api._client.lifetime_energy = AsyncMock(return_value=Reading(0, NOW))
+    api._client.meter_telemetry = AsyncMock(return_value={})
+    api._client.power = AsyncMock(return_value=[])
 
     result = await api.get_overview(SITE_ID)
 
@@ -423,11 +459,11 @@ async def test_missing_power_remains_unknown(
 
     aioclient_mock.get(
         f"{API_BASE_URL}/sites/{SITE_ID}/meters/telemetry",
-        json={"meters": []},
+        json={"meters": {}},
     )
     aioclient_mock.get(
         f"{API_BASE_URL}/sites/{SITE_ID}/power",
-        json={"values": [{"value": None}]},
+        json={"unit": "W", "resolution": "QUARTER_HOUR", **_metric(None, None)},
     )
     api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
 
@@ -443,13 +479,11 @@ async def test_overview_missing_power_remains_unknown() -> None:
         return "access-token"
 
     api = SolarEdgeV2(AsyncMock(), async_access_token)
-    api._get_overview = AsyncMock(return_value={"production": {}})
-    api._get_energy = AsyncMock(return_value={})
-    api._cached_request_with_status = AsyncMock(
-        return_value=({"energy": 1_000, "unit": "WH"}, True)
-    )
-    api._get_meter_telemetry = AsyncMock(return_value={})
-    api._get_site_power = AsyncMock(return_value={"values": [{"value": None}]})
+    api._client.overview = AsyncMock(return_value=Overview(None, None, {}))
+    api._client.energy = AsyncMock(return_value=[])
+    api._client.lifetime_energy = AsyncMock(return_value=Reading(1_000, NOW))
+    api._client.meter_telemetry = AsyncMock(return_value={})
+    api._client.power = AsyncMock(return_value=_readings(None))
 
     result = await api.get_overview(SITE_ID)
 
@@ -474,9 +508,9 @@ async def test_power_flow_uses_net_grid_and_storage_power(
         json={
             "meters": {
                 "meter-1": {
-                    "productionPower": {"values": [{"value": 500}]},
-                    "importPower": {"values": [{"value": 300}]},
-                    "exportPower": {"values": [{"value": 200}]},
+                    "productionPower": _metric("W", 500),
+                    "importPower": _metric("W", 300),
+                    "exportPower": _metric("W", 200),
                 }
             }
         },
@@ -486,8 +520,8 @@ async def test_power_flow_uses_net_grid_and_storage_power(
         json={
             "storage": {
                 "battery-1": {
-                    "chargePower": {"values": [{"timestamp": "1", "value": 300}]},
-                    "dischargePower": {"values": [{"timestamp": "1", "value": 100}]},
+                    "chargePower": _metric("W", 300),
+                    "dischargePower": _metric("W", 100),
                 }
             }
         },
@@ -511,20 +545,16 @@ async def test_power_flow_exposes_storage_level_without_power() -> None:
         return "access-token"
 
     api = SolarEdgeV2(AsyncMock(), async_access_token)
-    api._cache[f"devices:{SITE_ID}"] = (
-        0,
-        [{"type": "BATTERY", "serialNumber": "battery-1"}],
+    api._client.inventory = AsyncMock(
+        return_value=Inventory(
+            [], [], [Device("BATTERY", "battery-1", *[None] * 8, {})], []
+        )
     )
-    api._get_meter_telemetry = AsyncMock(return_value={})
-    api._get_site_power = AsyncMock(return_value={})
-    api._get_storage_telemetry = AsyncMock(
-        return_value={
-            "storage": {
-                "battery-1": {
-                    "stateOfEnergy": {"values": [{"timestamp": "1", "value": 60}]}
-                }
-            }
-        }
+    await api.get_inventory(SITE_ID)
+    api._client.meter_telemetry = AsyncMock(return_value={})
+    api._client.power = AsyncMock(return_value=[])
+    api._client.storage_telemetry = AsyncMock(
+        return_value={"battery-1": BatteryTelemetry([], [], _readings(60), {})}
     )
 
     result = await api.get_current_power_flow(SITE_ID)
@@ -551,43 +581,112 @@ async def test_storage_telemetry_is_sorted_and_preserves_unknown_counters(
             "storage": {
                 "battery-1": {
                     "stateOfEnergy": {
+                        "unit": "%",
                         "values": [
                             {"timestamp": "2026-10-21T12:15:00Z", "value": 60},
                             {"timestamp": "2026-10-21T12:00:00Z", "value": 55},
-                        ]
+                        ],
                     }
                 }
             }
         },
+    )
+    aioclient_mock.get(
+        f"{API_BASE_URL}/sites/{SITE_ID}/storage/lifetime-energy",
+        json={"batteries": []},
     )
     api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
 
     result = await api.get_storage_data(
         SITE_ID,
         datetime.fromisoformat("2026-10-21T00:00:00+00:00"),
-        datetime.fromisoformat("2026-10-21T12:15:00+00:00"),
+        NOW,
     )
 
     samples = result["storageData"]["batteries"][0]["telemetries"]
     assert [sample["timeStamp"] for sample in samples] == [
-        "2026-10-21T12:00:00Z",
-        "2026-10-21T12:15:00Z",
+        "2026-10-21T12:00:00+00:00",
+        "2026-10-21T12:15:00+00:00",
     ]
+    assert [sample["batteryPercentageState"] for sample in samples] == [55, 60]
     assert samples[-1]["lifeTimeEnergyCharged"] is None
     assert samples[-1]["lifeTimeEnergyDischarged"] is None
+
+
+async def test_storage_data_merges_lifetime_counters(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test battery power and lifetime counters are merged per sample."""
+
+    async def async_access_token() -> str:
+        return "access-token"
+
+    aioclient_mock.get(
+        f"{API_BASE_URL}/sites/{SITE_ID}/storage/telemetry",
+        json={
+            "storage": {
+                "battery-1": {
+                    "chargePower": _metric("W", 300, None),
+                    "dischargePower": _metric("W", 0, 50),
+                }
+            }
+        },
+    )
+    aioclient_mock.get(
+        f"{API_BASE_URL}/sites/{SITE_ID}/storage/lifetime-energy",
+        json={
+            "batteries": [
+                {
+                    "serialNumber": "battery-1",
+                    "unit": "KWH",
+                    "lifetimeEnergyCharged": _metric(None, 1, 2)["values"],
+                    "lifetimeEnergyDischarged": _metric(None, 3, 4)["values"],
+                }
+            ]
+        },
+    )
+    api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
+
+    result = await api.get_storage_data(
+        SITE_ID, datetime.fromisoformat("2026-10-21T00:00:00+00:00"), NOW
+    )
+
+    first, last = result["storageData"]["batteries"][0]["telemetries"]
+    assert (first["power"], last["power"]) == (-300, 50)
+    assert (first["lifeTimeEnergyCharged"], last["lifeTimeEnergyCharged"]) == (
+        1000,
+        2000,
+    )
+    assert last["lifeTimeEnergyDischarged"] == 4000
+
+
+async def test_storage_data_without_batteries(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a site without storage needs no lifetime-counter request."""
+
+    async def async_access_token() -> str:
+        return "access-token"
+
+    aioclient_mock.get(
+        f"{API_BASE_URL}/sites/{SITE_ID}/storage/telemetry",
+        json={"storage": {}},
+    )
+    api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
+
+    assert await api.get_storage_data(
+        SITE_ID, datetime.fromisoformat("2026-10-21T00:00:00+00:00"), NOW
+    ) == {"storageData": {"batteries": []}}
+    assert aioclient_mock.call_count == 1
 
 
 def test_multiple_battery_percentage_is_not_order_dependent() -> None:
     """Test multiple battery percentages do not create a false aggregate."""
     data = {
-        "storage": {
-            "battery-1": {
-                "stateOfEnergy": {"values": [{"timestamp": "1", "value": 20}]}
-            },
-            "battery-2": {
-                "stateOfEnergy": {"values": [{"timestamp": "1", "value": 80}]}
-            },
-        }
+        "battery-1": BatteryTelemetry([], [], _readings(20), {}),
+        "battery-2": BatteryTelemetry([], [], _readings(80), {}),
     }
 
     assert _latest_storage_values(data) == (None, None, None)
@@ -596,14 +695,8 @@ def test_multiple_battery_percentage_is_not_order_dependent() -> None:
 def test_multiple_battery_percentage_stays_unknown_when_one_is_missing() -> None:
     """Test one available percentage is not treated as a site aggregate."""
     data = {
-        "storage": {
-            "battery-1": {
-                "stateOfEnergy": {"values": [{"timestamp": "1", "value": 20}]}
-            },
-            "battery-2": {
-                "chargePower": {"values": [{"timestamp": "1", "value": 100}]}
-            },
-        }
+        "battery-1": BatteryTelemetry([], [], _readings(20), {}),
+        "battery-2": BatteryTelemetry(_readings(100), [], [], {}),
     }
 
     assert _latest_storage_values(data) == (100, None, None)
@@ -612,12 +705,7 @@ def test_multiple_battery_percentage_stays_unknown_when_one_is_missing() -> None
 def test_storage_metrics_use_latest_independent_samples() -> None:
     """Test each storage metric uses its latest non-null sample."""
     data = {
-        "storage": {
-            "battery-1": {
-                "chargePower": {"values": [{"timestamp": "1", "value": 100}]},
-                "stateOfEnergy": {"values": [{"timestamp": "2", "value": 60}]},
-            }
-        }
+        "battery-1": BatteryTelemetry(_readings(100, None), [], _readings(60), {}),
     }
 
     assert _latest_storage_values(data) == (100, None, 60)
@@ -646,15 +734,6 @@ async def test_rotated_refresh_token_is_persisted(
         version=2,
     )
     entry.add_to_hass(hass)
-    aioclient_mock.post(
-        OAUTH2_TOKEN,
-        json={
-            "access_token": "new-access-token",
-            "refresh_token": "rotated-refresh-token",
-            "expires_in": 7200,
-            "token_type": "Bearer",
-        },
-    )
     implementation = (
         await config_entry_oauth2_flow.async_get_config_entry_implementation(
             hass, entry
@@ -662,7 +741,199 @@ async def test_rotated_refresh_token_is_persisted(
     )
     session = config_entry_oauth2_flow.OAuth2Session(hass, entry, implementation)
 
-    await session.async_ensure_token_valid()
+    with patch(
+        "homeassistant.components.solaredge.application_credentials.async_request_token",
+        return_value={
+            "access_token": "new-access-token",
+            "refresh_token": "rotated-refresh-token",
+            "expires_in": 7200,
+            "token_type": "Bearer",
+        },
+    ) as request_token:
+        await session.async_ensure_token_valid()
+
+    assert request_token.call_args.args[1]["grant_type"] == "refresh_token"
 
     assert entry.data[CONF_TOKEN]["access_token"] == "new-access-token"
     assert entry.data[CONF_TOKEN]["refresh_token"] == "rotated-refresh-token"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (AuthenticationError(http_status=401), SolarEdgeAuthError),
+        (PermissionDeniedError(http_status=403), SolarEdgeAuthError),
+        (InvalidResponseError(), SolarEdgeApiError),
+        (SolarEdgeV2ConnectionError(), SolarEdgeConnectionError),
+        (SolarEdgeV2Error(http_status=404), SolarEdgeNotFoundError),
+        (SolarEdgeV2Error(http_status=400), SolarEdgeConnectionError),
+        (ValueError("Site ID must contain ASCII digits only"), SolarEdgeNotFoundError),
+    ],
+)
+async def test_library_errors_are_mapped(
+    error: Exception, expected: type[Exception]
+) -> None:
+    """Test library errors map to the integration's errors."""
+
+    async def async_access_token() -> str:
+        return "access-token"
+
+    api = SolarEdgeV2(AsyncMock(), async_access_token)
+    api._client.site = AsyncMock(side_effect=error)
+
+    with pytest.raises(expected):
+        await api.get_details(SITE_ID)
+
+
+async def test_monthly_limit_blocks_requests_until_next_month() -> None:
+    """Test no request is sent after the monthly allowance runs out."""
+
+    async def async_access_token() -> str:
+        return "access-token"
+
+    api = SolarEdgeV2(AsyncMock(), async_access_token)
+    api._client.site = AsyncMock(side_effect=RateLimitError(None, True))
+
+    with pytest.raises(SolarEdgeRateLimitError) as first:
+        await api.get_details(SITE_ID)
+    assert first.value.monthly_limit
+    assert first.value.retry_after
+
+    with pytest.raises(SolarEdgeRateLimitError) as second:
+        await api.get_details(SITE_ID)
+    assert second.value.monthly_limit
+    assert second.value.retry_after is None
+    api._client.site.assert_awaited_once()
+
+
+async def test_short_rate_limit_keeps_retry_after() -> None:
+    """Test a per-minute limit keeps SolarEdge's delay."""
+
+    async def async_access_token() -> str:
+        return "access-token"
+
+    api = SolarEdgeV2(AsyncMock(), async_access_token)
+    api._client.site = AsyncMock(side_effect=RateLimitError(42.5, False))
+
+    with pytest.raises(SolarEdgeRateLimitError) as err:
+        await api.get_details(SITE_ID)
+    assert not err.value.monthly_limit
+    assert err.value.retry_after == 42
+
+
+async def test_get_details_shapes_site(hass: HomeAssistant) -> None:
+    """Test site details keep the V1 layout, with peak power in kW."""
+
+    async def async_access_token() -> str:
+        return "access-token"
+
+    api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
+    api._client.site = AsyncMock(
+        return_value=_site(type="Optimizers & Inverters", primaryModule={"model": "x"})
+    )
+
+    details = (await api.get_details(SITE_ID))["details"]
+
+    assert details["id"] == SITE_ID
+    assert details["status"] == "Active"
+    assert details["peakPower"] == 5
+    assert details["type"] == "Optimizers & Inverters"
+    assert details["primaryModule"] == {"model": "x"}
+
+
+async def test_get_energy_details(hass: HomeAssistant) -> None:
+    """Test overview totals become V1 energy-details meters, skipping unknowns."""
+
+    async def async_access_token() -> str:
+        return "access-token"
+
+    api = SolarEdgeV2(async_get_clientsession(hass), async_access_token)
+    api._client.overview = AsyncMock(
+        return_value=Overview(
+            Production(2000, 1500, 500, None, {}),
+            Consumption(None, 800, None, None, {}),
+            {},
+        )
+    )
+
+    result = await api.get_energy_details(
+        SITE_ID,
+        datetime.fromisoformat("2026-10-21T00:00:00+00:00"),
+        NOW,
+        time_unit="DAY",
+    )
+
+    assert {
+        meter["type"]: meter["values"][0]["value"]
+        for meter in result["energyDetails"]["meters"]
+    } == {"Production": 2000, "SelfConsumption": 500, "FeedIn": 1500, "Purchased": 800}
+
+
+async def test_missing_endpoints_are_treated_as_absent() -> None:
+    """Test sites without meters or storage do not raise."""
+
+    async def async_access_token() -> str:
+        return "access-token"
+
+    api = SolarEdgeV2(AsyncMock(), async_access_token)
+    not_found = SolarEdgeV2Error(http_status=404)
+    api._client.meter_telemetry = AsyncMock(side_effect=not_found)
+    api._client.storage_telemetry = AsyncMock(side_effect=not_found)
+    api._client.storage_lifetime_energy = AsyncMock(side_effect=not_found)
+
+    assert await api._meter_telemetry(SITE_ID, NOW) == {}
+    assert api._meter_supported is False
+    assert await api._meter_telemetry(SITE_ID, NOW) == {}
+    api._client.meter_telemetry.assert_awaited_once()
+    assert await api._storage_telemetry(SITE_ID, NOW, NOW) == {}
+    assert await api._storage_energy(SITE_ID, NOW, NOW) == {}
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (SolarEdgeV2ConnectionError(), OAuth2TokenRequestConnectionError),
+        (
+            InvalidResponseError(http_status=200, request_info=Mock()),
+            OAuth2TokenRequestConnectionError,
+        ),
+        (
+            AuthenticationError(http_status=400, request_info=Mock()),
+            OAuth2TokenRequestReauthError,
+        ),
+        (
+            SolarEdgeV2ConnectionError(http_status=503, request_info=Mock()),
+            OAuth2TokenRequestTransientError,
+        ),
+    ],
+)
+async def test_token_request_errors_are_mapped(
+    hass: HomeAssistant,
+    setup_credentials: None,
+    error: Exception,
+    expected: type[Exception],
+) -> None:
+    """Test token request failures map to Home Assistant's OAuth errors."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=SITE_ID,
+        data={CONF_SITE_ID: SITE_ID, "auth_implementation": DOMAIN},
+        version=2,
+    )
+    entry.add_to_hass(hass)
+    implementation = (
+        await config_entry_oauth2_flow.async_get_config_entry_implementation(
+            hass, entry
+        )
+    )
+
+    with (
+        patch(
+            "homeassistant.components.solaredge.application_credentials.async_request_token",
+            side_effect=error,
+        ),
+        pytest.raises(expected),
+    ):
+        await implementation.async_refresh_token(
+            {"refresh_token": "refresh-token", "expires_in": 7200}
+        )

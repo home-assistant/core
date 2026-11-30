@@ -19,7 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-SITE_ID = "1a2b3c4d5e6f7g8h"
+SITE_ID = "1234567"
 TOKEN = {
     "access_token": "access-token",
     "refresh_token": "refresh-token",
