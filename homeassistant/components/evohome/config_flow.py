@@ -11,7 +11,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN
+from .const import CONF_LOCATION_IDX, DOMAIN
 from .storage import TokenManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -23,8 +23,8 @@ class _NoSystemsError(Exception):
 
 async def _async_log_in(
     hass: HomeAssistant, username: str, password: str
-) -> tuple[str, TokenManager]:
-    """Log in with the credentials, and return the account's user id.
+) -> tuple[ec2.EvohomeClient, TokenManager]:
+    """Log in with the credentials, and return the account's client.
 
     The new tokens aren't cached until the flow accepts the account.
     """
@@ -39,7 +39,7 @@ async def _async_log_in(
     if not any(loc.tcs for loc in client.locations):
         raise _NoSystemsError
 
-    return client.user_account[SZ_USER_ID], token_manager
+    return client, token_manager
 
 
 class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -47,6 +47,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    _client: ec2.EvohomeClient
     _token_manager: TokenManager
 
     async def _async_validate(
@@ -55,7 +56,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         """Check the credentials, and return the user id or the reason they failed."""
 
         try:
-            user_id, self._token_manager = await _async_log_in(
+            self._client, self._token_manager = await _async_log_in(
                 self.hass, username, password
             )
         except ec2.BadUserCredentialsError:
@@ -67,7 +68,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected exception")
             return None, "unknown"
-        return user_id, None
+        return self._client.user_account[SZ_USER_ID], None
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import the configuration from configuration.yaml, once."""
@@ -80,6 +81,12 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         if error is not None:
             return self.async_abort(reason=error)
+
+        # else setup would fail, and as the YAML isn't imported again, it can't be fixed
+        locations = self._client.locations
+        loc_idx = import_data[CONF_LOCATION_IDX]
+        if loc_idx >= len(locations) or locations[loc_idx].tcs is None:
+            return self.async_abort(reason="location_idx_invalid")
 
         await self.async_set_unique_id(user_id)
         await self._token_manager.save_cache_to_store()
