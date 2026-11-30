@@ -7,7 +7,7 @@ from pytest_homeassistant.common import MockUser, async_mock_service
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import conversation
-from homeassistant.components.button import SERVICE_PRESS
+from homeassistant.components.button import ButtonService
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
     SERVICE_CLOSE_COVER,
@@ -295,7 +295,7 @@ async def test_turn_on_intent_button(
     button = entity_registry.async_get_or_create(domain, "test", "button_uid")
 
     hass.states.async_set(button.entity_id, "unknown")
-    button_service_calls = async_mock_service(hass, domain, SERVICE_PRESS)
+    button_service_calls = async_mock_service(hass, domain, ButtonService.PRESS)
 
     with pytest.raises(intent.IntentHandleError):
         await intent.async_handle(
@@ -309,7 +309,7 @@ async def test_turn_on_intent_button(
     assert len(button_service_calls) == 1
     call = button_service_calls[0]
     assert call.domain == domain
-    assert call.service == SERVICE_PRESS
+    assert call.service == ButtonService.PRESS
     assert call.data == {"entity_id": button.entity_id}
 
 
@@ -703,6 +703,23 @@ async def test_get_state_intent(
                 "domain": {"value": "light"},
             },
         )
+
+
+async def test_get_state_intent_empty_domain_list(hass: HomeAssistant) -> None:
+    """Test that an empty domain list in HassGetState means no domain filter."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    hass.states.async_set("switch.bedroom", "off")
+
+    result = await intent.async_handle(
+        hass,
+        "test",
+        "HassGetState",
+        {"name": {"value": "bedroom"}, "domain": {"value": []}},
+    )
+
+    assert result.response_type is intent.IntentResponseType.QUERY_ANSWER
+    assert [s.entity_id for s in result.matched_states] == ["switch.bedroom"]
 
 
 async def test_set_position_intent_unsupported_domain(hass: HomeAssistant) -> None:
