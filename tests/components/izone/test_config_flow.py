@@ -13,10 +13,11 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.components.izone import config_flow, discovery as izone_discovery
 from homeassistant.components.izone.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
@@ -1567,6 +1568,155 @@ async def test_user_manual_host_invalid_rejected(
     await _async_submit_reachable_host(
         hass, result, create_mock_controller("000000001", "192.0.2.55")
     )
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("disabled_by", "expected_state", "reload_calls", "component_loaded"),
+    [
+        pytest.param(
+            None,
+            ConfigEntryState.LOADED,
+            [call("hostless_entry")],
+            True,
+            id="enabled",
+        ),
+        pytest.param(
+            ConfigEntryDisabler.USER,
+            ConfigEntryState.NOT_LOADED,
+            [],
+            False,
+            id="disabled",
+        ),
+    ],
+)
+async def test_manual_host_missing_saved_host_retains_entry_identity(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    disabled_by: ConfigEntryDisabler | None,
+    expected_state: ConfigEntryState,
+    reload_calls: list[_Call],
+    component_loaded: bool,
+) -> None:
+    """A bound entry without a saved host can confirm a host without replacement."""
+    uid = "000000001"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="hostless_entry",
+        unique_id=uid,
+        title="Living Room AC",
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=disabled_by,
+    )
+    entry.add_to_hass(hass)
+    controller = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, uid)}
+    )
+    device_registry.async_update_device(controller.id, name_by_user="Main AC")
+    zone = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, uid, 0)},  # type: ignore[arg-type]
+        via_device_id=controller.id,
+    )
+    climate = entity_registry.async_get_or_create(
+        "climate",
+        DOMAIN,
+        f"{uid}_z1",
+        config_entry=entry,
+        device_id=zone.id,
+        suggested_object_id="preserved_zone",
+    )
+    entity_registry.async_update_entity(climate.entity_id, name="My Zone")
+    assert DOMAIN not in hass.config.components
+
+    result = await _async_manual_host_for_configured(hass, "izone.example")
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_update_host"
+    assert result["description_placeholders"] == {
+        "controller_uid": uid,
+        "title": "Living Room AC",
+        "old_host": "",
+        "new_host": "izone.example",
+    }
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.data == {}
+    assert entry.disabled_by is disabled_by
+    assert DOMAIN not in hass.config.components
+
+    with patch.object(
+        hass.config_entries,
+        "async_schedule_reload",
+        wraps=hass.config_entries.async_schedule_reload,
+    ) as reload:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert reload.call_args_list == reload_calls
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.unique_id == uid
+    assert entry.title == "Living Room AC"
+    assert entry.data == {CONF_HOST: "izone.example"}
+    assert entry.options == {"preserved_option": True}
+    assert entry.disabled_by is disabled_by
+    assert entry.state is expected_state
+    assert (DOMAIN in hass.config.components) is component_loaded
+    assert device_registry.async_get(controller.id).name_by_user == "Main AC"
+    assert device_registry.async_get(zone.id) is not None
+    restored = entity_registry.async_get(climate.entity_id)
+    assert restored is not None
+    assert restored.config_entry_id == entry.entry_id
+    assert restored.device_id == zone.id
+    assert restored.name == "My Zone"
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_manual_host_update_keeps_disabled_entry_unloaded(
+    hass: HomeAssistant,
+) -> None:
+    """Saving a new host for a disabled configured entry does not start setup."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000001",
+        title="Living Room AC",
+        data={CONF_HOST: "192.0.2.2"},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    result = await _async_manual_host_for_configured(hass, "izone.example")
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_update_host"
+    assert result["description_placeholders"]["old_host"] == "192.0.2.2"
+    assert entry.data == {CONF_HOST: "192.0.2.2"}
+
+    with patch.object(
+        hass.config_entries,
+        "async_schedule_reload",
+        wraps=hass.config_entries.async_schedule_reload,
+    ) as reload:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        await hass.async_block_till_done()
+
+    reload.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.unique_id == "000000001"
+    assert entry.title == "Living Room AC"
+    assert entry.data == {CONF_HOST: "izone.example"}
+    assert entry.options == {"preserved_option": True}
+    assert entry.disabled_by is ConfigEntryDisabler.USER
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert DOMAIN not in hass.config.components
 
 
 @pytest.mark.usefixtures("mock_entry_setup")
