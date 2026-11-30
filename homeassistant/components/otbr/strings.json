@@ -38,6 +38,9 @@
     "dataset_changed": {
       "message": "The Thread dataset was changed while the border router was being prepared. Try again."
     },
+    "dataset_propagating": {
+      "message": "This network is still mid-change: a pending dataset sent from Home Assistant has {remaining} seconds of its delay left. Wait for it to complete, then try again."
+    },
     "pending_dataset_in_place": {
       "message": "A pending dataset is already in place: a change is propagating through the mesh. Wait for it to complete, then try again."
     },
@@ -50,6 +53,9 @@
     "pending_dataset_unanswered": {
       "message": "The border router did not answer the pending dataset write in time, or the network's leader did not answer the border router, so the change may be under way. Wait for the delay to pass before trying again."
     },
+    "router_dataset_changed": {
+      "message": "The border router's Thread dataset changed while the change was being prepared, so it was not sent. Try again."
+    },
     "router_dataset_invalid": {
       "message": "The border router returned a dataset that could not be parsed or has no extended PAN ID."
     },
@@ -58,6 +64,9 @@
     },
     "router_has_no_dataset": {
       "message": "The border router has no active dataset: it is not part of a Thread network."
+    },
+    "router_unreadable": {
+      "message": "The border router could not be read right before the change, so it was not sent. Try again."
     }
   },
   "issues": {
