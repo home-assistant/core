@@ -308,7 +308,6 @@ class RepositoryData:
     authors: list[str] = field(default_factory=list)
     category: str = ""
     config_flow: bool = False
-    # How an integration connects to its devices, like `zigbee` or `cloud`
     connectivity: list[str] = field(default_factory=list)
     default_branch: str | None = None
     description: str = ""
