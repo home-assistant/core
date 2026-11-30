@@ -5,7 +5,7 @@ import copy
 from datetime import timedelta
 import json
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 from aiogithubapi import GitHubConnectionException, GitHubRatelimitException
 from freezegun.api import FrozenDateTimeFactory
@@ -493,6 +493,69 @@ async def test_firmware_polled_on_discovery_with_deep_sleep(
 
     await async_report_firmware(hass, config, RELEASE_FIRMWARE)
     assert get_update_entity_id(entity_registry, mac) is not None
+
+
+async def test_firmware_tracking_follows_topic_change(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test STATUS2 is followed on the new topic after a discovery update."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    mac = config["mac"]
+
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+
+    new_config = copy.deepcopy(config)
+    new_config["t"] = "tasmota_new_topic"
+    async_fire_mqtt_message(
+        hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(new_config)
+    )
+    await hass.async_block_till_done()
+
+    # The old topic is no longer followed
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+    assert get_update_entity_id(entity_registry, mac) is None
+
+    await async_report_firmware(hass, new_config, RELEASE_FIRMWARE)
+    assert get_update_entity_id(entity_registry, mac) is not None
+
+
+async def test_firmware_polled_on_discovery_after_deep_sleep_enabled(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+) -> None:
+    """Test a device is polled on discovery, not when online, once deep sleep is on."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    mac = config["mac"]
+    poll = call(
+        get_topic_command_status(config), "2", 0, False, message_expiry_interval=None
+    )
+
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+
+    config[CONF_DEEP_SLEEP] = 1
+    mqtt_mock.async_publish.reset_mock()
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    # The poll is published from a debounce timer task
+    for _ in range(3):
+        await hass.async_block_till_done()
+    assert poll in mqtt_mock.async_publish.call_args_list
+
+    # The availability topic is no longer followed
+    mqtt_mock.async_publish.reset_mock()
+    async_fire_mqtt_message(
+        hass, get_topic_tele_will(config), config_get_state_online(config)
+    )
+    for _ in range(3):
+        await hass.async_block_till_done()
+    assert poll not in mqtt_mock.async_publish.call_args_list
 
 
 async def test_firmware_tracking_stopped_when_device_removed(
