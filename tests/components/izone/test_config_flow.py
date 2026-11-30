@@ -3861,48 +3861,92 @@ async def test_user_search_excludes_stale_cards_after_ownership_restored(
     await hass.async_block_till_done()
 
 
-@pytest.fixture
-def update_search_ownership(
-    request: pytest.FixtureRequest,
-) -> Callable[..., Awaitable[tuple[list[MockConfigEntry], list[str]]]]:
-    """Apply a real registry/config-entry change during an observed scan."""
+async def _async_remove_search_ownership(
+    hass: HomeAssistant,
+    _device_registry: dr.DeviceRegistry,
+    entries: list[MockConfigEntry],
+    ignored: MockConfigEntry,
+) -> tuple[list[MockConfigEntry], list[str]]:
+    """Remove the conflicting entry through the real config-entry API."""
+    await hass.config_entries.async_remove(entries[0].entry_id)
+    return [*entries[1:], ignored], [entries[0].entry_id]
 
-    async def update(
-        hass: HomeAssistant,
-        device_registry: dr.DeviceRegistry,
-        entries: list[MockConfigEntry],
-        ignored: MockConfigEntry,
-    ) -> tuple[list[MockConfigEntry], list[str]]:
-        entry = entries[0]
-        if request.param in ("remove", "ignore"):
-            await hass.config_entries.async_remove(entry.entry_id)
-            remaining = [*entries[1:], ignored]
-            if request.param == "ignore":
-                result = await hass.config_entries.flow.async_init(
-                    DOMAIN,
-                    context={"source": config_entries.SOURCE_IGNORE},
-                    data={"unique_id": "000000001", "title": "Explicit Ignore"},
-                )
-                assert result["type"] is FlowResultType.CREATE_ENTRY
-                remaining.append(result["result"])
-            return remaining, [entry.entry_id]
-        if request.param in ("unclaim", "single"):
-            uid = {"unclaim": "000000001", "single": "000000002"}[request.param]
-            device = next(
-                device
-                for device in dr.async_entries_for_config_entry(
-                    device_registry, entry.entry_id
-                )
-                if (DOMAIN, uid) in device.identifiers
-            )
-            device_registry.async_remove_device(device.id)
-        if request.param == "modern":
-            hass.config_entries.async_update_entry(entry, unique_id="000000001")
-        if request.param == "rename":
-            hass.config_entries.async_update_entry(entry, title="Renamed AC")
-        return [*entries, ignored], []
 
-    return update
+async def _async_ignore_search_controller(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entries: list[MockConfigEntry],
+    ignored: MockConfigEntry,
+) -> tuple[list[MockConfigEntry], list[str]]:
+    """Remove its old claim, then save the user's explicit Ignore normally."""
+    remaining, removed_ids = await _async_remove_search_ownership(
+        hass, device_registry, entries, ignored
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IGNORE},
+        data={"unique_id": "000000001", "title": "Explicit Ignore"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    return [*remaining, result["result"]], removed_ids
+
+
+async def _async_release_search_uid(
+    _hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entries: list[MockConfigEntry],
+    ignored: MockConfigEntry,
+) -> tuple[list[MockConfigEntry], list[str]]:
+    """Release the observed UID while retaining the entry's other controller."""
+    device = next(
+        device
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entries[0].entry_id
+        )
+        if (DOMAIN, "000000001") in device.identifiers
+    )
+    device_registry.async_remove_device(device.id)
+    return [*entries, ignored], []
+
+
+async def _async_make_search_ownership_unambiguous(
+    _hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entries: list[MockConfigEntry],
+    ignored: MockConfigEntry,
+) -> tuple[list[MockConfigEntry], list[str]]:
+    """Keep only the observed controller in the existing legacy history."""
+    device = next(
+        device
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entries[0].entry_id
+        )
+        if (DOMAIN, "000000002") in device.identifiers
+    )
+    device_registry.async_remove_device(device.id)
+    return [*entries, ignored], []
+
+
+async def _async_bind_search_owner(
+    hass: HomeAssistant,
+    _device_registry: dr.DeviceRegistry,
+    entries: list[MockConfigEntry],
+    ignored: MockConfigEntry,
+) -> tuple[list[MockConfigEntry], list[str]]:
+    """Update the retained entry to the observed modern unique ID."""
+    hass.config_entries.async_update_entry(entries[0], unique_id="000000001")
+    return [*entries, ignored], []
+
+
+async def _async_rename_search_owner(
+    hass: HomeAssistant,
+    _device_registry: dr.DeviceRegistry,
+    entries: list[MockConfigEntry],
+    ignored: MockConfigEntry,
+) -> tuple[list[MockConfigEntry], list[str]]:
+    """Rename the still-conflicting entry through the config-entry API."""
+    hass.config_entries.async_update_entry(entries[0], title="Renamed AC")
+    return [*entries, ignored], []
 
 
 @pytest.mark.usefixtures("mock_controller")
@@ -3918,7 +3962,7 @@ def update_search_ownership(
     ),
     [
         pytest.param(
-            "remove",
+            _async_remove_search_ownership,
             ["000000001"],
             ["000000001"],
             FlowResultType.ABORT,
@@ -3928,7 +3972,7 @@ def update_search_ownership(
             id="removed-claim-later-reply-is-actionable",
         ),
         pytest.param(
-            "unclaim",
+            _async_release_search_uid,
             ["000000001"],
             ["000000001"],
             FlowResultType.ABORT,
@@ -3938,7 +3982,7 @@ def update_search_ownership(
             id="released-uid-later-reply-is-actionable",
         ),
         pytest.param(
-            "remove",
+            _async_remove_search_ownership,
             ["000000001"],
             [],
             FlowResultType.FORM,
@@ -3948,7 +3992,7 @@ def update_search_ownership(
             id="removed-claim-without-later-reply-does-not-invent-card",
         ),
         pytest.param(
-            "modern",
+            _async_bind_search_owner,
             ["000000001"],
             [],
             FlowResultType.FORM,
@@ -3958,7 +4002,7 @@ def update_search_ownership(
             id="current-modern-owner-has-no-stale-conflict",
         ),
         pytest.param(
-            "ignore",
+            _async_ignore_search_controller,
             ["000000001"],
             ["000000001"],
             FlowResultType.FORM,
@@ -3968,7 +4012,7 @@ def update_search_ownership(
             id="explicit-ignore-remains-saved",
         ),
         pytest.param(
-            "single",
+            _async_make_search_ownership_unambiguous,
             ["000000001"],
             [],
             FlowResultType.FORM,
@@ -3978,7 +4022,7 @@ def update_search_ownership(
             id="now-unambiguous-history-is-not-a-conflict",
         ),
         pytest.param(
-            "rename",
+            _async_rename_search_owner,
             ["000000001"],
             [],
             FlowResultType.ABORT,
@@ -3988,7 +4032,7 @@ def update_search_ownership(
             id="current-title-in-guidance",
         ),
         pytest.param(
-            "remove",
+            _async_remove_search_ownership,
             ["000000001", "000000003"],
             [],
             FlowResultType.ABORT,
@@ -3998,7 +4042,6 @@ def update_search_ownership(
             id="only-current-conflict-survives",
         ),
     ],
-    indirect=["update_search_ownership"],
 )
 async def test_user_search_refreshes_observed_conflicts_after_ownership_changes(
     hass: HomeAssistant,
