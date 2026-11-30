@@ -42,10 +42,12 @@ def _make_device(
     info: DeviceInfo,
     serial: str,
     address: str,
-    session,
 ) -> IndoorUnit | KumoStation:
     """Create the appropriate device instance from DeviceInfo."""
     cls = IndoorUnit if info.is_indoor_unit else KumoStation
+    # No shared session: the library only closes a connection after each poll
+    # or command when it owns the session, freeing one of the adapter's few
+    # connection slots.
     return cls(
         name=info.label,
         address=address,
@@ -54,7 +56,6 @@ def _make_device(
         serial=serial,
         connect_timeout=DEFAULT_CONNECT_TIMEOUT,
         response_timeout=DEFAULT_RESPONSE_TIMEOUT,
-        session=session,
     )
 
 
@@ -158,7 +159,7 @@ async def async_setup_entry(
             no_address.append(info.label)
             continue
         _LOGGER.debug("Setting up %s at %s", info.label, address)
-        device = _make_device(info, serial, address, session)
+        device = _make_device(info, serial, address)
         coordinators[serial] = MitsubishiComfortCoordinator(
             hass, entry, device, info.mac
         )
