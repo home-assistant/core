@@ -1,7 +1,7 @@
 """Tests for iZone config flow."""
 
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, _Call, call, patch
@@ -16,14 +16,15 @@ from homeassistant.components.izone import config_flow, discovery as izone_disco
 from homeassistant.components.izone.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.discovery_flow import DiscoveryKey
-from homeassistant.helpers.dispatcher import (
-    async_dispatcher_connect,
-    async_dispatcher_send,
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
 )
+from homeassistant.helpers.discovery_flow import DiscoveryKey
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.setup import async_setup_component
 
@@ -3531,7 +3532,7 @@ async def test_user_search_reports_only_fresh_discovery_conflicts(
     assert DOMAIN not in hass.config.components
 
 
-@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller", "mock_entry_setup")
 @pytest.mark.parametrize(
     "reported_uids",
     [
@@ -3542,12 +3543,13 @@ async def test_user_search_reports_only_fresh_discovery_conflicts(
 async def test_user_search_empty_result_can_finish_manual_setup(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
     search_conflict_registry: tuple[
         list[MockConfigEntry], MockConfigEntry, dict[str, dr.DeviceEntry]
     ],
     reported_uids: list[str],
 ) -> None:
-    """Correct an empty Search result through manual entry without changing histories."""
+    """Search retains histories until actual startup performs its normal repair."""
     entries, ignored, devices_before = search_conflict_registry
     controllers = [
         create_mock_controller(uid, f"192.0.2.{index + 1}")
@@ -3555,7 +3557,9 @@ async def test_user_search_empty_result_can_finish_manual_setup(
     ]
     with (
         patch_discovered_controllers(controllers),
-        patch.object(hass.config_entries, "async_remove") as remove,
+        patch.object(
+            hass.config_entries, "async_remove", wraps=hass.config_entries.async_remove
+        ) as remove,
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -3565,133 +3569,121 @@ async def test_user_search_empty_result_can_finish_manual_setup(
         assert result["step_id"] == "manual_host"
         assert result["errors"] == {"base": "no_devices_found"}
         assert DOMAIN not in hass.config.components
-        # Finish flow APIs while isolating component startup and entry setup.
-        with (
-            patch("homeassistant.components.izone.async_setup", return_value=True),
-            patch(
-                "homeassistant.config_entries.ConfigEntry.async_setup",
-                return_value=True,
-            ),
-        ):
-            await _async_submit_reachable_host(
-                hass, result, create_mock_controller("000000005", "192.0.2.55")
-            )
-            await hass.async_block_till_done()
-    remove.assert_not_called()
+        remove.assert_not_called()
+        assert hass.config_entries.async_entries(DOMAIN) == [*entries, ignored]
+        assert [entry.unique_id for entry in entries] == [DOMAIN, DOMAIN]
+        assert [entry.data for entry in entries] == [
+            {"retained": True},
+            {"retained": True},
+        ]
+        assert [entry.options for entry in entries] == [
+            {"retained_option": True},
+            {"retained_option": True},
+        ]
+        assert all(entry.disabled_by is ConfigEntryDisabler.USER for entry in entries)
+        assert {
+            device.id: device for device in device_registry.devices
+        } == devices_before
+        await _async_submit_reachable_host(
+            hass, result, create_mock_controller("000000005", "192.0.2.55")
+        )
+        await hass.async_block_till_done()
+    remove.assert_has_awaits([call(entry.entry_id) for entry in entries])
+    assert remove.await_count == 2
+    assert [
+        hass.config_entries.async_get_entry(entry.entry_id) for entry in entries
+    ] == [None, None]
     created = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, "000000005")
     assert created is not None
     assert created.data == {CONF_HOST: "192.0.2.55"}
-    assert hass.config_entries.async_entries(DOMAIN) == [*entries, ignored, created]
-    assert [entry.unique_id for entry in entries] == [DOMAIN, DOMAIN]
-    assert [entry.data for entry in entries] == [{"retained": True}, {"retained": True}]
-    assert [entry.options for entry in entries] == [
-        {"retained_option": True},
-        {"retained_option": True},
-    ]
-    assert all(entry.disabled_by is ConfigEntryDisabler.USER for entry in entries)
-    assert {device.id: device for device in device_registry.devices} == devices_before
+    assert hass.config_entries.async_entries(DOMAIN) == [ignored, created]
+    assert DOMAIN in hass.config.components
+    issue = issue_registry.async_get_issue(DOMAIN, "legacy_entry_removed")
+    assert issue is not None
+    assert issue.is_persistent
+    # The startup loop visits entries in the insertion order asserted above.
+    assert issue.translation_placeholders == {"uids": "000000003, 000000004"}
 
 
-@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.usefixtures("mock_controller")
 async def test_user_search_conflict_listener_is_scoped_to_each_scan(
     hass: HomeAssistant,
+    mock_create_discovery: AsyncMock,
+    mock_discovery_service: Mock,
+    search_conflict_registry: tuple[
+        list[MockConfigEntry], MockConfigEntry, dict[str, dr.DeviceEntry]
+    ],
 ) -> None:
-    """Aborting SHOW_PROGRESS cancels its scan and disconnects its listener."""
+    """Real discovery responses stay isolated across cancelled and subsequent scans."""
+    entries, ignored, _ = search_conflict_registry
+    await izone_discovery.async_ensure_discovery(hass)
+    report_endpoint = mock_create_discovery.call_args.kwargs["on_endpoint_discovered"]
     scan_started = asyncio.Event()
     scan_stopped = asyncio.Event()
     release_scan = asyncio.Event()
-    observed_conflicts = []
-    unsubscribe_spies = []
 
-    async def pending_scan(_hass: HomeAssistant) -> None:
+    async def pending_scan() -> None:
         scan_started.set()
         try:
             await release_scan.wait()
         finally:
             scan_stopped.set()
 
-    def track_subscription(
-        hass: HomeAssistant, signal: str, target: Callable[[str, str], None]
-    ) -> Mock:
-        @callback
-        def record_conflict(uid: str, title: str) -> None:
-            observed_conflicts.append((uid, title))
-            target(uid, title)
-
-        unsubscribe = Mock(
-            wraps=async_dispatcher_connect(hass, signal, record_conflict)
+    mock_discovery_service.scan.side_effect = pending_scan
+    try:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
         )
-        unsubscribe_spies.append(unsubscribe)
-        return unsubscribe
+        result = await async_start_user_discover(hass, result)
+        await asyncio.wait_for(scan_started.wait(), 1)
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        report_endpoint(
+            endpoint_from_controller(create_mock_controller("000000001", "192.0.2.1"))
+        )
+        await asyncio.sleep(0)
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        await asyncio.wait_for(scan_stopped.wait(), 1)
+        await hass.async_block_till_done()
+        assert result["flow_id"] not in {
+            flow["flow_id"]
+            for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        }
+        report_endpoint(
+            endpoint_from_controller(create_mock_controller("000000001", "192.0.2.1"))
+        )
+        await hass.async_block_till_done()
+    finally:
+        release_scan.set()
+        await hass.async_block_till_done()
 
-    with (
-        patch(
-            "homeassistant.components.izone.discovery.async_scan",
-            side_effect=pending_scan,
-        ),
-        patch(
-            "homeassistant.components.izone.config_flow.async_dispatcher_connect",
-            side_effect=track_subscription,
-        ),
-    ):
-        try:
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await async_start_user_discover(hass, result)
-            await asyncio.wait_for(scan_started.wait(), 1)
-            assert result["type"] is FlowResultType.SHOW_PROGRESS
-            async_dispatcher_send(
-                hass, "izone_legacy_discovery_conflict", "old", "Old AC"
-            )
-            await asyncio.sleep(0)
-            assert observed_conflicts == [("old", "Old AC")]
-            hass.config_entries.flow.async_abort(result["flow_id"])
-            await asyncio.wait_for(scan_stopped.wait(), 1)
-            await hass.async_block_till_done()
-            unsubscribe_spies[0].assert_called_once_with()
-            assert result["flow_id"] not in {
-                flow["flow_id"]
-                for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-            }
-            async_dispatcher_send(
-                hass, "izone_legacy_discovery_conflict", "late", "Late AC"
-            )
-            await hass.async_block_till_done()
-            assert observed_conflicts == [("old", "Old AC")]
-        finally:
-            release_scan.set()
-            await hass.async_block_till_done()
-
-        scan_started = asyncio.Event()
-        scan_stopped = asyncio.Event()
-        release_scan = asyncio.Event()
-        try:
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await async_start_user_discover(hass, result)
-            await asyncio.wait_for(scan_started.wait(), 1)
-            assert result["type"] is FlowResultType.SHOW_PROGRESS
-            async_dispatcher_send(
-                hass, "izone_legacy_discovery_conflict", "000000001", "Fresh AC"
-            )
-            await asyncio.sleep(0)
-            release_scan.set()
-            await hass.async_block_till_done(wait_background_tasks=True)
-            result = await hass.config_entries.flow.async_configure(result["flow_id"])
-            assert result["type"] is FlowResultType.ABORT
-            assert result["reason"] == "legacy_entry_conflict"
-            assert result["description_placeholders"] == {
-                "entry_title": "Fresh AC",
-                "controller_uid": "000000001",
-            }
-            assert observed_conflicts == [("old", "Old AC"), ("000000001", "Fresh AC")]
-            assert len(unsubscribe_spies) == 2
-            unsubscribe_spies[1].assert_called_once_with()
-        finally:
-            release_scan.set()
-            await hass.async_block_till_done()
+    scan_started = asyncio.Event()
+    scan_stopped = asyncio.Event()
+    release_scan = asyncio.Event()
+    try:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_start_user_discover(hass, result)
+        await asyncio.wait_for(scan_started.wait(), 1)
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        report_endpoint(
+            endpoint_from_controller(create_mock_controller("000000003", "192.0.2.3"))
+        )
+        await asyncio.sleep(0)
+        release_scan.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "legacy_entry_conflict"
+        assert result["description_placeholders"] == {
+            "entry_title": "Legacy 3",
+            "controller_uid": "000000003",
+        }
+        assert hass.config_entries.async_entries(DOMAIN) == [*entries, ignored]
+        assert [entry.unique_id for entry in entries] == [DOMAIN, DOMAIN]
+    finally:
+        release_scan.set()
+        await hass.async_block_till_done()
 
 
 @pytest.mark.parametrize(
