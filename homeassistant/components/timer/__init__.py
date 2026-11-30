@@ -49,7 +49,7 @@ STORAGE_FIELDS: VolDictType = {
     probatio.Optional(CONF_ICON): cv.icon,
     probatio.Optional(CONF_DURATION, default=DEFAULT_DURATION): cv.time_period,
     probatio.Optional(CONF_RESTORE, default=DEFAULT_RESTORE): cv.boolean,
-    probatio.Optional(CONF_DEVICE_ID): cv.string,
+    probatio.Optional(CONF_DEVICE_ID): probatio.Any(None, cv.string),
 }
 
 __all__ = [
