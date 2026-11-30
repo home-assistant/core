@@ -69,9 +69,7 @@ rules:
     comment: |
       No known issues that could be resolved by the user.
   docs-use-cases: done
-  dynamic-devices:
-    status: exempt
-    comment: This integration has static devices only, tied to the config entry.
+  dynamic-devices: done
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
@@ -83,9 +81,7 @@ rules:
     status: exempt
     comment: |
       This integration does not use issues.
-  stale-devices:
-    status: exempt
-    comment: This integration has static devices only, which can't become stale.
+  stale-devices: done
   # Platinum
   async-dependency: todo
   inject-websession: todo
