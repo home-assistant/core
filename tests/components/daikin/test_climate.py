@@ -1,6 +1,7 @@
 """Tests for the Daikin climate entity."""
 
 from datetime import timedelta
+from typing import Any
 
 from aiohttp import ServerDisconnectedError
 from freezegun.api import FrozenDateTimeFactory
@@ -12,11 +13,13 @@ from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     SERVICE_SET_HVAC_MODE,
     ClimateEntityCapabilityAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC, TIMEOUT_SEC
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, CONF_HOST, SERVICE_TURN_OFF
+from homeassistant.const import ATTR_ENTITY_ID, CONF_HOST, SERVICE_TURN_OFF, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -143,3 +146,58 @@ async def test_target_temperature_step_follows_device(
         ]
         == 1.0
     )
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "payload"),
+    [
+        (
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            {"mode": "hot"},
+        ),
+        (
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: "Silence"},
+            {"f_rate": "silence"},
+        ),
+        (
+            ClimateService.SET_SWING_MODE,
+            {ClimateServiceArgument.SWING_MODE: "Vertical"},
+            {"f_dir": "vertical"},
+        ),
+        (
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 23},
+            {"stemp": "23"},
+        ),
+        (ClimateService.TURN_OFF, {}, {"mode": "off"}),
+    ],
+)
+async def test_climate_command_payload(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    zone_device: ZoneDevice,
+    service: str,
+    data: dict[str, Any],
+    payload: dict[str, str],
+) -> None:
+    """Each service argument reaches the device under its Daikin key."""
+    zone_device.support_fan_rate = True
+    zone_device.fan_rate = ["Auto", "Silence"]
+    zone_device.support_swing_mode = True
+    zone_device.swing_modes = ["Off", "Vertical"]
+    await _async_setup(hass, zone_device)
+    entity_id = entity_registry.async_get_entity_id(
+        CLIMATE_DOMAIN, DOMAIN, zone_device.mac
+    )
+    assert entity_id is not None
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: entity_id, **data},
+        blocking=True,
+    )
+
+    zone_device.set.assert_awaited_once_with(payload)
