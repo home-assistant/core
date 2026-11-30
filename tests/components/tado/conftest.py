@@ -135,17 +135,15 @@ async def init_integration(
             hass, fixture, DOMAIN
         )
 
-    with (
-        requests_mock.mock() as m,
-        (
-            patch(
-                "PyTado.interface.Tado.rate_limit_info",
-                return_value={"per-day": 1000, "remaining": 100},
-            )
-            if mock_rate_limit
-            else nullcontext()
-        ),
-    ):
+    rate_limit_context = (
+        patch(
+            "PyTado.interface.Tado.rate_limit_info",
+            return_value={"per-day": 1000, "remaining": 100},
+        )
+        if mock_rate_limit
+        else nullcontext()
+    )
+    with requests_mock.mock() as m, rate_limit_context:
         m.post(
             "https://auth.tado.com/oauth/token",
             text=await async_load_fixture(hass, token_fixture, DOMAIN),
