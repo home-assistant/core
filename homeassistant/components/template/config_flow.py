@@ -1102,8 +1102,7 @@ class TemplateConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
     options_flow = OPTIONS_FLOW
     options_flow_reloads = True
 
-    VERSION = 2
-    MINOR_VERSION = 2
+    VERSION = 3
 
     @callback
     @override
@@ -1144,6 +1143,13 @@ def ws_start_preview(
                 continue
             try:
                 validator(user_input[key.schema])
+            except probatio.MultipleInvalid as ex:
+                if not isinstance(validator, section):
+                    errors[key.schema] = str(ex.msg)
+                    continue
+                for error in ex.errors:
+                    field = error.path[0] if error.path else key.schema
+                    errors[field] = str(error.msg)
             except probatio.Invalid as ex:
                 errors[key.schema] = str(ex.msg)
         if errors:

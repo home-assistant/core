@@ -1357,8 +1357,8 @@ async def test_options_section_fields(hass: HomeAssistant) -> None:
             "delay_on": {"seconds": 1},
         },
         title="My template",
-        version=2,
-        minor_version=2,
+        version=3,
+        minor_version=1,
     )
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -1449,8 +1449,8 @@ async def test_options_climate_sections(hass: HomeAssistant) -> None:
             "min_temperature": 5.0,
         },
         title="My template",
-        version=2,
-        minor_version=2,
+        version=3,
+        minor_version=1,
     )
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -1964,6 +1964,10 @@ async def test_config_flow_preview(
 
 
 EARLY_END_ERROR = "invalid template (TemplateSyntaxError: unexpected 'end of template')"
+INVALID_TEMPLATE_ERROR = (
+    "invalid template (TemplateSyntaxError: unexpected end of template, "
+    "expected 'end of print statement'.)"
+)
 REQUIRED_OPTION_ERROR = (
     "Required option: '{0}' is missing for option '{1}'. "
     "Remove '{1}' from your config or add '{0}'."
@@ -2113,6 +2117,21 @@ REQUIRED_OPTION_ERROR = (
             "{{ 1 }}",
             {"additional_options": None},
             {"additional_options": "expected a mapping"},
+        ),
+        (
+            "climate",
+            "",
+            {
+                "hvac_mode_options": {
+                    "hvac_modes": "{{ ['off'] ",
+                    "hvac_mode": "{{ 'off' ",
+                    "set_hvac_mode": [],
+                }
+            },
+            {
+                "hvac_modes": INVALID_TEMPLATE_ERROR,
+                "hvac_mode": INVALID_TEMPLATE_ERROR,
+            },
         ),
     ],
 )

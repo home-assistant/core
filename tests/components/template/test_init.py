@@ -14,7 +14,6 @@ from homeassistant import config
 from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import TemplateService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -735,8 +734,8 @@ async def test_migration_1_1(
     template_entity_entry = entity_registry.async_get("sensor.mock_title_my_template")
     assert template_entity_entry.device_id == device_entry.id
 
-    assert template_config_entry.version == 2
-    assert template_config_entry.minor_version == 2
+    assert template_config_entry.version == 3
+    assert template_config_entry.minor_version == 1
 
 
 async def test_migration_1_2(
@@ -770,14 +769,14 @@ async def test_migration_1_2(
         "availability": "{{ True }}",
     }
 
-    assert template_config_entry.version == 2
-    assert template_config_entry.minor_version == 2
+    assert template_config_entry.version == 3
+    assert template_config_entry.minor_version == 1
 
 
 async def test_migration_2_1(
     hass: HomeAssistant,
 ) -> None:
-    """Test migration from v2.1 flattens the additional_options section."""
+    """Test migration from v2 flattens the additional_options section."""
 
     template_config_entry = MockConfigEntry(
         data={},
@@ -808,37 +807,8 @@ async def test_migration_2_1(
         "availability": "{{ True }}",
         "delay_on": {"seconds": 1},
     }
-    assert template_config_entry.version == 2
-    assert template_config_entry.minor_version == 2
-
-
-async def test_setup_section_after_downgrade(
-    hass: HomeAssistant,
-) -> None:
-    """Test a v2.2 entry with a section written by an older version is set up."""
-
-    template_config_entry = MockConfigEntry(
-        data={},
-        domain=DOMAIN,
-        options={
-            "name": "My template",
-            "template_type": "binary_sensor",
-            "state": "{{ True }}",
-            "availability": "{{ True }}",
-            "additional_options": {"availability": "{{ False }}"},
-        },
-        title="My template",
-        version=2,
-        minor_version=2,
-    )
-    template_config_entry.add_to_hass(hass)
-
-    await hass.config_entries.async_setup(template_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert template_config_entry.state is ConfigEntryState.LOADED
-    # The section was saved last, so its values win over the flat ones
-    assert hass.states.get("binary_sensor.my_template").state == STATE_UNAVAILABLE
+    assert template_config_entry.version == 3
+    assert template_config_entry.minor_version == 1
 
 
 async def test_migration_from_future_version(
@@ -854,7 +824,7 @@ async def test_migration_from_future_version(
             "state": "{{ 'foo' }}",
         },
         title="My template",
-        version=3,
+        version=4,
         minor_version=1,
     )
     config_entry.add_to_hass(hass)
