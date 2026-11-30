@@ -1001,8 +1001,8 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/iqvia/ @bachya
 /tests/components/iqvia/ @bachya
 /homeassistant/components/irish_rail_transport/ @ttroy50
-/homeassistant/components/irm_kmi/ @jdejaegh
-/tests/components/irm_kmi/ @jdejaegh
+/homeassistant/components/irm_kmi/ @jdejaegh @YP30
+/tests/components/irm_kmi/ @jdejaegh @YP30
 /homeassistant/components/iron_os/ @tr4nt0r
 /tests/components/iron_os/ @tr4nt0r
 /homeassistant/components/isal/ @bdraco

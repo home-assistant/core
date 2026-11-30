@@ -26,12 +26,23 @@ from zwave_js_server.const.command_class.multilevel_sensor import (
     CC_SPECIFIC_SENSOR_TYPE,
     HUMIDITY_SENSORS,
     ILLUMINANCE_SENSORS,
+    SIGNAL_STRENGTH_SENSORS,
     TEMPERATURE_SENSORS,
+    AirPressureScale,
+    BloodPressureScale,
+    CarbonDioxideLevelScale,
+    CarbonMonoxideLevelScale,
+    CurrentScale,
     HumidityScale,
     IlluminanceScale,
     MultilevelSensorType,
+    PowerScale as MultilevelSensorPowerScale,
+    PressureScale,
+    RfSignalStrengthScale,
     TemperatureScale,
     UltravioletScale,
+    VoltageScale,
+    WaterOxidationReductionPotentialScale,
 )
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
@@ -93,8 +104,6 @@ from .const import (
     ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY,
     ENTITY_DESC_KEY_BATTERY_TEMPERATURE,
     ENTITY_DESC_KEY_CO,
-    ENTITY_DESC_KEY_CO2,
-    ENTITY_DESC_KEY_CURRENT,
     ENTITY_DESC_KEY_ENERGY_MEASUREMENT,
     ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
     ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY,
@@ -105,9 +114,7 @@ from .const import (
     ENTITY_DESC_KEY_MEASUREMENT,
     ENTITY_DESC_KEY_POWER,
     ENTITY_DESC_KEY_POWER_FACTOR,
-    ENTITY_DESC_KEY_PRESSURE,
     ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-    ENTITY_DESC_KEY_TARGET_TEMPERATURE,
     ENTITY_DESC_KEY_TOTAL_INCREASING,
     ENTITY_DESC_KEY_VOLTAGE,
     LOGGER,
@@ -152,26 +159,11 @@ ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] 
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         entity_registry_enabled_default=False,
     ),
-    (ENTITY_DESC_KEY_CURRENT, UnitOfElectricCurrent.AMPERE): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_CURRENT,
-        device_class=SensorDeviceClass.CURRENT,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
-    ),
     (ENTITY_DESC_KEY_VOLTAGE, UnitOfElectricPotential.VOLT): SensorEntityDescription(
         key=ENTITY_DESC_KEY_VOLTAGE,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
-    ),
-    (
-        ENTITY_DESC_KEY_VOLTAGE,
-        UnitOfElectricPotential.MILLIVOLT,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_VOLTAGE,
-        device_class=SensorDeviceClass.VOLTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
     ),
     (
         ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING,
@@ -193,69 +185,6 @@ ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] 
         device_class=SensorDeviceClass.POWER_FACTOR,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
-    ),
-    (ENTITY_DESC_KEY_CO, UnitOfRatio.PARTS_PER_MILLION): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_CO,
-        device_class=SensorDeviceClass.CO,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
-    ),
-    (ENTITY_DESC_KEY_CO2, UnitOfRatio.PARTS_PER_MILLION): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_CO2,
-        device_class=SensorDeviceClass.CO2,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
-    ),
-    (ENTITY_DESC_KEY_PRESSURE, UnitOfPressure.KPA): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_PRESSURE,
-        device_class=SensorDeviceClass.PRESSURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPressure.KPA,
-    ),
-    (ENTITY_DESC_KEY_PRESSURE, UnitOfPressure.PSI): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_PRESSURE,
-        device_class=SensorDeviceClass.PRESSURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPressure.PSI,
-    ),
-    (ENTITY_DESC_KEY_PRESSURE, UnitOfPressure.INHG): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_PRESSURE,
-        device_class=SensorDeviceClass.PRESSURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPressure.INHG,
-    ),
-    (ENTITY_DESC_KEY_PRESSURE, UnitOfPressure.MMHG): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_PRESSURE,
-        device_class=SensorDeviceClass.PRESSURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPressure.MMHG,
-    ),
-    (
-        ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-        SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-    ),
-    (
-        ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        UnitOfTemperature.CELSIUS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-    ),
-    (
-        ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        UnitOfTemperature.FAHRENHEIT,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
     ),
     (
         ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
@@ -983,6 +912,17 @@ class ZWaveListSensor(ZwaveSensor):
 
     @property
     @override
+    def native_value(self) -> StateType:
+        """Return state of the sensor."""
+        value = super().native_value
+        if (options := self.options) is not None and value not in options:
+            # An enum sensor can't show a value the metadata has no state for.
+            # The raw value is still in the 'value' attribute.
+            return None
+        return value
+
+    @property
+    @override
     def extra_state_attributes(self) -> dict[str, str] | None:
         """Return the device specific state attributes."""
         if (value := self.info.primary_value.value) is None:
@@ -1265,6 +1205,261 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             key="uv_index",
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UV_INDEX,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.CARBON_MONOXIDE_LEVEL),
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    CarbonMonoxideLevelScale.PARTS_MILLION,
+                ),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="co_ppm",
+            device_class=SensorDeviceClass.CO,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.CARBON_DIOXIDE_LEVEL),
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    CarbonDioxideLevelScale.PARTS_MILLION,
+                ),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="co2_ppm",
+            device_class=SensorDeviceClass.CO2,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                # The air and water pressure kPa scales have the same value.
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, PressureScale.KILOPASCAL),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.WATER_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.SUCTION_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.DISCHARGE_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.BAROMETRIC_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.ATMOSPHERIC_PRESSURE),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="pressure_kpa",
+            device_class=SensorDeviceClass.PRESSURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPressure.KPA,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    PressureScale.POUND_PER_SQUARE_INCH,
+                ),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.SUCTION_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.DISCHARGE_PRESSURE),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="pressure_psi",
+            device_class=SensorDeviceClass.PRESSURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPressure.PSI,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    AirPressureScale.INCHES_OF_MERCURY,
+                ),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.BAROMETRIC_PRESSURE),
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.ATMOSPHERIC_PRESSURE),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="pressure_inhg",
+            device_class=SensorDeviceClass.PRESSURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPressure.INHG,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.BLOOD_PRESSURE),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, BloodPressureScale.SYSTOLIC),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="pressure_mmhg",
+            device_class=SensorDeviceClass.PRESSURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPressure.MMHG,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.CURRENT),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, CurrentScale.AMPERE),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="current_ampere",
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.VOLTAGE),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, VoltageScale.VOLT),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="voltage_volt",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.VOLTAGE),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, VoltageScale.MILLIVOLT),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="voltage_millivolt",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    CC_SPECIFIC_SENSOR_TYPE,
+                    MultilevelSensorType.WATER_OXIDATION_REDUCTION_POTENTIAL,
+                ),
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    WaterOxidationReductionPotentialScale.MILLIVOLT,
+                ),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="water_oxidation_reduction_potential_millivolt",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, MultilevelSensorType.POWER),
+                (MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE, MultilevelSensorPowerScale.WATT),
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="power_watt",
+            device_class=SensorDeviceClass.POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPower.WATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    RfSignalStrengthScale.POWER_LEVEL,
+                ),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, sensor_type)
+                for sensor_type in SIGNAL_STRENGTH_SENSORS
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="signal_strength_dbm",
+            device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         ),
     ),
     NewZWaveDiscoverySchema(
