@@ -8,6 +8,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import ANY, async_capture_events, flush_store
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import PERCENTAGE, EntityStateAttribute, UnitOfTemperature
 from homeassistant.core import HomeAssistant
@@ -41,6 +42,21 @@ async def mock_temperature_humidity_entity(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.fixture
+async def mock_occupancy_entity(hass: HomeAssistant) -> None:
+    """Mock occupancy and motion binary sensors."""
+    hass.states.async_set(
+        "binary_sensor.mock_occupancy",
+        "on",
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+    )
+    hass.states.async_set(
+        "binary_sensor.mock_motion",
+        "off",
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
+    )
+
+
 async def test_list_areas(area_registry: ar.AreaRegistry) -> None:
     """Make sure that we can read areas."""
     area_registry.async_create("mock")
@@ -50,6 +66,7 @@ async def test_list_areas(area_registry: ar.AreaRegistry) -> None:
     assert len(areas) == len(area_registry.areas)
 
 
+@pytest.mark.usefixtures("mock_occupancy_entity")
 async def test_create_area(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -69,6 +86,7 @@ async def test_create_area(
         id=ANY,
         labels=set(),
         name="mock",
+        occupancy_entity_id=None,
         picture=None,
         created_at=utcnow(),
         modified_at=utcnow(),
@@ -92,6 +110,7 @@ async def test_create_area(
         "mock 2",
         aliases={"alias_1", "alias_2"},
         labels={"label1", "label2"},
+        occupancy_entity_id="binary_sensor.mock_occupancy",
         picture="/image/example.png",
         temperature_entity_id="sensor.mock_temperature",
         humidity_entity_id="sensor.mock_humidity",
@@ -104,6 +123,7 @@ async def test_create_area(
         id=ANY,
         labels={"label1", "label2"},
         name="mock 2",
+        occupancy_entity_id="binary_sensor.mock_occupancy",
         picture="/image/example.png",
         created_at=utcnow(),
         modified_at=utcnow(),
@@ -188,6 +208,7 @@ async def test_delete_non_existing_area(area_registry: ar.AreaRegistry) -> None:
     assert len(area_registry.areas) == 1
 
 
+@pytest.mark.usefixtures("mock_occupancy_entity")
 async def test_update_area(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
@@ -214,6 +235,7 @@ async def test_update_area(
         icon="mdi:garage",
         labels={"label1", "label2"},
         name="mock1",
+        occupancy_entity_id="binary_sensor.mock_motion",
         picture="/image/example.png",
         temperature_entity_id="sensor.mock_temperature",
         humidity_entity_id="sensor.mock_humidity",
@@ -227,6 +249,7 @@ async def test_update_area(
         id=ANY,
         labels={"label1", "label2"},
         name="mock1",
+        occupancy_entity_id="binary_sensor.mock_motion",
         picture="/image/example.png",
         created_at=created_at,
         modified_at=modified_at,
@@ -336,8 +359,25 @@ async def test_update_area_with_normalized_name_already_in_use(
             {"humidity_entity_id": "sensor.random"},
             "Entity sensor.random is not a humidity sensor",
         ),
+        (
+            {"occupancy_entity_id": "binary_sensor.invalid"},
+            "Entity binary_sensor.invalid does not exist",
+        ),
+        (
+            {"occupancy_entity_id": "light.kitchen"},
+            "Entity light.kitchen is not a motion or occupancy sensor",
+        ),
+        (
+            {"occupancy_entity_id": "binary_sensor.door"},
+            "Entity binary_sensor.door is not a motion or occupancy sensor",
+        ),
+        (
+            {"occupancy_entity_id": "binary_sensor.random"},
+            "Entity binary_sensor.random is not a motion or occupancy sensor",
+        ),
     ],
 )
+@pytest.mark.usefixtures("mock_occupancy_entity")
 async def test_update_area_entity_validation(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
@@ -349,6 +389,12 @@ async def test_update_area_entity_validation(
     area = area_registry.async_create("mock")
     hass.states.async_set("light.kitchen", "on", {})
     hass.states.async_set("sensor.random", "3", {})
+    hass.states.async_set("binary_sensor.random", "on", {})
+    hass.states.async_set(
+        "binary_sensor.door",
+        "on",
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.DOOR},
+    )
 
     with pytest.raises(ValueError) as e_info:
         area_registry.async_update(area.id, **create_kwargs)
@@ -356,6 +402,7 @@ async def test_update_area_entity_validation(
 
     assert area.temperature_entity_id is None
     assert area.humidity_entity_id is None
+    assert area.occupancy_entity_id is None
 
 
 async def test_load_area(hass: HomeAssistant, area_registry: ar.AreaRegistry) -> None:
@@ -396,6 +443,7 @@ async def test_loading_area_from_storage(
                     "icon": "mdi:garage",
                     "labels": ["mock-label1", "mock-label2"],
                     "name": "mock",
+                    "occupancy_entity_id": "binary_sensor.mock_occupancy",
                     "picture": "blah",
                     "created_at": created_at.isoformat(),
                     "modified_at": modified_at.isoformat(),
@@ -418,6 +466,7 @@ async def test_loading_area_from_storage(
         id="12345A",
         labels={"mock-label1", "mock-label2"},
         name="mock",
+        occupancy_entity_id="binary_sensor.mock_occupancy",
         picture="blah",
         created_at=created_at,
         modified_at=modified_at,
@@ -461,6 +510,7 @@ async def test_migration_from_1_1(
             icon=None,
             id="12345A",
             labels=set(),
+            occupancy_entity_id=None,
             picture=None,
             temperature_entity_id=None,
         ),
@@ -474,6 +524,7 @@ async def test_migration_from_1_1(
             icon=None,
             id="12345C",
             labels=set(),
+            occupancy_entity_id=None,
             picture=None,
             temperature_entity_id=None,
         ),
@@ -487,6 +538,7 @@ async def test_migration_from_1_1(
             icon=None,
             id="12345B",
             labels=set(),
+            occupancy_entity_id=None,
             picture=None,
             temperature_entity_id=None,
         ),
@@ -510,6 +562,7 @@ async def test_migration_from_1_1(
                     "labels": [],
                     "modified_at": "1970-01-01T00:00:00+00:00",
                     "name": "AAA",
+                    "occupancy_entity_id": None,
                     "picture": None,
                     "temperature_entity_id": None,
                 },
@@ -523,6 +576,7 @@ async def test_migration_from_1_1(
                     "labels": [],
                     "modified_at": "1970-01-01T00:00:00+00:00",
                     "name": "bbb",
+                    "occupancy_entity_id": None,
                     "picture": None,
                     "temperature_entity_id": None,
                 },
@@ -536,11 +590,53 @@ async def test_migration_from_1_1(
                     "labels": [],
                     "modified_at": "1970-01-01T00:00:00+00:00",
                     "name": "CCC",
+                    "occupancy_entity_id": None,
                     "picture": None,
                     "temperature_entity_id": None,
                 },
             ]
         },
+    }
+
+
+@pytest.mark.parametrize("load_registries", [False])
+async def test_migration_from_1_9(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test migration from version 1.9 adds occupancy_entity_id."""
+    area_data = {
+        "aliases": ["alias_1"],
+        "created_at": "2024-01-01T01:00:00+00:00",
+        "floor_id": None,
+        "humidity_entity_id": "sensor.mock_humidity",
+        "icon": None,
+        "id": "12345A",
+        "labels": [],
+        "modified_at": "2024-02-01T01:00:00+00:00",
+        "name": "mock",
+        "picture": None,
+        "temperature_entity_id": "sensor.mock_temperature",
+    }
+    hass_storage[ar.STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 9,
+        "data": {"areas": [area_data]},
+    }
+
+    await ar.async_load(hass)
+    registry = ar.async_get(hass)
+
+    area = registry.async_get_area("12345A")
+    assert area.occupancy_entity_id is None
+    assert area.temperature_entity_id == "sensor.mock_temperature"
+    assert area.humidity_entity_id == "sensor.mock_humidity"
+
+    await flush_store(registry._store)
+    assert hass_storage[ar.STORAGE_KEY] == {
+        "version": ar.STORAGE_VERSION_MAJOR,
+        "minor_version": ar.STORAGE_VERSION_MINOR,
+        "key": ar.STORAGE_KEY,
+        "data": {"areas": [area_data | {"occupancy_entity_id": None}]},
     }
 
 
@@ -722,23 +818,35 @@ async def test_removing_labels(
 
 
 @pytest.mark.parametrize(
-    ("attribute", "device_class"),
+    ("domain", "attribute", "device_class"),
     [
         pytest.param(
-            "temperature_entity_id", SensorDeviceClass.TEMPERATURE, id="temperature"
+            "sensor",
+            "temperature_entity_id",
+            SensorDeviceClass.TEMPERATURE,
+            id="temperature",
         ),
-        pytest.param("humidity_entity_id", SensorDeviceClass.HUMIDITY, id="humidity"),
+        pytest.param(
+            "sensor", "humidity_entity_id", SensorDeviceClass.HUMIDITY, id="humidity"
+        ),
+        pytest.param(
+            "binary_sensor",
+            "occupancy_entity_id",
+            BinarySensorDeviceClass.OCCUPANCY,
+            id="occupancy",
+        ),
     ],
 )
 async def test_entity_renamed(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
     entity_registry: er.EntityRegistry,
+    domain: str,
     attribute: str,
-    device_class: SensorDeviceClass,
+    device_class: SensorDeviceClass | BinarySensorDeviceClass,
 ) -> None:
     """Test area sensor references follow entity_id renames."""
-    entry = entity_registry.async_get_or_create("sensor", "test", "1234")
+    entry = entity_registry.async_get_or_create(domain, "test", "1234")
     hass.states.async_set(
         entry.entity_id, "20", {EntityStateAttribute.DEVICE_CLASS: device_class}
     )
@@ -746,11 +854,13 @@ async def test_entity_renamed(
     bedroom = area_registry.async_create("Bedroom")
     update_events = async_capture_events(hass, ar.EVENT_AREA_REGISTRY_UPDATED)
 
-    entity_registry.async_update_entity(entry.entity_id, new_entity_id="sensor.renamed")
+    entity_registry.async_update_entity(
+        entry.entity_id, new_entity_id=f"{domain}.renamed"
+    )
     await hass.async_block_till_done()
 
     assert getattr(area_registry.async_get_area(kitchen.id), attribute) == (
-        "sensor.renamed"
+        f"{domain}.renamed"
     )
     assert getattr(area_registry.async_get_area(bedroom.id), attribute) is None
     assert [event.data for event in update_events] == [

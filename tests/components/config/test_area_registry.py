@@ -9,6 +9,7 @@ from pytest_homeassistant.common import ANY
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 from pytest_unordered import unordered
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.config import area_registry
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
@@ -33,7 +34,7 @@ async def client_fixture(
 
 @pytest.fixture
 async def mock_temperature_humidity_entity(hass: HomeAssistant) -> None:
-    """Mock temperature and humidity sensors."""
+    """Mock temperature, humidity and occupancy sensors."""
     hass.states.async_set(
         "sensor.mock_temperature",
         "20",
@@ -49,6 +50,11 @@ async def mock_temperature_humidity_entity(hass: HomeAssistant) -> None:
             ATTR_DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
             ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
         },
+    )
+    hass.states.async_set(
+        "binary_sensor.mock_occupancy",
+        "on",
+        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
 
 
@@ -72,6 +78,7 @@ async def test_list_areas(
         humidity_entity_id="sensor.mock_humidity",
         icon="mdi:garage",
         labels={"label_1", "label_2"},
+        occupancy_entity_id="binary_sensor.mock_occupancy",
         picture="/image/example.png",
         temperature_entity_id="sensor.mock_temperature",
     )
@@ -91,6 +98,7 @@ async def test_list_areas(
             "modified_at": created_area1.timestamp(),
             "name": "mock 1",
             "picture": None,
+            "occupancy_entity_id": None,
             "temperature_entity_id": None,
         },
         {
@@ -104,6 +112,7 @@ async def test_list_areas(
             "modified_at": created_area2.timestamp(),
             "name": "mock 2",
             "picture": "/image/example.png",
+            "occupancy_entity_id": "binary_sensor.mock_occupancy",
             "temperature_entity_id": "sensor.mock_temperature",
         },
     ]
@@ -134,6 +143,7 @@ async def test_create_area(
         "labels": [],
         "name": "mock",
         "picture": None,
+        "occupancy_entity_id": None,
         "created_at": utcnow().timestamp(),
         "modified_at": utcnow().timestamp(),
         "temperature_entity_id": None,
@@ -150,6 +160,7 @@ async def test_create_area(
             "labels": ["label_1", "label_2"],
             "name": "mock 2",
             "picture": "/image/example.png",
+            "occupancy_entity_id": "binary_sensor.mock_occupancy",
             "temperature_entity_id": "sensor.mock_temperature",
             "humidity_entity_id": "sensor.mock_humidity",
             "type": "config/area_registry/create",
@@ -167,6 +178,7 @@ async def test_create_area(
         "labels": unordered(["label_1", "label_2"]),
         "name": "mock 2",
         "picture": "/image/example.png",
+        "occupancy_entity_id": "binary_sensor.mock_occupancy",
         "created_at": utcnow().timestamp(),
         "modified_at": utcnow().timestamp(),
         "temperature_entity_id": "sensor.mock_temperature",
@@ -183,6 +195,7 @@ async def test_create_area(
             "labels": ["label_1", "label_2"],
             "name": "mock 3",
             "picture": "/image/example.png",
+            "occupancy_entity_id": "binary_sensor.mock_occupancy",
             "temperature_entity_id": "sensor.mock_temperature",
             "humidity_entity_id": "sensor.mock_humidity",
             "type": "config/area_registry/create",
@@ -200,6 +213,7 @@ async def test_create_area(
         "labels": unordered(["label_1", "label_2"]),
         "name": "mock 3",
         "picture": "/image/example.png",
+        "occupancy_entity_id": "binary_sensor.mock_occupancy",
         "created_at": utcnow().timestamp(),
         "modified_at": utcnow().timestamp(),
         "temperature_entity_id": "sensor.mock_temperature",
@@ -224,6 +238,49 @@ async def test_create_area_with_name_already_in_use(
     assert msg["error"]["code"] == "invalid_info"
     assert msg["error"]["message"] == "The name mock (mock) is already in use"
     assert len(area_registry.areas) == 1
+
+
+@pytest.mark.parametrize(
+    ("command", "error_message"),
+    [
+        pytest.param(
+            {"occupancy_entity_id": "binary_sensor.missing"},
+            "Entity binary_sensor.missing does not exist",
+            id="missing",
+        ),
+        pytest.param(
+            {"occupancy_entity_id": "sensor.mock_temperature"},
+            "Entity sensor.mock_temperature is not a motion or occupancy sensor",
+            id="wrong_domain",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_temperature_humidity_entity")
+async def test_create_and_update_area_invalid_occupancy_entity(
+    client: MockHAClientWebSocket,
+    area_registry: ar.AreaRegistry,
+    command: dict[str, Any],
+    error_message: str,
+) -> None:
+    """Test create and update reject an invalid occupancy entity."""
+    area = area_registry.async_create("mock")
+
+    await client.send_json_auto_id(
+        {"name": "mock 2", "type": "config/area_registry/create"} | command
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"] == {"code": "invalid_info", "message": error_message}
+
+    await client.send_json_auto_id(
+        {"area_id": area.id, "type": "config/area_registry/update"} | command
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"] == {"code": "invalid_info", "message": error_message}
+
+    assert len(area_registry.areas) == 1
+    assert area_registry.async_get_area(area.id).occupancy_entity_id is None
 
 
 async def test_delete_area(
@@ -287,6 +344,7 @@ async def test_update_area(
             "labels": ["label_1", "label_2"],
             "name": "mock 2",
             "picture": "/image/example.png",
+            "occupancy_entity_id": "binary_sensor.mock_occupancy",
             "temperature_entity_id": "sensor.mock_temperature",
         }
     )
@@ -302,6 +360,7 @@ async def test_update_area(
         "labels": unordered(["label_1", "label_2"]),
         "name": "mock 2",
         "picture": "/image/example.png",
+        "occupancy_entity_id": "binary_sensor.mock_occupancy",
         "temperature_entity_id": "sensor.mock_temperature",
         "created_at": created_at.timestamp(),
         "modified_at": modified_at.timestamp(),
@@ -321,6 +380,7 @@ async def test_update_area(
             "icon": None,
             "labels": [],
             "picture": None,
+            "occupancy_entity_id": None,
             "temperature_entity_id": None,
         }
     )
@@ -335,6 +395,7 @@ async def test_update_area(
         "labels": [],
         "name": "mock 2",
         "picture": None,
+        "occupancy_entity_id": None,
         "temperature_entity_id": None,
         "humidity_entity_id": None,
         "created_at": created_at.timestamp(),
@@ -355,6 +416,7 @@ async def test_update_area(
             "icon": None,
             "labels": [],
             "picture": None,
+            "occupancy_entity_id": None,
             "temperature_entity_id": None,
         }
     )
@@ -369,6 +431,7 @@ async def test_update_area(
         "labels": [],
         "name": "mock 2",
         "picture": None,
+        "occupancy_entity_id": None,
         "temperature_entity_id": None,
         "humidity_entity_id": None,
         "created_at": created_at.timestamp(),
