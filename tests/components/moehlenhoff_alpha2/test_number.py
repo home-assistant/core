@@ -16,8 +16,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import climate, number
-from homeassistant.components.number import ATTR_VALUE, SERVICE_SET_VALUE
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, Platform
+from homeassistant.components.number import NumberService, NumberServiceArgument
+from homeassistant.const import ATTR_TEMPERATURE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -104,8 +104,8 @@ async def test_set_number(
     ) as mock_update_heat_area:
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: value},
             blocking=True,
         )
 
@@ -129,10 +129,10 @@ async def test_active_heating_temperature_updates_climate_target(
     ) as mock_update_heat_area:
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.buro_heating_temperature_day",
-                ATTR_VALUE: 22.2,
+                TargetKey.ENTITY_ID: "number.buro_heating_temperature_day",
+                NumberServiceArgument.VALUE: 22.2,
             },
             blocking=True,
         )
@@ -174,8 +174,8 @@ async def test_reject_invalid_target_temperature_limits(
     ):
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: value},
             blocking=True,
         )
 
@@ -209,10 +209,10 @@ async def test_handle_communication_errors(
     ):
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.buro_temperature_offset",
-                ATTR_VALUE: 1.5,
+                TargetKey.ENTITY_ID: "number.buro_temperature_offset",
+                NumberServiceArgument.VALUE: 1.5,
             },
             blocking=True,
         )
@@ -260,10 +260,10 @@ async def test_stale_poll_does_not_overwrite_room_setting(
         await poll_started.wait()
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.buro_minimum_target_temperature",
-                ATTR_VALUE: 25.0,
+                TargetKey.ENTITY_ID: "number.buro_minimum_target_temperature",
+                NumberServiceArgument.VALUE: 25.0,
             },
             blocking=True,
         )
@@ -271,10 +271,10 @@ async def test_stale_poll_does_not_overwrite_room_setting(
         await poll_sampled.wait()
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.buro_minimum_target_temperature",
-                ATTR_VALUE: 5.0,
+                TargetKey.ENTITY_ID: "number.buro_minimum_target_temperature",
+                NumberServiceArgument.VALUE: 5.0,
             },
             blocking=True,
         )
@@ -283,10 +283,10 @@ async def test_stale_poll_does_not_overwrite_room_setting(
 
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.buro_maximum_target_temperature",
-                ATTR_VALUE: 20.0,
+                TargetKey.ENTITY_ID: "number.buro_maximum_target_temperature",
+                NumberServiceArgument.VALUE: 20.0,
             },
             blocking=True,
         )
@@ -317,19 +317,19 @@ async def test_concurrent_target_temperature_limits(
         results = await asyncio.gather(
             hass.services.async_call(
                 number.DOMAIN,
-                SERVICE_SET_VALUE,
+                NumberService.SET_VALUE,
                 {
-                    ATTR_ENTITY_ID: "number.buro_minimum_target_temperature",
-                    ATTR_VALUE: 25.0,
+                    TargetKey.ENTITY_ID: "number.buro_minimum_target_temperature",
+                    NumberServiceArgument.VALUE: 25.0,
                 },
                 blocking=True,
             ),
             hass.services.async_call(
                 number.DOMAIN,
-                SERVICE_SET_VALUE,
+                NumberService.SET_VALUE,
                 {
-                    ATTR_ENTITY_ID: "number.buro_maximum_target_temperature",
-                    ATTR_VALUE: 20.0,
+                    TargetKey.ENTITY_ID: "number.buro_maximum_target_temperature",
+                    NumberServiceArgument.VALUE: 20.0,
                 },
                 blocking=True,
             ),
