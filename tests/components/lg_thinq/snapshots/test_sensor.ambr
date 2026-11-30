@@ -923,12 +923,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'middle temperature',
+    'object_id_base': 'Middle temperature',
     'options': dict({
     }),
     'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
     'original_icon': None,
-    'original_name': 'middle temperature',
+    'original_name': 'Middle temperature',
     'platform': 'lg_thinq',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -942,7 +942,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator middle temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator Middle temperature',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'kimchi',
         'meat_fish',
@@ -979,12 +979,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'top temperature',
+    'object_id_base': 'Top temperature',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'top temperature',
+    'original_name': 'Top temperature',
     'platform': 'lg_thinq',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -997,7 +997,7 @@
 # name: test_sensor_entities[kimchi_refrigerator][sensor.test_kimchi_refrigerator_top_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator top temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test kimchi refrigerator Top temperature',
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,

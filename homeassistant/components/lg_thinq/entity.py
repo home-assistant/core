@@ -61,7 +61,11 @@ class ThinQEntity(CoordinatorEntity[DeviceDataUpdateCoordinator]):
             Location.OVEN,
             coordinator.sub_id,
         ):
-            self._attr_translation_placeholders = {"location": self.location}
+            self._attr_translation_placeholders = {
+                "location": self.coordinator.config_entry.runtime_data.location_names.get(
+                    self.location, self.location.replace("_", " ").capitalize()
+                )
+            }
             self._attr_translation_key = (
                 f"{entity_description.translation_key}_for_location"
             )
