@@ -25,7 +25,10 @@ from homeassistant.components.marketplace.enums import (
     MarketplaceSignal,
     RepositoryCategory,
 )
-from homeassistant.components.marketplace.exceptions import MarketplaceError
+from homeassistant.components.marketplace.exceptions import (
+    GitHubAnonymousRateLimitError,
+    MarketplaceError,
+)
 from homeassistant.components.marketplace.repositories.base import RepositoryManifest
 from homeassistant.components.marketplace.repositories.integration import (
     IntegrationRepository,
@@ -77,6 +80,7 @@ COMMANDS: tuple[dict[str, Any], ...] = (
     {"type": "marketplace/critical/acknowledge", "repository": REPOSITORY_INTEGRATION},
     {"type": "marketplace/repositories/list"},
     {"type": "marketplace/repositories/removed"},
+    {"type": "marketplace/repositories/refresh"},
     {"type": "marketplace/repositories/clear_new"},
     {
         "type": "marketplace/repositories/add",
@@ -193,6 +197,7 @@ WARNING_COMMANDS: tuple[dict[str, Any], ...] = (
 COMMANDS_WITHOUT_WARNING: tuple[dict[str, Any], ...] = (
     {"type": "marketplace/info"},
     {"type": "marketplace/repositories/list"},
+    {"type": "marketplace/repositories/refresh"},
     {"type": "marketplace/repository/info", "repository_id": REPOSITORY_INTEGRATION_ID},
     {"type": "marketplace/repository/refresh", "repository": REPOSITORY_INTEGRATION_ID},
     {
@@ -1074,6 +1079,88 @@ async def test_repository_refresh(
         assert response["result"] is None
 
     assert update.call_args.kwargs == {"ignore_issues": True, "force": True}
+
+
+async def test_repositories_refresh(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test refreshing every installed repository, the others are left alone."""
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    integration.data.installed = True
+    plugin.data.installed = False
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(integration, "update_repository") as update_integration,
+        patch.object(plugin, "update_repository") as update_plugin,
+    ):
+        await client.send_json_auto_id({"type": "marketplace/repositories/refresh"})
+        response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"] == {"failed": []}
+    assert update_integration.call_args.kwargs == {"ignore_issues": True, "force": True}
+    update_plugin.assert_not_called()
+
+
+async def test_repositories_refresh_carries_on_after_a_failure(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a repository that fails to refresh is named, the rest still refresh."""
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    integration.data.installed = True
+    plugin.data.installed = True
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(
+            integration, "update_repository", side_effect=MarketplaceError("boom")
+        ),
+        patch.object(plugin, "update_repository") as update_plugin,
+    ):
+        await client.send_json_auto_id({"type": "marketplace/repositories/refresh"})
+        response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"] == {"failed": [integration.data.full_name]}
+    update_plugin.assert_called_once()
+
+
+async def test_repositories_refresh_stops_when_rate_limited(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test running out of GitHub requests stops the refresh at the first refusal."""
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    integration.data.installed = True
+    plugin.data.installed = True
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(
+            integration,
+            "update_repository",
+            side_effect=GitHubAnonymousRateLimitError(),
+        ) as update_integration,
+        patch.object(
+            plugin, "update_repository", side_effect=GitHubAnonymousRateLimitError()
+        ) as update_plugin,
+    ):
+        await client.send_json_auto_id({"type": "marketplace/repositories/refresh"})
+        response = await client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["code"] == "github_rate_limited"
+    assert response["error"]["translation_key"] == "github_rate_limited"
+    assert update_integration.call_count + update_plugin.call_count == 1
 
 
 async def test_repository_install(

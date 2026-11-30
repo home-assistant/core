@@ -8,10 +8,16 @@ from homeassistant.components import websocket_api
 import homeassistant.helpers.config_validation as cv
 
 from ..enums import MarketplaceSignal
-from ..exceptions import AppRepositoryError, CoreRepositoryError, MarketplaceError
+from ..exceptions import (
+    AppRepositoryError,
+    CoreRepositoryError,
+    GitHubRateLimitError,
+    MarketplaceError,
+)
 from ..utils import regex
 from ..utils.logger import LOGGER
 from .decorators import (
+    ERR_GITHUB_RATE_LIMITED,
     marketplace_command,
     send_marketplace_error,
     send_repository_not_found,
@@ -147,6 +153,47 @@ async def marketplace_repositories_removed(
         if repo.repository not in marketplace.common.ignored_repositories
     ]
     connection.send_message(websocket_api.result_message(msg["id"], content))
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "marketplace/repositories/refresh",
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@marketplace_command()
+async def marketplace_repositories_refresh(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    marketplace: MarketplaceManager,
+) -> None:
+    """Refresh the information of every installed repository.
+
+    One at a time, so a run out of GitHub requests stops it after the first
+    refusal instead of failing every repository left.
+    """
+    failed: list[str] = []
+    for repository in marketplace.repositories.list_installed:
+        try:
+            await repository.update_repository(ignore_issues=True, force=True)
+        except GitHubRateLimitError as exception:
+            # What was refreshed before the limit ran out is kept
+            await marketplace.data.async_write()
+            send_translated_error(
+                connection,
+                msg["id"],
+                ERR_GITHUB_RATE_LIMITED,
+                exception.rate_limit_translation_key,
+            )
+            return
+        except MarketplaceError as exception:
+            repository.logger.error("%s %s", repository.string, exception)
+            failed.append(repository.data.full_name)
+
+    await marketplace.data.async_write()
+    connection.send_message(websocket_api.result_message(msg["id"], {"failed": failed}))
 
 
 @websocket_api.websocket_command(
