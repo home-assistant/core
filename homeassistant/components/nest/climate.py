@@ -339,8 +339,15 @@ class ThermostatEntity(ClimateEntity):
             if hvac_mode == HVACMode.HEAT_COOL and low_temp and high_temp:
                 # Ensure there is a minimum gap between new high and low temps.
                 if high_temp - low_temp < MIN_TEMP_RANGE:
-                    # Move the temp that did not change to maintain the minimum gap.
-                    if abs(high_temp - self.native_target_temperature_high) < 0.01:
+                    # Keep the temp that moved further and push the other one, so
+                    # dragging low past high (or high past low) is not undone.
+                    low_moved = abs(
+                        low_temp - (self.native_target_temperature_low or low_temp)
+                    )
+                    high_moved = abs(
+                        high_temp - (self.native_target_temperature_high or high_temp)
+                    )
+                    if low_moved > high_moved:
                         high_temp = low_temp + MIN_TEMP_RANGE
                     else:
                         low_temp = high_temp - MIN_TEMP_RANGE
