@@ -8,7 +8,9 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from python_otbr_api import (
     ActiveDataSet,
@@ -276,6 +278,81 @@ async def test_an_unanswered_change_the_router_does_not_hold_yet_is_not_stored(
     assert [entry.tlv for entry in store.datasets.values()] == [DATASET_CH16.hex()]
     windows = await async_get_propagation_windows(hass)
     assert windows.seconds_left("f642646da209b1c0") == 5 * 300 + LATE_TAKE_S
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan", "fast_border_agent_discovery")
+async def test_an_unanswered_change_is_read_back_once_through(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A change the leader took after the immediate read is stored once applied."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
+            side_effect=PendingDatasetOutcomeUnknownError("no answer"),
+        ) as set_pending,
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        pytest.raises(HomeAssistantError),
+    ):
+        await otbr_silabs_multiprotocol.async_change_channel(hass, 15, delay=5 * 300)
+
+    applied = tlv_parser.parse_tlv(set_pending.call_args.args[0].hex())
+    applied.pop(tlv_parser.MeshcopTLVType.PENDINGTIMESTAMP)
+    applied.pop(tlv_parser.MeshcopTLVType.DELAYTIMER)
+    freezer.tick(5 * 300 + LATE_TAKE_S)
+    with (
+        patch(
+            "python_otbr_api.OTBR.get_active_dataset_tlvs",
+            return_value=bytes.fromhex(tlv_parser.encode_tlv(applied)),
+        ),
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+    ):
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    store = await dataset_store.async_get_store(hass)
+    assert [entry.tlv for entry in store.datasets.values()] == [
+        tlv_parser.encode_tlv(applied)
+    ]
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan", "fast_border_agent_discovery")
+async def test_a_read_back_is_tried_again(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A router that cannot be read back once the change is through is tried again."""
+    with (
+        patch(
+            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
+            side_effect=PendingDatasetOutcomeUnknownError("no answer"),
+        ) as set_pending,
+        patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None),
+        pytest.raises(HomeAssistantError),
+    ):
+        await otbr_silabs_multiprotocol.async_change_channel(hass, 15, delay=5 * 300)
+
+    applied = tlv_parser.parse_tlv(set_pending.call_args.args[0].hex())
+    applied.pop(tlv_parser.MeshcopTLVType.PENDINGTIMESTAMP)
+    applied.pop(tlv_parser.MeshcopTLVType.DELAYTIMER)
+    store = await dataset_store.async_get_store(hass)
+
+    freezer.tick(5 * 300)
+    with patch(
+        "python_otbr_api.OTBR.get_active_dataset_tlvs", side_effect=OTBRError("gone")
+    ):
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert [entry.tlv for entry in store.datasets.values()] == [DATASET_CH16.hex()]
+
+    freezer.tick(60)
+    with patch(
+        "python_otbr_api.OTBR.get_active_dataset_tlvs",
+        return_value=bytes.fromhex(tlv_parser.encode_tlv(applied)),
+    ):
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert [entry.tlv for entry in store.datasets.values()] == [
+        tlv_parser.encode_tlv(applied)
+    ]
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
