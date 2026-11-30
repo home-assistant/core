@@ -4,7 +4,14 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
-from aiohttp import ClientError, ClientResponseError
+from aiohttp import ClientError, ClientResponseError, ClientSession
+from aiosolaredge.v2 import (
+    AbstractAuth,
+    AuthenticationError,
+    PermissionDeniedError,
+    SolarEdgeV2,
+    SolarEdgeV2Error,
+)
 import probatio
 from solaredge_web import SolarEdgeWeb
 
@@ -20,12 +27,6 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import (
-    SolarEdgeApiError,
-    SolarEdgeAuthError,
-    SolarEdgeNotFoundError,
-    SolarEdgeV2,
-)
 from .application_credentials import async_register_pending_oauth_flow
 from .const import CONF_SECTION_WEB_AUTH, CONF_SITE_ID, DEFAULT_NAME, DOMAIN, LOGGER
 
@@ -218,27 +219,25 @@ class SolarEdgeConfigFlow(
         else:
             site_id = self._pending_data[CONF_SITE_ID]
 
-        token = data[CONF_TOKEN]
-
-        async def async_get_access_token() -> str:
-            return token[CONF_ACCESS_TOKEN]
-
-        api = SolarEdgeV2(async_get_clientsession(self.hass), async_get_access_token)
+        client = SolarEdgeV2(
+            _TokenAuth(
+                async_get_clientsession(self.hass), data[CONF_TOKEN][CONF_ACCESS_TOKEN]
+            )
+        )
         try:
-            response = await api.get_details(site_id)
-            details = response["details"]
-        except SolarEdgeAuthError:
+            site = await client.site(site_id)
+        except AuthenticationError, PermissionDeniedError:
             return self.async_abort(reason="oauth_unauthorized")
-        except SolarEdgeNotFoundError:
+        except (SolarEdgeV2Error, ValueError) as err:
+            # A site ID that is not numeric is rejected before any request.
+            not_found = isinstance(err, ValueError) or err.http_status == 404
             return self.async_abort(
                 reason="wrong_account"
-                if self.source == SOURCE_REAUTH
+                if not_found and self.source == SOURCE_REAUTH
                 else "cannot_connect"
             )
-        except SolarEdgeApiError, KeyError:
-            return self.async_abort(reason="cannot_connect")
 
-        if str(details.get("status", "")).lower() != "active":
+        if (site.activation_status or "").lower() != "active":
             return self.async_abort(reason="site_not_active")
 
         await self.async_set_unique_id(site_id)
@@ -250,6 +249,20 @@ class SolarEdgeConfigFlow(
 
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
-            title=details.get("name") or DEFAULT_NAME,
+            title=site.name or DEFAULT_NAME,
             data={**self._pending_data, **data},
         )
+
+
+class _TokenAuth(AbstractAuth):
+    """Give the library the access token the OAuth flow just received."""
+
+    def __init__(self, session: ClientSession, access_token: str) -> None:
+        """Initialize the auth."""
+        super().__init__(session)
+        self._access_token = access_token
+
+    @override
+    async def async_get_access_token(self) -> str:
+        """Return the access token."""
+        return self._access_token
