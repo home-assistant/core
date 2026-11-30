@@ -1454,8 +1454,8 @@ AGENTS.md @home-assistant/core
 /tests/components/openai_conversation/ @Shulyaka
 /homeassistant/components/opendisplay/ @g4bri3lDev
 /tests/components/opendisplay/ @g4bri3lDev
-/homeassistant/components/openerz/ @misialq
-/tests/components/openerz/ @misialq
+/homeassistant/components/openerz/ @misialq @nielstron
+/tests/components/openerz/ @misialq @nielstron
 /homeassistant/components/openevse/ @c00w @firstof9
 /tests/components/openevse/ @c00w @firstof9
 /homeassistant/components/openexchangerates/ @MartinHjelmare

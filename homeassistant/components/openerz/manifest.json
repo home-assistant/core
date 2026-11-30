@@ -2,7 +2,7 @@
   "domain": "openerz",
   "name": "Open ERZ",
   "categories": ["local_services"],
-  "codeowners": ["@misialq"],
+  "codeowners": ["@misialq", "@nielstron"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/openerz",
