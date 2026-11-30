@@ -9,13 +9,11 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.led_ble.const import DOMAIN
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
-    ATTR_WHITE,
     DOMAIN as LIGHT_DOMAIN,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, CONF_ADDRESS, SERVICE_TURN_ON
+from homeassistant.const import CONF_ADDRESS, TargetKey
 from homeassistant.core import HomeAssistant
 
 from . import LED_BLE_DISCOVERY_INFO
@@ -81,10 +79,16 @@ async def setup_entry(hass: HomeAssistant, mock_device: MagicMock) -> None:
 @pytest.mark.parametrize(
     ("service_data", "write_method"),
     [
-        ({ATTR_BRIGHTNESS: 38}, "set_brightness"),
-        ({ATTR_RGB_COLOR: (255, 0, 0), ATTR_BRIGHTNESS: 38}, "set_rgb"),
-        ({ATTR_WHITE: 128}, "set_white"),
-        ({ATTR_EFFECT: "colorstrobe"}, "async_set_effect"),
+        ({LightServiceArgument.BRIGHTNESS: 38}, "set_brightness"),
+        (
+            {
+                LightServiceArgument.RGB_COLOR: (255, 0, 0),
+                LightServiceArgument.BRIGHTNESS: 38,
+            },
+            "set_rgb",
+        ),
+        ({LightServiceArgument.WHITE: 128}, "set_white"),
+        ({LightServiceArgument.EFFECT: "colorstrobe"}, "async_set_effect"),
     ],
 )
 async def test_turn_on_with_data_powers_on_first_when_off(
@@ -103,8 +107,8 @@ async def test_turn_on_with_data_powers_on_first_when_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -120,8 +124,8 @@ async def test_turn_on_with_data_does_not_repeat_power_on_when_on(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_BRIGHTNESS: 38},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID, LightServiceArgument.BRIGHTNESS: 38},
         blocking=True,
     )
 
@@ -136,8 +140,8 @@ async def test_plain_turn_on_powers_on_once(
     """Test a plain turn on sends a single power on."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
