@@ -101,14 +101,14 @@ async def test_refresh_token_threading_lock(hass: HomeAssistant) -> None:
         pytest.param(None, HTTPError("Too many requests"), id="rate-limit-error"),
     ],
 )
-async def test_empty_response_is_retried(
+async def test_exhausted_quota_is_retried_after_reset(
     hass: HomeAssistant,
     mock_tado_api: MagicMock,
     mock_config_entry: MockConfigEntry,
     get_me_response: dict[str, list[dict[str, int | str]]] | None,
     get_me_side_effect: HTTPError | None,
 ) -> None:
-    """Test that an empty response from Tado is retried instead of raising."""
+    """Test that an exhausted quota delays config entry setup."""
     mock_tado_api.get_me.return_value = get_me_response
     mock_tado_api.get_me.side_effect = get_me_side_effect
     mock_tado_api.rate_limit_info.return_value = {
@@ -184,6 +184,39 @@ async def test_empty_response_updates_backoff(
 
     assert not coordinator.last_update_success
     assert min_interval <= coordinator.update_interval <= max_interval
+
+
+@pytest.mark.parametrize("mock_rate_limit", [False])
+@pytest.mark.usefixtures("mock_rate_limit")
+async def test_empty_rate_limit_response_updates_backoff(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test backoff using rate-limit headers from an empty HTTP 429 response."""
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    assert int(coordinator.get_rate_limit()["remaining"]) > 0
+    init_integration.get(
+        "https://my.tado.com/api/v2/me",
+        status_code=429,
+        text="",
+        headers={
+            "RateLimit-Policy": '"perday";q=1000;w=86400',
+            "RateLimit": '"perday";r=0',
+        },
+    )
+
+    with patch(
+        "homeassistant.components.tado.coordinator.dt_util.now",
+        return_value=datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+    ):
+        freezer.tick(coordinator.update_interval + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not coordinator.last_update_success
+    assert coordinator.get_rate_limit()["remaining"] == "0"
+    assert coordinator.update_interval == timedelta(hours=5)
 
 
 @pytest.mark.usefixtures("init_integration")

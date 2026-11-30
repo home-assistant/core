@@ -1,6 +1,7 @@
 """Fixtures for Tado tests."""
 
 from collections.abc import Generator
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -69,10 +70,17 @@ def zone_states_overrides() -> dict[str, str]:
 
 
 @pytest.fixture
+def mock_rate_limit() -> bool:
+    """Mock rate-limit data during setup by default."""
+    return True
+
+
+@pytest.fixture
 async def init_integration(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     zone_states_overrides: dict[str, str],
+    mock_rate_limit: bool,
 ):
     """Set up the tado integration in Home Assistant."""
 
@@ -129,9 +137,13 @@ async def init_integration(
 
     with (
         requests_mock.mock() as m,
-        patch(
-            "PyTado.interface.Tado.rate_limit_info",
-            return_value={"per-day": 1000, "remaining": 100},
+        (
+            patch(
+                "PyTado.interface.Tado.rate_limit_info",
+                return_value={"per-day": 1000, "remaining": 100},
+            )
+            if mock_rate_limit
+            else nullcontext()
         ),
     ):
         m.post(
