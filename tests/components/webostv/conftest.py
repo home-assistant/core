@@ -64,6 +64,7 @@ def client_fixture():
             media_state=[{"playState": ""}],
         )
 
+        client.screen_state_assumed = False
         client.is_registered = Mock(return_value=True)
         client.is_connected = Mock(return_value=True)
 
