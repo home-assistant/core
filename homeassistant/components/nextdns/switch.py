@@ -636,7 +636,7 @@ def _async_check_deprecated_switch(
     entity_entry = entity_registry.async_get(entity_id)
     if TYPE_CHECKING:
         assert entity_entry is not None
-    if entity_entry.disabled and not items:
+    if entity_entry.disabled_by is er.RegistryEntryDisabler.USER and not items:
         entity_registry.async_remove(entity_id)
         return False
 

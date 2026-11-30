@@ -394,6 +394,27 @@ async def test_deprecated_switch_disabled_removed(
 
 
 @pytest.mark.parametrize("key", DEPRECATED_KEYS)
+@pytest.mark.usefixtures("mock_nextdns_client")
+async def test_deprecated_switch_disabled_by_device_kept(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    key: str,
+) -> None:
+    """Test a deprecated switch disabled by its device is not removed."""
+    entity_id = await _setup_with_registry_entry(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        key,
+        disabled_by=er.RegistryEntryDisabler.DEVICE,
+    )
+
+    assert entity_registry.async_get(entity_id) is not None
+    assert hass.states.get(entity_id) is None
+
+
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
 async def test_deprecated_switch_issue_lifecycle(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
