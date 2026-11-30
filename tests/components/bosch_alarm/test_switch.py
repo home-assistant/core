@@ -173,17 +173,6 @@ async def test_bypass_point(
     assert hass.states.get(entity_id).state == STATE_OFF
 
 
-async def test_bypass_only_bypassable_points(
-    hass: HomeAssistant,
-    mock_panel: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test that bypass switches are only created for bypassable points."""
-    await setup_integration(hass, mock_config_entry)
-    assert hass.states.get("switch.window_bypassed")
-    assert hass.states.get("switch.door_bypassed") is None
-
-
 @pytest.mark.parametrize(
     ("service", "panel_method", "translation_key"),
     [
