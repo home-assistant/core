@@ -1,7 +1,7 @@
 """Tests for iZone config flow."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, _Call, call, patch
@@ -16,7 +16,7 @@ from homeassistant.components.izone import config_flow, discovery as izone_disco
 from homeassistant.components.izone.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.discovery_flow import DiscoveryKey
@@ -3596,40 +3596,102 @@ async def test_user_search_empty_result_can_finish_manual_setup(
 async def test_user_search_conflict_listener_is_scoped_to_each_scan(
     hass: HomeAssistant,
 ) -> None:
-    """Completed and cancelled scans cannot retain listeners or old conflicts."""
-    handler = config_flow.IZoneConfigFlow()
-    handler.hass = hass
-    with patch_discovered_controllers([]):
-        await handler._async_run_user_discovery()
-    async_dispatcher_send(hass, "izone_legacy_discovery_conflict", "old", "Old AC")
-    await hass.async_block_till_done()
-    assert handler._user_discovery_conflicts == {}
+    """Aborting SHOW_PROGRESS cancels its scan and disconnects its listener."""
     scan_started = asyncio.Event()
-    never_finish = asyncio.Event()
+    scan_stopped = asyncio.Event()
+    release_scan = asyncio.Event()
+    observed_conflicts = []
+    unsubscribe_spies = []
 
     async def pending_scan(_hass: HomeAssistant) -> None:
         scan_started.set()
-        await never_finish.wait()
+        try:
+            await release_scan.wait()
+        finally:
+            scan_stopped.set()
 
-    with patch(
-        "homeassistant.components.izone.discovery.async_scan", side_effect=pending_scan
-    ):
-        task = asyncio.create_task(handler._async_run_user_discovery())
-        await scan_started.wait()
-        async_dispatcher_send(
-            hass, "izone_legacy_discovery_conflict", "000000001", "Fresh AC"
+    def track_subscription(
+        hass: HomeAssistant, signal: str, target: Callable[[str, str], None]
+    ) -> Mock:
+        @callback
+        def record_conflict(uid: str, title: str) -> None:
+            observed_conflicts.append((uid, title))
+            target(uid, title)
+
+        unsubscribe = Mock(
+            wraps=async_dispatcher_connect(hass, signal, record_conflict)
         )
-        await hass.async_block_till_done()
-        assert handler._user_discovery_conflicts == {"000000001": "Fresh AC"}
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-    async_dispatcher_send(hass, "izone_legacy_discovery_conflict", "late", "Late AC")
-    await hass.async_block_till_done()
-    assert handler._user_discovery_conflicts == {"000000001": "Fresh AC"}
-    with patch_discovered_controllers([]):
-        await handler._async_run_user_discovery()
-    assert handler._user_discovery_conflicts == {}
+        unsubscribe_spies.append(unsubscribe)
+        return unsubscribe
+
+    with (
+        patch(
+            "homeassistant.components.izone.discovery.async_scan",
+            side_effect=pending_scan,
+        ),
+        patch(
+            "homeassistant.components.izone.config_flow.async_dispatcher_connect",
+            side_effect=track_subscription,
+        ),
+    ):
+        try:
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USER}
+            )
+            result = await async_start_user_discover(hass, result)
+            await asyncio.wait_for(scan_started.wait(), 1)
+            assert result["type"] is FlowResultType.SHOW_PROGRESS
+            async_dispatcher_send(
+                hass, "izone_legacy_discovery_conflict", "old", "Old AC"
+            )
+            await asyncio.sleep(0)
+            assert observed_conflicts == [("old", "Old AC")]
+            hass.config_entries.flow.async_abort(result["flow_id"])
+            await asyncio.wait_for(scan_stopped.wait(), 1)
+            await hass.async_block_till_done()
+            unsubscribe_spies[0].assert_called_once_with()
+            assert result["flow_id"] not in {
+                flow["flow_id"]
+                for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+            }
+            async_dispatcher_send(
+                hass, "izone_legacy_discovery_conflict", "late", "Late AC"
+            )
+            await hass.async_block_till_done()
+            assert observed_conflicts == [("old", "Old AC")]
+        finally:
+            release_scan.set()
+            await hass.async_block_till_done()
+
+        scan_started = asyncio.Event()
+        scan_stopped = asyncio.Event()
+        release_scan = asyncio.Event()
+        try:
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USER}
+            )
+            result = await async_start_user_discover(hass, result)
+            await asyncio.wait_for(scan_started.wait(), 1)
+            assert result["type"] is FlowResultType.SHOW_PROGRESS
+            async_dispatcher_send(
+                hass, "izone_legacy_discovery_conflict", "000000001", "Fresh AC"
+            )
+            await asyncio.sleep(0)
+            release_scan.set()
+            await hass.async_block_till_done(wait_background_tasks=True)
+            result = await hass.config_entries.flow.async_configure(result["flow_id"])
+            assert result["type"] is FlowResultType.ABORT
+            assert result["reason"] == "legacy_entry_conflict"
+            assert result["description_placeholders"] == {
+                "entry_title": "Fresh AC",
+                "controller_uid": "000000001",
+            }
+            assert observed_conflicts == [("old", "Old AC"), ("000000001", "Fresh AC")]
+            assert len(unsubscribe_spies) == 2
+            unsubscribe_spies[1].assert_called_once_with()
+        finally:
+            release_scan.set()
+            await hass.async_block_till_done()
 
 
 @pytest.mark.parametrize(
