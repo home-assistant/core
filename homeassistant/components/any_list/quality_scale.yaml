@@ -51,7 +51,7 @@ rules:
   devices:
     status: exempt
     comment: AnyList is a service integration and does not expose devices.
-  diagnostics: todo
+  diagnostics: done
   discovery-update-info:
     status: exempt
     comment: AnyList is a cloud service and does not discover devices.

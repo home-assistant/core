@@ -12,6 +12,9 @@
       }
     },
     "sensor": {
+      "active_nozzle": {
+        "default": "mdi:printer-3d-nozzle"
+      },
       "current_layer": {
         "default": "mdi:layers"
       },

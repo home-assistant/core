@@ -37,12 +37,24 @@
         "name": "Stop print"
       }
     },
+    "camera": {
+      "chamber": {
+        "name": "Camera"
+      }
+    },
     "light": {
       "chamber_light": {
         "name": "Chamber light"
       }
     },
     "sensor": {
+      "active_nozzle": {
+        "name": "Active nozzle",
+        "state": {
+          "left": "Left",
+          "right": "Right"
+        }
+      },
       "bed_temperature": {
         "name": "Bed temperature"
       },
@@ -51,6 +63,12 @@
       },
       "current_layer": {
         "name": "Current layer"
+      },
+      "left_nozzle_temperature": {
+        "name": "Left nozzle temperature"
+      },
+      "nozzle_temperature": {
+        "name": "Nozzle temperature"
       },
       "print_finish": {
         "name": "Print finish"
@@ -70,6 +88,9 @@
           "printing": "Printing",
           "slicing": "Slicing"
         }
+      },
+      "right_nozzle_temperature": {
+        "name": "Right nozzle temperature"
       },
       "total_layers": {
         "name": "Total layers",
