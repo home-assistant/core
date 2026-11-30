@@ -33,7 +33,7 @@ permissions:
   copilot-requests: write
 engine:
   id: copilot
-  model: "opus"
+  model: "claude-opus-5.5"
   # One agent run per pull request at a time. Newer runs wait instead of
   # cancelling the running one. Every waiting run is kept: without the queue,
   # GitHub keeps only the newest waiting one, which may be for an older commit.
