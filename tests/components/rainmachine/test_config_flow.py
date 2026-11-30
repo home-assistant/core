@@ -7,7 +7,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from regenmaschine.errors import RainMachineError
 
-from homeassistant import config_entries, setup
+from homeassistant import config_entries
 from homeassistant.components.rainmachine.const import (
     CONF_ALLOW_INACTIVE_ZONES_TO_RUN,
     CONF_DEFAULT_ZONE_RUN_TIME,
@@ -135,7 +135,7 @@ async def test_migrate_1_2(
             return_value=client,
         ),
     ):
-        await setup.async_setup_component(hass, DOMAIN, {})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     # Check that new RegistryEntry is using new unique ID format

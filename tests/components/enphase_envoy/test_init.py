@@ -3,10 +3,11 @@
 import asyncio
 from datetime import timedelta
 import logging
+from random import randint
+from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, PropertyMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from jwt import encode
 from pyenphase import (
     Envoy,
     EnvoyAuthenticationError,
@@ -15,6 +16,7 @@ from pyenphase import (
     EnvoyTokenAuth,
 )
 from pyenphase.auth import EnvoyLegacyAuth
+from pyenphase.const import EnvoyOptions
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -26,6 +28,7 @@ import respx
 
 from homeassistant.components.enphase_envoy import DOMAIN
 from homeassistant.components.enphase_envoy.const import (
+    CONF_NO_SOLAR,
     OPERATIONAL_RETRY_TIMEOUT,
     OPTION_DIAGNOSTICS_INCLUDE_FIXTURES,
     OPTION_DISABLE_KEEP_ALIVE,
@@ -38,6 +41,16 @@ from homeassistant.components.enphase_envoy.coordinator import (
     SCAN_INTERVAL,
     TOKEN_REPAIR_ID,
 )
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    NumberService,
+    NumberServiceArgument,
+)
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectService,
+    SelectServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
@@ -46,6 +59,7 @@ from homeassistant.const import (
     CONF_TOKEN,
     CONF_USERNAME,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
@@ -54,9 +68,13 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.setup import async_setup_component
 
-from . import TOKEN_SIGNING_KEY, setup_integration
+from . import envoy_token, setup_integration
+
+GENERATOR_EXERCISE_DAY_ENTITY = "select.generator_1234_exercise_day"
+GENERATOR_EXERCISE_DURATION_ENTITY = "number.generator_1234_exercise_duration"
 
 
 async def test_with_pre_v7_firmware(
@@ -75,17 +93,12 @@ async def test_with_pre_v7_firmware(
     assert entity_state.state == "116"
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_token_in_config_file(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with token provided from config."""
-    token = encode(
-        payload={"name": "envoy", "exp": 1907837780},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token()
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -107,18 +120,12 @@ async def test_token_in_config_file(
 
 
 @respx.mock
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_expired_token_in_config(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with expired token provided from config."""
-    current_token = encode(
-        # some time in 2021
-        payload={"name": "envoy", "exp": 1627314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    current_token = envoy_token(-1)
 
     # mock envoy with expired token in config
     entry = MockConfigEntry(
@@ -313,18 +320,12 @@ async def test_coordinator_update_authentication_error(
     assert entity_state.state == STATE_UNAVAILABLE
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_coordinator_token_refresh_error(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator with expired token and failure to refresh."""
-    token = encode(
-        # some time in 2021
-        payload={"name": "envoy", "exp": 1627314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token(-1)
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -352,19 +353,12 @@ async def test_coordinator_token_refresh_error(
 
 
 @respx.mock
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_coordinator_first_update_auth_error(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
 ) -> None:
     """Test coordinator update error handling."""
-    current_token = encode(
-        # some time in future
-        payload={"name": "envoy", "exp": 1927314600},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
-
+    current_token = envoy_token()
     # mock envoy with expired token in config
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -523,6 +517,73 @@ async def test_dry_contact_relay_via_device(
 
     assert enpower_device.via_device_id == envoy_device.id
     assert relay_device.via_device_id == enpower_device.id
+
+
+@pytest.mark.parametrize(
+    (
+        "mock_envoy",
+        "has_generator",
+        "remove_config",
+        "remove_schedule",
+        "remove_mode",
+    ),
+    [
+        ("envoy_metered_batt_relay", True, False, False, False),
+        ("envoy_metered_batt_relay", True, True, False, False),
+        ("envoy_metered_batt_relay", True, False, True, False),
+        ("envoy_metered_batt_relay", True, False, False, True),
+        ("envoy_metered_batt_relay", True, True, True, True),
+        ("envoy", False, False, False, False),
+    ],
+    indirect=["mock_envoy"],
+    ids=[
+        "generator",
+        "generator_no_config",
+        "generator_no_schedule",
+        "generator_no_mode",
+        "generator_only",
+        "no_generator",
+    ],
+)
+async def test_generator_device(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    has_generator: bool,
+    remove_config: bool,
+    remove_schedule: bool,
+    remove_mode: bool,
+) -> None:
+    """Test the standby generator device is created and can not be removed."""
+    if remove_config:
+        mock_envoy.data.generator_config = None
+    if remove_schedule:
+        mock_envoy.data.generator_schedule = None
+    if remove_mode:
+        mock_envoy.data.generator_mode = None
+    assert await async_setup_component(hass, "config", {})
+    await setup_integration(hass, config_entry)
+
+    envoy_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "1234"), config_entry.entry_id
+    )
+    assert envoy_device is not None
+    generator_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "1234_generator"), config_entry.entry_id
+    )
+    if has_generator:
+        assert generator_device is not None
+        assert generator_device.via_device_id == envoy_device.id
+        assert generator_device.manufacturer == (None if remove_config else "Generac")
+    else:
+        assert generator_device is None
+
+    if has_generator:
+        hass_client = await hass_ws_client(hass)
+        response = await hass_client.remove_device(generator_device.id)
+        assert not response["success"]
 
 
 @pytest.mark.parametrize("mock_envoy", ["envoy_acb_batt"], indirect=["mock_envoy"])
@@ -777,18 +838,13 @@ async def test_coordinator_interface_information_mac_also_in_other_device(
     }
 
 
-@pytest.mark.freeze_time("2024-07-23 00:00:00+00:00")
 async def test_retry_timeout_settings(
     hass: HomeAssistant,
     mock_envoy: AsyncMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test coordinator with token provided from config."""
-    token = encode(
-        payload={"name": "envoy", "exp": 1907837780},
-        key=TOKEN_SIGNING_KEY,
-        algorithm="HS256",
-    )
+    token = envoy_token()
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="45a36e55aaddb2007c5f6602e0c38e72",
@@ -1140,3 +1196,149 @@ async def test_coordinator_background_task_start(
     assert "Config entry loaded, starting background task timers" not in caplog.text
     assert (entity_state := hass.states.get("sensor.inverter_1"))
     assert entity_state.state == "116"
+
+
+@respx.mock
+@patch("homeassistant.components.enphase_envoy.Envoy", autospec=True)
+async def test_init_no_solar(
+    mocked_envoy: Envoy,
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test envoy options are passed to class at load."""
+
+    token = envoy_token()
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="45a36e55aaddb2007c5f6602e0c38e72",
+        title="Envoy 1234",
+        unique_id="1234",
+        data={
+            CONF_HOST: "1.1.1.1",
+            CONF_NAME: "Envoy 1234",
+            CONF_USERNAME: "test-username",
+            CONF_PASSWORD: "test-password",
+            CONF_TOKEN: token,
+            CONF_NO_SOLAR: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # load will fail as mock is incomplete
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    # verify class instantiation was called with expected parameters
+    args, kwargs = mocked_envoy.call_args
+    assert args[0] == "1.1.1.1"
+    assert kwargs["envoy_options"] == EnvoyOptions.NO_SOLAR | EnvoyOptions.V2_ACB_MODE
+    assert (
+        f"Using options: {EnvoyOptions.V2_ACB_MODE.name} {EnvoyOptions.NO_SOLAR.name} for Envoy Envoy 1234"
+        in caplog.text
+    )
+
+    caplog.clear()
+    mocked_envoy.reset_mock()
+
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            CONF_HOST: "1.1.1.1",
+            CONF_NAME: "Envoy 1234",
+            CONF_USERNAME: "test-username",
+            CONF_PASSWORD: "test-password",
+            CONF_TOKEN: token,
+            CONF_NO_SOLAR: False,
+        },
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # load will fail as mock is incomplete
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    # verify class instantiation was called with expected parameters
+    args, kwargs = mocked_envoy.call_args
+    assert args[0] == "1.1.1.1"
+    assert kwargs["envoy_options"] == EnvoyOptions.V2_ACB_MODE
+    assert (
+        f"Using options: {EnvoyOptions.V2_ACB_MODE.name} for Envoy Envoy 1234"
+        in caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    ("mock_envoy", "day", "duration"),
+    [pytest.param("envoy_metered_batt_relay", "wed", 20, id="select_number")],
+    indirect=["mock_envoy"],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_concurrent_control_writes_keep_both_changes(
+    hass: HomeAssistant,
+    mock_envoy: AsyncMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    day: str,
+    duration: int,
+) -> None:
+    """Test overlapping platform calls don't clutter data."""
+    with patch(
+        "homeassistant.components.enphase_envoy.PLATFORMS",
+        [Platform.SELECT, Platform.NUMBER],
+    ):
+        await setup_integration(hass, config_entry)
+
+    update_generator_schedule = mock_envoy.update_generator_schedule
+
+    async def slow_update_generator_schedule(
+        new_data: dict[str, Any], refresh: bool = False
+    ) -> dict[str, Any]:
+        """Write with a suspension point, which a real link has and a mock lacks."""
+        exercise_day = mock_envoy.data.generator_schedule.exercise_day
+        exercise_duration = mock_envoy.data.generator_schedule.exercise_duration
+        await asyncio.sleep(0)
+        mock_envoy.data.generator_schedule.exercise_day = exercise_day
+        mock_envoy.data.generator_schedule.exercise_duration = exercise_duration
+        # update raw to force coordinator data update
+        mock_envoy.data.raw.update({randint(1, 100): {"target": new_data}})
+        # mock the new values
+        for key, value in new_data.items():
+            if key == "exercise_day":
+                mock_envoy.data.generator_schedule.exercise_day = value
+            if key == "exercise_duration":
+                mock_envoy.data.generator_schedule.exercise_duration = value
+        await update_generator_schedule(new_data, refresh)
+        # skip any debouncer time
+        freezer.tick(timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN))
+        async_fire_time_changed(hass)
+
+    mock_envoy.update_generator_schedule = slow_update_generator_schedule
+
+    await asyncio.gather(
+        hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+                SelectServiceArgument.OPTION: day,
+            },
+            blocking=True,
+        ),
+        hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: GENERATOR_EXERCISE_DURATION_ENTITY,
+                NumberServiceArgument.VALUE: duration,
+            },
+            blocking=True,
+        ),
+    )
+
+    state = hass.states.get(GENERATOR_EXERCISE_DAY_ENTITY)
+    assert state is not None
+    assert state.state == day
+
+    state = hass.states.get(GENERATOR_EXERCISE_DURATION_ENTITY)
+    assert state is not None
+    assert state.state == str(duration)

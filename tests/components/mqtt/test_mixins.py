@@ -335,7 +335,7 @@ async def test_default_entity_and_device_name(
 
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={mqtt.CONF_BROKER: "mock-broker", mqtt.CONF_PROTOCOL: "5"},
+        data={mqtt.CONF_BROKER: "mock-broker"},
         version=mqtt.CONFIG_ENTRY_VERSION,
         minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
     )
