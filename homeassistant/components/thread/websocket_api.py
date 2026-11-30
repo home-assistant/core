@@ -8,7 +8,7 @@ from python_otbr_api.tlv_parser import TLVError
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from . import dataset_store, discovery
+from . import dataset_store, discovery, network_change
 
 
 @callback
@@ -19,6 +19,8 @@ def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_discover_routers)
     websocket_api.async_register_command(hass, ws_get_dataset)
     websocket_api.async_register_command(hass, ws_list_datasets)
+    websocket_api.async_register_command(hass, ws_list_managed_networks)
+    websocket_api.async_register_command(hass, ws_merge_network)
     websocket_api.async_register_command(hass, ws_set_preferred_border_agent)
     websocket_api.async_register_command(hass, ws_set_preferred_dataset)
 
@@ -236,3 +238,48 @@ async def ws_discover_routers(
     connection.subscriptions[msg["id"]] = stop_discovery
 
     connection.send_message(websocket_api.result_message(msg["id"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/list_managed_networks",
+    }
+)
+@websocket_api.async_response
+async def ws_list_managed_networks(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """List the networks Home Assistant manages a border router on."""
+    routers = await network_change.async_list_managed_networks(hass)
+    connection.send_result(
+        msg["id"],
+        {
+            "networks": [
+                {
+                    "extended_pan_id": router.extended_pan_id,
+                    "border_router": {
+                        "name": router.name,
+                        "integration": router.integration,
+                    },
+                }
+                for router in routers
+            ]
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/merge_network",
+        probatio.Required("extended_pan_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_merge_network(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Merge a network into the preferred one."""
+    delay = await network_change.async_merge_network(hass, msg["extended_pan_id"])
+    connection.send_result(msg["id"], {"delay": delay})
