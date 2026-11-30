@@ -22,6 +22,7 @@ from homeassistant.components.cover import (
     CoverEntityDescription,
     CoverEntityFeature,
     CoverSpeed,
+    CoverState,
 )
 from homeassistant.components.script import scripts_with_entity
 from homeassistant.const import Platform
@@ -34,19 +35,17 @@ from homeassistant.helpers.issue_registry import (
     async_create_issue,
     async_delete_issue,
 )
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.start import async_at_started
 
 from . import OverkizDataConfigEntry
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN, LOGGER, TILT_STEP_SIZE, OverkizServiceArgument
 from .coordinator import OverkizDataUpdateCoordinator, OverkizDeviceCommand
 from .entity import OverkizDescriptiveEntity
 
 # Special position values reported by some Overkiz devices
 _POSITION_MY = 108  # "My position" preset
 _POSITION_UNKNOWN = 124  # "Unknown position" preset
-
-# Default tilt step size (in degrees) used for RTS tilt commands
-_TILT_STEP_SIZE = 5
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -68,6 +67,9 @@ class OverkizCoverDescription(CoverEntityDescription):
     close_tilt_command: OverkizCommand | None = None
     close_tilt_command_args: tuple[OverkizStateType, ...] = ()
     stop_tilt_command: OverkizCommand | None = None
+    open_tilt_position: int | None = None
+    tilt_start_angle: int | None = None
+    tilt_end_angle: int | None = None
 
 
 COVER_DESCRIPTIONS: list[OverkizCoverDescription] = [
@@ -122,6 +124,18 @@ COVER_DESCRIPTIONS: list[OverkizCoverDescription] = [
         close_command=OverkizCommand.CLOSE,
         stop_command=OverkizCommand.STOP,
     ),
+    # Needs override since PositionableScreenUno only reports TargetClosureState
+    # and ignores setClosure
+    # uiClass is ExteriorScreen
+    OverkizCoverDescription(
+        key=UIWidget.POSITIONABLE_SCREEN_UNO,
+        device_class=CoverDeviceClass.BLIND,
+        current_position_state=OverkizState.CORE_TARGET_CLOSURE,
+        set_position_command=OverkizCommand.SET_DEPLOYMENT,
+        open_command=OverkizCommand.OPEN,
+        close_command=OverkizCommand.CLOSE,
+        stop_command=OverkizCommand.STOP,
+    ),
     # Needs override to support lower/upper position control
     # uiClass is RollerShutter
     OverkizCoverDescription(
@@ -140,21 +154,16 @@ COVER_DESCRIPTIONS: list[OverkizCoverDescription] = [
         close_tilt_command=OverkizCommand.LOWER_CLOSE,
         stop_tilt_command=OverkizCommand.STOP,
     ),
-    # Needs override to add support for very specific tilt commands
+    # Needs override since this blind only tilts its slats. Open and close
+    # both turn the slats to a closed end, the my position (set on the motor)
+    # opens them, starting from the closed end. Tilt steps are buttons.
     # uiClass is VenetianBlind
     OverkizCoverDescription(
         key=UIWidget.TILT_ONLY_VENETIAN_BLIND,
         device_class=CoverDeviceClass.BLIND,
         is_closed_state=OverkizState.CORE_OPEN_CLOSED,
-        # Position commands fully open/close the tilt
-        open_command=OverkizCommand.OPEN,
-        close_command=OverkizCommand.CLOSE,
-        stop_command=OverkizCommand.STOP,
-        # position (1-127), execution duration (0-15, optional)
-        open_tilt_command=OverkizCommand.TILT_POSITIVE,
-        open_tilt_command_args=(_TILT_STEP_SIZE,),
-        close_tilt_command=OverkizCommand.TILT_NEGATIVE,
-        close_tilt_command_args=(_TILT_STEP_SIZE,),
+        open_tilt_command=OverkizCommand.MY,
+        close_tilt_command=OverkizCommand.CLOSE,
         stop_tilt_command=OverkizCommand.STOP,
     ),
     # Needs override to support very specific tilt commands
@@ -168,9 +177,9 @@ COVER_DESCRIPTIONS: list[OverkizCoverDescription] = [
         stop_command=OverkizCommand.STOP,
         # position (1-127), execution duration (0-15, optional)
         open_tilt_command=OverkizCommand.TILT_POSITIVE,
-        open_tilt_command_args=(_TILT_STEP_SIZE,),
+        open_tilt_command_args=(TILT_STEP_SIZE,),
         close_tilt_command=OverkizCommand.TILT_NEGATIVE,
-        close_tilt_command_args=(_TILT_STEP_SIZE,),
+        close_tilt_command_args=(TILT_STEP_SIZE,),
         stop_tilt_command=OverkizCommand.STOP,
     ),
     # Needs override to support very specific tilt commands
@@ -184,9 +193,9 @@ COVER_DESCRIPTIONS: list[OverkizCoverDescription] = [
         stop_command=OverkizCommand.STOP,
         # position (1-127), execution duration (0-15, optional)
         open_tilt_command=OverkizCommand.TILT_POSITIVE,
-        open_tilt_command_args=(_TILT_STEP_SIZE,),
+        open_tilt_command_args=(TILT_STEP_SIZE,),
         close_tilt_command=OverkizCommand.TILT_NEGATIVE,
-        close_tilt_command_args=(_TILT_STEP_SIZE,),
+        close_tilt_command_args=(TILT_STEP_SIZE,),
         stop_tilt_command=OverkizCommand.STOP,
     ),
     # Needs override to support very specific tilt commands (rts:SheerBlindRTSComponent)
@@ -199,9 +208,9 @@ COVER_DESCRIPTIONS: list[OverkizCoverDescription] = [
         stop_command=OverkizCommand.STOP,
         # position (1-127), execution duration (0-15, optional)
         open_tilt_command=OverkizCommand.TILT_POSITIVE,
-        open_tilt_command_args=(_TILT_STEP_SIZE,),
+        open_tilt_command_args=(TILT_STEP_SIZE,),
         close_tilt_command=OverkizCommand.TILT_NEGATIVE,
-        close_tilt_command_args=(_TILT_STEP_SIZE,),
+        close_tilt_command_args=(TILT_STEP_SIZE,),
         stop_tilt_command=OverkizCommand.STOP,
     ),
     # Needs override since BioclimaticPergola uses core:SlatsOpenClosedState
@@ -219,6 +228,9 @@ COVER_DESCRIPTIONS: list[OverkizCoverDescription] = [
         open_tilt_command=OverkizCommand.OPEN_SLATS,
         close_tilt_command=OverkizCommand.CLOSE_SLATS,
         stop_tilt_command=OverkizCommand.STOP,
+        open_tilt_position=60,
+        tilt_start_angle=-90,
+        tilt_end_angle=60,
     ),
     # Needs override since PositionableGarageDoor reports
     # core:OpenClosedUnknownState instead of core:OpenClosedState
@@ -665,6 +677,7 @@ def _async_check_deprecated_low_speed_cover(
         DOMAIN,
         issue_id,
         breaks_in_ha_version="2027.5.0",
+        config_entry_id=entity_entry.config_entry_id,
         is_fixable=False,
         severity=IssueSeverity.WARNING,
         translation_key=(
@@ -675,11 +688,13 @@ def _async_check_deprecated_low_speed_cover(
     return True
 
 
-class OverkizCover(OverkizDescriptiveEntity, CoverEntity):
+class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
     """Representation of an Overkiz Cover."""
 
     entity_description: OverkizCoverDescription
     _attr_translation_key = "cover"
+    # Devices without state feedback assume the state of their last command
+    _assumed_is_closed: bool | None = None
 
     def __init__(
         self,
@@ -692,6 +707,10 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity):
 
         # Use device url as unique ID for backwards compatibility
         self._attr_unique_id = self.device.device_url
+
+        self._attr_open_tilt_position = description.open_tilt_position
+        self._attr_tilt_start_angle = description.tilt_start_angle
+        self._attr_tilt_end_angle = description.tilt_end_angle
 
         # Overkiz does support covers where only tilt commands are supported
         # and HA sets by default open/close as supported feature which conflicts
@@ -768,6 +787,66 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity):
         if (tilt_position := self.current_cover_tilt_position) is not None:
             return tilt_position == 0
 
+        if self.assumed_state:
+            return self._assumed_is_closed
+
+        return None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore the assumed state of a device without state feedback."""
+        await super().async_added_to_hass()
+
+        if not self.assumed_state:
+            return
+
+        if (last_state := await self.async_get_last_state()) and last_state.state in (
+            CoverState.OPEN,
+            CoverState.CLOSED,
+        ):
+            self._assumed_is_closed = last_state.state == CoverState.CLOSED
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Assume the state of the last full movement of the device.
+
+        Running commands of the device are followed whatever started them, for
+        example the my position button or the vendor app.
+        """
+        if self.assumed_state:
+            for device_commands in self.coordinator.executions.values():
+                for device_command in device_commands:
+                    if (
+                        device_command.device_url == self.device.device_url
+                        and (closed := self._closed_after(device_command.command_name))
+                        is not None
+                    ):
+                        self._assumed_is_closed = closed
+
+        super()._handle_coordinator_update()
+
+    def _closed_after(self, command_name: str) -> bool | None:
+        """Return if a command fully closes the cover, None if it is not known."""
+        description = self.entity_description
+        # A cycle command toggles the cover, so its end state is not known
+        if command_name == OverkizCommand.CYCLE:
+            return None
+        if command_name == description.close_command:
+            return True
+        if command_name == description.open_command:
+            return False
+        # Tilt commands with arguments only move the tilt one step
+        if (
+            command_name == description.close_tilt_command
+            and not description.close_tilt_command_args
+        ):
+            return True
+        if (
+            command_name == description.open_tilt_command
+            and not description.open_tilt_command_args
+        ):
+            return False
         return None
 
     @property
@@ -809,9 +888,13 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity):
                 state_name,
             )
 
-            if fallback_state := self.device.states.get(
-                OverkizState.CORE_TARGET_CLOSURE
-            ):
+            # TargetClosureState may be 124 as well, e.g. when it is the position
+            # state itself (PositionableScreenUno)
+            if (
+                fallback_state := self.device.states.get(
+                    OverkizState.CORE_TARGET_CLOSURE
+                )
+            ) and fallback_state.value_as_int != _POSITION_UNKNOWN:
                 position = fallback_state.value_as_int
             else:
                 return None
@@ -922,8 +1005,8 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity):
                 translation_key="unsupported_set_position_and_tilt",
             )
 
-        position = kwargs[ATTR_POSITION]
-        tilt_position = kwargs[ATTR_TILT_POSITION]
+        position = kwargs[OverkizServiceArgument.POSITION]
+        tilt_position = kwargs[OverkizServiceArgument.TILT_POSITION]
 
         if self.entity_description.invert_position:
             position = 100 - position
@@ -939,7 +1022,9 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity):
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
-        if command := self.entity_description.open_tilt_command:
+        if (position := self.entity_description.open_tilt_position) is not None:
+            await self.async_set_cover_tilt_position(**{ATTR_TILT_POSITION: position})
+        elif command := self.entity_description.open_tilt_command:
             await self.executor.async_execute_command(
                 command, *self.entity_description.open_tilt_command_args
             )

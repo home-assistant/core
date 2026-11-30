@@ -4,6 +4,7 @@ from typing import Any, override
 
 from homeassistant.components.cover import (
     ATTR_POSITION,
+    ATTR_TILT_POSITION,
     CoverEntity,
     CoverEntityFeature,
 )
@@ -11,10 +12,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import AcmedaConfigEntry
 from .const import ACMEDA_HUB_UPDATE
 from .entity import AcmedaEntity
 from .helpers import async_add_acmeda_entities
+from .hub import AcmedaConfigEntry
 
 
 async def async_setup_entry(
@@ -137,4 +138,4 @@ class AcmedaCover(AcmedaEntity, CoverEntity):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Tilt the roller shutter to a specific position."""
-        await self.roller.move_to(100 - kwargs[ATTR_POSITION])
+        await self.roller.move_to(100 - kwargs[ATTR_TILT_POSITION])

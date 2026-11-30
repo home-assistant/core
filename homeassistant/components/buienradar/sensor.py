@@ -33,7 +33,6 @@ from homeassistant.const import (
     CONF_NAME,
     DEGREE,
     PERCENTAGE,
-    Platform,
     UnitOfIrradiance,
     UnitOfLength,
     UnitOfPrecipitationDepth,
@@ -46,7 +45,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import BuienRadarConfigEntry
 from .const import (
     CONF_TIMEFRAME,
     DEFAULT_TIMEFRAME,
@@ -54,6 +52,7 @@ from .const import (
     STATE_CONDITIONS,
     STATE_DETAILED_CONDITIONS,
 )
+from .coordinator import BuienRadarConfigEntry
 from .util import BrData
 
 _LOGGER = logging.getLogger(__name__)
@@ -728,7 +727,13 @@ async def async_setup_entry(
 
     # create weather data:
     data = BrData(hass, coordinates, timeframe, entities)
-    entry.runtime_data[Platform.SENSOR] = data
+
+    @callback
+    def _async_cancel_update() -> None:
+        if data.unsub_schedule_update:
+            data.unsub_schedule_update()
+
+    entry.async_on_unload(_async_cancel_update)
     await data.async_update()
 
     async_add_entities(entities)
@@ -772,7 +777,8 @@ class BrSensor(SensorEntity):
     def data_updated(self, data: BrData):
         """Handle data update."""
         self._data = data
-        if not self.hass:
+        # hass is None until the entity is added, not needed once on a coordinator
+        if not self.hass:  # type: ignore[truthy-bool]
             return
         self._update()
 
@@ -842,8 +848,8 @@ class BrSensor(SensorEntity):
                     _LOGGER.warning("No forecast for fcday=%s", fcday)
                     return False
 
-                if self.state is not None:
-                    self._attr_native_value = round(self.state * 3.6, 1)
+                if self._attr_native_value is not None:
+                    self._attr_native_value = round(self._attr_native_value * 3.6, 1)
                 return True
 
             # update all other sensors
@@ -898,8 +904,8 @@ class BrSensor(SensorEntity):
         if sensor_type == VISIBILITY:
             # hass wants visibility in km (not m), so convert:
             self._attr_native_value = data.get(sensor_type)
-            if self.state is not None:
-                self._attr_native_value = round(self.state / 1000, 1)
+            if self._attr_native_value is not None:
+                self._attr_native_value = round(self._attr_native_value / 1000, 1)
             return True
 
         # update all other sensors
