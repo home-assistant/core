@@ -8,9 +8,13 @@
     },
     "error": {
       "already_configured": "The Thread border router is already configured",
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "dataset_propagating": "[%key:component::otbr::exceptions::dataset_propagating::message%]"
     },
     "step": {
+      "hassio_confirm": {
+        "description": "Set up this Thread border router once the change to your Thread network is complete."
+      },
       "reconfigure": {
         "data": {
           "url": "[%key:common::config_flow::data::url%]"

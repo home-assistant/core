@@ -1,17 +1,20 @@
 """Test the OpenThread Border Router config flow."""
 
 import asyncio
+import dataclasses
 from http import HTTPStatus
 import re
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import aiohttp
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockModule, mock_integration
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import python_otbr_api
-from python_otbr_api import KeyFormat
+from python_otbr_api import KeyFormat, tlv_parser
+from python_otbr_api.tlv_parser import MeshcopTLVType
 
 from homeassistant.components import otbr
 from homeassistant.components.homeassistant_hardware import (
@@ -25,14 +28,25 @@ from homeassistant.components.homeassistant_hardware.util import (
     FirmwareInfo,
     OwningAddon,
 )
-from homeassistant.components.thread import async_get_dataset_lock
+from homeassistant.components.thread import (
+    PropagationWindows,
+    async_add_dataset,
+    async_get_dataset_lock,
+    async_get_store,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from . import DATASET_CH15, DATASET_CH16, TEST_BORDER_AGENT_ID, TEST_BORDER_AGENT_ID_2
+
+from tests.components.thread import (
+    PROPAGATION_WINDOWS_STORAGE_KEY,
+    PROPAGATION_WINDOWS_STORAGE_VERSION,
+)
 
 HASSIO_DATA = HassioServiceInfo(
     config={"host": "core-silabs-multiprotocol", "port": 8081},
@@ -382,6 +396,98 @@ async def test_user_flow_router_not_setup(
     assert config_entry.options == {}
     assert config_entry.title == "OpenThread Border Router"
     assert config_entry.unique_id == TEST_BORDER_AGENT_ID.hex()
+
+
+@pytest.mark.usefixtures("get_border_agent_id")
+async def test_user_flow_waits_until_the_preferred_network_propagated(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A new router gets the preferred dataset once its window has closed."""
+    hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY] = {
+        "version": PROPAGATION_WINDOWS_STORAGE_VERSION,
+        # DATASET_CH15's extended PAN ID
+        "data": {"f642646da209b1d0": [dt_util.utcnow().timestamp() + 300, 300]},
+    }
+    url = "http://custom_url:1234"
+    aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
+
+    result = await hass.config_entries.flow.async_init(
+        otbr.DOMAIN, context={"source": "user"}
+    )
+    with patch(
+        "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+        return_value=DATASET_CH15.hex(),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": url}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "dataset_propagating"}
+    assert result["description_placeholders"] == {"remaining": "300"}
+    assert all(mock_call[0] != "PUT" for mock_call in aioclient_mock.mock_calls)
+
+    aioclient_mock.put(f"{url}/node/dataset/active", status=HTTPStatus.CREATED)
+    aioclient_mock.put(f"{url}/node/state", status=HTTPStatus.OK)
+    freezer.tick(300)
+    with (
+        patch(
+            "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+            return_value=DATASET_CH15.hex(),
+        ),
+        patch("homeassistant.components.otbr.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": url}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert aioclient_mock.mock_calls[-2][1].path == "/node/dataset/active"
+    assert aioclient_mock.mock_calls[-2][2] == DATASET_CH15.hex()
+
+
+@pytest.mark.usefixtures("get_border_agent_id")
+async def test_user_flow_sends_a_dataset_imported_while_the_windows_load(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The preferred dataset is read once the windows are loaded, not before."""
+    await async_add_dataset(hass, "test", DATASET_CH15.hex())
+    store = await async_get_store(hass)
+    store.preferred_dataset = next(iter(store.datasets))
+    newer = tlv_parser.parse_tlv(DATASET_CH15.hex())
+    newer[MeshcopTLVType.ACTIVETIMESTAMP] = tlv_parser.Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, seconds=100
+    )
+    original = PropagationWindows.async_load
+
+    async def import_while_loading(self: PropagationWindows) -> None:
+        await async_add_dataset(hass, "test", tlv_parser.encode_tlv(newer))
+        await original(self)
+
+    url = "http://custom_url:1234"
+    aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
+    aioclient_mock.put(f"{url}/node/dataset/active", status=HTTPStatus.CREATED)
+    aioclient_mock.put(f"{url}/node/state", status=HTTPStatus.OK)
+    result = await hass.config_entries.flow.async_init(
+        otbr.DOMAIN, context={"source": "user"}
+    )
+    with (
+        patch.object(PropagationWindows, "async_load", import_while_loading),
+        patch("homeassistant.components.otbr.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": url}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == TEST_BORDER_AGENT_ID.hex()
+    assert aioclient_mock.mock_calls[-2][1].path == "/node/dataset/active"
+    assert (
+        aioclient_mock.mock_calls[-2][2].lower() == tlv_parser.encode_tlv(newer).lower()
+    )
 
 
 @pytest.mark.usefixtures("get_border_agent_id")
@@ -897,6 +1003,132 @@ async def test_hassio_discovery_flow_router_not_setup_has_preferred(
     assert config_entry.unique_id == HASSIO_DATA.uuid
 
 
+@pytest.mark.usefixtures(
+    "get_border_agent_id", "multiprotocol_addon_manager_mock", "otbr_addon_info"
+)
+async def test_hassio_discovery_flow_waits_until_the_preferred_network_propagated(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A discovered router is kept for confirmation until the preferred network's window closes."""
+    hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY] = {
+        "version": PROPAGATION_WINDOWS_STORAGE_VERSION,
+        # DATASET_CH15's extended PAN ID
+        "data": {"f642646da209b1d0": [dt_util.utcnow().timestamp() + 300, 300]},
+    }
+    url = "http://core-silabs-multiprotocol:8081"
+    aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
+
+    with patch(
+        "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+        return_value=DATASET_CH15.hex(),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            otbr.DOMAIN, context={"source": "hassio"}, data=HASSIO_DATA
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "hassio_confirm"
+    assert result["errors"] == {"base": "dataset_propagating"}
+    assert result["description_placeholders"] == {"remaining": "300"}
+    assert all(mock_call[0] != "PUT" for mock_call in aioclient_mock.mock_calls)
+    flow = hass.config_entries.flow.async_get(result["flow_id"])
+    assert flow["context"]["unique_id"] == HASSIO_DATA.uuid
+
+    aioclient_mock.put(f"{url}/node/dataset/active", status=HTTPStatus.CREATED)
+    aioclient_mock.put(f"{url}/node/state", status=HTTPStatus.OK)
+    freezer.tick(300)
+    # Opening the flow, as the frontend does, writes nothing.
+    calls = len(aioclient_mock.mock_calls)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "hassio_confirm"
+    assert result["errors"] is None
+    assert result["description_placeholders"] == {"remaining": "0"}
+    assert len(aioclient_mock.mock_calls) == calls
+
+    with (
+        patch(
+            "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+            return_value=DATASET_CH15.hex(),
+        ),
+        patch("homeassistant.components.otbr.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Silicon Labs Multiprotocol"
+    assert result["result"].unique_id == HASSIO_DATA.uuid
+    assert aioclient_mock.mock_calls[-2][1].path == "/node/dataset/active"
+    assert aioclient_mock.mock_calls[-2][2] == DATASET_CH15.hex()
+
+
+@pytest.mark.usefixtures(
+    "get_border_agent_id", "multiprotocol_addon_manager_mock", "otbr_addon_info"
+)
+async def test_hassio_rediscovery_moves_a_held_back_flow(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A rediscovery of a held back router gives its flow the new address."""
+    hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY] = {
+        "version": PROPAGATION_WINDOWS_STORAGE_VERSION,
+        # DATASET_CH15's extended PAN ID
+        "data": {"f642646da209b1d0": [dt_util.utcnow().timestamp() + 300, 300]},
+    }
+    url = "http://core-silabs-multiprotocol:8082"
+    moved = dataclasses.replace(
+        HASSIO_DATA, config={**HASSIO_DATA.config, "port": 8082}
+    )
+    aioclient_mock.get(
+        "http://core-silabs-multiprotocol:8081/node/dataset/active",
+        status=HTTPStatus.NO_CONTENT,
+    )
+    aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
+
+    with patch(
+        "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+        return_value=DATASET_CH15.hex(),
+    ):
+        first = await hass.config_entries.flow.async_init(
+            otbr.DOMAIN, context={"source": "hassio"}, data=HASSIO_DATA
+        )
+        result = await hass.config_entries.flow.async_init(
+            otbr.DOMAIN, context={"source": "hassio"}, data=moved
+        )
+
+    assert first["step_id"] == "hassio_confirm"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"
+    assert [flow["flow_id"] for flow in hass.config_entries.flow.async_progress()] == [
+        first["flow_id"]
+    ]
+
+    # Only the new address answers.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{url}/api/actions", status=HTTPStatus.NOT_FOUND)
+    aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
+    aioclient_mock.put(f"{url}/node/dataset/active", status=HTTPStatus.CREATED)
+    aioclient_mock.put(f"{url}/node/state", status=HTTPStatus.OK)
+    freezer.tick(300)
+    with (
+        patch(
+            "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+            return_value=DATASET_CH15.hex(),
+        ),
+        patch("homeassistant.components.otbr.async_setup_entry", return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_configure(first["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {"url": url}
+    assert result["result"].unique_id == HASSIO_DATA.uuid
+
+
 @pytest.mark.parametrize("key_format", [KeyFormat.PASCAL_CASE, KeyFormat.CAMEL_CASE])
 @pytest.mark.usefixtures("get_border_agent_id")
 async def test_hassio_discovery_flow_router_not_setup_has_preferred_2(
@@ -1397,6 +1629,56 @@ async def test_reconfigure_flow_cannot_connect(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {"url": "http://new_url:1234"}
+
+
+@pytest.mark.usefixtures(
+    "get_border_agent_id",
+    "get_extended_address",
+    "get_coprocessor_version",
+    "fast_border_agent_discovery",
+)
+async def test_reconfigure_flow_waits_until_the_preferred_network_propagated(
+    hass: HomeAssistant,
+    get_active_dataset_tlvs: AsyncMock,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A router without a dataset gets the preferred one once its window has closed."""
+    hass_storage[PROPAGATION_WINDOWS_STORAGE_KEY] = {
+        "version": PROPAGATION_WINDOWS_STORAGE_VERSION,
+        # DATASET_CH15's extended PAN ID
+        "data": {"f642646da209b1d0": [dt_util.utcnow().timestamp() + 300, 300]},
+    }
+    config_entry = await _setup_user_entry(hass)
+    get_active_dataset_tlvs.return_value = None
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    with (
+        patch(
+            "homeassistant.components.otbr.config_flow.async_get_preferred_dataset",
+            return_value=DATASET_CH15.hex(),
+        ),
+        patch("python_otbr_api.OTBR.set_active_dataset_tlvs") as set_active_mock,
+        patch("python_otbr_api.OTBR.set_enabled"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": "http://new_url:1234"}
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "dataset_propagating"}
+        assert result["description_placeholders"] == {"remaining": "300"}
+        set_active_mock.assert_not_called()
+
+        freezer.tick(300)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"url": "http://new_url:1234"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    set_active_mock.assert_called_once_with(DATASET_CH15)
 
 
 @pytest.mark.usefixtures(
