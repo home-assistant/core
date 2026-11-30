@@ -39,7 +39,7 @@ from homeassistant.components.unifi.const import (
     DEVICE_STATES,
 )
 from homeassistant.components.unifi.coordinator import (
-    POLL_INTERVAL,
+    FIREWALL_POLICY_POLL_INTERVAL,
     WEBSOCKET_FALLBACK_INTERVAL,
 )
 from homeassistant.components.unifi.sensor import TELEMETRY_UPDATE_INTERVAL
@@ -3120,7 +3120,7 @@ async def test_firewall_policy_schedule_status_follows_polling(
     aioclient_mock.clear_requests()
     mock_requests()
 
-    freezer.tick(POLL_INTERVAL)
+    freezer.tick(FIREWALL_POLICY_POLL_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(SCHEDULE_STATUS_ENTITY).state == "disabled"

@@ -41,7 +41,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import (
@@ -75,16 +74,19 @@ from .const import (
 
 
 async def test_configuring_tplink_causes_discovery(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that specifying empty config does discovery."""
+    """Test that setting up the integration does discovery."""
+    mock_config_entry.add_to_hass(hass)
     with (
         patch("homeassistant.components.tplink.Discover.discover") as discover,
-        patch("homeassistant.components.tplink.Discover.discover_single"),
-        patch("homeassistant.components.tplink.Device.connect"),
+        _patch_single_discovery(),
+        _patch_connect(),
     ):
         discover.return_value = {MagicMock(): MagicMock()}
-        await async_setup_component(hass, tplink.DOMAIN, {tplink.DOMAIN: {}})
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         # call_count will differ based on number of broadcast addresses
         call_count = len(discover.mock_calls)
