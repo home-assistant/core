@@ -1,7 +1,7 @@
 """Community acceptance: real native client, sensors, cache and shared budget."""
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 from aiosolaredge.v2 import (
@@ -167,7 +167,8 @@ async def test_calendar_rollover_unknown_not_previous_day(hass: HomeAssistant) -
     entry = MockConfigEntry(domain="solaredge", data=entry_data())
     entry.add_to_hass(hass)
     coord = coordinator(hass, entry)
-    now = dt_util.utcnow().replace(hour=12)
+    # A date away from the year boundary, so the year total stays valid.
+    now = datetime(2026, 6, 15, 12, tzinfo=UTC)
     coord.state["metadata"] = {"timezone": "Europe/Amsterdam"}
     coord._save_readings(
         {"energy_today": Reading(15, now), "energy_this_year": Reading(123, now)}, now

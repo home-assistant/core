@@ -126,6 +126,7 @@ def storage_daily(
     serials: list[str],
     start: datetime,
     now: datetime,
+    known: list[str] | None = None,
 ) -> dict[str, Reading]:
     """Observed first-to-last daily counter deltas; missing values stay None.
 
@@ -133,9 +134,11 @@ def storage_daily(
     outside the day or duplicated, and counter resets.
     """
     serials = list(dict.fromkeys(serials))
-    if set(counters).difference(serials):
+    if set(counters).difference(known or serials):
         # Do not invent inventory from telemetry; wait for the inventory cadence.
         raise InvalidResponseError("Storage membership requires inventory")
+    # Known but inactive batteries may still report counters; ignore them.
+    counters = {serial: counters[serial] for serial in serials if serial in counters}
     result: dict[str, Reading] = {}
     for serial, battery in counters.items():
         for key, samples in (

@@ -92,10 +92,14 @@ async def test_inactive_inventory_member_does_not_poison_active_total(
             {"serialNumber": "B1", "active": True},
         ]
     }
-    coord.api._get = AsyncMock(return_value={"batteries": [battery("B1")]})
+    # SolarEdge may still report counters for the inactive battery.
+    coord.api._get = AsyncMock(
+        return_value={"batteries": [battery("OLD"), battery("B1")]}
+    )
     result = await coord._read_job("storage", NOW)
     assert result["B1_battery_charge_energy"].value == 30
     assert result["storage_charge_energy"].value == 30
+    assert "OLD_battery_charge_energy" not in result
 
 
 async def test_new_active_battery_does_not_disable_site_polling(

@@ -472,6 +472,7 @@ class SolarEdgeV2Coordinator(DataUpdateCoordinator[dict[str, Reading]]):
                         serials,
                         start,
                         now,
+                        known=battery_serials(inventory, active_only=False),
                     )
                 except InvalidResponseError:
                     # Valid new membership waits for the normal inventory cadence;
