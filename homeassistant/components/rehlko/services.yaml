@@ -1,0 +1,26 @@
+get_messages:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: rehlko
+    message_type:
+      required: true
+      selector:
+        select:
+          translation_key: message_type
+          options:
+            - alerts
+            - events
+            - notifications
+            - maintenance_notes
+    last_message_id:
+      selector:
+        number:
+          mode: box
+    limit:
+      selector:
+        number:
+          min: 1
+          mode: box
