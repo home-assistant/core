@@ -594,7 +594,7 @@
     'supported_features': 0,
     'translation_key': None,
     'unique_id': 'io://1234-5678-5643/109286#1-core:TargetDHWTemperatureState',
-    'unit_of_measurement': None,
+    'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
 # name: test_number_entities_snapshot[cloud_atlantic_cozytouch.json][number.my_home_patio_water_heating_target_temperature-state]
@@ -606,6 +606,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 50.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.my_home_patio_water_heating_target_temperature',
@@ -654,7 +655,7 @@
     'supported_features': 0,
     'translation_key': None,
     'unique_id': 'io://1234-5678-5643/109286#1-core:WaterTargetTemperatureState',
-    'unit_of_measurement': None,
+    'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
 # name: test_number_entities_snapshot[cloud_atlantic_cozytouch.json][number.my_home_patio_water_heating_water_target_temperature-state]
@@ -666,6 +667,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 50.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.my_home_patio_water_heating_water_target_temperature',
