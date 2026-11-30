@@ -8,12 +8,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityCapabilityAttribute,
+    ClimateService,
+    ClimateServiceArgument,
 )
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, CONF_HOST
+from homeassistant.const import CONF_HOST, TargetKey
 from homeassistant.core import HomeAssistant
 
 from .conftest import ZoneDevice
@@ -66,14 +67,17 @@ async def test_learned_step_is_saved(
     brp069_device.set.side_effect = _set
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: "climate.daikin_test", ATTR_TEMPERATURE: 22.5},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: "climate.daikin_test",
+            ClimateServiceArgument.TEMPERATURE: 22.5,
+        },
         blocking=True,
     )
 
     assert hass_storage[KEY]["data"] == {"status": "inferred"}
     state = hass.states.get("climate.daikin_test")
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1.0
 
 
 async def test_stored_step_is_restored(
@@ -86,7 +90,7 @@ async def test_stored_step_is_restored(
 
     assert brp069_device.target_temperature_step_status == "inferred"
     state = hass.states.get("climate.daikin_test")
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1.0
 
 
 @pytest.mark.parametrize(

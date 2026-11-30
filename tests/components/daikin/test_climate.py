@@ -9,9 +9,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
     SERVICE_SET_HVAC_MODE,
+    ClimateEntityCapabilityAttribute,
     HVACMode,
 )
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC, TIMEOUT_SEC
@@ -110,7 +110,12 @@ async def test_target_temperature_step(
     )
     assert entity_id is not None
 
-    assert hass.states.get(entity_id).attributes[ATTR_TARGET_TEMP_STEP] == step
+    assert (
+        hass.states.get(entity_id).attributes[
+            ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP
+        ]
+        == step
+    )
 
 
 async def test_target_temperature_step_follows_device(
@@ -132,4 +137,9 @@ async def test_target_temperature_step_follows_device(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_TARGET_TEMP_STEP] == 1.0
+    assert (
+        hass.states.get(entity_id).attributes[
+            ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP
+        ]
+        == 1.0
+    )
