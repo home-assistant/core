@@ -60,6 +60,7 @@ from homeassistant.const import (
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     Platform,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -922,7 +923,7 @@ async def test_set_holiday_period_action(
         DOMAIN,
         OnectaService.SET_HOLIDAY_PERIOD,
         {
-            ATTR_ENTITY_ID: climate_entity_ids,
+            TargetKey.ENTITY_ID: climate_entity_ids,
             OnectaServiceArgument.START_DATE: "2026-12-20",
             OnectaServiceArgument.END_DATE: "2027-01-15",
         },
@@ -965,7 +966,7 @@ async def test_set_holiday_period_action_rejects_invalid_dates(
             DOMAIN,
             OnectaService.SET_HOLIDAY_PERIOD,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 OnectaServiceArgument.START_DATE: "2027-01-15",
                 OnectaServiceArgument.END_DATE: "2026-12-20",
             },
@@ -995,7 +996,7 @@ async def test_get_schedule_data_action_returns_daikin_schedule_definitions(
     response = await hass.services.async_call(
         DOMAIN,
         OnectaService.GET_SCHEDULE_DATA,
-        {ATTR_ENTITY_ID: entity_ids},
+        {TargetKey.ENTITY_ID: entity_ids},
         blocking=True,
         return_response=True,
     )
@@ -1030,7 +1031,7 @@ async def test_set_schedule_data_action_replaces_schedules_once_per_zone(
     await hass.services.async_call(
         DOMAIN,
         OnectaService.SET_SCHEDULE_DATA,
-        {ATTR_ENTITY_ID: entity_ids, OnectaServiceArgument.SCHEDULES: schedules},
+        {TargetKey.ENTITY_ID: entity_ids, OnectaServiceArgument.SCHEDULES: schedules},
         blocking=True,
     )
 
@@ -1058,7 +1059,7 @@ async def test_set_schedule_data_action_rejects_unknown_schedule_ids(
             DOMAIN,
             OnectaService.SET_SCHEDULE_DATA,
             {
-                ATTR_ENTITY_ID: entity_ids,
+                TargetKey.ENTITY_ID: entity_ids,
                 OnectaServiceArgument.SCHEDULES: {
                     "heating": {"unknown": {"actions": {}}}
                 },
@@ -1090,7 +1091,7 @@ async def test_set_schedule_data_action_keeps_read_only_schedules(
             DOMAIN,
             OnectaService.SET_SCHEDULE_DATA,
             {
-                ATTR_ENTITY_ID: entity_ids,
+                TargetKey.ENTITY_ID: entity_ids,
                 OnectaServiceArgument.SCHEDULES: {
                     "heating": {"scheduleHeatingRT1": read_only_definition}
                 },

@@ -2,6 +2,7 @@
 
 from daikin_onecta.exceptions import OnectaConnectionError
 from daikin_onecta.models import GatewayDevice, ManagementPoint
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -20,6 +21,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .conftest import MockOnectaClient
 from .platform_helpers import (
+    _async_fire_coordinator_update,
     _async_setup_fixture,
     _execute_typed_command,
     _load_gateway_devices,
@@ -235,6 +237,7 @@ async def test_leaving_water_offset_number_handles_missing_value(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
     mock_onecta_client: MockOnectaClient,
 ) -> None:
     """Publish an unknown offset when Daikin omits its current value."""
@@ -249,7 +252,7 @@ async def test_leaving_water_offset_number_handles_missing_value(
     ].value = None
     mock_onecta_client.get_gateway_devices.return_value = [gateway.device]
 
-    await config_entry.runtime_data.async_refresh()
+    await _async_fire_coordinator_update(hass, config_entry.runtime_data, freezer)
 
     assert entity.native_value is None
     state = hass.states.get(entity_id)
