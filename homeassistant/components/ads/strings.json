@@ -62,7 +62,7 @@
           },
           "data_description": {
             "adsvar": "The `BOOL` variable Home Assistant reads and writes. `TRUE` is on and `FALSE` is off, for example `GVL.bPump`.",
-            "name": "Name of the new device. Its switch gets the same name."
+            "name": "Name of the device. Its switch gets the same name."
           },
           "description": "Map a switch to a `BOOL` variable on the PLC. Home Assistant shows its value and writes `TRUE` or `FALSE` to it.",
           "title": "Switch"

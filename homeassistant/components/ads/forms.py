@@ -53,6 +53,11 @@ class SettingField(FormField):
     selector: Selector[Any]
 
 
+def _is_empty(value: Any) -> bool:
+    """Return True for a field left empty or a toggle that is off, but not for 0."""
+    return value is None or value is False or value == ""
+
+
 @dataclass(frozen=True, kw_only=True)
 class EntityForm:
     """The form of an entity type."""
@@ -80,7 +85,7 @@ class EntityForm:
         for name, fields in sections.items():
             schema[probatio.Required(name)] = section(
                 probatio.Schema(fields),
-                {"collapsed": not any(suggested.get(name, {}).values())},
+                {"collapsed": all(map(_is_empty, suggested.get(name, {}).values()))},
             )
         return probatio.Schema(schema)
 
@@ -90,8 +95,7 @@ class EntityForm:
         for field in self.fields:
             source = user_input if field.section is None else user_input[field.section]
             value = source.get(field.key)
-            # Zero is a value, unlike an empty field or a toggle that is off.
-            if field.required or (value not in (None, "") and value is not False):
+            if field.required or not _is_empty(value):
                 values[field.key] = value
         return values
 

@@ -726,6 +726,22 @@ async def test_section_form(hass: HomeAssistant, loaded_entry: MockConfigEntry) 
 
 
 @pytest.mark.usefixtures("section_form")
+async def test_section_with_only_a_zero_is_open(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry
+) -> None:
+    """Test a section opens on reconfigure when its only value is zero."""
+    result = await _async_start_switch_flow(hass, loaded_entry)
+    await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {**SWITCH_INPUT, "advanced": {"delay": 0}}
+    )
+    (subentry_id,) = loaded_entry.subentries
+
+    result = await loaded_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+
+    assert result["data_schema"].schema["advanced"].options == {"collapsed": False}
+
+
+@pytest.mark.usefixtures("section_form")
 async def test_section_form_reports_every_error(
     hass: HomeAssistant, loaded_entry: MockConfigEntry, mock_hub: MagicMock
 ) -> None:
