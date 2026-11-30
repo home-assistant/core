@@ -8,7 +8,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.fish_audio.const import (
-    BACKEND_MODELS,
     CONF_BACKEND,
     CONF_LATENCY,
     CONF_SELF_ONLY,
@@ -19,10 +18,18 @@ from homeassistant.components.fish_audio.const import (
     CONF_VOICE_ID,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_USER, ConfigSubentryData
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    SOURCE_USER,
+    ConfigSubentryDataWithId,
+    SubentryFlowContext,
+    SubentryFlowResult,
+)
 from homeassistant.const import CONF_API_KEY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+
+CURRENT_BACKENDS = ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3"]
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -343,7 +350,7 @@ async def test_subflow_reconfigure(
         result["flow_id"],
         user_input={
             CONF_VOICE_ID: "voice-gamma",
-            CONF_BACKEND: "s2.1-pro",
+            CONF_BACKEND: "s1",
             CONF_LATENCY: "normal",
             CONF_SPEED: 1.3,
             CONF_NAME: "Updated Voice",
@@ -397,7 +404,7 @@ async def test_subflow_reconfigure_already_configured(
         result["flow_id"],
         user_input={
             CONF_VOICE_ID: "voice-beta",
-            CONF_BACKEND: "s2.1-pro",
+            CONF_BACKEND: "s1",
             CONF_LATENCY: "normal",
             CONF_NAME: "Test Voice Updated",
         },
@@ -423,10 +430,10 @@ async def test_subflow_entry_not_loaded(
     assert result["reason"] == "entry_not_loaded"
 
 
-async def _start_subflow_model_step(
-    hass: HomeAssistant, entry: MockConfigEntry, context: dict[str, str]
-) -> str:
-    """Start a TTS subflow and return the flow ID at the model step."""
+async def _open_model_step(
+    hass: HomeAssistant, entry: MockConfigEntry, context: SubentryFlowContext
+) -> SubentryFlowResult:
+    """Open a TTS subflow and return the model step form."""
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "tts"), context=context
     )
@@ -441,23 +448,34 @@ async def _start_subflow_model_step(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "model"
-    return result["flow_id"]
+    return result
 
 
-async def test_subflow_default_backend(
-    hass: HomeAssistant,
-    mock_fishaudio_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
+def _backend_field(result: SubentryFlowResult) -> tuple[str, list[str]]:
+    """Return the default and the offered values of the backend field."""
+    assert result["data_schema"] is not None
+    for marker, selector in result["data_schema"].schema.items():
+        if marker == CONF_BACKEND:
+            return marker.default(), [
+                option["value"] for option in selector.config["options"]
+            ]
+    raise AssertionError("backend field not found")
+
+
+@pytest.mark.usefixtures("mock_fishaudio_client")
+async def test_subflow_backend_options(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test a new voice uses s2.1-pro when no backend is chosen."""
+    """Test a new voice offers the current models and defaults to s2.1-pro."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    flow_id = await _start_subflow_model_step(
-        hass, mock_config_entry, {"source": SOURCE_USER}
-    )
+    result = await _open_model_step(hass, mock_config_entry, {"source": SOURCE_USER})
+
+    assert _backend_field(result) == ("s2.1-pro", CURRENT_BACKENDS)
+
     result = await hass.config_entries.subentries.async_configure(
-        flow_id,
+        result["flow_id"],
         user_input={CONF_VOICE_ID: "voice-alpha", CONF_NAME: "Default Model"},
     )
 
@@ -465,71 +483,87 @@ async def test_subflow_default_backend(
     assert result["data"][CONF_BACKEND] == "s2.1-pro"
 
 
-@pytest.mark.parametrize("backend", BACKEND_MODELS)
-async def test_subflow_offered_backends(
-    hass: HomeAssistant,
-    mock_fishaudio_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-    backend: str,
+@pytest.mark.usefixtures("mock_fishaudio_client")
+@pytest.mark.parametrize("backend", ["s1", "speech-1.5", "speech-1.6"])
+async def test_subflow_legacy_backend_not_offered(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, backend: str
 ) -> None:
-    """Test every offered backend, including drama-3, can be selected."""
+    """Test a new voice cannot use a model that is no longer offered."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    flow_id = await _start_subflow_model_step(
-        hass, mock_config_entry, {"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        flow_id,
-        user_input={
-            CONF_VOICE_ID: "voice-alpha",
-            CONF_BACKEND: backend,
-            CONF_NAME: "Chosen Model",
-        },
-    )
+    result = await _open_model_step(hass, mock_config_entry, {"source": SOURCE_USER})
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_BACKEND] == backend
+    with pytest.raises(InvalidData):
+        await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_VOICE_ID: "voice-alpha",
+                CONF_BACKEND: backend,
+                CONF_NAME: "Legacy Model",
+            },
+        )
 
 
-@pytest.mark.parametrize("legacy_backend", ["s1", "speech-1.5", "speech-1.6"])
-async def test_subflow_reconfigure_legacy_backend(
-    hass: HomeAssistant,
-    mock_fishaudio_client: AsyncMock,
-    legacy_backend: str,
+@pytest.mark.usefixtures("mock_fishaudio_client")
+@pytest.mark.parametrize("backend", ["s1", "speech-1.5", "speech-1.6"])
+async def test_subflow_reconfigure_keeps_legacy_backend(
+    hass: HomeAssistant, backend: str
 ) -> None:
-    """Test reconfiguring a voice stored with a model that is no longer offered."""
+    """Test reconfiguring a voice keeps a saved model that is no longer offered."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_API_KEY: "test-api-key"},
         unique_id="test_user",
         subentries_data=[
-            ConfigSubentryData(
+            ConfigSubentryDataWithId(
                 data={
                     CONF_VOICE_ID: "voice-legacy",
-                    CONF_BACKEND: legacy_backend,
+                    CONF_BACKEND: backend,
                     CONF_LATENCY: "normal",
                 },
                 subentry_type="tts",
                 title="Legacy Voice",
                 subentry_id="legacy-subentry-id",
-                unique_id=f"voice-legacy-{legacy_backend}",
-            )
+                unique_id=f"voice-legacy-{backend}",
+            ),
+            # The same voice on the default model, which a switch would hit.
+            ConfigSubentryDataWithId(
+                data={
+                    CONF_VOICE_ID: "voice-legacy",
+                    CONF_BACKEND: "s2.1-pro",
+                    CONF_LATENCY: "normal",
+                },
+                subentry_type="tts",
+                title="Current Voice",
+                subentry_id="current-subentry-id",
+                unique_id="voice-legacy-s2.1-pro",
+            ),
         ],
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
 
-    flow_id = await _start_subflow_model_step(
+    result = await _open_model_step(
         hass,
         entry,
-        {"source": "reconfigure", "subentry_id": "legacy-subentry-id"},
+        {"source": SOURCE_RECONFIGURE, "subentry_id": "legacy-subentry-id"},
     )
+
+    assert _backend_field(result) == (backend, [*CURRENT_BACKENDS, backend])
+
     result = await hass.config_entries.subentries.async_configure(
-        flow_id,
-        user_input={CONF_VOICE_ID: "voice-legacy", CONF_NAME: "Legacy Voice"},
+        result["flow_id"],
+        user_input={
+            CONF_VOICE_ID: "voice-legacy",
+            CONF_SPEED: 1.2,
+            CONF_NAME: "Legacy Voice",
+        },
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert entry.subentries["legacy-subentry-id"].data[CONF_BACKEND] == "s2.1-pro"
+    subentry = entry.subentries["legacy-subentry-id"]
+    assert subentry.data[CONF_BACKEND] == backend
+    assert subentry.data[CONF_SPEED] == 1.2
+    assert subentry.unique_id == f"voice-legacy-{backend}"

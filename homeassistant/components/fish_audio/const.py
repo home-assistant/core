@@ -31,8 +31,8 @@ TTS_SUPPORTED_LANGUAGES = [
 BACKEND_MODELS = [
     "s2.1-pro",
     "s2.1-pro-free",
-    "drama-3",
     "s2-pro",
+    "drama-3",
 ]
 SORT_BY_OPTIONS = ["task_count", "score", "created_at"]
 LATENCY_OPTIONS = ["normal", "balanced"]
