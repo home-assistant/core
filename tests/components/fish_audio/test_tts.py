@@ -465,3 +465,36 @@ async def test_tts_service_speak_rate_limit_error(
         await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )
+
+
+@pytest.mark.parametrize("legacy_backend", ["s1", "speech-1.5", "speech-1.6"])
+async def test_tts_legacy_backend_still_sent(
+    hass: HomeAssistant,
+    mock_fishaudio_client: AsyncMock,
+    legacy_backend: str,
+) -> None:
+    """Test a voice stored with a model no longer offered keeps using it."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "test-api-key"},
+        unique_id="test_user",
+        subentries_data=[
+            ConfigSubentryData(
+                data={CONF_VOICE_ID: "voice-123", CONF_BACKEND: legacy_backend},
+                subentry_type="tts",
+                title="Test Voice",
+                subentry_id="test-subentry-id",
+                unique_id=f"voice-123-{legacy_backend}",
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity = hass.data[tts.DOMAIN].get_entity("tts.test_voice_test_voice")
+    assert entity is not None
+
+    await entity.async_get_tts_audio(message="Hello world", language="en", options={})
+
+    assert mock_fishaudio_client.tts.convert.call_args.kwargs["model"] == legacy_backend

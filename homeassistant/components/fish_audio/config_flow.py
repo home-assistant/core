@@ -61,6 +61,8 @@ from .types import FishAudioConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
+DEFAULT_BACKEND = "s2.1-pro"
+
 
 def get_api_key_schema(default: str | None = None) -> probatio.Schema:
     """Return the schema for API key input."""
@@ -106,6 +108,9 @@ def get_model_selection_schema(
     model_options: list[SelectOptionDict],
 ) -> probatio.Schema:
     """Return the schema for the model selection step."""
+    backend = options.get(CONF_BACKEND, DEFAULT_BACKEND)
+    if backend not in BACKEND_MODELS:
+        backend = DEFAULT_BACKEND
     return probatio.Schema(
         {
             probatio.Required(
@@ -120,7 +125,7 @@ def get_model_selection_schema(
             ),
             probatio.Required(
                 CONF_BACKEND,
-                default=options.get(CONF_BACKEND, "s2.1-pro"),
+                default=backend,
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=[
