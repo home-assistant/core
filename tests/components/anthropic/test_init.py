@@ -101,9 +101,9 @@ def _model_page(
         ),
     ],
 )
-@pytest.mark.usefixtures("mock_config_entry")
 async def test_init_error(
     hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
     side_effect: APIError,
     error: str,
@@ -113,7 +113,7 @@ async def test_init_error(
         "anthropic.resources.models.AsyncModels.list",
         side_effect=side_effect,
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         assert error in caplog.text
 
