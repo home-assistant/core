@@ -1,6 +1,7 @@
 """Utility functions for the OpenThread Border Router integration."""
 
 from collections.abc import Callable, Coroutine
+from contextlib import suppress
 import dataclasses
 from functools import wraps
 import logging
@@ -18,6 +19,11 @@ from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon 
     get_multiprotocol_addon_manager,
     is_multiprotocol_url,
 )
+from homeassistant.components.thread import (
+    DatasetAddResult,
+    async_add_dataset,
+    async_get_store,
+)
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -29,6 +35,48 @@ if TYPE_CHECKING:
     from .types import OTBRConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+
+# The one reason ot-br-posix gives for a rejected pending dataset.
+_REJECTED_BY_LEADER = "rejected by leader"
+
+
+def parse_dataset(
+    tlvs: bytes,
+) -> dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]:
+    """Parse dataset TLVs, raising router_dataset_invalid when malformed."""
+    try:
+        return tlv_parser.parse_tlv(tlvs.hex())
+    except tlv_parser.TLVError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+        ) from err
+
+
+def timestamp_parts(
+    entries: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem],
+    tag: MeshcopTLVType,
+) -> tuple[int, int]:
+    """Return the (seconds, ticks) of the timestamp under tag, (0, 0) when absent."""
+    item = entries.get(tag)
+    if isinstance(item, tlv_parser.Timestamp):
+        return (item.seconds, item.ticks)
+    return (0, 0)
+
+
+def _write_may_have_landed(err: HomeAssistantError) -> bool:
+    """Return whether a failed pending dataset write may have reached the router.
+
+    A failed connect or a timeout before the write sent nothing;
+    python-otbr-api reports a timed-out write as the unknown outcome.
+    """
+    cause = err.__cause__
+    return isinstance(
+        cause, python_otbr_api.PendingDatasetOutcomeUnknownError
+    ) or not isinstance(
+        cause,
+        (python_otbr_api.OTBRError, aiohttp.ClientConnectorError, TimeoutError),
+    )
 
 
 INSECURE_NETWORK_KEYS = (
@@ -62,12 +110,31 @@ def generate_random_pan_id() -> int:
 def _handle_otbr_error[**_P, _R](
     func: Callable[Concatenate[OTBRData, _P], Coroutine[Any, Any, _R]],
 ) -> Callable[Concatenate[OTBRData, _P], Coroutine[Any, Any, _R]]:
-    """Handle OTBR errors."""
+    """Handle OTBR errors, each pending dataset verdict as its own error."""
 
     @wraps(func)
     async def _func(self: OTBRData, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return await func(self, *args, **kwargs)
+        except python_otbr_api.PendingDatasetConflictError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pending_dataset_in_place",
+            ) from exc
+        except python_otbr_api.PendingDatasetRejectedError as exc:
+            if exc.reason == _REJECTED_BY_LEADER:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="pending_dataset_rejected_by_leader",
+                ) from exc
+            # The router's own words stay in the cause, untranslated.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_refused"
+            ) from exc
+        except python_otbr_api.PendingDatasetOutcomeUnknownError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_unanswered"
+            ) from exc
         except (python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError) as exc:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="api_error"
@@ -146,11 +213,125 @@ class OTBRData:
         await self.api.set_active_dataset_tlvs(dataset)
 
     @_handle_otbr_error
+    async def set_pending_dataset_tlvs(self, dataset: bytes) -> None:
+        """Set the pending operational dataset in TLVS format."""
+        await self.api.set_pending_dataset_tlvs(dataset)
+
     async def set_channel(
-        self, channel: int, delay: float = PENDING_DATASET_DELAY_TIMER / 1000
+        self,
+        hass: HomeAssistant,
+        channel: int,
+        delay: float = PENDING_DATASET_DELAY_TIMER / 1000,
     ) -> None:
-        """Set current channel."""
-        await self.api.set_channel(channel, delay=int(delay * 1000))
+        """Change the channel with a pending dataset built from the active one.
+
+        Refused through a router behind the stored dataset; stores the new
+        dataset. Hold the dataset lock.
+        """
+        if not 11 <= channel <= 26:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_channel",
+                translation_placeholders={"channel": str(channel)},
+            )
+        if (active_tlvs := await self.get_active_dataset_tlvs()) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_has_no_dataset"
+            )
+        active = parse_dataset(active_tlvs)
+        if (xpan := active.get(MeshcopTLVType.EXTPANID)) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+            )
+        extended_pan_id = str(xpan).lower()
+        # A router behind the stored dataset missed a change.
+        store = await async_get_store(hass)
+        running = timestamp_parts(active, MeshcopTLVType.ACTIVETIMESTAMP)
+        if any(
+            timestamp_parts(entry.dataset, MeshcopTLVType.ACTIVETIMESTAMP) > running
+            for entry in store.datasets.values()
+            if entry.extended_pan_id.lower() == extended_pan_id
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_dataset_outdated"
+            )
+        try:
+            pending = tlv_parser.pending_channel_change(
+                active, channel, int(delay * 1000)
+            )
+        except tlv_parser.TLVError as err:
+            # The seconds no longer fit the wire format.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="timestamp_exhausted"
+            ) from err
+        moved = {
+            tag: item
+            for tag, item in pending.items()
+            if tag not in (MeshcopTLVType.PENDINGTIMESTAMP, MeshcopTLVType.DELAYTIMER)
+        }
+        pending_tlvs = bytes.fromhex(tlv_parser.encode_tlv(pending))
+
+        try:
+            await self.set_pending_dataset_tlvs(pending_tlvs)
+        except HomeAssistantError as err:
+            if _write_may_have_landed(err):
+                # Report the write's error, not a failed read.
+                with suppress(HomeAssistantError):
+                    await self._async_store_channel_change(hass, moved, False)
+            raise
+        await self._async_store_channel_change(hass, moved, True)
+
+    async def _async_store_channel_change(
+        self,
+        hass: HomeAssistant,
+        moved: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem],
+        landed: bool,
+    ) -> bool:
+        """Store the dataset the mesh moves to and write the store to disk.
+
+        The router's copy when it holds one, else the dataset sent once the
+        router answered; return whether there was one. Raises when the store
+        kept a dataset at least as new.
+        """
+        try:
+            held = await self._async_dataset_held(moved)
+        except HomeAssistantError:
+            if not landed:
+                raise
+            # The router answered, so the write landed.
+            held = None
+        if held is None:
+            if not landed:
+                return False
+            held = moved
+        result = await async_add_dataset(hass, DOMAIN, tlv_parser.encode_tlv(held))
+        await (await async_get_store(hass)).async_save()
+        if result is DatasetAddResult.DISCARDED:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="dataset_discarded"
+            )
+        return True
+
+    async def _async_dataset_held(
+        self, moved: dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
+    ) -> dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem] | None:
+        """Return the router's copy of the change: pending, or active once applied.
+
+        An active dataset stamped below the change is the one before it.
+        """
+        if (tlvs := await self.get_pending_dataset_tlvs()) is None:
+            if (tlvs := await self.get_active_dataset_tlvs()) is None:
+                return None
+            dataset = parse_dataset(tlvs)
+            if timestamp_parts(
+                dataset, MeshcopTLVType.ACTIVETIMESTAMP
+            ) < timestamp_parts(moved, MeshcopTLVType.ACTIVETIMESTAMP):
+                return None
+        else:
+            dataset = parse_dataset(tlvs)
+        dataset.pop(MeshcopTLVType.DELAYTIMER, None)
+        dataset.pop(MeshcopTLVType.PENDINGTIMESTAMP, None)
+        return dataset
 
     @_handle_otbr_error
     async def get_extended_address(self) -> bytes:
