@@ -527,7 +527,7 @@ aiowatttime==2024.6.0
 aiowebdav2==1.0.3
 
 # homeassistant.components.webostv
-aiowebostv==2.0.0
+aiowebostv==2.0.1
 
 # homeassistant.components.withings
 aiowithings==4.0.1
