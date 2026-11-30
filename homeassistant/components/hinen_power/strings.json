@@ -62,6 +62,9 @@
     }
   },
   "exceptions": {
+    "auth_failed": {
+      "message": "Authentication failed. Please reauthenticate the Hinen Power integration."
+    },
     "update_failed": {
       "message": "Failed to update Hinen Power data."
     }

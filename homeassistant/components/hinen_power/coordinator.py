@@ -55,27 +55,32 @@ class HinenDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             device_infos = [
                 device_info async for device_info in hinen_open.get_device_infos()
             ]
-            device_ids = [str(device_info.id) for device_info in device_infos]
-            async for device_detail in hinen_open.get_device_details(device_ids):
-                res[device_detail.id] = {
-                    ATTR_SERIAL_NUMBER: device_detail.serial_number,
-                    ATTR_DEVICE_NAME: device_detail.device_name,
-                    ATTR_STATUS: device_detail.status,
-                    ATTR_ALERT_STATUS: device_detail.alert_status,
-                    **{
-                        key: next(
-                            (
-                                prop.value
-                                for prop in device_detail.properties
-                                if prop.identifier == identifier
-                            ),
-                            None,
-                        )
-                        for key, identifier in PROPERTIES.items()
-                    },
-                }
+            for device_info in device_infos:
+                async for device_detail in hinen_open.get_device_details(
+                    [device_info.id]
+                ):
+                    res[device_detail.id] = {
+                        ATTR_SERIAL_NUMBER: device_detail.serial_number,
+                        ATTR_DEVICE_NAME: device_detail.device_name,
+                        ATTR_STATUS: device_detail.status,
+                        ATTR_ALERT_STATUS: device_detail.alert_status,
+                        **{
+                            key: next(
+                                (
+                                    prop.value
+                                    for prop in device_detail.properties
+                                    if prop.identifier == identifier
+                                ),
+                                None,
+                            )
+                            for key, identifier in PROPERTIES.items()
+                        },
+                    }
         except UnauthorizedError as err:
-            raise ConfigEntryAuthFailed from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="auth_failed",
+            ) from err
         except HinenBackendError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,

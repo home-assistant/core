@@ -34,12 +34,30 @@ from . import MockHinen
 from .conftest import TOKEN_URL, ComponentSetup
 
 
-def _empty_device_infos():
-    """Return an empty async generator of device infos."""
+def _device_infos(*device_ids: str):
+    """Return an async generator of device infos."""
 
     async def _generate():
-        return
-        yield
+        for device_id in device_ids:
+            device_info = Mock()
+            device_info.id = device_id
+            yield device_info
+
+    return _generate()
+
+
+def _device_detail(device_id: str):
+    """Return an async generator with one device detail."""
+
+    async def _generate():
+        device_detail = Mock()
+        device_detail.id = device_id
+        device_detail.serial_number = f"SN_{device_id}"
+        device_detail.device_name = f"Device {device_id}"
+        device_detail.status = 1
+        device_detail.alert_status = 0
+        device_detail.properties = []
+        yield device_detail
 
     return _generate()
 
@@ -292,7 +310,7 @@ async def test_coordinator_unauthorized_raises_config_entry_auth_failed(
             return self
 
     mock_iter = UnauthorizedIterator()
-    mock_resource.get_device_infos = Mock(return_value=_empty_device_infos())
+    mock_resource.get_device_infos = Mock(return_value=_device_infos("device_1"))
     mock_resource.get_device_details = Mock(return_value=mock_iter)
     mock_auth = AsyncMock()
     mock_auth.get_resource = AsyncMock(return_value=mock_resource)
@@ -320,7 +338,7 @@ async def test_coordinator_backend_error_raises_update_failed(
             return self
 
     mock_iter = BackendErrorIterator()
-    mock_resource.get_device_infos = Mock(return_value=_empty_device_infos())
+    mock_resource.get_device_infos = Mock(return_value=_device_infos("device_1"))
     mock_resource.get_device_details = Mock(return_value=mock_iter)
     mock_auth = AsyncMock()
     mock_auth.get_resource = AsyncMock(return_value=mock_resource)
@@ -385,3 +403,29 @@ async def test_coordinator_async_update_data(
 
     assert "device_1" in result
     assert result["device_1"]["device_name"] == "Test Device"
+
+
+async def test_coordinator_fetches_details_for_each_device(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test coordinator fetches details for every device."""
+    config_entry.add_to_hass(hass)
+    await hass.async_block_till_done()
+
+    mock_resource = AsyncMock()
+    mock_resource.get_device_infos = Mock(
+        return_value=_device_infos("device_1", "device_2")
+    )
+    mock_resource.get_device_details = Mock(
+        side_effect=lambda device_ids: _device_detail(device_ids[0])
+    )
+    mock_auth = AsyncMock()
+    mock_auth.get_resource = AsyncMock(return_value=mock_resource)
+
+    coordinator = HinenDataUpdateCoordinator(hass, config_entry, mock_auth)
+    result = await coordinator._async_update_data()
+
+    assert set(result) == {"device_1", "device_2"}
+    assert result["device_1"]["device_name"] == "Device device_1"
+    mock_resource.get_device_details.assert_any_call(["device_1"])
+    mock_resource.get_device_details.assert_any_call(["device_2"])
