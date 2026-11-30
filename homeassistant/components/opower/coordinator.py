@@ -284,37 +284,36 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 last_changed_per_account[account.utility_account_id] = (
                     dt_util.utc_from_timestamp(last_consumption_start)
                 )
+            # Also before a backfill, which keeps a statistic's stored rows
+            migrated = await self._async_maybe_migrate_statistics(
+                account.utility_account_id,
+                # Only a source with statistics and a target without needs it
+                {
+                    source_id: target_id
+                    for source_id, target_id in (
+                        (cost_statistic_id, compensation_statistic_id),
+                        (consumption_statistic_id, return_statistic_id),
+                    )
+                    if last_starts[source_id] is not None
+                    and last_starts[target_id] is None
+                },
+                {
+                    cost_statistic_id: cost_metadata,
+                    compensation_statistic_id: compensation_metadata,
+                    consumption_statistic_id: consumption_metadata,
+                    return_statistic_id: return_metadata,
+                },
+            )
+            if migrated:
+                # Skip update to avoid working on old data since
+                # the migration is done
+                # asynchronously. Update the statistics in the next refresh in 12h.
+                _LOGGER.debug("Statistics migration completed. Skipping update for now")
+                continue
             if last_consumption_start is None:
                 _LOGGER.debug("Updating statistic for the first time")
                 start_time = None
             else:
-                migrated = await self._async_maybe_migrate_statistics(
-                    account.utility_account_id,
-                    # Only a source with statistics and a target without needs it
-                    {
-                        source_id: target_id
-                        for source_id, target_id in (
-                            (cost_statistic_id, compensation_statistic_id),
-                            (consumption_statistic_id, return_statistic_id),
-                        )
-                        if last_starts[source_id] is not None
-                        and last_starts[target_id] is None
-                    },
-                    {
-                        cost_statistic_id: cost_metadata,
-                        compensation_statistic_id: compensation_metadata,
-                        consumption_statistic_id: consumption_metadata,
-                        return_statistic_id: return_metadata,
-                    },
-                )
-                if migrated:
-                    # Skip update to avoid working on old data since
-                    # the migration is done
-                    # asynchronously. Update the statistics in the next refresh in 12h.
-                    _LOGGER.debug(
-                        "Statistics migration completed. Skipping update for now"
-                    )
-                    continue
                 start_time = last_consumption_start
                 if (
                     last_cost_start is not None
@@ -586,7 +585,8 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         Args:
             utility_account_id: The account ID (for issue_id).
             migration_map: Map from source statistic ID to target statistic ID
-                           (e.g., {cost_id: compensation_id}).
+                           (e.g., {cost_id: compensation_id}), for targets
+                           without statistics.
             metadata_map: Map of all statistic IDs (source and target)
                          to their metadata.
 
@@ -594,12 +594,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         if not migration_map:
             return False
 
-        need_migration_source_ids = await get_instance(
-            self.hass
-        ).async_add_executor_job(self._get_need_migration_source_ids, migration_map)
-        if not need_migration_source_ids:
-            return False
-
+        need_migration_source_ids = set(migration_map)
         processed_stats: dict[str, list[StatisticData]] = {}
 
         existing_stats = await get_instance(self.hass).async_add_executor_job(
@@ -692,21 +687,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         )
 
         return True
-
-    def _get_need_migration_source_ids(self, migration_map: dict[str, str]) -> set[str]:
-        """Return the source IDs whose target statistic does not exist yet."""
-        need_migration_source_ids = set()
-        for source_id, target_id in migration_map.items():
-            last_target_stat = get_last_statistics(
-                self.hass,
-                1,
-                target_id,
-                True,
-                set(),
-            )
-            if not last_target_stat:
-                need_migration_source_ids.add(source_id)
-        return need_migration_source_ids
 
     async def _async_get_cost_reads(
         self, account: Account, time_zone_str: str, start_time: float | None = None

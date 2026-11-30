@@ -5,7 +5,7 @@ from datetime import datetime, time, timedelta
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from opower import AggregateType, CostRead, ReadResolution
+from opower import Account, AggregateType, CostRead, ReadResolution
 from opower.exceptions import ApiException
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -1788,3 +1788,69 @@ async def test_coordinator_resumes_from_a_far_back_row(
 
     stats = await _get_stats(hass, {COMPENSATION_ID})
     assert [s["sum"] for s in stats[COMPENSATION_ID]] == pytest.approx([5.0, 5.0, 5.3])
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_migrates_cost_before_a_consumption_backfill(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test cost stored before compensation existed is migrated when consumption is missing too."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+
+    # A credit a month and more before the latest reads, beyond the refetch window
+    credit_start = dt_util.as_utc(datetime(2022, 11, 20, 8))
+    reads = [
+        CostRead(
+            start_time=credit_start,
+            end_time=credit_start + timedelta(hours=1),
+            consumption=-2.0,
+            provided_cost=-0.3,
+        ),
+        _hour_read(8, 1.0, 0.5),
+        _hour_read(10, 3.0, 0.7),
+    ]
+
+    async def reads_since(
+        account: Account,
+        aggregate_type: AggregateType,
+        start: datetime | None,
+        end: datetime | None,
+    ) -> list[CostRead]:
+        return [read for read in reads if start is None or read.end_time > start]
+
+    mock_opower_api.async_get_cost_reads.side_effect = reads_since
+    # Cost as releases before the compensation statistic stored it: a credit is
+    # a negative state. Consumption was cleared, so the next update is a backfill.
+    async_add_external_statistics(
+        hass,
+        _metadata(COST_ID),
+        [
+            StatisticData(start=credit_start, state=-0.3, sum=-0.3),
+            _stat(8, 0.5, 0.2),
+            _stat(10, 0.7, 0.9),
+        ],
+    )
+    await async_wait_recording_done(hass)
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    instance = get_instance(hass)
+    with patch.object(
+        instance, "async_add_executor_job", wraps=instance.async_add_executor_job
+    ) as mock_add_executor_job:
+        await coordinator._async_update_data()
+    # Last statistics, then the cost history to migrate
+    assert mock_add_executor_job.call_count == 2
+    await async_wait_recording_done(hass)
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CONSUMPTION_ID, COST_ID, COMPENSATION_ID})
+    assert [s["sum"] for s in stats[COST_ID]] == pytest.approx([0, 0.5, 1.2])
+    assert [s["sum"] for s in stats[COMPENSATION_ID]] == pytest.approx([0.3] * 3)
+    assert [s["sum"] for s in stats[CONSUMPTION_ID]] == [0, 1.0, 4.0]
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"return_to_grid_migration_{mock_config_entry.entry_id}_111111"
+    )
