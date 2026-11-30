@@ -36,11 +36,11 @@ setup runs in a task, which waits on it from outside the setup. No two
 setups can ever wait on each other.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import contextlib
 import logging
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.config_entries import (
@@ -65,6 +65,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.typing import Undefined
 
 from .const import (
     CONF_DHCP_SOFTWARE,
@@ -249,6 +250,11 @@ class HubLifecycleManager:
                 # its setup lock until that merge settles.
                 continue
             await self._async_migrate_other(hub, other)
+        # A lone legacy entry has no transfer to normalize its tracker
+        # ids; the operation is idempotent for the rest.
+        _async_normalize_tracker_unique_ids(
+            dr.async_get(self._hass), er.async_get(self._hass), hub.entry_id
+        )
 
     async def async_entry_setup(self, entry: ConfigEntry) -> bool:
         """Reserve the hub for this entry, or merge it into the reserved one.
@@ -288,23 +294,13 @@ class HubLifecycleManager:
             self._merging.discard(entry.entry_id)
         self._hub_entry_id = entry.entry_id
         await self._async_consolidate_disabled(entry)
+        # The startup consolidation only normalizes the hub it elects,
+        # which a disabled entry never is, so an entry re-enabled after
+        # the component setup still dedupes its own tracker ids.
+        _async_normalize_tracker_unique_ids(
+            dr.async_get(self._hass), er.async_get(self._hass), entry.entry_id
+        )
         return False
-
-    @callback
-    def async_entry_setup_completed(self, entry: ConfigEntry) -> None:
-        """Close the repair a failed hub reload left behind.
-
-        The hub's successful setup means its subentries are live, so the
-        failed-reload repair a merge left on it no longer applies.
-        """
-        issue_registry = ir.async_get(self._hass)
-        for issue in list(issue_registry.issues.values()):
-            if (
-                issue.domain == DOMAIN
-                and issue.config_entry_id == entry.entry_id
-                and issue.translation_key == "migration_hub_reload_failed"
-            ):
-                ir.async_delete_issue(self._hass, DOMAIN, issue.issue_id)
 
     @callback
     def async_entry_removed(self, entry: ConfigEntry) -> None:
@@ -453,20 +449,16 @@ class HubLifecycleManager:
         entrant keeps its data; the re-check and the transfer then run
         as one sync step, so a removal which has not won the lock yet
         starts after the transfer and takes the hub with its merged
-        data, as it would have after a finished merge. A second reload
-        normalizes the merged tracker ids, which the hub's platform
-        setup skips when the transfer moved nothing, and the entrant's
+        data, as it would have after a finished merge. The entrant's
         removal is deferred to a task, which waits on the setup lock
         core holds until the entrant's setup finishes. Returns whether
         the entrant was merged; the caller sets it up normally when it
         was not.
         """
         hass = self._hass
-        host = self._async_host_of(entry)
         # A hub removed before the reload looked it up is re-checked
         # below; a hub stuck in a failed-unload state comes back from
-        # the reload as False and is merged anyway, with the repair
-        # the second reload leaves below.
+        # the reload as False and is merged anyway.
         with contextlib.suppress(UnknownEntry, OperationNotAllowed):
             await hass.config_entries.async_reload(hub.entry_id)
         # A hub removal or disable which won the hub's lock leaves no
@@ -480,25 +472,10 @@ class HubLifecycleManager:
         if self._async_reconcile_polling(hub, [entry]):
             for subentry in hub.subentries.values():
                 self._async_create_polling_enabled_issue(hub, subentry)
-        created, collision_subentries = self._async_transfer_to_hub(hub, entry)
-        if created or collision_subentries:
-            # The hub already normalized its own tracker ids, before the
-            # merge moved this entry's over; reload it so the merged ids
-            # are normalized too, not left as duplicates. A hub which is
-            # gone by the time the reload fails is gone with the merge,
-            # so nothing is left to repair.
-            try:
-                reloaded = await hass.config_entries.async_reload(hub.entry_id)
-            except UnknownEntry, OperationNotAllowed:
-                reloaded = False
-            if (
-                not reloaded
-                and hass.config_entries.async_get_entry(hub.entry_id) is hub
-            ):
-                self._async_create_hub_reload_failed_issue(hub, entry, host)
+        _, collision_subentries = self._async_transfer_to_hub(hub, entry)
         # The entrant is a shell now; its removal needs the setup lock
         # core holds for the rest of the setup, so it runs in a
-        # deferred task, even when the reload failed.
+        # deferred task.
         hass.async_create_task(self._deferred_removal(entry))
         self._async_log_collisions(collision_subentries)
         return True
@@ -626,6 +603,10 @@ class HubLifecycleManager:
                     _COLLISION_FIELDS.get(key, key) for key in differing
                 ),
             },
+            data={
+                **{f"kept {key}": kept.data.get(key) for key in differing},
+                **{f"discarded {key}": duplicate_data.get(key) for key in differing},
+            },
         )
 
     def _async_log_collisions(
@@ -692,10 +673,11 @@ class HubLifecycleManager:
     ) -> tuple[list[ConfigSubentry], list[ConfigSubentry]]:
         """Re-parent this entry's trackers and routers to the hub, then empty it.
 
-        A host collision only skips the colliding router; the remaining
-        routers are still transferred. Returns the subentries added to
-        the hub and the hub subentries which the colliding routers are
-        kept on.
+        The hub's tracker ids are normalized after the re-parent, as the
+        transferred ids may still carry the router's raw case. A host
+        collision only skips the colliding router; the remaining routers
+        are still transferred. Returns the subentries added to the hub
+        and the hub subentries which the colliding routers are kept on.
         """
         device_registry = dr.async_get(self._hass)
         entity_registry = er.async_get(self._hass)
@@ -705,6 +687,9 @@ class HubLifecycleManager:
             device_registry,
             entity_registry,
             {hub.entry_id, entry.entry_id},
+        )
+        _async_normalize_tracker_unique_ids(
+            device_registry, entity_registry, hub.entry_id
         )
         collision_subentries: list[ConfigSubentry] = []
         created_subentries: list[ConfigSubentry] = []
@@ -825,27 +810,77 @@ class HubLifecycleManager:
             entry, data={}, version=CONFIG_ENTRY_VERSION
         )
 
-    @callback
-    def _async_create_hub_reload_failed_issue(
-        self, hub: ConfigEntry, entry: ConfigEntry, host: str
-    ) -> None:
-        """Create the repair for a hub which could not be reloaded after a merge.
 
-        The merged entry is an empty shell which is removed anyway, and
-        issues are cleared with their entry, so the repair is tied to the
-        hub, which keeps the moved data.
-        """
-        ir.async_create_issue(
-            self._hass,
-            DOMAIN,
-            f"migration_hub_reload_failed_{entry.entry_id}",
-            config_entry_id=hub.entry_id,
-            is_fixable=False,
-            issue_domain=DOMAIN,
-            severity=ir.IssueSeverity.ERROR,
-            translation_key="migration_hub_reload_failed",
-            translation_placeholders={"host": host},
+@callback
+def _async_trackers_for_entry(
+    entity_registry: er.EntityRegistry,
+    config_entry_id: str,
+) -> list[er.RegistryEntry]:
+    """Return this entry's ubus tracker registry entries."""
+    return [
+        registry_entry
+        for registry_entry in er.async_entries_for_config_entry(
+            entity_registry, config_entry_id
         )
+        if registry_entry.domain == DEVICE_TRACKER_DOMAIN
+        and registry_entry.platform == DOMAIN
+        and registry_entry.unique_id is not None
+    ]
+
+
+@callback
+def _async_normalize_tracker_unique_ids(
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_id: str,
+) -> None:
+    """Normalize pre-existing tracker unique ids to lowercase MACs.
+
+    Trackers created before MACs were normalized keep the router's raw
+    case; re-pointing the unique id reuses the entity, with its entity
+    id and customizations, instead of creating a duplicate. Duplicates
+    are removed with their devices.
+    """
+    by_mac: dict[str, list[er.RegistryEntry]] = {}
+    for registry_entry in _async_trackers_for_entry(entity_registry, config_entry_id):
+        by_mac.setdefault(registry_entry.unique_id.lower(), []).append(registry_entry)
+    # A tracker disabled only by its config entry or device is in a
+    # derived state which clears when those are re-enabled, so it still
+    # counts as an established tracker.
+    derived_disabled = (
+        None,
+        er.RegistryEntryDisabler.CONFIG_ENTRY,
+        er.RegistryEntryDisabler.DEVICE,
+    )
+    for entries in by_mac.values():
+        if len(entries) == 1 and entries[0].unique_id == entries[0].unique_id.lower():
+            continue
+        # An enabled tracker is the established one over a disabled
+        # duplicate; between equally established trackers the oldest wins.
+        candidates = [
+            entry for entry in entries if entry.disabled_by in derived_disabled
+        ] or entries
+        survivor = min(candidates, key=lambda entry: entry.created_at)
+        for entry in entries:
+            if entry is not survivor:
+                entity_registry.async_remove(entry.entity_id)
+                _async_merge_duplicate_device(
+                    device_registry, entity_registry, entry, survivor
+                )
+        if survivor.unique_id != survivor.unique_id.lower():
+            # Another entry may own the normalized unique id already,
+            # such as a failed migration or a newer-schema entry which
+            # the consolidation leaves in place; the registry would
+            # raise on the rename and abort the whole transfer.
+            if (
+                entity_registry.async_get_entity_id(
+                    DEVICE_TRACKER_DOMAIN, DOMAIN, survivor.unique_id.lower()
+                )
+                is None
+            ):
+                entity_registry.async_update_entity(
+                    survivor.entity_id, new_unique_id=survivor.unique_id.lower()
+                )
 
 
 def _merge_device_survivors(
@@ -873,6 +908,38 @@ def _merge_device_survivors(
     else:
         survivor = target_device
     return survivor, target_device if survivor is device else device
+
+
+@callback
+def _async_fill_merged_device_settings(
+    device_registry: dr.DeviceRegistry,
+    survivor: dr.DeviceEntry,
+    losers: Sequence[dr.DeviceEntry],
+) -> None:
+    """Fill the survivor's missing settings from the merged losers.
+
+    A name or area only the losers carry would change name- or
+    area-targeted actions once they are gone, so it moves to the
+    survivor when they agree on one; labels are unioned. The
+    survivor's own settings always win.
+    """
+    loser_labels = set().union(*(loser.labels for loser in losers))
+    areas = {loser.area_id for loser in losers if loser.area_id is not None}
+    names = {loser.name_by_user for loser in losers if loser.name_by_user is not None}
+    area_id: str | Undefined = Undefined
+    if survivor.area_id is None and len(areas) == 1:
+        area_id = next(iter(areas))
+    name_by_user: str | Undefined = Undefined
+    if survivor.name_by_user is None and len(names) == 1:
+        name_by_user = next(iter(names))
+    if not loser_labels and area_id is Undefined and name_by_user is Undefined:
+        return
+    device_registry.async_update_device(
+        survivor.id,
+        labels=survivor.labels | loser_labels,
+        area_id=area_id,
+        name_by_user=name_by_user,
+    )
 
 
 @callback
@@ -909,6 +976,49 @@ def _async_merge_device_into(
             new_connections=survivor.connections | connections,
             new_identifiers=survivor.identifiers | identifiers,
         )
+    _async_fill_merged_device_settings(device_registry, survivor, [loser])
+
+
+@callback
+def _async_merge_duplicate_device(
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    entry: er.RegistryEntry,
+    survivor: er.RegistryEntry,
+) -> None:
+    """Merge a duplicate tracker's device into the survivor's device.
+
+    Left behind, the duplicate's device is where a later re-parent
+    attaches the survivor, and deleting the survivor's device then
+    drops the survivor's own device, with its area, name and
+    automation references.
+    """
+    dup_device = (
+        device_registry.async_get(entry.device_id, include_child_devices=False)
+        if entry.device_id
+        else None
+    )
+    survivor = entity_registry.entities[survivor.entity_id]
+    survivor_device = (
+        device_registry.async_get(survivor.device_id, include_child_devices=False)
+        if survivor.device_id
+        else None
+    )
+    if dup_device is None or dup_device is survivor_device:
+        return
+    if survivor_device is None:
+        # The survivor has no device; keep the duplicate's, moved to the
+        # survivor's config entry.
+        if TYPE_CHECKING:
+            assert survivor.config_entry_id is not None
+        device_registry.async_update_device(
+            dup_device.id, new_config_entry_id=survivor.config_entry_id
+        )
+        entity_registry.async_update_entity(survivor.entity_id, device_id=dup_device.id)
+        return
+    _async_merge_device_into(
+        device_registry, entity_registry, survivor_device, dup_device
+    )
 
 
 @callback
@@ -932,15 +1042,7 @@ def _async_reparent(
     already merged would have joined that group, so the later groups
     need no fresher view.
     """
-    for registry_entry in er.async_entries_for_config_entry(
-        entity_registry, entry.entry_id
-    ):
-        if (
-            registry_entry.domain != DEVICE_TRACKER_DOMAIN
-            or registry_entry.platform != DOMAIN
-            or registry_entry.unique_id is None
-        ):
-            continue
+    for registry_entry in _async_trackers_for_entry(entity_registry, entry.entry_id):
         entity_registry.async_update_entity(
             registry_entry.entity_id, config_entry_id=hub.entry_id
         )
@@ -1034,4 +1136,9 @@ def _consolidate_device_group(
             new_connections=connections,
             new_identifiers=identifiers,
         )
+    _async_fill_merged_device_settings(
+        device_registry,
+        survivor,
+        [device for device in group if device is not survivor],
+    )
     return survivor

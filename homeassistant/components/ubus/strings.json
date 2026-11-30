@@ -91,10 +91,6 @@
       "description": "The router `{host}` was also configured on an entry which was merged into the main entry, with a different setting ({differences}). The main entry kept its own configuration for that router; if the router stops responding, check the kept configuration against the removed entry's, and use \"Change router\" on the `{host}` subentry to update it.",
       "title": "Conflicting configuration kept for router {host}"
     },
-    "migration_hub_reload_failed": {
-      "description": "The OpenWrt (ubus) entry for `{host}` was moved to the main entry, but the main entry could not be reloaded afterwards. Its routers may be untracked and the moved tracker ids may not be normalized. Restart Home Assistant to finish the migration.",
-      "title": "Failed to reload main entry for router {host}"
-    },
     "migration_polling_enabled": {
       "description": "The OpenWrt (ubus) entry for `{host}` had polling disabled, but the main entry polls every router on it, so `{host}` is polled now. Subentries cannot carry a polling setting; if the router should not be polled, delete the `{host}` subentry and remove the router's `device_tracker` YAML configuration, as the legacy scanner re-imports it on the next restart.",
       "title": "Router {host} is now polled"

@@ -86,7 +86,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     # A router whose first poll fails does not fail entry setup: it is
     # marked unhealthy and polling continues until it recovers.
     await coordinator.async_refresh()
-    manager.async_entry_setup_completed(entry)
 
 
 def _async_keep_polling() -> None:

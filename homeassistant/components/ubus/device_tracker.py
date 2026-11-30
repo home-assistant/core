@@ -46,7 +46,7 @@ from .const import (
     SIGNAL_CLIENTS_UPDATED,
 )
 from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator
-from .hub import _async_merge_device_into
+from .hub import _async_trackers_for_entry
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
@@ -115,110 +115,6 @@ async def async_setup_scanner(
 
 
 @callback
-def _async_migrate_unique_ids(
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    config_entry_id: str,
-) -> None:
-    """Normalize pre-existing tracker unique ids to lowercase MACs.
-
-    Trackers created before MACs were normalized keep the router's raw
-    case; re-pointing the unique id reuses the entity, with its entity
-    id and customizations, instead of creating a duplicate. Duplicates
-    are removed with their devices.
-    """
-    by_mac: dict[str, list[er.RegistryEntry]] = {}
-    for registry_entry in er.async_entries_for_config_entry(
-        entity_registry, config_entry_id
-    ):
-        if (
-            registry_entry.domain == DEVICE_TRACKER_DOMAIN
-            and registry_entry.platform == DOMAIN
-            and registry_entry.unique_id is not None
-        ):
-            by_mac.setdefault(registry_entry.unique_id.lower(), []).append(
-                registry_entry
-            )
-    # A tracker disabled only by its config entry or device is in a
-    # derived state which clears when those are re-enabled, so it still
-    # counts as an established tracker.
-    derived_disabled = (
-        None,
-        er.RegistryEntryDisabler.CONFIG_ENTRY,
-        er.RegistryEntryDisabler.DEVICE,
-    )
-    for entries in by_mac.values():
-        if len(entries) == 1 and entries[0].unique_id == entries[0].unique_id.lower():
-            continue
-        # An enabled tracker is the established one over a disabled
-        # duplicate; between equally established trackers the oldest wins.
-        candidates = [
-            entry for entry in entries if entry.disabled_by in derived_disabled
-        ] or entries
-        survivor = min(candidates, key=lambda entry: entry.created_at)
-        for entry in entries:
-            if entry is not survivor:
-                entity_registry.async_remove(entry.entity_id)
-                _async_merge_device(device_registry, entity_registry, entry, survivor)
-        if survivor.unique_id != survivor.unique_id.lower():
-            # Another entry may own the normalized unique id already,
-            # such as a failed migration or a newer-schema entry which
-            # the consolidation leaves in place; the registry would
-            # raise on the rename and abort the whole platform.
-            if (
-                entity_registry.async_get_entity_id(
-                    DEVICE_TRACKER_DOMAIN, DOMAIN, survivor.unique_id.lower()
-                )
-                is None
-            ):
-                entity_registry.async_update_entity(
-                    survivor.entity_id, new_unique_id=survivor.unique_id.lower()
-                )
-
-
-@callback
-def _async_merge_device(
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    entry: er.RegistryEntry,
-    survivor: er.RegistryEntry,
-) -> None:
-    """Merge a duplicate tracker's device into the survivor's device.
-
-    Left behind, the duplicate's device is where a later re-parent
-    attaches the survivor, and deleting the survivor's device then
-    drops the survivor's own device, with its area, name and
-    automation references.
-    """
-    dup_device = (
-        device_registry.async_get(entry.device_id, include_child_devices=False)
-        if entry.device_id
-        else None
-    )
-    survivor = entity_registry.entities[survivor.entity_id]
-    survivor_device = (
-        device_registry.async_get(survivor.device_id, include_child_devices=False)
-        if survivor.device_id
-        else None
-    )
-    if dup_device is None or dup_device is survivor_device:
-        return
-    if survivor_device is None:
-        # The survivor has no device; keep the duplicate's, moved to the
-        # survivor's config entry.
-        if TYPE_CHECKING:
-            assert survivor.config_entry_id is not None
-        device_registry.async_update_device(
-            dup_device.id, new_config_entry_id=survivor.config_entry_id
-        )
-        entity_registry.async_update_entity(survivor.entity_id, device_id=dup_device.id)
-        return
-    _async_merge_device_into(
-        device_registry, entity_registry, survivor_device, dup_device
-    )
-
-
-@callback
 def _async_rename_devices(
     coordinator: UbusDataUpdateCoordinator,
     device_registry: dr.DeviceRegistry,
@@ -235,10 +131,10 @@ def _async_rename_devices(
     if changed is not None:
         data = {mac: stamp for mac, stamp in data.items() if mac in changed}
     for mac in data:
-        if (stamp := coordinator.latest_stamp(mac)) is None:
+        if not coordinator.has_reportable_stamp(mac):
             continue
         if (
-            (hostname := stamp[1].hostname or coordinator.known_hostname(mac))
+            (hostname := coordinator.known_hostname(mac))
             and (
                 device_entry := device_registry.async_get_device_by_connection(
                     (dr.CONNECTION_NETWORK_MAC, mac), config_entry_id
@@ -261,8 +157,6 @@ async def async_setup_entry(
     entity_registry = er.async_get(hass)
     coordinator: UbusDataUpdateCoordinator = config_entry.runtime_data
 
-    _async_migrate_unique_ids(device_registry, entity_registry, config_entry.entry_id)
-
     @callback
     def _async_update_devices(changed: set[str] | None) -> None:
         # Registry removal events of this entry's own devices and entities
@@ -277,10 +171,10 @@ async def async_setup_entry(
             {mac.lower() for mac in changed} - {mac.lower() for mac in tracked}
         ):
             return
-        seen: set[str] = set()
         # A failed poll sees nothing new, and neither does an expired
         # sighting: a deleted tracker must not be resurrected from a view
         # the keep-home window no longer counts.
+        seen: set[str] = set()
         for clients in coordinator.latest_views.values():
             seen.update(
                 mac for mac in clients if coordinator.latest_stamp(mac) is not None
@@ -290,12 +184,9 @@ async def async_setup_entry(
         # cannot report the absence on its own.
         owned = {
             registry_entry.unique_id
-            for registry_entry in er.async_entries_for_config_entry(
+            for registry_entry in _async_trackers_for_entry(
                 entity_registry, config_entry.entry_id
             )
-            if registry_entry.domain == DEVICE_TRACKER_DOMAIN
-            and registry_entry.platform == DOMAIN
-            and registry_entry.unique_id is not None
         }
         owned_normalized = {mac.lower() for mac in owned}
         new_macs = [
@@ -447,13 +338,7 @@ class UbusScannerEntity(ScannerEntity):
         self._mac = mac
         connection = (dr.CONNECTION_NETWORK_MAC, mac)
         coordinator: UbusDataUpdateCoordinator = config_entry.runtime_data
-        hostname: str | None = None
-        if (stamp := coordinator.latest_stamp(mac)) is not None:
-            hostname = stamp[1].hostname
-        if not hostname:
-            # The newest stamp may have no lease; fall back to the hostname
-            # the client was known by before.
-            hostname = coordinator.known_hostname(mac)
+        hostname = coordinator.known_hostname(mac)
         if hostname:
             self._attr_device_info = dr.DeviceInfo(
                 connections={connection}, name=hostname
@@ -477,18 +362,16 @@ class UbusScannerEntity(ScannerEntity):
     def is_connected(self) -> bool:
         """Return whether the device is connected to any ubus router."""
         coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
-        return coordinator.latest_stamp(self._mac) is not None
+        return coordinator.has_reportable_stamp(self._mac)
 
     @property
     @override
     def hostname(self) -> str | None:
         """Return the hostname of the device."""
         coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
-        if (stamp := coordinator.latest_stamp(self._mac)) is None:
+        if not coordinator.has_reportable_stamp(self._mac):
             return None
-        # The latest router may have no lease for the client; fall back to
-        # the hostname the client was known by before.
-        return stamp[1].hostname or coordinator.known_hostname(self._mac)
+        return coordinator.known_hostname(self._mac)
 
     @property
     @override

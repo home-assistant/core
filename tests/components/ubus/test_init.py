@@ -550,16 +550,17 @@ async def test_migration_survives_candidate_removal_winning_lock_queue(
     assert issue_registry.issues == {}
 
 
-async def test_merge_into_failed_unload_hub_repairs_and_defers_removal(
+async def test_merge_into_failed_unload_hub_defers_removal(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a merge into a hub which cannot unload repairs instead of aborting.
+    """Test a merge into a hub which cannot be unloaded still completes.
 
     A hub in a failed-unload state cannot be reloaded, so the merge
-    still completes, with the repair on the hub and the removal
-    deferred.
+    transfers to it anyway and defers the entrant's removal; the user
+    sees the hub's own failed-unload state, and no repair is left
+    behind.
     """
     _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -593,20 +594,16 @@ async def test_merge_into_failed_unload_hub_repairs_and_defers_removal(
     assert await hass.config_entries.async_setup(legacy.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The merge transferred the router before the reload failed: the hub
-    # holds it, the legacy entry is gone, and the repair points at the hub.
+    # The merge transferred the router to the hub which still cannot be
+    # reloaded: the hub holds it, the legacy entry is gone, and nothing
+    # is left to repair.
     assert {subentry.title for subentry in hub.subentries.values()} == {
         MOCK_HOST,
         MOCK_HOST_B,
     }
     assert hass.config_entries.async_get_entry(legacy.entry_id) is None
     assert hub.state is ConfigEntryState.FAILED_UNLOAD
-    issues = [
-        issue
-        for issue in issue_registry.issues.values()
-        if issue.translation_key == "migration_hub_reload_failed"
-    ]
-    assert [issue.config_entry_id for issue in issues] == [hub.entry_id]
+    assert issue_registry.issues == {}
 
 
 async def test_late_merge_hub_removal_winning_lock_queue_keeps_entrant(
@@ -1218,7 +1215,7 @@ async def test_host_collision_issue_keeps_differing_configuration_visible(
     hub.add_to_hass(hass)
     duplicate = MockConfigEntry(
         domain=DOMAIN,
-        data={**MOCK_CONFIG, CONF_USERNAME: "other"},
+        data={**MOCK_CONFIG, CONF_USERNAME: "other", CONF_SSL: True},
         title=MOCK_HOST,
         entry_id="00000000000000000000000000B",
     )
@@ -1227,8 +1224,8 @@ async def test_host_collision_issue_keeps_differing_configuration_visible(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # The duplicate's entry is removed with its configuration, but the
-    # settings which differ from the kept configuration survive as an
-    # issue on the kept subentry.
+    # settings which differ from the kept configuration survive on the
+    # issue, next to the kept values the user can compare against.
     assert hass.config_entries.async_get_entry(duplicate.entry_id) is None
     kept = next(
         subentry
@@ -1245,7 +1242,12 @@ async def test_host_collision_issue_keeps_differing_configuration_visible(
     assert issue.config_entry_id == hub.entry_id
     assert issue.config_subentry_id == kept.subentry_id
     assert issue.translation_placeholders["host"] == MOCK_HOST
-    assert "username" in issue.translation_placeholders["differences"]
+    assert issue.data == {
+        "kept username": "root",
+        "discarded username": "other",
+        "kept ssl": False,
+        "discarded ssl": True,
+    }
 
 
 @pytest.mark.usefixtures("mock_ubus_by_host")

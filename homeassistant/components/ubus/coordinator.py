@@ -309,46 +309,86 @@ class _UbusHostOutcome:
     double-pollable.
     """
 
-    __slots__ = ("host",)
+    __slots__ = ("host", "result")
 
-    def __init__(self, host: _UbusHost) -> None:
+    def __init__(self, host: _UbusHost, result: ClientView | None) -> None:
+        self.host = host
+        self.result: ClientView | None = result
+
+    @classmethod
+    def from_host(cls, host: _UbusHost) -> _UbusHostUnpolled:
+        return _UbusHostUnpolled(cls(host, None))
+
+    def replace_host(self, host: _UbusHost):
         self.host = host
 
 
 class _UbusHostUnpolled(_UbusHostOutcome):
-    """The router did not get a fresh poll on the last tick."""
+    """The router did not get a fresh poll on the last tick.
+
+    Preserve the last result if any.
+    """
 
     __slots__ = ()
 
+    def __init__(self, host: _UbusHostOutcome) -> None:
+        super().__init__(host.host, host.result)
+
 
 class _UbusHostSucceeded(_UbusHostOutcome):
-    """The router's last fresh poll settled with its client view."""
+    """The router's last fresh poll settled with its client view.
 
-    __slots__ = ("result",)
+    Result contains the freshest poll result.
+    """
 
-    def __init__(self, host: _UbusHost, result: ClientView) -> None:
-        super().__init__(host)
-        self.result = result
+    __slots__ = ()
+
+    result: ClientView
+
+    def __init__(self, host: _UbusHostOutcome, result: ClientView) -> None:
+        super().__init__(host.host, result)
 
 
 class _UbusHostFailed(_UbusHostOutcome):
-    """The router's last fresh poll settled with its failure."""
+    """The router's last fresh poll settled with its failure.
+
+    Result contains the last good poll before the router failed.
+    """
 
     __slots__ = ("exception",)
 
-    def __init__(self, host: _UbusHost, exception: BaseException) -> None:
-        super().__init__(host)
+    def __init__(self, host: _UbusHostOutcome, exception: BaseException) -> None:
+        super().__init__(host.host, host.result)
         self.exception = exception
 
 
 class _UbusHostLame(_UbusHostOutcome):
-    """The router's poll still runs in the executor past its tick's deadline."""
+    """The router's poll still runs in the executor past its tick's deadline.
+
+    Result contains the last good poll before the router went lame.
+    """
 
     __slots__ = ("future",)
 
-    def __init__(self, host: _UbusHost, future: asyncio.Future[ClientView]) -> None:
-        super().__init__(host)
+    def __init__(
+        self, host: _UbusHostOutcome, future: asyncio.Future[ClientView]
+    ) -> None:
+        super().__init__(host.host, host.result)
         self.future = future
+
+    def delamify_if_possibly(self) -> _UbusHostLame | _UbusHostFailed:
+        # By the time this is called, it is too late to merge any
+        # successful results into the view, so we discard the view.
+        # Doing otherwise opens a gap whereby presence data points
+        # would not retrigger the recomputation of the notify
+        # deadline for signals updated.
+        # This router is slow and the result of the future is
+        # probably an error anyway, so this is a bullet we bite.
+        # TL;DR: we don't accept even useful outcomes when outside
+        # the poll deadline — it'd be an invariant-breaking action.
+        if not self.future.done():
+            return self
+        return _UbusHostFailed(self, TimeoutError())
 
 
 # The order a tick polls its routers: the unpolled first, so a fixed
@@ -395,6 +435,15 @@ class _PollQueue:
         self._deadline = deadline
         self._concurrency = concurrency
 
+    @property
+    def inflight(
+        self,
+    ) -> dict[
+        asyncio.Task[ClientView], tuple[_UbusHostOutcome, asyncio.Future[ClientView]]
+    ]:
+        """The polls still running, as (outcome, poll) pairs."""
+        return self._inflight
+
     def _feed(self) -> None:
         """Start the next queued polls while slots are free."""
         loop = self._hass.loop
@@ -412,7 +461,10 @@ class _PollQueue:
                 # counted against the cap.
                 self._lame.append(outcome)
                 continue
-            poll = self._hass.async_add_executor_job(_settled_poll, outcome.host)
+            # Untracked on purpose: the tick owns the poll, and a
+            # block_till_done must not wait on a poll the tick
+            # abandoned at the deadline.
+            poll = self._hass.loop.run_in_executor(None, _settled_poll, outcome.host)
             # A poll which goes lame is never awaited again, so a
             # cancelled tick would leave its failure unreported
             # without this.
@@ -445,12 +497,12 @@ class _PollQueue:
         with contextlib.suppress(asyncio.CancelledError):
             task.exception()
         if not poll.done():
-            return _UbusHostLame(outcome.host, poll)
+            return _UbusHostLame(outcome, poll)
         if poll.cancelled():
-            return _UbusHostFailed(outcome.host, asyncio.CancelledError())
+            return _UbusHostFailed(outcome, asyncio.CancelledError())
         if (exc := poll.exception()) is not None:
-            return _UbusHostFailed(outcome.host, exc)
-        return _UbusHostSucceeded(outcome.host, poll.result())
+            return _UbusHostFailed(outcome, exc)
+        return _UbusHostSucceeded(outcome, poll.result())
 
     def __aiter__(self) -> AsyncIterator[_UbusHostOutcome]:
         """Iterate the outcomes as the polls settle, the rest at the end."""
@@ -474,7 +526,7 @@ class _PollQueue:
             while self._queued:
                 outcome = self._queued.popleft()
                 if not isinstance(outcome, _UbusHostLame):
-                    outcome = _UbusHostUnpolled(outcome.host)
+                    outcome = _UbusHostUnpolled(outcome)
                 yield outcome
             for outcome in self._lame:
                 yield outcome
@@ -520,12 +572,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             phase_anchored=True,
         )
         # The routers polled on the last tick, keyed by subentry id.
-        self.hosts: dict[str, _UbusHost] = {}
-        # Each router's last poll outcome, as the tick's queue returns
-        # it: the outcome carries the host's state between ticks, so a
-        # poll which outlived its tick keeps its running future, and
-        # the next tick polls the unpolled routers first.
-        self._outcomes: list[_UbusHostOutcome] = []
+        self.outcome_by_subentry: dict[str, _UbusHostOutcome] = {}
         # The outcomes of removed or rehosted routers whose poll still
         # runs in the executor: they keep the poll counted against the
         # poll cap until it settles, then fall away.
@@ -536,15 +583,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # The client view of each router as of its last successful poll; a
         # router which failed its last poll sees nothing.
         self.latest_views: dict[str, ClientView] = {}
-        # The subentries as the routers were last polled; an update listener
-        # compares this to detect a change, as subentry updates mutate the
-        # subentries in place. None until the first poll built the hosts.
-        self._polled_signature: tuple | None = None
         # The host each subentry's stamps were last recorded under; the
         # subentry id survives a host change, so a stamp is only valid
         # while the subentry still polls the same host.
         self._stamp_hosts: dict[str, str] = {}
-        self._tick_results: dict[str, BaseException | ClientView] = {}
+        # The signature last published to the trackers, and the home set
+        # it covered; the first signal always dispatches.
         self._last_signature: tuple | None = None
         self._last_home: dict[str, tuple] | None = None
         self._seq = 0
@@ -561,19 +605,40 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # The pending keep-home expiry signal, re-armed per deadline.
         self._expiry_handle: asyncio.TimerHandle | None = None
 
-    def _subentries_signature(self) -> tuple:
-        """Return a signature of the entry's subentries, as polled."""
+    @property
+    def _outcomes(self) -> list[_UbusHostOutcome]:
+        """Return the routers' last poll outcomes, keyed by the polled hosts."""
+        return list(self.outcome_by_subentry.values())
+
+    @callback
+    def subentries_changed(self) -> bool:
+        """Return whether the entry's subentries diverge from the polled hosts.
+
+        A divergence means a router was added, removed or rehosted and
+        needs a poll; an options-only change does not.
+        """
+        return self._signature_from_subentries() != self._signature_from_polled_hosts()
+
+    def _signature_from_subentries(self) -> tuple:
+        """Return a signature of the entry's router subentries."""
         return tuple(
-            (
-                subentry_id,
-                subentry_signature(subentry),
+            sorted(
+                (subentry_id, subentry_signature(subentry))
+                for subentry_id, subentry in self.config_entry.subentries.items()
             )
-            for subentry_id, subentry in sorted(self.config_entry.subentries.items())
         )
 
-    def subentries_changed(self) -> bool:
-        """Return whether the entry's subentries changed since the last poll."""
-        return self._subentries_signature() != self._polled_signature
+    def _signature_from_polled_hosts(self) -> tuple:
+        """Return a signature of the routers polled on the last tick."""
+        return tuple(
+            sorted(
+                (
+                    subentry_id,
+                    self.outcome_by_subentry[subentry_id].host.signature,
+                )
+                for subentry_id in self.outcome_by_subentry
+            )
+        )
 
     @callback
     def _tracked_macs(self) -> set[str]:
@@ -703,13 +768,19 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         the deadline keeps running in the executor, and its host is not
         polled again until it settles, or its late result would race a
         fresh poll on the host's session and lease state.
+
+        The presence is merged and published per settlement, so a
+        responsive router's sightings stand while another router keeps
+        settling, and the stamps persist between ticks, aged out by
+        consider_home.
         """
-        hosts = self._reconcile_hosts()
-        self._reconcile_outcomes()
-        if not hosts:
-            # No routers configured yet; nothing to fetch.
-            # The clients lose every stamp here, and their absence cannot
-            # be verified while their last known router is unmonitored.
+        self.outcome_by_subentry = self._reconcile_outcomes(
+            dict(self.outcome_by_subentry)
+        )
+        outcomes = self.outcome_by_subentry
+        if not outcomes:
+            # No routers configured; nothing to fetch, and the clients
+            # lose every stamp, as no router monitors them anymore.
             self._ungrounded |= set(self.data_or_none or {})
             return {}
         old: ClientPresence = self.data_or_none or {}
@@ -721,32 +792,117 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # on.
         self.data = presence
         self._ungrounded = self._async_ungrounded(old, presence, presence, {})
-        self._tick_results = {}
         observed_at: dict[str, datetime] = {}
         fresh_sightings: dict[str, set[str]] = {}
         queue = _PollQueue(
             self.hass,
-            self._prioritized(self._outcomes),
+            self._prioritized(list(outcomes.values())),
             self.hass.loop.time() + REQUEST_TIMEOUT.total_seconds(),
             self._poll_concurrency(),
         )
-        yielded: list[_UbusHostOutcome] = []
-        async for outcome in queue:
-            host = outcome.host
-            # The subentry id survives a host change, so a removed or
-            # reconfigured router's outcome must not feed the merge.
-            subentry = self.config_entry.subentries.get(host.subentry_id)
-            if subentry is None or host.signature != subentry_signature(subentry):
-                if isinstance(outcome, _UbusHostLame) and not outcome.future.done():
-                    # The poll still runs for the host the router
-                    # replaced, so it keeps its worker counted until
-                    # it settles.
-                    self._ghosts.append(outcome)
-                # The tick-local presence still carries the router's
-                # stamps from before it went: prune and publish them
-                # now, or the tick's return would restore them and
-                # briefly report the client home again.
-                self.latest_views.pop(host.subentry_id, None)
+        yielded: dict[str, _UbusHostOutcome] = {}
+        try:
+            async for outcome in queue:
+                host = outcome.host
+                # The subentry id survives a host change, so a removed or
+                # reconfigured router's outcome must not feed the merge.
+                subentry = self.config_entry.subentries.get(host.subentry_id)
+                if subentry is None or host.signature != subentry_signature(subentry):
+                    if isinstance(outcome, _UbusHostLame) and not outcome.future.done():
+                        # The poll still runs for the host the router
+                        # replaced, so it keeps its worker counted until
+                        # it settles.
+                        self._ghosts.append(outcome)
+                    # The removed router's health and view must not stand
+                    # for the next tick, as a missing health defaults
+                    # healthy.
+                    self.host_health.pop(host.subentry_id, None)
+                    self.latest_views.pop(host.subentry_id, None)
+                    # The tick-local presence still carries the router's
+                    # stamps from before it went: prune and publish them
+                    # now, or the tick's return would restore them and
+                    # briefly report the client home again.
+                    final = self._prune_stamps(presence)
+                    self._ungrounded = self._async_ungrounded(
+                        old, presence, final, fresh_sightings
+                    )
+                    presence = final
+                    self.data = presence
+                    self.async_signal_clients_updated()
+                    continue
+                subentry_id = host.subentry_id
+                was_healthy = self.host_health.get(subentry_id, True)
+                if isinstance(outcome, _UbusHostSucceeded):
+                    result: BaseException | ClientView = outcome.result
+                elif isinstance(outcome, _UbusHostFailed):
+                    result = outcome.exception
+                else:
+                    # Lame or unpolled: no fresh result, the router
+                    # counts as unreachable until its poll settles or
+                    # the next tick polls it.
+                    result = TimeoutError()
+                fresh: list[tuple[str, ClientView]] = []
+                if isinstance(result, BaseException):
+                    # A failed poll sees nothing new.
+                    self.latest_views.pop(subentry_id, None)
+                    self.host_health[subentry_id] = False
+                    if isinstance(result, InvalidCredentialsError):
+                        self._async_create_credentials_issue(subentry_id)
+                    if was_healthy:
+                        # With another router carrying the tick, this
+                        # failure would otherwise be discarded unlogged.
+                        _LOGGER.warning(
+                            "Router %s is unreachable: %s",
+                            host.host,
+                            str(result) or type(result).__name__,
+                            exc_info=(
+                                None
+                                if isinstance(
+                                    result,
+                                    (
+                                        UpdateFailed,
+                                        TimeoutError,
+                                        asyncio.CancelledError,
+                                    ),
+                                )
+                                else result
+                            ),
+                        )
+                else:
+                    self.latest_views[subentry_id] = result
+                    self.host_health[subentry_id] = True
+                    self._async_delete_credentials_issue(subentry_id)
+                    if not was_healthy:
+                        _LOGGER.info(
+                            "Router %s is reachable again",
+                            host.host,
+                        )
+                    if result:
+                        observed_at[subentry_id] = max(
+                            observed for observed, _ in result.values()
+                        )
+                        fresh.append((subentry_id, result))
+                # Stamps are sequenced by observation time, so the newest
+                # sighting reports the client's source.
+                subentries = self.config_entry.subentries
+                for subentry_id, view in sorted(
+                    fresh, key=lambda item: observed_at[item[0]]
+                ):
+                    # Record the host the stamp now stands under, so stamps
+                    # recorded for a different host are dropped on the
+                    # next merge.
+                    self._stamp_hosts[subentry_id] = subentries[subentry_id].data[
+                        CONF_HOST
+                    ]
+                    for mac, (observed, hostname) in view.items():
+                        self._seq += 1
+                        presence.setdefault(mac, {})[subentry_id] = ClientStamp(
+                            observed, hostname, self._seq
+                        )
+                        self._record_hostname(mac, observed, hostname)
+                        fresh_sightings.setdefault(mac, set()).add(subentry_id)
+                # A router removed or rehosted mid-tick loses its stamps in
+                # the same tick the tick-end merge would have dropped them.
                 final = self._prune_stamps(presence)
                 self._ungrounded = self._async_ungrounded(
                     old, presence, final, fresh_sightings
@@ -754,179 +910,106 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 presence = final
                 self.data = presence
                 self.async_signal_clients_updated()
-                continue
-            yielded.append(outcome)
-            subentry_id = host.subentry_id
-            was_healthy = self.host_health.get(subentry_id, True)
-            if isinstance(outcome, _UbusHostSucceeded):
-                result: BaseException | ClientView = outcome.result
-            elif isinstance(outcome, _UbusHostFailed):
-                result = outcome.exception
-            else:
-                # Lame or unpolled: no fresh result, the router counts
-                # as unreachable until its poll settles or the next
-                # tick polls it.
-                result = TimeoutError()
-            fresh: list[tuple[str, ClientView]] = []
-            if isinstance(result, BaseException):
-                # A failed poll sees nothing new.
-                self.latest_views.pop(subentry_id, None)
-                self._tick_results[subentry_id] = result
-                self.host_health[subentry_id] = False
-                if isinstance(result, InvalidCredentialsError):
-                    self._async_create_credentials_issue(subentry_id)
-                if was_healthy:
-                    # With another router carrying the tick, this
-                    # failure would otherwise be discarded unlogged.
-                    _LOGGER.warning(
-                        "Router %s is unreachable: %s",
-                        host.host,
-                        str(result) or type(result).__name__,
-                        exc_info=(
-                            None
-                            if isinstance(
-                                result,
-                                (
-                                    UpdateFailed,
-                                    TimeoutError,
-                                    asyncio.CancelledError,
-                                ),
-                            )
-                            else result
-                        ),
+                yielded[subentry_id] = outcome
+        except asyncio.CancelledError:
+            # The entry went away mid-tick; the polls the tick started
+            # keep running in the executor, so hand them back as lame,
+            # keeping the workers counted against the poll cap.  The
+            # polls' own futures settle without a tick to delamify
+            # them, so the lames hold their own pending futures; the
+            # polls' failures are already retrieved by their done
+            # callbacks.
+            loop = self.hass.loop
+            for outcome, poll in queue.inflight.values():
+                if not poll.done():
+                    self.outcome_by_subentry[outcome.host.subentry_id] = _UbusHostLame(
+                        outcome, loop.create_future()
                     )
-            else:
-                self.latest_views[subentry_id] = result
-                self._tick_results[subentry_id] = result
-                self.host_health[subentry_id] = True
-                self._async_delete_credentials_issue(subentry_id)
-                if not was_healthy:
-                    _LOGGER.info(
-                        "Router %s is reachable again",
-                        host.host,
-                    )
-                if result:
-                    observed_at[subentry_id] = max(
-                        observed for observed, _ in result.values()
-                    )
-                    fresh.append((subentry_id, result))
-            # Stamps are sequenced by observation time, so the newest
-            # sighting reports the client's source.
-            subentries = self.config_entry.subentries
-            for subentry_id, view in sorted(
-                fresh, key=lambda item: observed_at[item[0]]
-            ):
-                # Record the host the stamp now stands under, so stamps
-                # recorded for a different host are dropped on the
-                # next merge.
-                self._stamp_hosts[subentry_id] = subentries[subentry_id].data[CONF_HOST]
-                for mac, (observed, hostname) in view.items():
-                    self._seq += 1
-                    presence.setdefault(mac, {})[subentry_id] = ClientStamp(
-                        observed, hostname, self._seq
-                    )
-                    self._record_hostname(mac, observed, hostname)
-                    fresh_sightings.setdefault(mac, set()).add(subentry_id)
-            # A router removed or rehosted mid-tick loses its stamps in
-            # the same tick the tick-end merge would have dropped them.
-            final = self._prune_stamps(presence)
-            self._ungrounded = self._async_ungrounded(
-                old, presence, final, fresh_sightings
-            )
-            presence = final
-            self.data = presence
-            self.async_signal_clients_updated()
-        self._outcomes = yielded
-        failed = {
-            subentry_id
-            for subentry_id, result in self._tick_results.items()
-            if isinstance(result, BaseException)
-        }
-        if failed and len(failed) == len(self._tick_results):
+            raise
+        # A subentry may have been added, removed or rehosted while the
+        # tick polled; reconcile against the live subentries before
+        # publishing.
+        self.outcome_by_subentry = self._reconcile_outcomes(yielded)
+        failed = [
+            outcome
+            for outcome in self.outcome_by_subentry.values()
+            if not isinstance(outcome, _UbusHostSucceeded)
+        ]
+        if failed and len(failed) == len(self.outcome_by_subentry):
             # Every router failed; the pruned presence published above
             # stands in for the old data, as stamps of gone routers would
             # count as healthy.
-            errors = [
-                result
-                for result in self._tick_results.values()
-                if isinstance(result, BaseException)
-            ]
-            if len(errors) == 1:
+            if len(failed) == 1:
                 # A single router: report its own failure.
-                raise errors[0]
+                if isinstance(failed[0], _UbusHostFailed):
+                    raise failed[0].exception
+                raise TimeoutError
             raise UpdateFailed(
                 "All routers failed to respond: "
-                + ", ".join(self.hosts[subentry_id].host for subentry_id in failed)
+                + ", ".join(outcome.host.host for outcome in failed)
             )
         return presence
 
-    def _reconcile_hosts(self) -> dict[str, _UbusHost]:
-        """Align the polled routers with the entry's subentries."""
-        if not self.subentries_changed():
-            return self.hosts
-        subentries = self.config_entry.subentries
-        # Drop the state of routers that are gone, releasing their
-        # credential issues.
-        for subentry_id in (
-            set(self.hosts) | set(self.host_health) | set(self.latest_views)
-        ):
-            if subentry_id not in subentries:
-                self.hosts.pop(subentry_id, None)
-                self.host_health.pop(subentry_id, None)
-                self.latest_views.pop(subentry_id, None)
-                ir.async_delete_issue(
-                    self.hass, DOMAIN, f"invalid_credentials_{subentry_id}"
-                )
-        # Rebuild routers whose data changed, so their session and lease
-        # state start clean with the new configuration.
-        for subentry_id, subentry in subentries.items():
-            host = self.hosts.get(subentry_id)
-            if host is None or subentry_signature(subentry) != host.signature:
-                if host is not None:
-                    # The old host's view must not stand for the new one.
-                    self.latest_views.pop(subentry_id, None)
-                    if host.host != subentry.data[CONF_HOST]:
-                        # The health record belongs to the old host; on
-                        # the same host it still says whether the router
-                        # answered, so reconfiguring an unreachable
-                        # router cannot default its stamps healthy.
-                        self.host_health.pop(subentry_id, None)
-                    self._async_delete_credentials_issue(subentry_id)
-                self.hosts[subentry_id] = _UbusHost(subentry)
-        self._polled_signature = self._subentries_signature()
-        return self.hosts
+    def _reconcile_outcomes(
+        self, outcomes: dict[str, _UbusHostOutcome]
+    ) -> dict[str, _UbusHostOutcome]:
+        """Align a set of outcomes with the entry's subentries.
 
-    def _reconcile_outcomes(self) -> None:
-        """Align the poll outcomes with the entry's subentries.
-
-        A router keeps its last outcome between ticks, so the tick
-        polls it again without re-learning its state; only a new or a
-        rehosted router starts unpolled. A removed or rehosted
-        router's outcome is dropped, except when its poll still runs
-        in the executor: that outcome lingers as a ghost, keeping the
-        poll counted against the poll cap until it settles.
+        Drops the state of gone routers, releasing their credential
+        issues, adds an unpolled outcome for each new router, and
+        rebuilds the host of a router whose data changed, so its session
+        and lease state start clean with the new configuration; a
+        still-running poll keeps its future, and a poll which has since
+        settled goes failed, deprioritizing the host's next poll.
         """
         self._ghosts = [
             outcome for outcome in self._ghosts if not outcome.future.done()
         ]
-        prior = {outcome.host.subentry_id: outcome for outcome in self._outcomes}
-        outcomes: list[_UbusHostOutcome] = []
-        for subentry_id, host in self.hosts.items():
-            old = prior.pop(subentry_id, None)
-            if old is not None and old.host.signature == host.signature:
-                outcomes.append(old)
-            elif isinstance(old, _UbusHostLame) and not old.future.done():
-                # The old host's poll still runs in the executor; it
-                # keeps its worker counted until it settles, and the
-                # new host is polled fresh.
-                self._ghosts.append(old)
-                outcomes.append(_UbusHostUnpolled(host))
-            else:
-                outcomes.append(_UbusHostUnpolled(host))
-        for old in prior.values():
-            if isinstance(old, _UbusHostLame) and not old.future.done():
-                self._ghosts.append(old)
-        self._outcomes = outcomes
+        subentries = self.config_entry.subentries
+        for subentry_id in (
+            set(outcomes) | set(self.host_health) | set(self.latest_views)
+        ):
+            if subentry_id not in subentries:
+                outcome = outcomes.pop(subentry_id, None)
+                if isinstance(outcome, _UbusHostLame) and not outcome.future.done():
+                    # The poll still runs in the executor; it keeps its
+                    # worker counted until it settles.
+                    self._ghosts.append(outcome)
+                self.host_health.pop(subentry_id, None)
+                self.latest_views.pop(subentry_id, None)
+                self._async_delete_credentials_issue(subentry_id)
+        for subentry_id, subentry in subentries.items():
+            outcome = outcomes.get(subentry_id)
+            if outcome is None:
+                # New router!  Let's add it.
+                outcomes[subentry_id] = _UbusHostOutcome.from_host(_UbusHost(subentry))
+            elif subentry_signature(subentry) != outcome.host.signature:
+                # New router config!  Let's replace it.
+                new_host = _UbusHost(subentry)
+                # The old host's view must not stand for the new one.
+                self.latest_views.pop(subentry_id, None)
+                if outcome.host.host != subentry.data[CONF_HOST]:
+                    # The health record belongs to the old host; on the
+                    # same host it still says whether the router
+                    # answered, so reconfiguring an unreachable router
+                    # cannot default its stamps healthy.
+                    self.host_health.pop(subentry_id, None)
+                if isinstance(outcome, _UbusHostLame):
+                    # The old poll keeps running, but the new host is
+                    # unpolled, and lame until it settles.  We need
+                    # to keep it lame — to keep the number of lame
+                    # routers steady — to comply with the max
+                    # concurrency limitation.
+                    outcome.replace_host(new_host)
+                else:
+                    outcome = _UbusHostOutcome.from_host(new_host)
+                outcomes[subentry_id] = outcome
+                self._async_delete_credentials_issue(subentry_id)
+        # Restore routers that were lame and their poll finished finally.
+        for subentry_id, outcome in outcomes.items():
+            if isinstance(outcome, _UbusHostLame):
+                outcomes[subentry_id] = outcome.delamify_if_possibly()
+        return outcomes
 
     def _prioritized(self, outcomes: list[_UbusHostOutcome]) -> list[_UbusHostOutcome]:
         """Order the tick's polls, the last tick's unpolled routers first."""
@@ -937,14 +1020,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
         A lame poll's worker holds a shared executor thread until it
         settles, whatever tick started it, so it counts against the
-        cap; the cap stays at least one, as a tick which polled
-        nothing would starve the routers behind the stale workers.
+        cap; a tick whose cap the stale workers hold in full starts no
+        poll at all.
         """
         lame = sum(
             isinstance(outcome, _UbusHostLame) and not outcome.future.done()
-            for outcome in (*self._outcomes, *self._ghosts)
+            for outcome in (*self.outcome_by_subentry.values(), *self._ghosts)
         )
-        return max(1, MAX_CONCURRENT_POLLS - lame)
+        return max(0, MAX_CONCURRENT_POLLS - lame)
 
     @callback
     @override
@@ -960,10 +1043,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     @override
     async def async_shutdown(self) -> None:
         """Cancel the keep-home expiry signal, then shut down."""
+        self.cancel_expiry_handle()
+        await super().async_shutdown()
+
+    def cancel_expiry_handle(self) -> None:
+        """Cancel the keep-home expiry signal, clearing the handle."""
         if self._expiry_handle is not None:
             self._expiry_handle.cancel()
             self._expiry_handle = None
-        await super().async_shutdown()
 
     @callback
     def async_schedule_expiry_signal(self) -> None:
@@ -976,9 +1063,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         signature, so a deadline whose change it already reflects sends
         nothing.
         """
-        if self._expiry_handle is not None:
-            self._expiry_handle.cancel()
-            self._expiry_handle = None
+        self.cancel_expiry_handle()
         if self._shutdown_requested or self.hass.is_stopping:
             return
         consider_home = self._consider_home()
@@ -1008,7 +1093,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     @callback
     def _async_expiry_signal(self) -> None:
         """Signal one keep-home deadline and re-arm for the next."""
-        self._expiry_handle = None
+        self.cancel_expiry_handle()
         self.async_signal_clients_updated()
         self.async_schedule_expiry_signal()
 
@@ -1029,7 +1114,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             issue_domain=DOMAIN,
             severity=ir.IssueSeverity.ERROR,
             translation_key="persistent_invalid_credentials",
-            translation_placeholders={"host": self.hosts[subentry_id].host},
+            translation_placeholders={
+                "host": self.outcome_by_subentry[subentry_id].host.host
+            },
         )
 
     @callback
@@ -1039,18 +1126,22 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
     @callback
     def async_prune_changed_subentries(self) -> None:
-        """Drop the stamps of removed or rehosted routers and publish.
+        """Align the poll state with the entry's subentries, and publish.
 
         Runs from the entry's update listener, which does not hold the
         refresh lock, so the stamps do not wait for an in-flight poll to
         finish before the client is reported away; a client whose newest
         sighting stood on the dropped router is ungrounded, as its
         absence cannot be verified while its last router is unmonitored.
+        Reconciling the outcomes right away also coalesces a burst of
+        changes into one follow-up refresh: a change which finds the
+        polled hosts already aligned schedules no refresh of its own.
         The in-flight tick converges on the same state through its own
-        prune, which reads the current subentries. The publish and the
-        signal run even when the prune drops nothing, as the router set
-        is part of the signature the trackers signal on.
+        reconcile. The publish and the signal run even when the prune
+        drops nothing, as the router set is part of the signature the
+        trackers signal on.
         """
+        self.outcome_by_subentry = self._reconcile_outcomes(self.outcome_by_subentry)
         old = self.data_or_none or {}
         pruned = self._prune_stamps(old)
         self.data = pruned
@@ -1109,7 +1200,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         return (
             tuple(sorted(home)),
             tuple(sorted(self.host_health.items())),
-            self._subentries_signature(),
+            self._signature_from_subentries(),
             self._consider_home(),
             tuple(sorted(self._ungrounded)),
         )
@@ -1146,25 +1237,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         return subentry_id, stamp
 
     def has_reportable_stamp(self, mac: str) -> bool:
-        """Return whether the client's state is grounded on a reachable router.
-
-        The client is reported while its freshest stamp is from a healthy
-        router, or while a healthy router has seen it within consider_home.
-        A fresher stamp on a router which no longer updates is unverifiable,
-        so once no healthy router has seen the client recently, it is
-        unavailable rather than not home; an ungrounded client's older
-        stamps on monitored routers are equally unverifiable.
-        """
-        data = self.data_or_none
-        if not data:
-            return False
-        stamps = data.get(mac.lower())
-        if not stamps:
-            return False
-        if mac.lower() in self._ungrounded:
-            return self.latest_stamp(mac) is not None
-        latest = max(stamps, key=lambda sid: (stamps[sid].last_seen, stamps[sid].seq))
-        return self.host_health.get(latest, True) or self.latest_stamp(mac) is not None
+        """Return whether a healthy router has seen the client within consider_home."""
+        return self.latest_stamp(mac) is not None
 
     def known_away(self, mac: str) -> bool:
         """Return whether the client's absence is established by the routers.
@@ -1172,7 +1246,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         A client no router reports is known to be away only when every
         configured router answers and it was not last seen on a router
         which is no longer monitored. The live subentries, not the
-        polled hosts, decide: a removed router lingers in the hosts
+        polled hosts, decide: a removed router lingers in the outcomes
         until the next tick reconciles them.
         """
         return (

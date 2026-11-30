@@ -28,9 +28,11 @@ from homeassistant.components.ubus.const import (
 )
 from homeassistant.components.ubus.coordinator import (
     LEASE_REREAD_INTERVAL,
+    MAX_CONCURRENT_POLLS,
     REQUEST_TIMEOUT,
     UbusDataUpdateCoordinator,
     _UbusHost,
+    _UbusHostLame,
 )
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.components.ubus.hub import HubLifecycleManager, _async_reparent
@@ -62,6 +64,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     event,
     issue_registry as ir,
+    label_registry as lr,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.translation import async_get_translations
@@ -2569,13 +2572,13 @@ async def test_lame_polls_count_against_the_poll_cap(
     monkeypatch: pytest.MonkeyPatch,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test still-running lame polls hold slots against the poll cap.
+    """Test still-running lame polls consume the whole poll cap.
 
     With the cap at two and two routers' polls still running in the
-    executor, the next tick's own polls are capped at one, so the
-    router the previous tick left unpolled is the only one it queries
-    while the stale polls keep their workers; the lamed routers are
-    polled again once their stale polls have settled.
+    executor, the next tick starts no new poll at all: the stale
+    workers hold the whole cap, so the router the previous tick left
+    unpolled waits as well, and no router is polled again until the
+    stale polls settle.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -2649,26 +2652,37 @@ async def test_lame_polls_count_against_the_poll_cap(
         assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
         assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
         assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 1
-        # The lamed routers' workers still count against the cap, so
-        # this tick's only poll goes to C, which the last tick left
-        # unpolled.
+        # The lamed routers' workers hold the whole cap, so this tick
+        # starts no new poll at all, not even for C.
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(laptop).state == STATE_UNAVAILABLE
         assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
         assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
-        await _wait_for_tracker_change(hass, laptop)
-        assert hass.states.get(laptop).state == STATE_HOME
-        assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 2
-        assert coordinator.host_health[subentry_c.subentry_id] is True
+        assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 1
         assert coordinator.host_health[subentry_a.subentry_id] is False
         assert coordinator.host_health[subentry_b.subentry_id] is False
+        assert coordinator.host_health[subentry_c.subentry_id] is False
         # Once the stale polls settle, the next tick polls every router
         # fresh.
         release_a.set()
         release_b.set()
+        # The frozen clock leaves the released executor threads parked
+        # until the loop yields; wait for the stale polls to settle, or
+        # the next tick would see their futures as still running and
+        # start no poll at all.
+        await asyncio.wait(
+            [
+                outcome.future
+                for outcome in coordinator._outcomes
+                if isinstance(outcome, _UbusHostLame) and not outcome.future.done()
+            ]
+        )
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(laptop).state == STATE_HOME
     finally:
         release_a.set()
         release_b.set()
@@ -2676,10 +2690,151 @@ async def test_lame_polls_count_against_the_poll_cap(
 
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
-    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 3
+    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 2
     assert coordinator.host_health[subentry_a.subentry_id] is True
     assert coordinator.host_health[subentry_b.subentry_id] is True
     assert coordinator.host_health[subentry_c.subentry_id] is True
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_cancelled_tick_preserves_outstanding_polls(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing the hub mid-tick keeps the outstanding polls as outcomes.
+
+    The tick's polls run in the shared executor past the tick's
+    cancellation, so the cancelled tick must hand them back to the
+    outcome state as lame holding their running futures, or the
+    coordinator would lose track of the workers and start a second
+    poll for the same host in parallel with its own stale one.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
+
+    started = threading.Event()
+    release_a = threading.Event()
+    release_b = threading.Event()
+
+    def _stalled_a(interface: str) -> dict:
+        started.set()
+        release_a.wait()
+        return {"clients": {}}
+
+    def _stalled_b(interface: str) -> dict:
+        release_b.wait()
+        return {"clients": {}}
+
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _stalled_a
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _stalled_b
+
+    try:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        # Both polls are still running in the executor when the hub
+        # goes away mid-tick.
+        await asyncio.to_thread(started.wait)
+        await hass.config_entries.async_remove(entry.entry_id)
+    finally:
+        release_a.set()
+        release_b.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry(entry.entry_id) is None
+    # The cancelled tick hands both outstanding polls back as lame
+    # holding their running futures, so they keep their workers
+    # counted against the poll cap.
+    assert all(
+        isinstance(outcome, _UbusHostLame) and not outcome.future.done()
+        for outcome in coordinator._outcomes
+    )
+    assert {outcome.host.host for outcome in coordinator._outcomes} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+    }
+    assert coordinator._poll_concurrency() == MAX_CONCURRENT_POLLS - 2
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_subentry_changes_coalesce_into_one_followup_refresh(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test router changes during one burst poll the routers once.
+
+    A router change polls right away through an entry-owned follow-up
+    refresh, which waits for the refresh lock an in-flight tick holds:
+    a further change in the same burst rides that same follow-up, as
+    the tick reads the subentries live and one refresh per change
+    would poll every router once per change.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    subentry_b = next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_B
+    )
+
+    release = threading.Event()
+
+    def _stalled_a(interface: str) -> dict:
+        release.wait()
+        return {"clients": {}}
+
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _stalled_a
+
+    try:
+        # The tick holds the refresh lock while A's poll is stalled.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        data = dict(subentry_b.data)
+        data[CONF_USERNAME] = "changed-once"
+        hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
+        data[CONF_USERNAME] = "changed-twice"
+        hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
+        await hass.async_block_till_done()
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+    finally:
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The first refresh polled B once, and the two changes rode one
+    # follow-up, which polled it a second time.
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
+    assert subentry_b.data[CONF_USERNAME] == "changed-twice"
 
 
 async def test_unpolled_router_is_polled_first_the_next_tick(
@@ -2850,7 +3005,9 @@ async def test_removed_router_with_running_poll_keeps_its_clients_ungrounded(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
     assert hass.states.get(phone).state == STATE_UNAVAILABLE
-    assert MOCK_HOST_B not in {host.host for host in coordinator.hosts.values()}
+    assert MOCK_HOST_B not in {
+        host.host for host in coordinator.outcome_by_subentry.values()
+    }
     assert STATE_HOME not in seen
 
 
@@ -5200,17 +5357,17 @@ async def test_late_hub_merge_normalizes_raw_case_tracker_ids(
     assert hass.states.get(legacy_tracker.entity_id).state == STATE_HOME
 
 
-async def test_late_hub_merge_reload_failure_creates_repair(
+async def test_late_hub_merge_reload_failure_still_merges(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a failed hub reload after a late merge raises its own repair.
+    """Test a hub whose reload fails during a late merge still gets it.
 
-    The merge reloads the hub lock-free, as async_reload would deadlock
-    on the hub's setup lock; a failed setup returns False rather than
-    raising, so the repair is tied to the hub, as the merged entry is
-    removed.
+    The merge drives the hub through a reload, and a failed setup
+    returns False rather than raising: the hub still exists, so the
+    entrant merges into it anyway, and no repair is left behind — the
+    hub's own retry, or the next reload, picks the merged router up.
     """
     _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -5233,7 +5390,7 @@ async def test_late_hub_merge_reload_failure_creates_repair(
     real_setup = ConfigEntries.async_setup
 
     async def fail_hub_setup(entry_id: str, _lock: bool = True) -> bool:
-        # The hub's lock-free setup fails; other entries set up as usual.
+        # The hub's reload fails; other entries set up as usual.
         if entry_id == hub.entry_id and not _lock:
             return False
         return await real_setup(hass.config_entries, entry_id, _lock=_lock)
@@ -5244,76 +5401,16 @@ async def test_late_hub_merge_reload_failure_creates_repair(
         assert await hass.config_entries.async_setup(legacy.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The hub's lock-free setup was attempted, failed, and raised its
-    # own repair on the hub, which keeps the moved data; the merged
-    # entry is still removed.
+    # The hub's reload was attempted and failed, and the merge went
+    # ahead of it: the hub holds the moved router, the merged entry is
+    # removed, and nothing is left to repair.
     assert any(
         call.args[0] == hub.entry_id and call.kwargs.get("_lock") is False
         for call in mock_setup.call_args_list
     )
     assert MOCK_HOST_B in {sub.unique_id for sub in hub.subentries.values()}
     assert not hass.config_entries.async_get_entry(legacy.entry_id)
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"migration_hub_reload_failed_{legacy.entry_id}"
-    )
-    assert issue is not None
-    assert issue.translation_key == "migration_hub_reload_failed"
-    assert issue.translation_placeholders == {"host": MOCK_HOST_B}
-    assert issue.config_entry_id == hub.entry_id
-
-
-async def test_late_hub_merge_repair_cleared_on_successful_setup(
-    hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test a hub which sets up again after a failed merge clears its repair."""
-    _mock, _ubus = mock_ubus_by_host
-    hub = MockConfigEntry(
-        domain=DOMAIN,
-        data={},
-        title=HUB_TITLE,
-        subentries_data=[router_subentry_data(MOCK_CONFIG)],
-    )
-    hub.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(hub.entry_id)
-    await hass.async_block_till_done()
-
-    legacy = MockConfigEntry(
-        domain=DOMAIN,
-        data=MOCK_HOST_CONFIG_B,
-        title=MOCK_HOST_B,
-        entry_id="00000000000000000000000000B",
-    )
-    legacy.add_to_hass(hass)
-    real_setup = ConfigEntries.async_setup
-
-    async def fail_hub_setup(entry_id: str, _lock: bool = True) -> bool:
-        # The hub's lock-free setup fails; other entries set up as usual.
-        if entry_id == hub.entry_id and not _lock:
-            return False
-        return await real_setup(hass.config_entries, entry_id, _lock=_lock)
-
-    with patch.object(ConfigEntries, "async_setup", side_effect=fail_hub_setup):
-        assert await hass.config_entries.async_setup(legacy.entry_id)
-        await hass.async_block_till_done()
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"migration_hub_reload_failed_{legacy.entry_id}"
-        )
-        is not None
-    )
-
-    # The hub sets up again, so its setup completion clears the repair.
-    assert await hass.config_entries.async_reload(hub.entry_id)
-    await hass.async_block_till_done()
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"migration_hub_reload_failed_{legacy.entry_id}"
-        )
-        is None
-    )
-    assert hub.state is ConfigEntryState.LOADED
+    assert issue_registry.issues == {}
 
 
 async def test_late_merge_enables_hub_polling(
@@ -5368,12 +5465,12 @@ async def test_late_merge_hub_removed_mid_merge(
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a hub removal queued while the merge reloads it leaves no repair.
+    """Test a hub removal queued while the merge reloads it leaves nothing.
 
-    The removal waits on the hub's setup lock the merge holds through
-    its lock-free reload, so it runs as soon as the merge is done; the
-    hub's routers went with it, and there is no hub left to point the
-    repair at; the merged entry is removed as usual.
+    The removal waits on the hub's setup lock the merge's reload holds,
+    so it runs as soon as the merge is done; the hub's routers went
+    with it, the merged entry is removed as usual, and no repair is
+    left behind.
     """
     _mock, _ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -5410,12 +5507,7 @@ async def test_late_merge_hub_removed_mid_merge(
 
     assert not hass.config_entries.async_get_entry(hub.entry_id)
     assert not hass.config_entries.async_get_entry(legacy.entry_id)
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"migration_hub_reload_failed_{legacy.entry_id}"
-        )
-        is None
-    )
+    assert issue_registry.issues == {}
 
 
 async def test_late_hub_merge_waits_for_inflight_reload(
@@ -6084,15 +6176,19 @@ async def test_cancelled_poll_counts_as_failure(
 
     ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _hold
     polls: dict[str, asyncio.Future] = {}
-    original_add = hass.async_add_executor_job
+    original = hass.loop.run_in_executor
 
-    def _capture(func: Any, *args: Any) -> asyncio.Future:
-        poll = original_add(func, *args)
-        if args and isinstance(args[0], _UbusHost) and args[0].host == MOCK_HOST_B:
-            polls[args[0].host] = poll
+    def _capture(*args: Any, **kwargs: Any) -> asyncio.Future:
+        poll = original(*args, **kwargs)
+        if (
+            len(args) >= 3
+            and isinstance(args[2], _UbusHost)
+            and args[2].host == MOCK_HOST_B
+        ):
+            polls[args[2].host] = poll
         return poll
 
-    with patch.object(hass, "async_add_executor_job", side_effect=_capture):
+    with patch.object(hass.loop, "run_in_executor", side_effect=_capture):
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         b_poll = None
@@ -6219,6 +6315,85 @@ async def test_migration_device_collision_keeps_established_device(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_migration_device_collision_keeps_merged_device_settings(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    area_registry: ar.AreaRegistry,
+    label_registry: lr.LabelRegistry,
+) -> None:
+    """Test a device collision unions labels and fills the survivor's gaps.
+
+    A label on the losing device would be lost with it, and a name or
+    area which only the loser carries would change name- or
+    area-targeted actions, so both move to the survivor: the labels
+    unioned, and the survivor's missing name or area filled in from
+    the losers when they agree on one.
+    """
+    _mock, ubus = mock_ubus_by_host
+    area = area_registry.async_create("bedroom")
+    label_registry.async_create("router 2g")
+    label_registry.async_create("phones")
+    # The hub must be the lowest entry id so it runs the migration.
+    hub_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_CONFIG,
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000A",
+    )
+    legacy_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy_entry.add_to_hass(hass)
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    # A named device the legacy entry created before the migration,
+    # which runs in component setup, before any entry is set up.
+    legacy_device = device_registry.async_get_or_create(
+        config_entry_id=legacy_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
+    )
+    device_registry.async_update_device(legacy_device.id, name_by_user="My Phone")
+    entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        MAC_PHONE,
+        config_entry=legacy_entry,
+        device_id=legacy_device.id,
+        disabled_by=None,
+    )
+    hub_entry.add_to_hass(hass)
+    # The hub already holds a device for the client, placed in an area
+    # and labelled.
+    hub_device = device_registry.async_get_or_create(
+        config_entry_id=hub_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
+    )
+    device_registry.async_update_device(
+        hub_device.id,
+        area_id=area.id,
+        labels={"router_2g", "phones"},
+    )
+
+    assert await hass.config_entries.async_setup(hub_entry.entry_id)
+    await hass.async_block_till_done()
+
+    survivor = device_registry.async_get(legacy_device.id)
+    assert survivor is not None
+    # The established legacy device wins and keeps its name, and the
+    # hub device's area and labels move to it.
+    assert survivor.name_by_user == "My Phone"
+    assert survivor.area_id == area.id
+    assert survivor.labels == {"router_2g", "phones"}
+    assert device_registry.async_get(hub_device.id) is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
