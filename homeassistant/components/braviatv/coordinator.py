@@ -43,6 +43,8 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL: Final = timedelta(seconds=10)
+# The TV reports a new power saving mode up to a few seconds after setting it
+POWER_SAVING_MODE_SETTLE_TIME: Final = timedelta(seconds=10)
 
 type BraviaTVConfigEntry = ConfigEntry[BraviaTVCoordinator]
 
@@ -125,6 +127,7 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
         self.volume_target: str | None = None
         self.volume_muted = False
         self.power_saving_mode = ""
+        self._power_saving_mode_set_at: datetime | None = None
         self.is_on = False
         self.connected = False
         self.skipped_updates = 0
@@ -216,7 +219,7 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
                 await self.async_update_sources()
             await self.async_update_volume()
             await self.async_update_playing()
-            self.power_saving_mode = await self.client.get_power_saving_mode()
+            await self.async_update_power_saving_mode()
         except BraviaNotFound as err:
             if self.skipped_updates < 10:
                 self.connected = False
@@ -295,6 +298,19 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
         if not playing_info:
             self.media_title = "Smart TV"
             self.media_content_type = MediaType.APP
+
+    async def async_update_power_saving_mode(self) -> None:
+        """Update the power saving mode."""
+        mode = await self.client.get_power_saving_mode()
+        if (
+            mode != self.power_saving_mode
+            and self._power_saving_mode_set_at is not None
+            and dt_util.utcnow() - self._power_saving_mode_set_at
+            < POWER_SAVING_MODE_SETTLE_TIME
+        ):
+            return
+        self.power_saving_mode = mode
+        self._power_saving_mode_set_at = None
 
     async def async_update_sources(self) -> None:
         """Update all sources."""
@@ -472,3 +488,6 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
                     "mode": mode,
                 },
             )
+        self.power_saving_mode = mode
+        self._power_saving_mode_set_at = dt_util.utcnow()
+        self.async_update_listeners()

@@ -13,6 +13,10 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.braviatv.coordinator import (
+    POWER_SAVING_MODE_SETTLE_TIME,
+    SCAN_INTERVAL,
+)
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectService,
@@ -115,16 +119,61 @@ async def test_select_option(
     )
 
     mock_braviatv_client.set_power_saving_mode.assert_called_once_with(mode)
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == option
 
-    # The selection requests a debounced coordinator refresh
-    mock_braviatv_client.get_power_saving_mode.return_value = mode
+    # The debounced refresh after the selection still reads the previous mode
     freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_braviatv_client.get_power_saving_mode.call_count == 2
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == option
+
+    mock_braviatv_client.get_power_saving_mode.return_value = mode
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_braviatv_client.get_power_saving_mode.call_count == 3
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == option
+
+
+async def test_select_option_not_applied(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_braviatv_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the TV's mode wins when it still differs after the settle time."""
+    await init_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            SelectServiceArgument.OPTION: "picture_off",
+        },
+        blocking=True,
+    )
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "picture_off"
+
+    freezer.tick(POWER_SAVING_MODE_SETTLE_TIME)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.state == option
+    assert state.state == "off"
 
 
 async def test_select_option_rejected(
