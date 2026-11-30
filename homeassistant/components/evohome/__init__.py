@@ -97,11 +97,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             translation_key="scan_interval_ignored",
         )
 
-    data = {
-        CONF_USERNAME: conf[CONF_USERNAME],
-        CONF_PASSWORD: conf[CONF_PASSWORD],
-        CONF_LOCATION_IDX: conf[CONF_LOCATION_IDX],
-    }
+    # even if location_idx is 0 (or omitted), more locations than before may be set up
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "location_idx_ignored",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="location_idx_ignored",
+    )
+
+    data = {CONF_USERNAME: conf[CONF_USERNAME], CONF_PASSWORD: conf[CONF_PASSWORD]}
     hass.async_create_task(_async_import_yaml(hass, data))
 
     return True
@@ -149,39 +155,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     )
     await account_coord.async_config_entry_first_refresh()
 
-    locations = account_coord.client.locations
-    loc_idx = entry.data[CONF_LOCATION_IDX]
+    location_coords: list[EvoLocationCoordinator] = []
+    for location in account_coord.client.locations:
+        if location.tcs is None:
+            _LOGGER.debug("Ignoring location %s, as it has no TCS", location.id)
+            continue
 
-    if loc_idx >= len(locations):
-        raise ConfigEntryError(
-            translation_domain=DOMAIN,
-            translation_key="location_idx_invalid",
-            translation_placeholders={
-                "location_idx": str(loc_idx),
-                "max_idx": str(len(locations) - 1),
-            },
+        location_coord = EvoLocationCoordinator(
+            hass,
+            _LOGGER,
+            entry,
+            account_coord,
+            location,
+            name=f"{DOMAIN}_location_coordinator_{location.id}",
+            update_interval=SCAN_INTERVAL_DEFAULT,
         )
+        await location_coord.async_config_entry_first_refresh()
+        location_coords.append(location_coord)
 
-    location = locations[loc_idx]
-    if location.tcs is None:
-        raise ConfigEntryError(
-            translation_domain=DOMAIN,
-            translation_key="location_has_no_system",
-            translation_placeholders={"location_id": location.id},
-        )
+    if not location_coords:
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="no_systems")
 
-    location_coord = EvoLocationCoordinator(
-        hass,
-        _LOGGER,
-        entry,
-        account_coord,
-        location,
-        name=f"{DOMAIN}_location_coordinator_{location.id}",
-        update_interval=SCAN_INTERVAL_DEFAULT,
-    )
-    await location_coord.async_config_entry_first_refresh()
-
-    entry.runtime_data = EvoData(account=account_coord, locations=[location_coord])
+    entry.runtime_data = EvoData(account=account_coord, locations=location_coords)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

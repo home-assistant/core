@@ -27,12 +27,6 @@
     "controller_only_service": {
       "message": "Only Evohome controllers support the `{service}` action"
     },
-    "location_has_no_system": {
-      "message": "The location {location_id} has no heating system"
-    },
-    "location_idx_invalid": {
-      "message": "The `location_idx` is {location_idx}, but the valid range is 0-{max_idx}"
-    },
     "mode_cant_be_temporary": {
       "message": "The mode `{mode}` does not support 'Duration' or 'Period'"
     },
@@ -57,6 +51,9 @@
     "mode_unknown": {
       "message": "The mode `{mode}` is not a valid system mode"
     },
+    "no_systems": {
+      "message": "The account has no location with a heating system"
+    },
     "override_not_in_future": {
       "message": "The override must end in the future (if the duration is 0, the next scheduled setpoint may have already passed)"
     },
@@ -71,6 +68,10 @@
     }
   },
   "issues": {
+    "location_idx_ignored": {
+      "description": "The `location_idx` option of evohome is no longer used, even if it is not in your `configuration.yaml` file. Instead of one location (by default, the first), every location of your account that has a heating system is now set up. If your account has more than one location, check for new entities, and disable any you don't want. If you set up another location some other way, such as with a custom integration, remove that setup, or its entities will be duplicated. Once you have checked, you can ignore this message.",
+      "title": "Every evohome location with a heating system is now set up"
+    },
     "scan_interval_ignored": {
       "description": "Your evohome configuration in your `configuration.yaml` file sets `scan_interval`. It is ignored: the integration now polls every 5 minutes. To poll at another interval, disable polling for the integration and call the `homeassistant.update_entity` action from an automation. To clear this message, remove `scan_interval` from your `configuration.yaml` file and restart Home Assistant.",
       "title": "The evohome `scan_interval` option is no longer used"
@@ -81,10 +82,6 @@
     },
     "yaml_import_failed_invalid_auth": {
       "description": "The vendor's API refused the username or password of the evohome configuration in your `configuration.yaml` file. Correct them, then restart Home Assistant.",
-      "title": "The evohome configuration could not be set up"
-    },
-    "yaml_import_failed_location_idx_invalid": {
-      "description": "The `location_idx` of the evohome configuration in your `configuration.yaml` file doesn't select a location of the account that has a heating system. Correct it, then restart Home Assistant.",
       "title": "The evohome configuration could not be set up"
     },
     "yaml_import_failed_no_systems": {

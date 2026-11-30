@@ -17,7 +17,7 @@ from pytest_homeassistant.common import (
     load_json_object_fixture,
 )
 
-from homeassistant.components.evohome.const import CONF_LOCATION_IDX, DOMAIN
+from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.components.evohome.coordinator import EvoData
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
@@ -157,7 +157,6 @@ def config() -> ConfigType:
     return {
         CONF_USERNAME: USERNAME,
         CONF_PASSWORD: "password",
-        CONF_LOCATION_IDX: 0,
     }
 
 
@@ -192,15 +191,8 @@ async def setup_evohome(
     The class is mocked here to check the client was instantiated with the correct args.
     """
 
-    # set the time zone as for the active evohome location
-    loc_idx: int = config[CONF_LOCATION_IDX]
-
-    try:
-        locn = user_locations_config_fixture(install)[loc_idx]
-    except IndexError:
-        if loc_idx == 0:
-            raise
-        locn = user_locations_config_fixture(install)[0]
+    # set the time zone as for the (first) evohome location
+    locn = user_locations_config_fixture(install)[0]
 
     utc_offset: int = locn["locationInfo"]["timeZone"]["currentOffsetMinutes"]  # type: ignore[assignment, call-overload, index]
     dt_util.set_default_time_zone(timezone(timedelta(minutes=utc_offset)))
@@ -253,11 +245,11 @@ async def evohome(
 
 
 @pytest.fixture
-def tcs(evohome: MagicMock, config: ConfigType) -> ControlSystem:
-    """Return the TCS of the configured location."""
+def tcs(evohome: MagicMock) -> ControlSystem:
+    """Return the TCS of the first location that has one."""
 
     evo: EvohomeClient = evohome.return_value
-    tcs = evo.locations[config[CONF_LOCATION_IDX]].tcs
+    tcs = next((loc.tcs for loc in evo.locations if loc.tcs), None)
     assert tcs is not None, "Fixture has no TCS"
     return tcs
 

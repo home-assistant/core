@@ -11,7 +11,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import CONF_LOCATION_IDX, DOMAIN
+from .const import DOMAIN
 from .storage import TokenManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -81,12 +81,6 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         if error is not None:
             return self.async_abort(reason=error)
-
-        # else setup would fail, and as the YAML isn't imported again, it can't be fixed
-        locations = self._client.locations
-        loc_idx = import_data[CONF_LOCATION_IDX]
-        if loc_idx >= len(locations) or locations[loc_idx].tcs is None:
-            return self.async_abort(reason="location_idx_invalid")
 
         await self.async_set_unique_id(user_id)
         await self._token_manager.save_cache_to_store()

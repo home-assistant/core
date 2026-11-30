@@ -19,7 +19,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
-    CONF_USERNAME,
     EVENT_STATE_CHANGED,
     Platform,
 )
@@ -30,13 +29,12 @@ from homeassistant.setup import async_setup_component
 
 from .conftest import (
     get_evo_data,
-    mock_config_entry,
     mock_evohome_api,
     mock_make_request,
     mock_post_request,
     setup_evohome,
 )
-from .const import CACHED_TOKENS, USER_ID, USERNAME
+from .const import CACHED_TOKENS, USER_ID
 
 EXC_BAD_CONNECTION = aiohttp.ClientConnectionError(
     "Connection error",
@@ -181,27 +179,11 @@ async def test_bad_credentials_v1(
     assert "The feature will be disabled until the next reload" in caplog.text
 
 
-async def test_location_idx_out_of_range(
-    hass: HomeAssistant,
-    config: ConfigType,
-) -> None:
-    """Test setup fails if location_idx is not one of the account's locations."""
-
-    entry = mock_config_entry(config | {CONF_LOCATION_IDX: 1})  # it has only one
-    entry.add_to_hass(hass)
-
-    with mock_evohome_api("default"):
-        assert not await hass.config_entries.async_setup(entry.entry_id)
-
-    assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert entry.error_reason_translation_key == "location_idx_invalid"
-
-
-async def test_location_without_tcs(
+async def test_no_location_with_tcs(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Test setup fails if the configured location has no TCS."""
+    """Test setup fails if no location of the account has a TCS."""
 
     config_entry.add_to_hass(hass)
 
@@ -212,7 +194,7 @@ async def test_location_without_tcs(
         assert not await hass.config_entries.async_setup(config_entry.entry_id)
 
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert config_entry.error_reason_translation_key == "location_has_no_system"
+    assert config_entry.error_reason_translation_key == "no_systems"
 
 
 async def test_location_first_refresh_failure(
@@ -290,28 +272,18 @@ async def test_setup(hass: HomeAssistant, snapshot: SnapshotAssertion) -> None:
     assert hass.services.async_services_for_domain(DOMAIN).keys() == snapshot
 
 
-@pytest.mark.parametrize(
-    ("install", "config"),
-    [
-        pytest.param(
-            install,
-            {CONF_USERNAME: USERNAME, CONF_PASSWORD: "password", CONF_LOCATION_IDX: i},
-            id=f"{install}-location_idx_{i}",
-        )
-        for install, i in (("sys_004", 1), ("sys_004", 2), ("sys_006", 1))
-    ],
-)
+@pytest.mark.parametrize("install", ["sys_004", "sys_006"])
 @pytest.mark.usefixtures("evohome")
-async def test_setup_non_default_location(
+async def test_setup_multiple_locations(
     hass: HomeAssistant,
-    ctl_id: str,
-    zone_id: str,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test setup of a location other than the first of a multi-location account."""
+    """Test every location of an account that has a TCS is set up."""
 
-    assert hass.states.get(ctl_id) is not None
-    assert hass.states.get(zone_id) is not None
+    evo = get_evo_data(hass)
+    assert [c.loc.id for c in evo.locations] == [
+        loc.id for loc in evo.account.client.locations if loc.tcs
+    ]
 
     assert sorted(hass.states.async_entity_ids()) == snapshot
 
@@ -361,7 +333,8 @@ async def test_import_yaml(
     assert entries[0].data == config
     assert entries[0].unique_id == USER_ID
 
-    assert not issue_registry.issues
+    assert issue_registry.async_get_issue(DOMAIN, "location_idx_ignored")
+    assert issue_registry.async_get_issue(DOMAIN, "scan_interval_ignored") is None
 
 
 async def test_import_yaml_keeps_registry_entries(
@@ -423,13 +396,36 @@ async def test_import_yaml_scan_interval_ignored(
     config: ConfigType,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test the YAML option that is no longer used is dropped, with an issue."""
+    """Test a scan_interval other than the default is dropped, with an issue."""
 
     await _async_setup_yaml(hass, config | {CONF_SCAN_INTERVAL: 600})
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert entries[0].data == config
     assert issue_registry.async_get_issue(DOMAIN, "scan_interval_ignored")
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({}, id="omitted"),
+        pytest.param({CONF_LOCATION_IDX: 0}, id="default"),
+        pytest.param({CONF_LOCATION_IDX: 1}, id="other"),
+    ],
+)
+async def test_import_yaml_location_idx_ignored(
+    hass: HomeAssistant,
+    config: ConfigType,
+    options: ConfigType,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test location_idx is dropped, with an issue even if it is 0 or omitted."""
+
+    await _async_setup_yaml(hass, config | options)
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert entries[0].data == config
+    assert issue_registry.async_get_issue(DOMAIN, "location_idx_ignored")
 
 
 @pytest.mark.parametrize(
@@ -481,30 +477,6 @@ async def test_import_yaml_no_systems(
     assert issue_registry.async_get_issue(DOMAIN, "yaml_import_failed_no_systems")
 
 
-@pytest.mark.parametrize(
-    ("install", "location_idx"),
-    [
-        pytest.param("default", 1, id="out_of_range"),  # it has only one location
-        pytest.param("sys_004", 3, id="no_tcs"),  # its 4th location has no TCS
-    ],
-)
-async def test_import_yaml_location_idx_invalid(
-    hass: HomeAssistant,
-    config: ConfigType,
-    install: str,
-    location_idx: int,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test the YAML isn't imported if location_idx doesn't select a TCS location."""
-
-    await _async_setup_yaml(hass, config | {CONF_LOCATION_IDX: location_idx}, install)
-
-    assert not hass.config_entries.async_entries(DOMAIN)
-    assert issue_registry.async_get_issue(
-        DOMAIN, "yaml_import_failed_location_idx_invalid"
-    )
-
-
 async def test_import_yaml_ignores_cached_tokens(
     hass: HomeAssistant,
     config: ConfigType,
@@ -539,7 +511,10 @@ async def test_import_yaml_rejected_keeps_cached_tokens(
 
     hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)
 
-    await _async_setup_yaml(hass, config | {CONF_LOCATION_IDX: 1})  # it has only one
+    with patch.object(
+        ec2.Location, "tcs", new_callable=PropertyMock, return_value=None
+    ):
+        await _async_setup_yaml(hass, config)  # rejected, as no location has a TCS
 
     assert not hass.config_entries.async_entries(DOMAIN)
     assert hass_storage[DOMAIN] == CACHED_TOKENS
