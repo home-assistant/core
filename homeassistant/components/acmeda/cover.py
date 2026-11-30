@@ -137,4 +137,4 @@ class AcmedaCover(AcmedaEntity, CoverEntity):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Tilt the roller shutter to a specific position."""
-        await self.roller.move_to(100 - kwargs[CoverServiceArgument.POSITION])
+        await self.roller.move_to(100 - kwargs[CoverServiceArgument.TILT_POSITION])
