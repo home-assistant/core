@@ -94,11 +94,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         CONF_LOCATION_IDX: conf[CONF_LOCATION_IDX],
         CONF_SCAN_INTERVAL: int(conf[CONF_SCAN_INTERVAL].total_seconds()),
     }
-
-    # the import logs in, so only import a new or changed configuration
-    entries = hass.config_entries.async_entries(DOMAIN)
-    if not entries or entries[0].data != data:
-        hass.async_create_task(_async_import_yaml(hass, data))
+    hass.async_create_task(_async_import_yaml(hass, data))
 
     return True
 

@@ -401,37 +401,24 @@ async def test_import_yaml_keeps_registry_entries(
     assert entity.disabled_by is er.RegistryEntryDisabler.USER
 
 
-async def test_import_yaml_unchanged(
+async def test_import_yaml_already_configured(
     hass: HomeAssistant,
     config: ConfigType,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Test an unchanged YAML configuration is not imported again (i.e. no login)."""
+    """Test the YAML configuration is imported only once, even if it then changes."""
 
     config_entry.add_to_hass(hass)
 
-    with patch.object(hass.config_entries.flow, "async_init") as mock_init:
-        await _async_setup_yaml(hass, config)
+    with patch.object(
+        ec2.EvohomeClient, "setup", wraps=ec2.EvohomeClient.setup, autospec=True
+    ) as mock_setup:
+        await _async_setup_yaml(hass, config | {CONF_PASSWORD: "changed"})
 
-    mock_init.assert_not_called()
+    assert hass.config_entries.async_entries(DOMAIN) == [config_entry]
+    assert config_entry.data == config
+    mock_setup.assert_awaited_once()  # by the entry's setup, not by the import
     assert config_entry.state is ConfigEntryState.LOADED
-
-
-async def test_import_yaml_changed(
-    hass: HomeAssistant,
-    config: ConfigType,
-) -> None:
-    """Test a changed YAML configuration updates the entry, even to another account."""
-
-    entry = mock_config_entry(config | {CONF_PASSWORD: "old"}, install="h157546")
-    entry.add_to_hass(hass)
-
-    await _async_setup_yaml(hass, config)
-
-    assert hass.config_entries.async_entries(DOMAIN) == [entry]
-    assert entry.data == config
-    assert entry.unique_id == USER_ID
-    assert entry.state is ConfigEntryState.LOADED
 
 
 async def test_import_yaml_scan_interval(

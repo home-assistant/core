@@ -70,7 +70,10 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         return user_id, None
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
-        """Import the configuration from configuration.yaml, as new or changed."""
+        """Import the configuration from configuration.yaml, once."""
+
+        if self._async_current_entries():  # without logging in
+            return self.async_abort(reason="already_configured")
 
         user_id, error = await self._async_validate(
             import_data[CONF_USERNAME], import_data[CONF_PASSWORD]
@@ -78,18 +81,8 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         if error is not None:
             return self.async_abort(reason=error)
 
-        await self._token_manager.save_cache_to_store()
-
-        if entries := self._async_current_entries():
-            return self.async_update_reload_and_abort(
-                entries[0],
-                unique_id=user_id,
-                title=import_data[CONF_USERNAME],
-                data=import_data,
-                reason="already_configured",
-            )
-
         await self.async_set_unique_id(user_id)
+        await self._token_manager.save_cache_to_store()
         return self.async_create_entry(
             title=import_data[CONF_USERNAME], data=import_data
         )
