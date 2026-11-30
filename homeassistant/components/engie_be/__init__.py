@@ -273,7 +273,7 @@ async def _async_sync_households(
             return
         agreements = dict(runtime_data.relations.data)
         if removed_bans := runtime_data.households.keys() - agreements.keys():
-            await _async_remove_households(hass, entry, removed_bans)
+            await _async_remove_households(runtime_data, removed_bans)
         _async_remove_stale_devices(dr.async_get(hass), entry, set(agreements))
         if new_agreements := {
             ban: agreement
@@ -284,17 +284,10 @@ async def _async_sync_households(
 
 
 async def _async_remove_households(
-    hass: HomeAssistant, entry: EngieBeConfigEntry, bans: set[str]
+    runtime_data: EngieBeRuntimeData, bans: set[str]
 ) -> None:
-    """Remove the devices of the households and shut down their coordinators."""
-    runtime_data = entry.runtime_data
-    device_registry = dr.async_get(hass)
+    """Stop tracking the households and shut down their coordinators."""
     removed = [runtime_data.households.pop(ban) for ban in bans]
-    for ban in bans:
-        if device_entry := device_registry.async_get_device_by_identifier(
-            (DOMAIN, ban), entry.entry_id
-        ):
-            device_registry.async_remove_device(device_entry.id)
     runtime_data.async_notify_households_changed()
     await asyncio.gather(
         *(
@@ -423,7 +416,7 @@ async def async_remove_config_entry_device(
                 translation_key="remove_device_active_agreement",
             )
         if tracked_bans := bans & runtime_data.households.keys():
-            await _async_remove_households(hass, entry, tracked_bans)
+            await _async_remove_households(runtime_data, tracked_bans)
     return True
 
 
