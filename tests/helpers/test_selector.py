@@ -388,7 +388,7 @@ def test_device_selector_schema_error(schema) -> None:
         (
             {
                 "filter": [
-                    {"capability": {"event_types": ["single_press", "press_start"]}},
+                    {"capabilities": {"event_types": ["single_press", "press_start"]}},
                 ]
             },
             ("event.abc123", "blah.blah", FAKE_UUID),
@@ -398,7 +398,7 @@ def test_device_selector_schema_error(schema) -> None:
             {
                 "filter": [
                     {
-                        "capability": {
+                        "capabilities": {
                             "event_types": [["long_press_start", "long_press_end"]],
                             "hvac_modes": ["heat", ["cool", "dry"]],
                         }
@@ -434,14 +434,14 @@ def test_entity_selector_schema(schema, valid_selections, invalid_selections) ->
         {"unit_of_measurement": ["currywurst", "bratwurst"]},
         # Invalid unit_of_measurement
         {"filter": [{"unit_of_measurement": 42}]},
-        # capability should be used under the filter key
-        {"capability": {"event_types": ["single_press"]}},
-        # capability should map capability names to values
-        {"filter": [{"capability": ["single_press"]}]},
+        # capabilities should be used under the filter key
+        {"capabilities": {"event_types": ["single_press"]}},
+        # capabilities should map capability names to values
+        {"filter": [{"capabilities": ["single_press"]}]},
         # Capability values should be a list
-        {"filter": [{"capability": {"event_types": "single_press"}}]},
+        {"filter": [{"capabilities": {"event_types": "single_press"}}]},
         # Invalid capability value
-        {"filter": [{"capability": {"event_types": [42]}}]},
+        {"filter": [{"capabilities": {"event_types": [42]}}]},
         # Device properties must be grouped under the device key
         {"filter": [{"manufacturer": "mock-manuf"}]},
         {"filter": [{"model": "mock-model"}]},

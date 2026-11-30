@@ -5,7 +5,7 @@ pressed:
       - domain: input_button
       - domain: event
         device_class: button
-        capability:
+        capabilities:
           event_types:
             - single_press
             - press_end
@@ -29,7 +29,7 @@ held:
     entity:
       - domain: event
         device_class: button
-        capability:
+        capabilities:
           event_types:
             - long_press_start
             - long_press_end
@@ -44,7 +44,7 @@ hold_ended:
     entity:
       - domain: event
         device_class: button
-        capability:
+        capabilities:
           event_types:
             - - long_press_start
               - long_press_end

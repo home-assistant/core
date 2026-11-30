@@ -83,14 +83,15 @@ class _EntityFilter:
             ):
                 return False
 
-        for capability, any_of in self.capabilities.items():
+        for capability, alternatives in self.capabilities.items():
             entity_values = get_capability(hass, entity_id, capability)
             if entity_values is None:
                 return False
             if not isinstance(entity_values, (list, tuple, set, frozenset)):
                 entity_values = [entity_values]
             if not any(
-                all(value in entity_values for value in all_of) for all_of in any_of
+                all(value in entity_values for value in required_values)
+                for required_values in alternatives
             ):
                 return False
 
@@ -120,7 +121,7 @@ class _AutomationComponentLookupData:
                 supported_features=set(
                     entity_filter_config.get("supported_features", [])
                 ),
-                capabilities=entity_filter_config.get("capability", {}),
+                capabilities=entity_filter_config.get("capabilities", {}),
             )
             filters.append(entity_filter)
 

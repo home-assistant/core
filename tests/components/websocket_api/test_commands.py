@@ -5589,7 +5589,7 @@ async def test_get_triggers_conditions_for_target(
         ),
     ],
 )
-async def test_get_triggers_conditions_for_target_capability(
+async def test_get_triggers_conditions_for_target_capabilities(
     mock_load_yaml: Mock,
     hass: HomeAssistant,
     websocket_client: MockHAClientWebSocket,
@@ -5597,7 +5597,7 @@ async def test_get_triggers_conditions_for_target_capability(
     capability_attributes: dict[str, Any],
     expected: list[str],
 ) -> None:
-    """Test get triggers/conditions for target with a capability filter."""
+    """Test get triggers/conditions for target with a capabilities filter."""
     mock_platform(
         hass,
         f"component1.{automation_component}",
@@ -5625,7 +5625,7 @@ async def test_get_triggers_conditions_for_target_capability(
           target:
             entity:
               domain: event
-              capability:
+              capabilities:
                 event_types:
                   - single_press
                   - press_start
@@ -5633,7 +5633,7 @@ async def test_get_triggers_conditions_for_target_capability(
           target:
             entity:
               domain: event
-              capability:
+              capabilities:
                 event_types: # both required values
                   - - long_press_start
                     - long_press_end
@@ -5641,7 +5641,7 @@ async def test_get_triggers_conditions_for_target_capability(
           target:
             entity:
               domain: event
-              capability:
+              capabilities:
                 mode:
                   - auto
                   - manual
@@ -5649,7 +5649,7 @@ async def test_get_triggers_conditions_for_target_capability(
           target:
             entity:
               domain: event
-              capability: # both required capabilities
+              capabilities: # both required capabilities
                 event_types:
                   - single_press
                 mode:
