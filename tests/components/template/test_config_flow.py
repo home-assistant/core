@@ -1387,6 +1387,53 @@ async def test_options_section_fields(hass: HomeAssistant) -> None:
     }
 
 
+async def test_options_section_fields_not_migrated(hass: HomeAssistant) -> None:
+    """Test section fields of an entry that was not migrated yet are kept."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "binary_sensor",
+            "state": "{{ True }}",
+            "additional_options": {
+                "availability": "{{ True }}",
+                "delay_on": {"seconds": 1},
+            },
+        },
+        title="My template",
+        version=2,
+        minor_version=1,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    section_schema = result["data_schema"].schema["additional_options"].schema.schema
+    assert get_schema_suggested_value(section_schema, "availability") == "{{ True }}"
+    assert get_schema_suggested_value(section_schema, "delay_on") == {"seconds": 1}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ False }}",
+            "additional_options": {
+                "availability": "{{ True }}",
+                "delay_on": {"seconds": 2},
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "binary_sensor",
+        "state": "{{ False }}",
+        "availability": "{{ True }}",
+        "delay_on": {"seconds": 2},
+    }
+
+
 async def test_options_climate_sections(hass: HomeAssistant) -> None:
     """Test the climate options are grouped in sections."""
     config_entry = MockConfigEntry(
@@ -2060,6 +2107,12 @@ REQUIRED_OPTION_ERROR = (
                     " 'mWh', 'thm', 'TWh', 'Wh'"
                 ),
             },
+        ),
+        (
+            "sensor",
+            "{{ 1 }}",
+            {"additional_options": None},
+            {"additional_options": "expected a mapping"},
         ),
     ],
 )

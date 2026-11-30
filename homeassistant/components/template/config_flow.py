@@ -682,10 +682,9 @@ async def _options_suggested_values(
     handler: SchemaCommonFlowHandler,
 ) -> dict[str, Any]:
     """Return the stored options, nested in the sections of the options schema."""
-    template_type = handler.options["template_type"]
-    return _nest_sections(
-        options_schema(template_type, options=handler.options), handler.options
-    )
+    schema = options_schema(handler.options["template_type"], options=handler.options)
+    # Entries that were not migrated yet store the options in sections
+    return _nest_sections(schema, _flatten_sections(schema, handler.options))
 
 
 async def _get_forecast_description_place_holders(
@@ -1147,6 +1146,8 @@ def ws_start_preview(
                 validator(user_input[key.schema])
             except probatio.Invalid as ex:
                 errors[key.schema] = str(ex.msg)
+        if errors:
+            return errors
 
         user_input = _flatten_sections(schema, user_input)
         if domain == Platform.SENSOR:
