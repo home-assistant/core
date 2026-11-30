@@ -350,7 +350,7 @@ aiokarakeep==0.3.0
 aiokef==0.2.16
 
 # homeassistant.components.rehlko
-aiokem==1.0.1
+aiokem==1.1.4
 
 # homeassistant.components.librenms
 aiolibrenms==0.0.5
