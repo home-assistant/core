@@ -12,10 +12,11 @@ from homeassistant.components.automation import automations_with_entity
 from homeassistant.components.script import scripts_with_entity
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.start import async_at_started
 
 from . import NextDnsConfigEntry
 from .const import DOMAIN
@@ -669,15 +670,29 @@ async def async_setup_entry(
 ) -> None:
     """Add NextDNS entities from a config_entry."""
     entity_registry = er.async_get(hass)
+    starting = hass.state is not CoreState.running
+    deferred: list[tuple[str, NextDnsSwitchEntityDescription]] = []
+
     for subentry_id, profile_data in entry.runtime_data.profiles.items():
         coordinator = profile_data.settings
-        deprecated = (
-            description
-            for description in DEPRECATED_SWITCHES
-            if _async_check_deprecated_switch(
-                hass, entity_registry, coordinator.profile_id, description
-            )
-        )
+        profile_id = coordinator.profile_id
+        if starting:
+            deprecated = [
+                description
+                for description in DEPRECATED_SWITCHES
+                if entity_registry.async_get_entity_id(
+                    Platform.SWITCH, DOMAIN, f"{profile_id}_{description.key}"
+                )
+            ]
+            deferred.extend((profile_id, description) for description in deprecated)
+        else:
+            deprecated = [
+                description
+                for description in DEPRECATED_SWITCHES
+                if _async_check_deprecated_switch(
+                    hass, entity_registry, profile_id, description
+                )
+            ]
         async_add_entities(
             (
                 NextDnsSwitch(coordinator, description)
@@ -685,6 +700,17 @@ async def async_setup_entry(
             ),
             config_subentry_id=subentry_id,
         )
+
+    if deferred:
+        # Automations and scripts are only reliably known once Home Assistant has started.
+        @callback
+        def _async_check_deferred(_: HomeAssistant) -> None:
+            for profile_id, description in deferred:
+                _async_check_deprecated_switch(
+                    hass, entity_registry, profile_id, description
+                )
+
+        entry.async_on_unload(async_at_started(hass, _async_check_deferred))
 
 
 class NextDnsSwitch(NextDnsEntity, SwitchEntity):

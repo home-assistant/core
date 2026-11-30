@@ -22,13 +22,14 @@ from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STARTED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
     TargetKey,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     device_registry as dr,
@@ -500,3 +501,121 @@ async def test_deprecated_switch_issue_removed_when_disabled(
 
     assert entity_registry.async_get(entity_id) is None
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+DEFERRED_KEY = "dga_protection"
+
+
+async def _finish_startup(hass: HomeAssistant) -> None:
+    """Finish Home Assistant startup."""
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_nextdns_client")
+async def test_deprecated_switch_disabled_used_kept_during_startup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a disabled switch used by a late automation is kept during startup."""
+    entity_id = f"switch.fake_profile_{DEFERRED_KEY}"
+    hass.set_state(CoreState.starting)
+    await _setup_with_registry_entry(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        DEFERRED_KEY,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    assert entity_registry.async_get(entity_id) is not None
+    assert not issue_registry.issues
+
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: {
+                "alias": "test_automation",
+                "triggers": {"trigger": "state", "entity_id": entity_id},
+                "actions": {"action": "notify.notify", "data": {}},
+            }
+        },
+    )
+    await _finish_startup(hass)
+
+    assert entity_registry.async_get(entity_id) is not None
+    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{entity_id}")
+    assert issue is not None
+    assert issue.translation_key == "deprecated_entity_used"
+    assert issue.translation_placeholders == {
+        "entity_id": entity_id,
+        "items": "- `automation.test_automation`",
+    }
+
+
+@pytest.mark.usefixtures("mock_nextdns_client")
+async def test_deprecated_switch_issue_after_startup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the issue for an unused deprecated switch is created after startup."""
+    hass.set_state(CoreState.starting)
+    entity_id = await _setup_with_registry_entry(
+        hass, entity_registry, mock_config_entry, DEFERRED_KEY
+    )
+    assert hass.states.get(entity_id) is not None
+    assert not issue_registry.issues
+
+    await _finish_startup(hass)
+
+    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{entity_id}")
+    assert issue is not None
+    assert issue.translation_key == "deprecated_entity"
+
+
+@pytest.mark.usefixtures("mock_nextdns_client")
+async def test_deprecated_switch_disabled_removed_after_startup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an unused disabled deprecated switch is removed after startup."""
+    hass.set_state(CoreState.starting)
+    entity_id = await _setup_with_registry_entry(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        DEFERRED_KEY,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    assert entity_registry.async_get(entity_id) is not None
+
+    await _finish_startup(hass)
+
+    assert entity_registry.async_get(entity_id) is None
+    assert not issue_registry.issues
+
+
+@pytest.mark.usefixtures("mock_nextdns_client")
+async def test_deprecated_switch_check_cancelled_on_unload(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test unloading the entry before startup finishes cancels the check."""
+    hass.set_state(CoreState.starting)
+    await _setup_with_registry_entry(
+        hass, entity_registry, mock_config_entry, DEFERRED_KEY
+    )
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    await _finish_startup(hass)
+
+    assert not issue_registry.issues
