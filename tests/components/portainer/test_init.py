@@ -722,6 +722,75 @@ async def test_migration_v5_skips_container_without_name(
     )
 
 
+async def test_migration_v5_preserves_entity_on_unmigrated_device_conflict(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a target conflict on an unmigrated device does not abort migration."""
+    await _mock_duplicate_container_names(hass, mock_portainer_client)
+    entry = _create_v5_config_entry()
+    entry.add_to_hass(hass)
+
+    endpoint_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=_subentry_id(entry, "1"),
+        identifiers={(DOMAIN, f"{entry.entry_id}_1")},
+        name="endpoint",
+    )
+    container_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=_subentry_id(entry, "1"),
+        identifiers={(DOMAIN, f"{entry.entry_id}_1_alloy")},
+        via_device_id=endpoint_device.id,
+        model="Container",
+        name="alloy",
+    )
+    legacy_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=f"{entry.entry_id}_alloy_container",
+        config_entry=entry,
+        config_subentry_id=_subentry_id(entry, "1"),
+        device_id=container_device.id,
+        original_name="Container",
+    )
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{entry.entry_id}_stale")},
+        model="Container",
+        name="stale",
+    )
+    conflicting_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=f"{entry.entry_id}_1_alloy_container",
+        config_entry=entry,
+        device_id=stale_device.id,
+        original_name="Stale container",
+    )
+    entity_registry.async_update_entity(
+        conflicting_entity.entity_id,
+        name="Keep stale customization",
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    migrated_entity = entity_registry.async_get(legacy_entity.entity_id)
+    assert migrated_entity is not None
+    assert migrated_entity.unique_id == f"{entry.entry_id}_1_alloy_container"
+    assert migrated_entity.device_id == container_device.id
+    preserved_entity = entity_registry.async_get(conflicting_entity.entity_id)
+    assert preserved_entity is not None
+    assert preserved_entity.unique_id == (
+        f"{entry.entry_id}_legacy_{conflicting_entity.entity_id}"
+    )
+    assert preserved_entity.device_id == stale_device.id
+    assert preserved_entity.name == "Keep stale customization"
+
+
 @pytest.mark.parametrize(
     "disabled_by",
     [None, er.RegistryEntryDisabler.USER],

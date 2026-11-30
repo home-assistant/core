@@ -410,13 +410,32 @@ def _async_migrate_container_entity_registry(
             entity.domain, DOMAIN, new_unique_id
         ):
             existing_entity = entity_registry.async_get(existing_entity_id)
-            if (
-                existing_entity_id != entity.entity_id
-                and existing_entity
-                and existing_entity.device_id == device_id
-            ):
-                entity_registry.async_remove(entity.entity_id)
-                continue
+            if existing_entity_id != entity.entity_id and existing_entity:
+                if existing_entity.device_id == device_id:
+                    entity_registry.async_remove(entity.entity_id)
+                    continue
+
+                orphaned_unique_id = (
+                    f"{entry.entry_id}_legacy_{existing_entity.entity_id}"
+                )
+                suffix = 1
+                while entity_registry.async_get_entity_id(
+                    existing_entity.domain, DOMAIN, orphaned_unique_id
+                ):
+                    orphaned_unique_id = (
+                        f"{entry.entry_id}_legacy_{existing_entity.entity_id}_{suffix}"
+                    )
+                    suffix += 1
+                _LOGGER.warning(
+                    "Entity %s occupies a Portainer migration target on an unmigrated "
+                    "device; preserving it with unique ID %s",
+                    existing_entity.entity_id,
+                    orphaned_unique_id,
+                )
+                entity_registry.async_update_entity(
+                    existing_entity.entity_id,
+                    new_unique_id=orphaned_unique_id,
+                )
 
         entity_registry.async_update_entity(
             entity_id=entity.entity_id,
