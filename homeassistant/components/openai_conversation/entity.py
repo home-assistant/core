@@ -551,14 +551,13 @@ class OpenAIBaseLLMEntity(Entity):
             stream=True,
         )
 
+        reasoning: Reasoning = {}
         if model_args["model"].startswith(("o", "gpt-5", "gpt-6")):
-            reasoning: Reasoning = {
-                "effort": options.get(
-                    CONF_REASONING_EFFORT, RECOMMENDED_REASONING_EFFORT
-                )
+            reasoning["effort"] = (
+                options.get(CONF_REASONING_EFFORT, RECOMMENDED_REASONING_EFFORT)
                 if not model_args["model"].startswith("gpt-5-pro")
-                else "high",  # GPT-5 pro only supports reasoning.effort: high
-            }
+                else "high"  # GPT-5 pro only supports reasoning.effort: high
+            )
 
             reasoning_summary = options.get(
                 CONF_REASONING_SUMMARY, RECOMMENDED_REASONING_SUMMARY
@@ -573,7 +572,7 @@ class OpenAIBaseLLMEntity(Entity):
 
         if (
             not model_args["model"].startswith(("gpt-5", "gpt-6"))
-            or model_args["reasoning"]["effort"] == "none"  # type: ignore[index]
+            or reasoning.get("effort") == "none"
         ):
             model_args["top_p"] = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
             model_args["temperature"] = options.get(
@@ -657,6 +656,12 @@ class OpenAIBaseLLMEntity(Entity):
                 model=image_model,
                 output_format="png",
             )
+            if image_model.startswith("gpt-image-2.6"):
+                match reasoning.get("effort"):
+                    case "none" | "minimal":
+                        image_tool["complexity"] = "low"
+                    case "xhigh" | "max":
+                        image_tool["complexity"] = "high"
             if image_model in ("gpt-image-1", "gpt-image-1.5"):
                 image_tool["input_fidelity"] = "high"
             tools.append(image_tool)

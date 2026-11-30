@@ -101,9 +101,9 @@ def _model_page(
         ),
     ],
 )
-@pytest.mark.usefixtures("mock_config_entry")
 async def test_init_error(
     hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
     side_effect: APIError,
     error: str,
@@ -113,7 +113,7 @@ async def test_init_error(
         "anthropic.resources.models.AsyncModels.list",
         side_effect=side_effect,
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         assert error in caplog.text
 
@@ -133,7 +133,7 @@ async def test_init_auth_error(
             message="",
         ),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
 
@@ -210,7 +210,7 @@ async def test_init_repair_issue(
         data={"chat_model": chat_model},
     )
     mock_model_list.side_effect = partial(_model_page, [model_info])
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert (
@@ -232,7 +232,7 @@ async def test_reconfigure_deprecated_model_repair(
         update={"id": "claude-test-deprecated", "lifecycle": "deprecated"}
     )
     mock_model_list.side_effect = partial(_model_page, [*model_list, deprecated_model])
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     coordinator = mock_config_entry.runtime_data
     assert (
@@ -303,7 +303,7 @@ async def test_reconfigure_clears_model_repair(
     mock_model_list.side_effect = partial(
         _model_page, [configured_model, replacement_model]
     )
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert (
         issue_registry.async_get_issue(
