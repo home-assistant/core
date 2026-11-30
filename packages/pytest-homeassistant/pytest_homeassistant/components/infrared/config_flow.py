@@ -1,6 +1,6 @@
 """Common config flow tests for integrations using InfraredConsumerConfigFlow."""
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 from unittest.mock import Mock
 
 import pytest
@@ -216,6 +216,7 @@ class InfraredReceiverConsumerConfigFlowTests(InfraredConsumerConfigFlowTests):
 
     RECEIVER_KEY: ClassVar[str]
 
+    @override
     def _infrared_input(
         self, emitter_entity_id: str = EMITTER_ENTITY_ID
     ) -> dict[str, str]:
