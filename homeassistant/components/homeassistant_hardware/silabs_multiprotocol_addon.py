@@ -80,7 +80,6 @@ class MultiprotocolAddonManager(WaitingAddonManager):
             SILABS_MULTIPROTOCOL_ADDON_SLUG,
         )
         self._channel: int | None = None
-        self._platforms: dict[str, MultipanProtocol] = {}
         self._store: Store[dict[str, Any]] = Store(
             hass,
             STORAGE_VERSION_MAJOR,
@@ -103,8 +102,6 @@ class MultiprotocolAddonManager(WaitingAddonManager):
         self, hass: HomeAssistant, integration_domain: str, platform: MultipanProtocol
     ) -> None:
         """Register a multipan platform."""
-        self._platforms[integration_domain] = platform
-
         using_multipan = await platform.async_using_multipan(hass)
 
         _LOGGER.info(
@@ -137,10 +134,7 @@ class MultiprotocolAddonManager(WaitingAddonManager):
 
     @callback
     def async_set_channel(self, channel: int) -> None:
-        """Set the channel without notifying platforms.
-
-        This must only be called when first initializing the manager.
-        """
+        """Set the channel."""
         self._channel = channel
         self.async_schedule_save()
 
@@ -222,14 +216,6 @@ class OptionsFlowHandler(OptionsFlow, ABC):
     @abstractmethod
     async def _async_serial_port_settings(self) -> SerialPortSettings:
         """Return the radio serial port settings."""
-
-    @abstractmethod
-    async def _async_zha_physical_discovery(self) -> dict[str, Any]:
-        """Return ZHA discovery data when multiprotocol FW is not used.
-
-        Passed to ZHA do determine if the ZHA config entry is connected to the radio
-        being migrated.
-        """
 
     @abstractmethod
     def _hardware_name(self) -> str:
