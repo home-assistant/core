@@ -451,3 +451,29 @@ async def test_deprecated_switch_issue_lifecycle(
     await hass.config_entries.async_remove(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_nextdns_client")
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+async def test_deprecated_switch_issue_removed_when_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    key: str,
+) -> None:
+    """Test the issue is deleted when the switch is disabled and removed."""
+    entity_id = await _setup_with_registry_entry(
+        hass, entity_registry, mock_config_entry, key
+    )
+    issue_id = f"deprecated_entity_{entity_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    entity_registry.async_update_entity(
+        entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity_id) is None
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None

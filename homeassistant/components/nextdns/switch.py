@@ -634,10 +634,14 @@ def _async_check_deprecated_switch(
         )
     ]
     entity_entry = entity_registry.async_get(entity_id)
+
     if TYPE_CHECKING:
         assert entity_entry is not None
+
+    issue_id = f"deprecated_entity_{entity_id}"
     if entity_entry.disabled_by is er.RegistryEntryDisabler.USER and not items:
         entity_registry.async_remove(entity_id)
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
         return False
 
     placeholders = {"entity_id": entity_id}
@@ -646,7 +650,7 @@ def _async_check_deprecated_switch(
     ir.async_create_issue(
         hass,
         DOMAIN,
-        f"deprecated_entity_{entity_id}",
+        issue_id,
         breaks_in_ha_version="2027.7.0",
         config_entry_id=entity_entry.config_entry_id,
         is_fixable=False,
