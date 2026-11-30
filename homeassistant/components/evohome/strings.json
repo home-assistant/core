@@ -71,6 +71,10 @@
     }
   },
   "issues": {
+    "scan_interval_ignored": {
+      "description": "Your evohome configuration in your `configuration.yaml` file sets `scan_interval`. It is ignored: the integration now polls every 5 minutes. To poll at another interval, disable polling for the integration and call the `homeassistant.update_entity` action from an automation. To clear this message, remove `scan_interval` from your `configuration.yaml` file and restart Home Assistant.",
+      "title": "The evohome `scan_interval` option is no longer used"
+    },
     "yaml_import_failed_cannot_connect": {
       "description": "Home Assistant could not connect to the vendor's API to set up the evohome configuration in your `configuration.yaml` file. Restart Home Assistant to try again.",
       "title": "The evohome configuration could not be set up"
