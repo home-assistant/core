@@ -28,15 +28,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterService,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_SCAN_INTERVAL,
-    STATE_UNAVAILABLE,
-    TargetKey,
-)
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
@@ -199,30 +193,23 @@ async def test_high_precision_temps_without_polling(
     assert (state.attributes["current_temperature"] == 99.9) is refreshed
 
 
-async def test_update_intervals(
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.usefixtures("evohome")
+async def test_update_interval(
     hass: HomeAssistant,
-    config: ConfigType,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test scan_interval applies to the location, but not to high-precision temps."""
+    """Test the location and the high-precision temps are both polled every 300 s."""
 
-    config[CONF_SCAN_INTERVAL] = 600
+    with (
+        patch("evohomeasync2.location.Location.get_status") as mock_v2,
+        patch("evohomeasync.EvohomeClient.get_status") as mock_v1,
+        _v1_location_by_id(),
+    ):
+        await _poll(hass, freezer)  # 300 seconds
 
-    async for _ in setup_evohome(hass, config, install="default"):
-        with (
-            patch("evohomeasync2.location.Location.get_status") as mock_v2,
-            patch("evohomeasync.EvohomeClient.get_status") as mock_v1,
-            _v1_location_by_id(),
-        ):
-            await _poll(hass, freezer)  # 300 seconds
-
-            mock_v2.assert_not_awaited()
-            mock_v1.assert_awaited_once_with()
-
-            await _poll(hass, freezer)  # 600 seconds
-
-            mock_v2.assert_awaited_once_with()
-            assert mock_v1.await_count == 2
+        mock_v2.assert_awaited_once_with()
+        mock_v1.assert_awaited_once_with()
 
 
 @pytest.mark.parametrize("install", ["default"])

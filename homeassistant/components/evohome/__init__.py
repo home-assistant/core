@@ -6,7 +6,6 @@ others.
 Note that the API used by this integration's client does not support cooling.
 """
 
-from datetime import timedelta
 import logging
 from typing import Final
 
@@ -88,11 +87,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return True
 
     conf = config[DOMAIN]
+    if conf[CONF_SCAN_INTERVAL] != SCAN_INTERVAL_DEFAULT:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "scan_interval_ignored",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="scan_interval_ignored",
+        )
+
     data = {
         CONF_USERNAME: conf[CONF_USERNAME],
         CONF_PASSWORD: conf[CONF_PASSWORD],
         CONF_LOCATION_IDX: conf[CONF_LOCATION_IDX],
-        CONF_SCAN_INTERVAL: int(conf[CONF_SCAN_INTERVAL].total_seconds()),
     }
     hass.async_create_task(_async_import_yaml(hass, data))
 
@@ -169,7 +177,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
         account_coord,
         location,
         name=f"{DOMAIN}_location_coordinator_{location.id}",
-        update_interval=timedelta(seconds=entry.data[CONF_SCAN_INTERVAL]),
+        update_interval=SCAN_INTERVAL_DEFAULT,
     )
     await location_coord.async_config_entry_first_refresh()
 

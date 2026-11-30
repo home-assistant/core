@@ -20,12 +20,7 @@ from pytest_homeassistant.common import (
 from homeassistant.components.evohome.const import CONF_LOCATION_IDX, DOMAIN
 from homeassistant.components.evohome.coordinator import EvoData
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    CONF_PASSWORD,
-    CONF_SCAN_INTERVAL,
-    CONF_USERNAME,
-    Platform,
-)
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
@@ -163,7 +158,6 @@ def config() -> ConfigType:
         CONF_USERNAME: USERNAME,
         CONF_PASSWORD: "password",
         CONF_LOCATION_IDX: 0,
-        CONF_SCAN_INTERVAL: 300,
     }
 
 

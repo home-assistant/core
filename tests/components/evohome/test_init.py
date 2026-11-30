@@ -295,12 +295,7 @@ async def test_setup(hass: HomeAssistant, snapshot: SnapshotAssertion) -> None:
     [
         pytest.param(
             install,
-            {
-                CONF_USERNAME: USERNAME,
-                CONF_PASSWORD: "password",
-                CONF_LOCATION_IDX: i,
-                CONF_SCAN_INTERVAL: 300,
-            },
+            {CONF_USERNAME: USERNAME, CONF_PASSWORD: "password", CONF_LOCATION_IDX: i},
             id=f"{install}-location_idx_{i}",
         )
         for install, i in (("sys_004", 1), ("sys_004", 2), ("sys_006", 1))
@@ -423,16 +418,18 @@ async def test_import_yaml_already_configured(
     assert config_entry.state is ConfigEntryState.LOADED
 
 
-async def test_import_yaml_scan_interval(
+async def test_import_yaml_scan_interval_ignored(
     hass: HomeAssistant,
     config: ConfigType,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test scan_interval is imported (in seconds), as it still applies."""
+    """Test the YAML option that is no longer used is dropped, with an issue."""
 
     await _async_setup_yaml(hass, config | {CONF_SCAN_INTERVAL: 600})
 
     entries = hass.config_entries.async_entries(DOMAIN)
-    assert entries[0].data == config | {CONF_SCAN_INTERVAL: 600}
+    assert entries[0].data == config
+    assert issue_registry.async_get_issue(DOMAIN, "scan_interval_ignored")
 
 
 @pytest.mark.parametrize(
