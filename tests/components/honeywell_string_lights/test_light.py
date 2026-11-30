@@ -23,7 +23,7 @@ ENTITY_ID = "light.honeywell_string_lights"
 async def test_turn_on_off_sends_commands(
     hass: HomeAssistant,
     mock_rf_entity: MockRadioFrequencyEntity,
-    init_string_lights: MockConfigEntry,
+    init_integration: MockConfigEntry,
 ) -> None:
     """Test turning the light on and off sends the correct RF commands."""
     state = hass.states.get(ENTITY_ID)
@@ -85,12 +85,12 @@ async def test_restore_state(
 
 
 async def test_unload_entry(
-    hass: HomeAssistant, init_string_lights: MockConfigEntry
+    hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test unloading the config entry removes the entity."""
     assert hass.states.get(ENTITY_ID) is not None
 
-    assert await hass.config_entries.async_unload(init_string_lights.entry_id)
+    assert await hass.config_entries.async_unload(init_integration.entry_id)
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
