@@ -252,12 +252,25 @@ async def test_ws_create_with_device_id_links_entity_to_device(
     assert hass_storage[DOMAIN]["data"]["items"][0][CONF_DEVICE_ID] == device.id
 
     async with async_test_home_assistant(
-        config_dir=hass.config.config_dir
+        config_dir=hass.config.config_dir, load_registries=False
     ) as restarted_hass:
+        MockConfigEntry(domain="test", entry_id=entry.entry_id).add_to_hass(
+            restarted_hass
+        )
+        dr.async_setup(restarted_hass)
+        await dr.async_load(restarted_hass)
+        await er.async_load(restarted_hass)
+
+        restarted_entity_registry = er.async_get(restarted_hass)  # pylint: disable=home-assistant-tests-registry-fixtures
+        entity_entry = restarted_entity_registry.async_get("timer.new_timer")
+        assert entity_entry is not None
+        assert entity_entry.device_id == device.id
+        restarted_entity_registry.async_update_entity("timer.new_timer", device_id=None)
+
         assert await async_setup_component(restarted_hass, DOMAIN, {DOMAIN: {}})
         await restarted_hass.async_block_till_done()
 
-        entity_entry = er.async_get(restarted_hass).async_get("timer.new_timer")  # pylint: disable=home-assistant-tests-registry-fixtures
+        entity_entry = restarted_entity_registry.async_get("timer.new_timer")
         assert entity_entry is not None
         assert entity_entry.device_id == device.id
 
