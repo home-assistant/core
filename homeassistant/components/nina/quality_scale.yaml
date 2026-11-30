@@ -64,7 +64,10 @@ rules:
     comment: |
       This integration exposes Home Assistant devices only for logical grouping and does not integrate specific physical devices that need to be documented as supported hardware.
   docs-supported-functions: done
-  docs-troubleshooting: todo
+  docs-troubleshooting:
+    status: exempt
+    comment: |
+      No known issues that could be resolved by the user.
   docs-use-cases: done
   dynamic-devices: done
   entity-category: done
