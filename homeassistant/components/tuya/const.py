@@ -918,6 +918,8 @@ class DPCode(StrEnum):
     SPEED_CURRENT = "speed_current"
     SPEED_SET = "speed_set"
     SPRAY_MODE = "spray_mode"  # Spraying mode
+    STANDBY_BRIGHT = "standby_bright"
+    STANDBY_TIME = "standby_time"
     START = "start"  # Start
     STATUS = "status"
     STERILIZATION = "sterilization"  # Sterilization
