@@ -502,12 +502,12 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         return self.controller.temp_max
 
     @property
-    def airflow_min(self):
+    def airflow_min(self) -> int:
         """Return the minimum air flow."""
         return self._zone.airflow_min
 
     @property
-    def airflow_max(self):
+    def airflow_max(self) -> int:
         """Return the maximum air flow."""
         return self._zone.airflow_max
 
@@ -548,7 +548,7 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         await self._async_run_and_update(self._zone.set_mode(Zone.Mode.CLOSE))
 
     @property
-    def zone_index(self):
+    def zone_index(self) -> int:
         """Return the zone index for matching to CtrlZone."""
         return self._zone.index
 

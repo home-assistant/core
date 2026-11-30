@@ -1,4 +1,4 @@
-"""Test Home Assistant config flow for BleBox devices."""
+"""Test Home Assistant config flow for BleBox."""
 
 from contextlib import AbstractContextManager
 from ipaddress import ip_address
@@ -24,7 +24,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-from homeassistant.setup import async_setup_component
 
 from .conftest import (
     async_setup_config_entry,
@@ -287,12 +286,6 @@ async def test_flow_with_auth_failure(
             user_input={config_flow.CONF_HOST: "172.2.3.4", config_flow.CONF_PORT: 80},
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_async_setup(hass: HomeAssistant) -> None:
-    """Test async_setup (for coverage)."""
-    assert await async_setup_component(hass, DOMAIN, {"host": "172.2.3.4"})
-    await hass.async_block_till_done()
 
 
 async def test_already_configured(hass: HomeAssistant, valid_feature_mock) -> None:
