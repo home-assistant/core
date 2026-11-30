@@ -9,7 +9,7 @@ import evohomeasync as ec1
 from evohomeasync2 import ControlSystem, HotWater, Zone, exceptions as evo_exc
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -18,17 +18,23 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.evohome.const import (
     DOMAIN,
-    EVOHOME_DATA,
     SCAN_INTERVAL_DEFAULT,
     SCHEDULE_MAX_AGE,
 )
 from homeassistant.components.evohome.coordinator import EvoAccountCoordinator
+from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
 from homeassistant.components.water_heater import (
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterService,
 )
-from homeassistant.const import CONF_SCAN_INTERVAL, STATE_UNAVAILABLE, TargetKey
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONF_SCAN_INTERVAL,
+    STATE_UNAVAILABLE,
+    TargetKey,
+)
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import (
@@ -37,7 +43,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import setup_evohome
+from .conftest import get_evo_data, setup_evohome
 from .const import TEST_INSTALLS
 
 
@@ -151,6 +157,46 @@ async def test_high_precision_temps(
     state = hass.states.get(zone_id)
     assert state is not None
     assert state.attributes["current_temperature"] == expected
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("pref_disable_polling", "refreshed"),
+    [
+        pytest.param(True, True, id="polling_disabled"),
+        pytest.param(False, False, id="polling_enabled"),  # the account polls itself
+    ],
+)
+@pytest.mark.usefixtures("evohome")
+async def test_high_precision_temps_without_polling(
+    hass: HomeAssistant,
+    zone_id: str,
+    pref_disable_polling: bool,
+    refreshed: bool,
+) -> None:
+    """Test a manual update refreshes the high-precision temps if polling is off."""
+
+    assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.config_entries.async_update_entry(
+        entry, pref_disable_polling=pref_disable_polling
+    )
+
+    with (
+        patch("evohomeasync.EvohomeClient.get_status"),
+        _v1_location_by_id({"3432521": 99.9}),
+    ):
+        await hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            SERVICE_UPDATE_ENTITY,
+            {ATTR_ENTITY_ID: zone_id},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get(zone_id)
+    assert state is not None
+    assert (state.attributes["current_temperature"] == 99.9) is refreshed
 
 
 async def test_update_intervals(
@@ -283,8 +329,8 @@ async def test_high_precision_temps_bad_credentials(
     ):
         await _poll(hass, freezer)
 
-    assert "The feature will be disabled until next restart" in caplog.text
-    assert hass.data[EVOHOME_DATA].account.client_v1 is None
+    assert "The feature will be disabled until the next reload" in caplog.text
+    assert get_evo_data(hass).account.client_v1 is None
 
     # there is no grace period, the zone uses its v2 temperature straight away
     state = hass.states.get(zone_id)
@@ -295,7 +341,7 @@ async def test_high_precision_temps_bad_credentials(
     with patch("evohomeasync.EvohomeClient.get_status") as mock_get_status:
         await _poll(hass, freezer)
 
-    mock_get_status.assert_not_awaited()  # until the next restart
+    mock_get_status.assert_not_awaited()  # until the next reload
 
 
 @pytest.mark.parametrize("install", TEST_INSTALLS)
@@ -303,13 +349,15 @@ async def test_high_precision_temps_bad_credentials(
 async def test_schedules_fetched_only_when_stale(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    tcs: ControlSystem,
 ) -> None:
     """Test schedules are re-fetched only after SCHEDULE_MAX_AGE, not every poll."""
 
     update_interval = SCAN_INTERVAL_DEFAULT
 
-    num_children = len(tcs.zones) + (tcs.hotwater is not None)
+    num_children = sum(
+        len(loc.tcs.zones) + (loc.tcs.hotwater is not None)
+        for loc in get_evo_data(hass).locations
+    )
 
     async def poll() -> None:
         freezer.tick(update_interval)
@@ -515,13 +563,13 @@ _API_CALL_FAILED_TESTS: Final = [
 )
 async def test_setup_failed(
     hass: HomeAssistant,
-    config: ConfigType,
+    config_entry: MockConfigEntry,
     exception: evo_exc.EvohomeError,
     error_type: type[UpdateFailed],
     translation_key: str,
     retry_after: float | None,
 ) -> None:
-    """Test a failed setup of the account raises a translated UpdateFailed."""
+    """Test a failed setup of the account is retried, after a translated UpdateFailed."""
 
     coordinators: list[EvoAccountCoordinator] = []
 
@@ -536,7 +584,10 @@ async def test_setup_failed(
         ),
         patch("evohomeasync2.EvohomeClient.setup", side_effect=exception),
     ):
-        assert not await async_setup_component(hass, DOMAIN, {DOMAIN: config})
+        config_entry.add_to_hass(hass)
+        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
     assert isinstance(coordinators[0].last_exception, error_type)
     assert type(coordinators[0].last_exception) is error_type
@@ -576,7 +627,7 @@ async def test_poll_failed(
 ) -> None:
     """Test a failed poll of a location raises a translated UpdateFailed."""
 
-    coordinator = hass.data[EVOHOME_DATA].locations[0]
+    coordinator = get_evo_data(hass).locations[0]
 
     with patch("evohomeasync2.location.Location.get_status", side_effect=exception):
         freezer.tick(SCAN_INTERVAL_DEFAULT)
@@ -628,7 +679,7 @@ async def test_failed_schedule_poll_keeps_entities_available(
 ) -> None:
     """Test a failed background schedule GET is logged (and retried), not a failure."""
 
-    coordinator = hass.data[EVOHOME_DATA].locations[0]
+    coordinator = get_evo_data(hass).locations[0]
     update_interval = SCAN_INTERVAL_DEFAULT
 
     with patch.object(Zone, "get_schedule", side_effect=exception) as mock_fcn:
@@ -799,3 +850,21 @@ async def test_invalid_schedule_poll_keeps_entities_available(
         await hass.async_block_till_done()
 
     mock_fcn.assert_not_awaited()
+
+
+async def test_setup_credentials_invalid(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test a setup that the vendor refuses the credentials for is not retried."""
+
+    config_entry.add_to_hass(hass)
+
+    with patch(
+        "evohomeasync2.EvohomeClient.setup",
+        side_effect=evo_exc.BadUserCredentialsError("Bad credentials"),
+    ):
+        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert config_entry.error_reason_translation_key == "api_credentials_invalid"

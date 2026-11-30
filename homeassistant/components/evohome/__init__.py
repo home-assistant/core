@@ -14,6 +14,7 @@ import evohomeasync as ec1
 import evohomeasync2 as ec2
 import probatio
 
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
@@ -21,26 +22,33 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.discovery import async_load_platform
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_LOCATION_IDX,
     DOMAIN,
-    EVOHOME_DATA,
     SCAN_INTERVAL_DEFAULT,
     SCAN_INTERVAL_MINIMUM,
+    STORAGE_KEY,
+    STORAGE_VER,
 )
-from .coordinator import EvoAccountCoordinator, EvoData, EvoLocationCoordinator
+from .coordinator import (
+    EvoAccountCoordinator,
+    EvoConfigEntry,
+    EvoData,
+    EvoLocationCoordinator,
+)
 from .services import async_setup_services
 from .storage import TokenManager
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: Final = (Platform.CLIMATE, Platform.BUTTON, Platform.WATER_HEATER)
+PLATFORMS: Final = [Platform.BUTTON, Platform.CLIMATE, Platform.WATER_HEATER]
 
 CONFIG_SCHEMA: Final = probatio.Schema(
     {
@@ -61,69 +69,6 @@ CONFIG_SCHEMA: Final = probatio.Schema(
 )
 
 
-async def _async_first_refresh(
-    coordinator: EvoAccountCoordinator | EvoLocationCoordinator,
-) -> bool:
-    """Refresh a coordinator for the first time, and return True if it succeeded."""
-
-    await coordinator.async_register_shutdown()
-    await coordinator.async_first_refresh()
-
-    if not coordinator.last_update_success:
-        # translations aren't available until setup completes, so log the cause
-        err = coordinator.last_exception
-        if isinstance(err, HomeAssistantError) and err.translation_key:
-            err = err.__cause__ or err
-        _LOGGER.error("Failed to fetch initial data: %s", err)
-        return False
-    return True
-
-
-async def _async_setup_account(
-    hass: HomeAssistant, username: str, password: str
-) -> EvoAccountCoordinator | None:
-    """Return the account's coordinator, after its first refresh, or None if it failed."""
-
-    token_manager = TokenManager(
-        hass, username, password, async_get_clientsession(hass)
-    )
-    coordinator = EvoAccountCoordinator(
-        hass,
-        _LOGGER,
-        ec2.EvohomeClient(token_manager),
-        name=f"{DOMAIN}_account_coordinator",
-        update_interval=SCAN_INTERVAL_DEFAULT,  # scan_interval is only for locations
-        client_v1=ec1.EvohomeClient(token_manager),
-    )
-    if not await _async_first_refresh(coordinator):
-        return None
-    return coordinator
-
-
-async def _async_setup_locations(
-    hass: HomeAssistant,
-    account: EvoAccountCoordinator,
-    locations: list[ec2.Location],
-    update_interval: timedelta,
-) -> list[EvoLocationCoordinator] | None:
-    """Return the locations' coordinators, after their first refresh, or None if one failed."""
-
-    coordinators: list[EvoLocationCoordinator] = []
-    for location in locations:
-        coordinator = EvoLocationCoordinator(
-            hass,
-            _LOGGER,
-            account,
-            location,
-            name=f"{DOMAIN}_location_coordinator_{location.id}",
-            update_interval=update_interval,
-        )
-        if not await _async_first_refresh(coordinator):
-            return None
-        coordinators.append(coordinator)
-    return coordinators
-
-
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Evohome integration."""
 
@@ -139,38 +84,109 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async_setup_services(hass)
 
-    account_coord = await _async_setup_account(
-        hass, config[DOMAIN][CONF_USERNAME], config[DOMAIN][CONF_PASSWORD]
+    if DOMAIN not in config:
+        return True
+
+    conf = config[DOMAIN]
+    data = {
+        CONF_USERNAME: conf[CONF_USERNAME],
+        CONF_PASSWORD: conf[CONF_PASSWORD],
+        CONF_LOCATION_IDX: conf[CONF_LOCATION_IDX],
+        CONF_SCAN_INTERVAL: int(conf[CONF_SCAN_INTERVAL].total_seconds()),
+    }
+
+    # the import logs in, so only import a new or changed configuration
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if not entries or entries[0].data != data:
+        hass.async_create_task(_async_import_yaml(hass, data))
+
+    return True
+
+
+async def _async_import_yaml(hass: HomeAssistant, data: ConfigType) -> None:
+    """Import the YAML configuration, and raise an issue if that failed."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=data
     )
-    if account_coord is None:
-        return False
+
+    if (
+        result["type"] is FlowResultType.ABORT
+        and result["reason"] != "already_configured"
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"yaml_import_failed_{result['reason']}",
+            is_fixable=False,
+            issue_domain=DOMAIN,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=f"yaml_import_failed_{result['reason']}",
+        )
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
+    """Set up evohome from a config entry."""
+
+    token_manager = TokenManager(
+        hass,
+        entry.data[CONF_USERNAME],
+        entry.data[CONF_PASSWORD],
+        async_get_clientsession(hass),
+    )
+    account_coord = EvoAccountCoordinator(
+        hass,
+        _LOGGER,
+        entry,
+        ec2.EvohomeClient(token_manager),
+        name=f"{DOMAIN}_account_coordinator",
+        update_interval=SCAN_INTERVAL_DEFAULT,
+        client_v1=ec1.EvohomeClient(token_manager),
+    )
+    await account_coord.async_config_entry_first_refresh()
 
     locations = account_coord.client.locations
-    loc_idx = config[DOMAIN][CONF_LOCATION_IDX]
+    loc_idx = entry.data[CONF_LOCATION_IDX]
 
     if loc_idx >= len(locations):
-        _LOGGER.error(
-            "Config error: 'location_idx' = %s, but the valid range is 0-%s. "
-            "Unable to continue. Fix any configuration errors and restart HA",
-            loc_idx,
-            len(locations) - 1,
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="location_idx_invalid",
+            translation_placeholders={
+                "location_idx": str(loc_idx),
+                "max_idx": str(len(locations) - 1),
+            },
         )
-        return False
 
     location = locations[loc_idx]
     if location.tcs is None:
-        _LOGGER.error("Config error: location %s has no TCS", location.id)
-        return False
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="location_has_no_system",
+            translation_placeholders={"location_id": location.id},
+        )
 
-    location_coords = await _async_setup_locations(
-        hass, account_coord, [location], config[DOMAIN][CONF_SCAN_INTERVAL]
+    location_coord = EvoLocationCoordinator(
+        hass,
+        _LOGGER,
+        entry,
+        account_coord,
+        location,
+        name=f"{DOMAIN}_location_coordinator_{location.id}",
+        update_interval=timedelta(seconds=entry.data[CONF_SCAN_INTERVAL]),
     )
-    if location_coords is None:
-        return False
+    await location_coord.async_config_entry_first_refresh()
 
-    hass.data[EVOHOME_DATA] = EvoData(account=account_coord, locations=location_coords)
+    entry.runtime_data = EvoData(account=account_coord, locations=[location_coord])
 
-    for platform in PLATFORMS:
-        hass.async_create_task(async_load_platform(hass, platform, DOMAIN, {}, config))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
+
+async def async_unload_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
+    """Unload an evohome config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
+    """Remove the cached tokens of a deleted evohome config entry."""
+    await Store(hass, STORAGE_VER, STORAGE_KEY).async_remove()

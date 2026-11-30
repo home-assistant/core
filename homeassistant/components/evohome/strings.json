@@ -22,10 +22,16 @@
       "message": "The vendor's API returned a server error; try again later"
     },
     "config_stale": {
-      "message": "The configuration of the location has changed (has it been deleted, or unshared?); restart Home Assistant"
+      "message": "The configuration of the location has changed (has it been deleted, or unshared?); reload the integration"
     },
     "controller_only_service": {
       "message": "Only Evohome controllers support the `{service}` action"
+    },
+    "location_has_no_system": {
+      "message": "The location {location_id} has no heating system"
+    },
+    "location_idx_invalid": {
+      "message": "The `location_idx` is {location_idx}, but the valid range is 0-{max_idx}"
     },
     "mode_cant_be_temporary": {
       "message": "The mode `{mode}` does not support 'Duration' or 'Period'"
@@ -62,6 +68,24 @@
     },
     "zone_only_service": {
       "message": "Only zones support the `{service}` action"
+    }
+  },
+  "issues": {
+    "yaml_import_failed_cannot_connect": {
+      "description": "Home Assistant could not connect to the vendor's API to set up the evohome configuration in your `configuration.yaml` file. Restart Home Assistant to try again.",
+      "title": "The evohome configuration could not be set up"
+    },
+    "yaml_import_failed_invalid_auth": {
+      "description": "The vendor's API refused the username or password of the evohome configuration in your `configuration.yaml` file. Correct them, then restart Home Assistant.",
+      "title": "The evohome configuration could not be set up"
+    },
+    "yaml_import_failed_no_systems": {
+      "description": "The account of the evohome configuration in your `configuration.yaml` file has no location with a heating system. Check the account in the vendor's app, then restart Home Assistant.",
+      "title": "The evohome configuration could not be set up"
+    },
+    "yaml_import_failed_unknown": {
+      "description": "An unexpected error occurred while setting up the evohome configuration in your `configuration.yaml` file. Check the logs, then restart Home Assistant to try again.",
+      "title": "The evohome configuration could not be set up"
     }
   },
   "services": {
