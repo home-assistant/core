@@ -923,7 +923,7 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Middle temperature',
+    'object_id_base': 'middle temperature',
     'options': dict({
     }),
     'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
@@ -979,7 +979,7 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Top temperature',
+    'object_id_base': 'top temperature',
     'options': dict({
     }),
     'original_device_class': None,
