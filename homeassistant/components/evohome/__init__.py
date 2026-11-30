@@ -20,7 +20,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
@@ -48,6 +48,8 @@ from .storage import TokenManager
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: Final = [Platform.BUTTON, Platform.CLIMATE, Platform.WATER_HEATER]
+
+_YAML_BREAKS_IN_HA_VERSION: Final = "2027.7.0"
 
 CONFIG_SCHEMA: Final = probatio.Schema(
     {
@@ -114,25 +116,42 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def _async_import_yaml(hass: HomeAssistant, data: ConfigType) -> None:
-    """Import the YAML configuration, and raise an issue if that failed."""
+    """Import the YAML configuration, and raise the repair issues it needs."""
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=data
     )
 
-    if (
-        result["type"] is FlowResultType.ABORT
-        and result["reason"] != "already_configured"
+    if result["type"] is FlowResultType.ABORT and result["reason"] not in (
+        "already_configured",
+        "single_instance_allowed",
     ):
         ir.async_create_issue(
             hass,
             DOMAIN,
-            f"yaml_import_failed_{result['reason']}",
+            f"deprecated_yaml_import_issue_{result['reason']}",
+            breaks_in_ha_version=_YAML_BREAKS_IN_HA_VERSION,
             is_fixable=False,
             issue_domain=DOMAIN,
-            severity=ir.IssueSeverity.ERROR,
-            translation_key=f"yaml_import_failed_{result['reason']}",
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=f"deprecated_yaml_import_issue_{result['reason']}",
         )
+        return
+
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version=_YAML_BREAKS_IN_HA_VERSION,
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": "Honeywell Total Connect Comfort (Europe)",
+        },
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:

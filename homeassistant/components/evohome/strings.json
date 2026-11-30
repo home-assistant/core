@@ -1,4 +1,29 @@
 {
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "no_systems": "The account has no location with a heating system",
+      "rate_limited": "The vendor's API is limiting requests; wait a minute, and then try again",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::email%]"
+        },
+        "data_description": {
+          "password": "The password of your Total Connect Comfort account.",
+          "username": "The email address of your Total Connect Comfort account."
+        },
+        "description": "Enter the credentials of your Total Connect Comfort account. Every location with a heating system will be set up."
+      }
+    }
+  },
   "exceptions": {
     "api_connection_failed": {
       "message": "Unable to connect to the vendor's API"
@@ -68,6 +93,22 @@
     }
   },
   "issues": {
+    "deprecated_yaml_import_issue_cannot_connect": {
+      "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, as Home Assistant could not connect to the vendor's API. Restart Home Assistant to try again, or set up the integration in the UI, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
+      "title": "The evohome YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_invalid_auth": {
+      "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, as the vendor's API refused the username or password. Set up the integration in the UI with the correct credentials, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
+      "title": "The evohome YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_no_systems": {
+      "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, as the account has no location with a heating system. Check the account in the vendor's app, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
+      "title": "The evohome YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_unknown": {
+      "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, because of an unexpected error. Set up the integration in the UI, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
+      "title": "The evohome YAML configuration import failed"
+    },
     "location_idx_ignored": {
       "description": "The `location_idx` option of evohome is no longer used, even if it is not in your `configuration.yaml` file. Instead of one location (by default, the first), every location of your account that has a heating system is now set up. If your account has more than one location, check for new entities, and disable any you don't want. If you set up another location some other way, such as with a custom integration, remove that setup, or its entities will be duplicated. Once you have checked, you can ignore this message.",
       "title": "Every evohome location with a heating system is now set up"
@@ -75,22 +116,6 @@
     "scan_interval_ignored": {
       "description": "Your evohome configuration in your `configuration.yaml` file sets `scan_interval`. It is ignored: the integration now polls every 5 minutes. To poll at another interval, disable polling for the integration and call the `homeassistant.update_entity` action from an automation. To clear this message, remove `scan_interval` from your `configuration.yaml` file and restart Home Assistant.",
       "title": "The evohome `scan_interval` option is no longer used"
-    },
-    "yaml_import_failed_cannot_connect": {
-      "description": "Home Assistant could not connect to the vendor's API to set up the evohome configuration in your `configuration.yaml` file. Restart Home Assistant to try again.",
-      "title": "The evohome configuration could not be set up"
-    },
-    "yaml_import_failed_invalid_auth": {
-      "description": "The vendor's API refused the username or password of the evohome configuration in your `configuration.yaml` file. Correct them, then restart Home Assistant.",
-      "title": "The evohome configuration could not be set up"
-    },
-    "yaml_import_failed_no_systems": {
-      "description": "The account of the evohome configuration in your `configuration.yaml` file has no location with a heating system. Check the account in the vendor's app, then restart Home Assistant.",
-      "title": "The evohome configuration could not be set up"
-    },
-    "yaml_import_failed_unknown": {
-      "description": "An unexpected error occurred while setting up the evohome configuration in your `configuration.yaml` file. Check the logs, then restart Home Assistant to try again.",
-      "title": "The evohome configuration could not be set up"
     }
   },
   "services": {

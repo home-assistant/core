@@ -22,7 +22,12 @@ from homeassistant.const import (
     EVENT_STATE_CHANGED,
     Platform,
 )
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+)
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
@@ -323,7 +328,7 @@ async def test_import_yaml(
     config: ConfigType,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test the YAML configuration is imported."""
+    """Test the YAML configuration is imported, and is flagged as deprecated."""
 
     await _async_setup_yaml(hass, config)
 
@@ -333,6 +338,11 @@ async def test_import_yaml(
     assert entries[0].data == config
     assert entries[0].unique_id == USER_ID
 
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"
     assert issue_registry.async_get_issue(DOMAIN, "location_idx_ignored")
     assert issue_registry.async_get_issue(DOMAIN, "scan_interval_ignored") is None
 
@@ -375,8 +385,9 @@ async def test_import_yaml_already_configured(
     hass: HomeAssistant,
     config: ConfigType,
     config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test the YAML configuration is imported only once, even if it then changes."""
+    """Test the YAML configuration is imported only once, but is still deprecated."""
 
     config_entry.add_to_hass(hass)
 
@@ -389,6 +400,9 @@ async def test_import_yaml_already_configured(
     assert config_entry.data == config
     mock_setup.assert_awaited_once()  # by the entry's setup, not by the import
     assert config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
 
 
 async def test_import_yaml_scan_interval_ignored(
@@ -441,6 +455,11 @@ async def test_import_yaml_location_idx_ignored(
             "cannot_connect",
             id="cannot_connect",
         ),
+        pytest.param(
+            ec2.ApiRateLimitExceededError("Rate limit exceeded"),
+            "cannot_connect",
+            id="rate_limited",
+        ),
         pytest.param(ValueError("Unexpected"), "unknown", id="unknown"),
     ],
 )
@@ -458,7 +477,12 @@ async def test_import_yaml_failed(
         await hass.async_block_till_done()
 
     assert not hass.config_entries.async_entries(DOMAIN)
-    assert issue_registry.async_get_issue(DOMAIN, f"yaml_import_failed_{reason}")
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_yaml_import_issue_{reason}"
+    )
+    assert not issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
 
 
 async def test_import_yaml_no_systems(
@@ -474,7 +498,9 @@ async def test_import_yaml_no_systems(
         await _async_setup_yaml(hass, config)
 
     assert not hass.config_entries.async_entries(DOMAIN)
-    assert issue_registry.async_get_issue(DOMAIN, "yaml_import_failed_no_systems")
+    assert issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_no_systems"
+    )
 
 
 async def test_import_yaml_ignores_cached_tokens(
@@ -498,7 +524,9 @@ async def test_import_yaml_ignores_cached_tokens(
         await hass.async_block_till_done()
 
     assert not hass.config_entries.async_entries(DOMAIN)
-    assert issue_registry.async_get_issue(DOMAIN, "yaml_import_failed_invalid_auth")
+    assert issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_invalid_auth"
+    )
     assert hass_storage[DOMAIN] == CACHED_TOKENS
 
 
