@@ -165,7 +165,11 @@ class VelbusConfigFlow(ConfigFlow, domain=DOMAIN):
         ports = await usb.async_scan_serial_ports(self.hass)
         identity = _port_identity(ports, device)
         for port in ports:
-            if _port_identity(ports, port.device) == identity and port.serial_number:
+            if (
+                isinstance(port, USBDevice)
+                and _port_identity(ports, port.device) == identity
+                and port.serial_number
+            ):
                 return port.serial_number
         return None
 
