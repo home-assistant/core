@@ -38,6 +38,9 @@
     "dataset_changed": {
       "message": "The Thread dataset was changed while the border router was being prepared. Try again."
     },
+    "dataset_propagating": {
+      "message": "This network is still mid-change: a pending dataset sent from Home Assistant has {remaining} seconds of its delay left. Wait for it to complete, then try again."
+    },
     "invalid_channel": {
       "message": "The channel must be between 11 and 26, not {channel}."
     },
