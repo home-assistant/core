@@ -18,7 +18,9 @@ from .dataset_store import (
     dataset_extended_pan_id,
 )
 from .pending_dataset import (
+    PropagationWindows,
     async_get_dataset_lock,
+    async_get_propagation_windows,
     async_run_dataset_change,
     async_setup_dataset_changes,
 )
@@ -28,11 +30,13 @@ __all__ = [
     "DOMAIN",
     "DatasetAddResult",
     "DatasetEntry",
+    "PropagationWindows",
     "async_add_dataset",
     "async_get_dataset",
     "async_get_dataset_lock",
     "async_get_dataset_source",
     "async_get_preferred_dataset",
+    "async_get_propagation_windows",
     "async_get_store",
     "async_run_dataset_change",
     "async_update_dataset",
