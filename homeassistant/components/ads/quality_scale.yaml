@@ -26,7 +26,7 @@ rules:
   entity-event-setup: done
   entity-unique-id:
     status: todo
-    comment: Switches added in the UI use their subentry ID. YAML entities still use the ADS variable name, which changes when the entity is pointed at another variable.
+    comment: Switches added in the UI use their subentry and component IDs. YAML entities still use the ADS variable name, which changes when the entity is pointed at another variable.
   has-entity-name:
     status: todo
     comment: Switches added in the UI are named by their device. YAML entities are not yet.

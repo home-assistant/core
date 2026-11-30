@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 import pyads
 
-from homeassistant.const import Platform
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -78,10 +77,8 @@ CONF_ADS_TYPE = "adstype"
 # platform, as MQTT models them.
 SUBENTRY_TYPE_DEVICE = "device"
 CONF_COMPONENTS = "components"
-# The platforms a device's entity can be created for in the UI.
-SUBENTRY_PLATFORMS = [Platform.SWITCH]
 
-# Symbol types the PLC reports for a variable a switch can write.
+# Symbol types the PLC reports for a variable that holds a BOOL.
 BOOL_SYMBOL_TYPES = frozenset({"BOOL", "BIT"})
 # Elementary IEC 61131-3 types the PLC reports. A variable of one of these is
 # known not to be a BOOL; anything else, such as an alias or a structure, may

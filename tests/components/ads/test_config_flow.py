@@ -1,6 +1,6 @@
 """Test the ADS config flow."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -9,15 +9,27 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.ads.const import DOMAIN
+from homeassistant.components.ads.forms import (
+    FORMS,
+    EntityForm,
+    SettingField,
+    VariableField,
+    VariableKind,
+)
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
     SOURCE_USER,
     ConfigEntryState,
     ConfigSubentryDataWithId,
 )
-from homeassistant.const import CONF_DEVICE, CONF_IP_ADDRESS, CONF_PORT
+from homeassistant.const import CONF_DEVICE, CONF_IP_ADDRESS, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+)
 
 from . import ADS_CONFIG
 from .const import (
@@ -396,19 +408,13 @@ def loaded_entry(hass: HomeAssistant, mock_hub: MagicMock) -> MockConfigEntry:
 async def _async_start_switch_flow(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> dict[str, Any]:
-    """Start adding a device and pick a switch as its entity."""
+    """Start adding a device, whose only type is a switch so far."""
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "device"), context={"source": SOURCE_USER}
     )
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "user"
-    assert result["menu_options"] == ["switch"]
-
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"next_step_id": "switch"}
-    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "switch"
+    assert result["errors"] == {}
     return result
 
 
@@ -458,8 +464,7 @@ async def test_switch_subentry_flow_wrong_type(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"adsvar": "wrong_type"}
-    assert result["description_placeholders"] == {"type": symbol_type}
+    assert result["errors"] == {"adsvar": "not_bool"}
 
     mock_hub.get_symbol_type.return_value = "BOOL"
     result = await hass.config_entries.subentries.async_configure(
@@ -629,3 +634,148 @@ async def test_switch_subentry_reconfigure(
     }
     mock_reload.assert_called_once_with(entry.entry_id)
     mock_hub.get_symbol_type.assert_called_once_with("GVL.bFan")
+
+
+async def test_device_type_choice(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry
+) -> None:
+    """Test the device type is asked for once there is more than one."""
+    with patch.dict(FORMS, {Platform.VALVE: EntityForm(fields=())}):
+        result = await hass.config_entries.subentries.async_init(
+            (loaded_entry.entry_id, "device"), context={"source": SOURCE_USER}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "user"
+
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"platform": "switch"}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "switch"
+
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], SWITCH_INPUT
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    (subentry,) = loaded_entry.subentries.values()
+    assert _component(subentry) == {"platform": "switch", "adsvar": SWITCH_VAR}
+
+
+def _check_inverted_state(values: Mapping[str, Any]) -> dict[str, str]:
+    """Return an error for a state variable that is also inverted."""
+    if "adsvar_state" in values and "invert" in values:
+        return {"invert": "unknown"}
+    return {}
+
+
+# A form with a section, as types with more than one variable have.
+SECTION_FORM = EntityForm(
+    fields=(
+        VariableField(key="adsvar", kind=VariableKind.BOOL, required=True),
+        VariableField(key="adsvar_state", kind=VariableKind.BOOL, section="advanced"),
+        SettingField(key="invert", selector=BooleanSelector(), section="advanced"),
+        SettingField(
+            key="delay",
+            selector=NumberSelector(NumberSelectorConfig(min=0, max=10)),
+            section="advanced",
+        ),
+    ),
+    check=_check_inverted_state,
+)
+
+
+@pytest.fixture
+def section_form() -> Generator[None]:
+    """Give the switch a form with a section."""
+    with patch.dict(FORMS, {Platform.SWITCH: SECTION_FORM}):
+        yield
+
+
+@pytest.mark.usefixtures("section_form")
+async def test_section_form(hass: HomeAssistant, loaded_entry: MockConfigEntry) -> None:
+    """Test a section is stored flat, without the fields left empty."""
+    result = await _async_start_switch_flow(hass, loaded_entry)
+    assert result["data_schema"].schema["advanced"].options == {"collapsed": True}
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            **SWITCH_INPUT,
+            "advanced": {"adsvar_state": "GVL.bState", "invert": False, "delay": 0},
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    (subentry_id, subentry) = next(iter(loaded_entry.subentries.items()))
+    assert _component(subentry) == {
+        "platform": "switch",
+        "adsvar": SWITCH_VAR,
+        "adsvar_state": "GVL.bState",
+        "delay": 0,
+    }
+
+    # The section opens by itself when one of its fields is set.
+    result = await loaded_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    advanced = result["data_schema"].schema["advanced"]
+    assert advanced.options == {"collapsed": False}
+    assert {key: key.description for key in advanced.schema.schema} == {
+        "adsvar_state": {"suggested_value": "GVL.bState"},
+        "invert": None,
+        "delay": {"suggested_value": 0},
+    }
+
+
+@pytest.mark.usefixtures("section_form")
+async def test_section_form_reports_every_error(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry, mock_hub: MagicMock
+) -> None:
+    """Test wrong types and a wrong combination are reported together."""
+    mock_hub.get_symbol_type.return_value = "INT"
+    result = await _async_start_switch_flow(hass, loaded_entry)
+    user_input = {
+        **SWITCH_INPUT,
+        "advanced": {"adsvar_state": "GVL.bState", "invert": True},
+    }
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {
+        "adsvar": "not_bool",
+        "adsvar_state": "not_bool",
+        "invert": "unknown",
+    }
+
+    mock_hub.get_symbol_type.return_value = "BOOL"
+    user_input["advanced"]["invert"] = False
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("section_form")
+async def test_section_form_confirms_each_problem(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry, mock_hub: MagicMock
+) -> None:
+    """Test a missing variable and an unknown type are each confirmed."""
+    mock_hub.get_symbol_type.side_effect = [pyads.ADSError(err_code=1808), "T_Flag"]
+    result = await _async_start_switch_flow(hass, loaded_entry)
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {**SWITCH_INPUT, "advanced": {"adsvar_state": "GVL.bState"}},
+    )
+    assert result["step_id"] == "confirm_not_found"
+    assert result["description_placeholders"] == {"adsvar": SWITCH_VAR}
+
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "confirm_unknown_type"
+    assert result["description_placeholders"] == {
+        "adsvar": "GVL.bState",
+        "type": "T_Flag",
+    }
+
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY

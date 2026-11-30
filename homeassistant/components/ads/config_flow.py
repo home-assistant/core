@@ -1,6 +1,6 @@
 """Config flow for the ADS integration."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import partial
 import logging
 from typing import Any, override
@@ -27,18 +27,20 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import callback
-from homeassistant.helpers.selector import TextSelector
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
 from .const import (
-    BOOL_SYMBOL_TYPES,
-    CONF_ADS_VAR,
     CONF_COMPONENTS,
     DEFAULT_PORT,
     DOMAIN,
     ELEMENTARY_SYMBOL_TYPES,
-    SUBENTRY_PLATFORMS,
     SUBENTRY_TYPE_DEVICE,
 )
+from .forms import FORMS, SYMBOL_TYPES, VariableField
 from .hub import AdsConfigEntry, check_reachable
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,15 +53,6 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
     }
 )
 
-
-STEP_ENTITY_DATA_SCHEMA = probatio.Schema(
-    {
-        # The device is the user's own; nothing on the PLC names it.
-        # pylint: disable-next=home-assistant-config-flow-name-field
-        probatio.Required(CONF_NAME): TextSelector(),
-        probatio.Required(CONF_ADS_VAR): TextSelector(),
-    }
-)
 
 # ADS error code for a variable the device does not know.
 ADS_ERROR_SYMBOL_NOT_FOUND = 1808
@@ -223,6 +216,11 @@ def _base_symbol_type(symbol_type: str) -> str:
     return symbol_type.partition("(")[0].strip().upper()
 
 
+def _join(names: Iterable[str]) -> str:
+    """Return names for a sentence that sets the placeholder in code style."""
+    return "`, `".join(names)
+
+
 class AdsDeviceSubentryFlow(ConfigSubentryFlow):
     """Add or change a device made of entities for PLC variables.
 
@@ -234,15 +232,37 @@ class AdsDeviceSubentryFlow(ConfigSubentryFlow):
     _name: str
     _component_id: str
     _component: dict[str, Any]
-    # Shown by the step that asks to save the variable unchecked.
-    _confirm_placeholders: dict[str, str]
+    # The steps still to ask before saving unchecked variables, with their
+    # placeholders.
+    _confirm_steps: list[tuple[str, dict[str, str]]]
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Ask what kind of entity the device has."""
+        """Ask what kind of entity the device has, then show its form."""
+        if user_input is not None:
+            return await self._async_start(Platform(user_input[CONF_PLATFORM]))
+        if len(FORMS) == 1:
+            return await self._async_start(next(iter(FORMS)))
+        return self.async_show_form(
+            step_id="user",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_PLATFORM): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(FORMS),
+                            mode=SelectSelectorMode.DROPDOWN,
+                            translation_key="platform",
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def _async_start(self, platform: Platform) -> SubentryFlowResult:
+        """Show the empty form of a new entity."""
         self._component_id = uuid4().hex
-        return self.async_show_menu(step_id="user", menu_options=SUBENTRY_PLATFORMS)
+        return await self._async_step_platform(platform, None)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -253,124 +273,158 @@ class AdsDeviceSubentryFlow(ConfigSubentryFlow):
         self._component_id, component = next(
             iter(subentry.data[CONF_COMPONENTS].items())
         )
-        return await self._async_step_platform(component[CONF_PLATFORM], None)
+        return await self._async_step_platform(Platform(component[CONF_PLATFORM]), None)
 
     async def async_step_switch(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Ask for the switch's name and variable."""
+        """Ask for the switch's name and variables."""
         return await self._async_step_platform(Platform.SWITCH, user_input)
 
     async def _async_step_platform(
         self, platform: Platform, user_input: dict[str, Any] | None
     ) -> SubentryFlowResult:
-        """Ask for the name and variable of an entity of the platform."""
+        """Ask for the name and variables of an entity of the platform."""
+        form = FORMS[platform]
         errors: dict[str, str] = {}
-        placeholders: dict[str, str] = {}
 
         if user_input is not None:
+            values = form.flatten(user_input)
             self._name = user_input[CONF_NAME]
-            self._component = {
-                CONF_PLATFORM: platform,
-                CONF_ADS_VAR: user_input[CONF_ADS_VAR],
+            self._component = {CONF_PLATFORM: platform, **values}
+            variables = {
+                field: values[field.key]
+                for field in form.fields
+                if isinstance(field, VariableField) and field.key in values
             }
-            self._confirm_placeholders = {"adsvar": user_input[CONF_ADS_VAR]}
             try:
-                unverified_step = await self._async_check_variable(
-                    user_input[CONF_ADS_VAR]
-                )
-            except _WrongTypeError as err:
-                errors[CONF_ADS_VAR] = "wrong_type"
-                placeholders["type"] = err.symbol_type
+                errors = await self._async_check_variables(variables)
             except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                if unverified_step is None:
-                    return self._async_finish()
-                return await self._async_step_confirm(unverified_step, None)
+                # Report every problem of the form at once.
+                if form.check is not None:
+                    errors |= form.check(values)
+                if not errors:
+                    return self._async_confirm_or_finish()
 
-        suggested_values = user_input
-        if suggested_values is None and self.source == SOURCE_RECONFIGURE:
+        suggested_values = user_input or {}
+        if user_input is None and self.source == SOURCE_RECONFIGURE:
             subentry = self._get_reconfigure_subentry()
-            component = subentry.data[CONF_COMPONENTS][self._component_id]
             suggested_values = {
                 CONF_NAME: subentry.title,
-                CONF_ADS_VAR: component[CONF_ADS_VAR],
+                **form.nest(subentry.data[CONF_COMPONENTS][self._component_id]),
             }
 
         return self.async_show_form(
             step_id=platform,
             data_schema=self.add_suggested_values_to_schema(
-                STEP_ENTITY_DATA_SCHEMA, suggested_values
+                form.build_schema(suggested_values), suggested_values
             ),
             errors=errors,
-            description_placeholders=placeholders,
         )
 
-    async def _async_check_variable(self, ads_var: str) -> str | None:
-        """Check the variable is a BOOL on the PLC.
+    async def _async_check_variables(
+        self, variables: Mapping[VariableField, str]
+    ) -> dict[str, str]:
+        """Check each variable is of the kind its field needs on the PLC.
 
-        Returns None when it is, or the step that asks to save it unchecked.
-        Raises _WrongTypeError when it is known to be something else.
+        Returns the errors of the fields whose variable is known to be of another
+        type. Variables that could not be checked get a step that asks to save
+        them anyway.
         """
+        self._confirm_steps = []
+        all_variables = _join(variables.values())
         entry: AdsConfigEntry = self._get_entry()
         if entry.state is not ConfigEntryState.LOADED:
-            return "confirm_not_loaded"
-        try:
-            symbol_type = await self.hass.async_add_executor_job(
-                entry.runtime_data.get_symbol_type, ads_var
+            self._confirm_steps = [("confirm_not_loaded", {"adsvar": all_variables})]
+            return {}
+        errors: dict[str, str] = {}
+        not_found: list[str] = []
+        unknown: dict[str, str] = {}
+        for field, ads_var in variables.items():
+            try:
+                symbol_type = await self.hass.async_add_executor_job(
+                    entry.runtime_data.get_symbol_type, ads_var
+                )
+            except (pyads.ADSError, RuntimeError) as err:
+                if (
+                    isinstance(err, pyads.ADSError)
+                    and err.err_code == ADS_ERROR_SYMBOL_NOT_FOUND
+                ):
+                    not_found.append(ads_var)
+                    continue
+                # The PLC does not answer, or the AMS router refuses the request.
+                self._confirm_steps = [
+                    (
+                        "confirm_cannot_connect",
+                        {"adsvar": all_variables, "error": str(err)},
+                    )
+                ]
+                return errors
+            base_type = _base_symbol_type(symbol_type)
+            if base_type in SYMBOL_TYPES[field.kind]:
+                continue
+            if base_type in ELEMENTARY_SYMBOL_TYPES:
+                errors[field.key] = f"not_{field.kind}"
+            else:
+                unknown[ads_var] = symbol_type
+        if not_found:
+            self._confirm_steps.append(
+                ("confirm_not_found", {"adsvar": _join(not_found)})
             )
-        except pyads.ADSError as err:
-            if err.err_code == ADS_ERROR_SYMBOL_NOT_FOUND:
-                return "confirm_not_found"
-            self._confirm_placeholders["error"] = str(err)
-            return "confirm_cannot_connect"
-        except RuntimeError as err:
-            # The AMS router refusing the request.
-            self._confirm_placeholders["error"] = str(err)
-            return "confirm_cannot_connect"
-        base_type = _base_symbol_type(symbol_type)
-        if base_type in BOOL_SYMBOL_TYPES:
-            return None
-        if base_type in ELEMENTARY_SYMBOL_TYPES:
-            raise _WrongTypeError(symbol_type)
-        self._confirm_placeholders["type"] = symbol_type
-        return "confirm_unknown_type"
+        if unknown:
+            self._confirm_steps.append(
+                (
+                    "confirm_unknown_type",
+                    {"adsvar": _join(unknown), "type": _join(unknown.values())},
+                )
+            )
+        return errors
 
-    async def _async_step_confirm(
-        self, step_id: str, user_input: dict[str, Any] | None
-    ) -> SubentryFlowResult:
-        """Ask whether to save a variable that could not be checked."""
-        if user_input is not None:
+    @callback
+    def _async_confirm_or_finish(self) -> SubentryFlowResult:
+        """Ask about the next unchecked variables, or save the device."""
+        if not self._confirm_steps:
             return self._async_finish()
+        step_id, placeholders = self._confirm_steps[0]
         return self.async_show_form(
-            step_id=step_id, description_placeholders=self._confirm_placeholders
+            step_id=step_id, description_placeholders=placeholders
         )
+
+    @callback
+    def _async_step_confirm(
+        self, user_input: dict[str, Any] | None
+    ) -> SubentryFlowResult:
+        """Go on once the user accepts the unchecked variables."""
+        if user_input is not None:
+            self._confirm_steps.pop(0)
+        return self._async_confirm_or_finish()
 
     async def async_step_confirm_not_loaded(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Ask to save the entity while the connection is not set up."""
-        return await self._async_step_confirm("confirm_not_loaded", user_input)
+        return self._async_step_confirm(user_input)
 
     async def async_step_confirm_not_found(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Ask to save an entity for a variable the PLC does not know."""
-        return await self._async_step_confirm("confirm_not_found", user_input)
+        return self._async_step_confirm(user_input)
 
     async def async_step_confirm_cannot_connect(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Ask to save the entity while the PLC does not answer."""
-        return await self._async_step_confirm("confirm_cannot_connect", user_input)
+        return self._async_step_confirm(user_input)
 
     async def async_step_confirm_unknown_type(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Ask to save an entity for a variable whose type is not a known BOOL."""
-        return await self._async_step_confirm("confirm_unknown_type", user_input)
+        """Ask to save an entity for a variable of an unconfirmed type."""
+        return self._async_step_confirm(user_input)
 
     @callback
     def _async_finish(self) -> SubentryFlowResult:
@@ -384,11 +438,3 @@ class AdsDeviceSubentryFlow(ConfigSubentryFlow):
                 data=data,
             )
         return self.async_create_entry(title=self._name, data=data)
-
-
-class _WrongTypeError(Exception):
-    """The variable is known to be a type a switch cannot write."""
-
-    def __init__(self, symbol_type: str) -> None:
-        super().__init__(symbol_type)
-        self.symbol_type = symbol_type
