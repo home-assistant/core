@@ -11,3 +11,4 @@ def test_elevation_sensor_description() -> None:
         if description.translation_key == "elevation"
     )
     assert elevation_sensor.key == "elevation"
+    
