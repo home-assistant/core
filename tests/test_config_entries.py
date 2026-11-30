@@ -11544,6 +11544,14 @@ def _stored_entry(
     }
 
 
+def _removed_entries(remove_entry: AsyncMock) -> list[tuple[str, str, dict[str, Any]]]:
+    """Return entry_id, domain and data of entries passed to async_remove_entry."""
+    return [
+        (call.args[1].entry_id, call.args[1].domain, dict(call.args[1].data))
+        for call in remove_entry.call_args_list
+    ]
+
+
 @pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
 async def test_load_unique_id_collisions(
     hass: HomeAssistant,
@@ -11555,6 +11563,11 @@ async def test_load_unique_id_collisions(
     """Test only the highest ranked stored entry with a unique_id is loaded."""
     hass.config.config_dir = str(tmp_path)
     (tmp_path / ".storage").mkdir()
+    remove_entry = AsyncMock()
+    failing_remove_entry = AsyncMock(side_effect=Exception("Boom"))
+    for domain in ("test", "test2", "test3", "test5", "marketplace"):
+        mock_integration(hass, MockModule(domain, async_remove_entry=remove_entry))
+    mock_integration(hass, MockModule("test4", async_remove_entry=failing_remove_entry))
     ignore = config_entries.SOURCE_IGNORE
     stored_entries = [
         _stored_entry("a1", "test", "uid"),
@@ -11623,6 +11636,17 @@ async def test_load_unique_id_collisions(
     }
     assert backup_path.stat().st_mode & 0o777 == 0o600
 
+    # The integration removes discarded entries which are not ignored, an
+    # exception is logged and does not stop the removal
+    assert _removed_entries(remove_entry) == [
+        ("a2", "test", {"host": "a2"}),
+        ("d4", "test3", {"host": "d4"}),
+        ("g1", "test5", {"host": "g1"}),
+        ("e2", "marketplace", {"host": "e2"}),
+    ]
+    assert _removed_entries(failing_remove_entry) == [("f1", "test4", {"host": "f1"})]
+    assert "Error calling entry remove callback Title f1 for test4" in caplog.text
+
     assert [
         record.getMessage()
         for record in caplog.records
@@ -11665,6 +11689,8 @@ async def test_load_unique_id_collisions_backup_fails(
     """Test colliding entries are kept in storage when they can't be backed up."""
     # There is no .storage directory to write the backup to
     hass.config.config_dir = str(tmp_path)
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
     stored_entries = [
         _stored_entry("a1", "test", "uid"),
         _stored_entry("a2", "test", "uid"),
@@ -11687,6 +11713,7 @@ async def test_load_unique_id_collisions_backup_fails(
         "backed up to"
     ) in caplog.text
     assert not issue_registry.issues
+    remove_entry.assert_not_called()
 
     # A later save keeps the entry which was not loaded
     manager.async_update_entry(manager.async_get_entry("a1"), title="New title")
@@ -11710,6 +11737,8 @@ async def test_load_unique_id_collisions_finish_at_started(
     """Test colliding entries are backed up and removed once started."""
     hass.config.config_dir = str(tmp_path)
     (tmp_path / ".storage").mkdir()
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
     # Registry entries are created through config entries known to hass
     registry_entries = {}
     for entry_id in ("a1", "a2"):
@@ -11758,6 +11787,7 @@ async def test_load_unique_id_collisions_finish_at_started(
     assert not backup_path.exists()
     assert "has the same unique id" not in caplog.text
     assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id) is None
+    remove_entry.assert_not_called()
     for device_id, *entity_ids in registry_entries.values():
         assert device_registry.async_get(device_id) is not None
         for entity_id in entity_ids:
@@ -11776,6 +11806,7 @@ async def test_load_unique_id_collisions_finish_at_started(
     await hass.async_block_till_done()
     assert not backup_path.exists()
     assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id) is None
+    remove_entry.assert_not_called()
 
     hass.set_state(CoreState.running)
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
@@ -11787,6 +11818,7 @@ async def test_load_unique_id_collisions_finish_at_started(
     assert "Config entry 'Title a2' (a2) of integration test was removed" in (
         caplog.text
     )
+    assert _removed_entries(remove_entry) == [("a2", "test", {"host": "a2"})]
     assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id)
     device_id, *entity_ids = registry_entries["a1"]
     assert device_registry.async_get(device_id) is not None
@@ -11815,6 +11847,8 @@ async def test_load_unique_id_collisions_recovery_mode(
     setattr(hass.config, mode, True)
     hass.config.config_dir = str(tmp_path)
     (tmp_path / ".storage").mkdir()
+    remove_entry = AsyncMock()
+    mock_integration(hass, MockModule("test", async_remove_entry=remove_entry))
     hass_storage[config_entries.STORAGE_KEY] = {
         "version": config_entries.STORAGE_VERSION,
         "minor_version": config_entries.STORAGE_VERSION_MINOR,
@@ -11828,6 +11862,7 @@ async def test_load_unique_id_collisions_recovery_mode(
 
     manager = config_entries.ConfigEntries(hass, {})
     await manager.async_initialize()
+    await hass.async_block_till_done()
 
     assert manager.async_entry_ids() == ["a1", "a2"]
     assert not list((tmp_path / ".storage").iterdir())
@@ -11837,6 +11872,7 @@ async def test_load_unique_id_collisions_recovery_mode(
         for _, issue_id in issue_registry.issues
         if issue_id.startswith("config_entry_unique_id_collisions_removed")
     ]
+    remove_entry.assert_not_called()
 
 
 async def test_context_no_leak(hass: HomeAssistant) -> None:

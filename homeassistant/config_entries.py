@@ -2524,29 +2524,7 @@ class ConfigEntries:
                 replaced_entry = existing_entry
                 del entries[replaced_entry.entry_id]
 
-            config_entry = ConfigEntry(
-                created_at=datetime.fromisoformat(entry["created_at"]),
-                data=entry["data"],
-                disabled_by=try_parse_enum(ConfigEntryDisabler, entry["disabled_by"]),
-                discovery_keys=MappingProxyType(
-                    {
-                        domain: tuple(DiscoveryKey.from_json_dict(key) for key in keys)
-                        for domain, keys in entry["discovery_keys"].items()
-                    }
-                ),
-                domain=entry_domain,
-                entry_id=entry_id,
-                minor_version=entry["minor_version"],
-                modified_at=datetime.fromisoformat(entry["modified_at"]),
-                options=entry["options"],
-                pref_disable_new_entities=entry["pref_disable_new_entities"],
-                pref_disable_polling=entry["pref_disable_polling"],
-                source=entry["source"],
-                subentries_data=entry["subentries"],
-                title=entry["title"],
-                unique_id=entry["unique_id"],
-                version=entry["version"],
-            )
+            config_entry = _config_entry_from_storage(entry, entry_domain)
             entries[entry_id] = config_entry
             if replaced_entry is not None:
                 removed_entries.append(
@@ -3235,6 +3213,10 @@ class ConfigEntries:
             return
 
         for entry, kept_entry in removed_entries:
+            removed_entry = _config_entry_from_storage(entry, kept_entry.domain)
+            async with removed_entry.setup_lock:
+                await removed_entry.async_remove(self.hass)
+        for entry, kept_entry in removed_entries:
             self._async_clear_registries(entry["entry_id"], kept_entry.domain)
         ir.async_create_issue(
             self.hass,
@@ -3362,6 +3344,35 @@ class ConfigEntries:
                     )
 
                     break  # Only create one issue per domain
+
+
+def _config_entry_from_storage(entry: dict[str, Any], domain: str) -> ConfigEntry:
+    """Create a config entry from a stored entry."""
+    return ConfigEntry(
+        created_at=datetime.fromisoformat(entry["created_at"]),
+        data=entry["data"],
+        disabled_by=try_parse_enum(ConfigEntryDisabler, entry["disabled_by"]),
+        discovery_keys=MappingProxyType(
+            {
+                discovery_domain: tuple(
+                    DiscoveryKey.from_json_dict(key) for key in keys
+                )
+                for discovery_domain, keys in entry["discovery_keys"].items()
+            }
+        ),
+        domain=domain,
+        entry_id=entry["entry_id"],
+        minor_version=entry["minor_version"],
+        modified_at=datetime.fromisoformat(entry["modified_at"]),
+        options=entry["options"],
+        pref_disable_new_entities=entry["pref_disable_new_entities"],
+        pref_disable_polling=entry["pref_disable_polling"],
+        source=entry["source"],
+        subentries_data=entry["subentries"],
+        title=entry["title"],
+        unique_id=entry["unique_id"],
+        version=entry["version"],
+    )
 
 
 def _colliding_entry_rank(entry: dict[str, Any]) -> tuple[bool, bool, datetime]:

@@ -634,7 +634,7 @@
       "fix_flow": {
         "step": {
           "confirm": {
-            "description": "Some config entries had the same unique ID as another config entry of the same integration. This is not supported, so only one config entry of each group was kept. The following config entries were removed:\n{entries}\n\nThe removed config entries were backed up to `{backup_path}`. Set up the integration again if you need a removed config entry.\n\nSelect **Submit** below to confirm you have noted this.",
+            "description": "Some config entries had the same unique ID as another config entry of the same integration. This is not supported, so only one config entry of each group was kept. The following config entries were removed:\n{entries}\n\nCheck that the remaining config entry of each listed integration still works as expected, and reconfigure it or set it up again if it does not.\n\nThe removed config entries were backed up to `{backup_path}`. Set up the integration again if you need a removed config entry.\n\nSelect **Submit** below to confirm you have noted this.",
             "title": "[%key:component::homeassistant::issues::config_entry_unique_id_collisions_removed::title%]"
           }
         }
