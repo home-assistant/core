@@ -1452,6 +1452,67 @@ async def test_remove_device_of_tracked_household(
     )
 
 
+async def test_remove_device_waiting_for_lock_during_unload(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_access_token: str,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a removal that waits for the household lock through an unload is refused."""
+    assert await async_setup_component(hass, "config", {})
+    refresh_token = hass.auth.async_validate_access_token(hass_access_token)
+    assert refresh_token is not None
+    client = mock_engie_client.return_value
+    client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
+    await setup_entry(hass, mock_config_entry)
+    await _change_agreements(hass, freezer, client, build_relations())
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN), mock_config_entry.entry_id
+    )
+    assert device is not None
+
+    release = asyncio.Event()
+    retry_started = asyncio.Event()
+
+    async def _slow_contracts(_ban: str) -> EnergyContractsResponse:
+        retry_started.set()
+        await release.wait()
+        return build_contracts()
+
+    client.async_get_energy_contracts.side_effect = _slow_contracts
+    freezer.tick(CONTRACTS_RETRY_INTERVAL)
+    async_fire_time_changed(hass)
+    await retry_started.wait()
+    ws_client = await hass_ws_client(
+        hass, hass.auth.async_create_access_token(refresh_token)
+    )
+
+    await ws_client.send_json_auto_id(
+        {
+            "type": "config/device_registry/remove_config_entry",
+            "config_entry_id": mock_config_entry.entry_id,
+            "device_id": device.id,
+        }
+    )
+    await ws_client.send_json_auto_id({"type": "ping"})
+    assert (await ws_client.receive_json())["type"] == "pong"
+    mock_config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+    release.set()
+    response = await ws_client.receive_json()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    assert not response["success"]
+    assert response["error"]["translation_key"] == "remove_device_not_loaded"
+    assert OFFTAKE_TOTAL_HOURS_UNIQUE_ID in _unique_ids(
+        entity_registry, mock_config_entry, BAN
+    )
+
+
 @pytest.mark.usefixtures("frozen_afternoon")
 async def test_new_dynamic_agreement_adds_epex_entities(
     hass: HomeAssistant,
