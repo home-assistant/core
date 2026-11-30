@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 import logging
-from typing import Any, Self, override
+from typing import TYPE_CHECKING, Any, Self, override
 
 import pizone
 from pizone.discovery import SCAN_TIMEOUT
@@ -311,13 +311,14 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_devices_found")
 
         device_uid = model.split(" ", 1)[1]
-        self._async_bind_legacy_entry(device_uid)
+        self._async_abort_if_recovery_mode()
 
         # async_set_unique_id + _abort_if_unique_id_configured handles both existing
         # entries (including SOURCE_IGNORE) and stale in-progress flows for this UID.
         # A direct async_entry_for_domain_unique_id pre-check would miss the
         # flow-deduplication side effect of async_set_unique_id(raise_on_progress=True).
         await self.async_set_unique_id(device_uid)
+        self._async_bind_legacy_entry(device_uid)
         self._abort_if_unique_id_configured()
 
         # A HomeKit advertisement implies a specific UID is on the LAN.  Wait for it.
@@ -359,7 +360,8 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle fan-out, YAML import secondaries, and runtime discovery."""
         uid = self.context["unique_id"]
-        assert uid is not None
+        if TYPE_CHECKING:
+            assert uid is not None
         self._async_bind_legacy_entry(uid)
         host = discovery_info[CONF_HOST]
         await self.async_set_unique_id(uid)
@@ -435,7 +437,13 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         if (
             legacy := async_bind_legacy_entry(self.hass, uid)
         ) and legacy.unique_id != uid:
-            raise AbortFlow("already_configured")
+            raise AbortFlow(
+                "legacy_entry_conflict",
+                description_placeholders={
+                    "entry_title": legacy.title,
+                    "controller_uid": uid,
+                },
+            )
 
     @callback
     def _async_user_candidates(self) -> list[_ShelfCandidate]:
