@@ -56,18 +56,17 @@ def _parse_test_module(
     module_name: str = _MODULE_NAME,
     init: str = _SETUP_ENTRY_ONLY,
     config_flow: bool = True,
+    domain: str = "test_integration",
 ) -> nodes.Module:
     """Create a fake integration and parse a test module for it."""
-    integration_dir = tmp_path / "homeassistant" / "components" / "test_integration"
+    integration_dir = tmp_path / "homeassistant" / "components" / domain
     integration_dir.mkdir(parents=True)
     (integration_dir / "__init__.py").write_text(init)
     (integration_dir / "manifest.json").write_text(
-        json.dumps({"domain": "test_integration", "config_flow": config_flow})
+        json.dumps({"domain": domain, "config_flow": config_flow})
     )
     root_node = astroid.parse(source, module_name)
-    root_node.file = str(
-        tmp_path / "tests" / "components" / "test_integration" / "test_init.py"
-    )
+    root_node.file = str(tmp_path / "tests" / "components" / domain / "test_init.py")
     return root_node
 
 
@@ -221,6 +220,26 @@ def test_integration_not_checked(
     """Test integrations without a config flow or with YAML are not checked."""
     root_node = _parse_test_module(
         tmp_path, _SETUP_WITH_DOMAIN, init=init, config_flow=config_flow
+    )
+
+    with assert_no_messages(linter):
+        walk_checker(linter, checker, root_node)
+
+
+def test_integration_loaded_without_entry(
+    linter: UnittestLinter,
+    checker: SetupComponentConfigEntry,
+    tmp_path: Path,
+) -> None:
+    """Test integrations that are loaded without a config entry are skipped."""
+    root_node = _parse_test_module(
+        tmp_path,
+        """
+async def test_setup(hass):
+    assert await async_setup_component(hass, "sun", {})
+""",
+        module_name="tests.components.sun.test_init",
+        domain="sun",
     )
 
     with assert_no_messages(linter):

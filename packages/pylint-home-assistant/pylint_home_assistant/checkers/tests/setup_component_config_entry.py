@@ -13,6 +13,10 @@ Only modules in ``tests/components/<domain>/`` are checked, and only calls
 that set up ``<domain>`` itself. The integration doesn't accept YAML when its
 ``__init__`` module has no ``async_setup``, or sets ``CONFIG_SCHEMA`` with
 ``cv.config_entry_only_config_schema`` or ``cv.empty_config_schema``.
+
+Integrations that are loaded without a config entry in practice, because
+``default_config``, another integration, or the system sets them up, are
+skipped.
 """
 
 import json
@@ -29,6 +33,24 @@ from pylint_home_assistant.helpers.module_info import is_test_module
 
 _CONFIG_ENTRY_ONLY_SCHEMAS = frozenset(
     {"config_entry_only_config_schema", "empty_config_schema"}
+)
+
+# Integrations that are loaded without a config entry in practice: through
+# default_config, as a dependency of other integrations, or by the system.
+_LOADED_WITHOUT_ENTRY = frozenset(
+    {
+        "bluetooth",
+        "esphome",
+        "file",
+        "homeassistant_connect_zbt2",
+        "homeassistant_sky_connect",
+        "marketplace",
+        "mobile_app",
+        "sun",
+        "thread",
+        "unifi_discovery",
+        "voice_support",
+    }
 )
 
 _config_entry_only_cache: dict[Path, bool] = {}
@@ -143,7 +165,11 @@ class SetupComponentConfigEntry(BaseChecker):
         if not is_test_module(node.name):
             return
         integration_dir = get_tested_integration_dir(node)
-        if integration_dir is not None and _is_config_entry_only(integration_dir):
+        if (
+            integration_dir is not None
+            and integration_dir.name not in _LOADED_WITHOUT_ENTRY
+            and _is_config_entry_only(integration_dir)
+        ):
             self._domain = integration_dir.name
 
     def visit_call(self, node: nodes.Call) -> None:
