@@ -4463,3 +4463,237 @@ async def test_manual_host_stale_owned_card_does_not_replace_verified_uid(
     for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
         hass.config_entries.flow.async_abort(flow["flow_id"])
     await hass.async_block_till_done()
+
+
+def _restore_owner_after_search_observation(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    uid: str,
+    source: str,
+    registered_uids: list[str],
+) -> MockConfigEntry:
+    """Restore ownership only after the test has observed a real offered controller."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=uid,
+        source=source,
+        title="Restored AC",
+        data={"retained": True},
+        options={"retained_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    for registered_uid in registered_uids:
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, registered_uid)}
+        )
+    return entry
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    (
+        "owner_uid",
+        "owner_source",
+        "registered_uids",
+        "selected_uid",
+        "expected_reason",
+        "expected_placeholders",
+        "expected_handoff",
+    ),
+    [
+        pytest.param(
+            DOMAIN,
+            config_entries.SOURCE_USER,
+            ["000000001", "000000002"],
+            "000000001",
+            "legacy_entry_conflict",
+            {"entry_title": "Restored AC", "controller_uid": "000000001"},
+            False,
+            id="selected-uid-became-ambiguous",
+        ),
+        pytest.param(
+            DOMAIN,
+            config_entries.SOURCE_USER,
+            ["000000001", "000000002"],
+            "000000005",
+            "continue_setup",
+            None,
+            True,
+            id="other-healthy-selection-stays-actionable",
+        ),
+        pytest.param(
+            "000000001",
+            config_entries.SOURCE_USER,
+            ["000000001"],
+            "000000001",
+            "already_configured",
+            None,
+            False,
+            id="current-modern-owner-preserved",
+        ),
+        pytest.param(
+            "000000001",
+            config_entries.SOURCE_IGNORE,
+            [],
+            "000000001",
+            "already_configured",
+            None,
+            False,
+            id="current-ignore-preserved",
+        ),
+    ],
+)
+async def test_user_search_selection_reports_current_offered_uid_ownership(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    owner_uid: str,
+    owner_source: str,
+    registered_uids: list[str],
+    selected_uid: str,
+    expected_reason: str,
+    expected_placeholders: dict | None,
+    expected_handoff: bool,
+) -> None:
+    """Changing ownership after the actual selection form cannot claim no discovery."""
+    controllers = [
+        create_mock_controller("000000001", "192.0.2.1"),
+        create_mock_controller("000000005", "192.0.2.5"),
+    ]
+    with patch_discovered_controllers(controllers):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_finish_user_discover(hass, result)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "select_controller"
+    owner = _restore_owner_after_search_observation(
+        hass, device_registry, owner_uid, owner_source, registered_uids
+    )
+    devices_before = {device.id: device for device in device_registry.devices}
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {config_flow.SELECTED_CONTROLLER_UID: selected_uid}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == expected_reason
+    assert result.get("description_placeholders") == expected_placeholders
+    assert bool(result.get("next_flow")) is expected_handoff
+    healthy_handoffs = {
+        (config_entries.FlowType.CONFIG_FLOW, flow["flow_id"])
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        if flow["context"].get("unique_id") == "000000005"
+    }
+    assert result.get("next_flow") in {None, *healthy_handoffs}
+    remove.assert_not_called()
+    assert hass.config_entries.async_entries(DOMAIN) == [owner]
+    assert owner.unique_id == owner_uid
+    assert owner.source == owner_source
+    assert owner.data == {"retained": True}
+    assert owner.options == {"retained_option": True}
+    assert owner.disabled_by is ConfigEntryDisabler.USER
+    assert {device.id: device for device in device_registry.devices} == devices_before
+    assert DOMAIN not in hass.config.components
+    for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_controller")
+@pytest.mark.parametrize(
+    ("reported_uids", "expected_reason", "expected_placeholders", "expected_handoff"),
+    [
+        pytest.param(
+            ["000000001"],
+            "legacy_entry_conflict",
+            {"entry_title": "Restored AC", "controller_uid": "000000001"},
+            False,
+            id="unclaimed-observation-became-ambiguous",
+        ),
+        pytest.param(
+            ["000000001", "000000005"],
+            "continue_setup",
+            None,
+            True,
+            id="other-healthy-observation-stays-actionable",
+        ),
+    ],
+)
+async def test_user_search_reports_ownership_restored_after_unclaimed_response(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_create_discovery: AsyncMock,
+    mock_discovery_service: Mock,
+    reported_uids: list[str],
+    expected_reason: str,
+    expected_placeholders: dict | None,
+    expected_handoff: bool,
+) -> None:
+    """A real initially unclaimed response remains provenance after ownership changes."""
+    await izone_discovery.async_ensure_discovery(hass)
+    report_endpoint = mock_create_discovery.call_args.kwargs["on_endpoint_discovered"]
+    scan_started = asyncio.Event()
+    release_scan = asyncio.Event()
+
+    async def pending_scan() -> None:
+        scan_started.set()
+        await release_scan.wait()
+
+    mock_discovery_service.scan.side_effect = pending_scan
+    try:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_start_user_discover(hass, result)
+        await asyncio.wait_for(scan_started.wait(), 1)
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        for uid in reported_uids:
+            report_endpoint(
+                endpoint_from_controller(create_mock_controller(uid, "192.0.2.1"))
+            )
+        await asyncio.sleep(0)
+        assert {
+            flow["context"].get("unique_id")
+            for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+            if flow["context"].get("source")
+            == config_entries.SOURCE_INTEGRATION_DISCOVERY
+        } == set(reported_uids)
+        owner = _restore_owner_after_search_observation(
+            hass,
+            device_registry,
+            DOMAIN,
+            config_entries.SOURCE_USER,
+            ["000000001", "000000002"],
+        )
+        devices_before = {device.id: device for device in device_registry.devices}
+        with patch.object(hass.config_entries, "async_remove") as remove:
+            release_scan.set()
+            await hass.async_block_till_done(wait_background_tasks=True)
+            result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == expected_reason
+        assert result.get("description_placeholders") == expected_placeholders
+        assert bool(result.get("next_flow")) is expected_handoff
+        healthy_handoffs = {
+            (config_entries.FlowType.CONFIG_FLOW, flow["flow_id"])
+            for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+            if flow["context"].get("unique_id") == "000000005"
+        }
+        assert result.get("next_flow") in {None, *healthy_handoffs}
+        remove.assert_not_called()
+        assert hass.config_entries.async_entries(DOMAIN) == [owner]
+        assert owner.unique_id == DOMAIN
+        assert owner.data == {"retained": True}
+        assert owner.options == {"retained_option": True}
+        assert owner.disabled_by is ConfigEntryDisabler.USER
+        assert {
+            device.id: device for device in device_registry.devices
+        } == devices_before
+        assert DOMAIN not in hass.config.components
+    finally:
+        release_scan.set()
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+            hass.config_entries.flow.async_abort(flow["flow_id"])
+        await hass.async_block_till_done()

@@ -91,7 +91,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     _discovered_controller_uid: str | None = None
     _user_discovery_task: asyncio.Task[None] | None = None
     _user_discovery_failed: bool = False
-    _user_discovery_conflicts: dict[str, str] | None = None
+    _user_discovery_uids: set[str] | None = None
     _update_host_entry: ConfigEntry | None = None
     _update_host: str | None = None
 
@@ -148,19 +148,18 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_run_user_discovery(self) -> None:
         """Scan and wait for the progress step (no unique_id work here)."""
         self._user_discovery_failed = False
-        conflicts: dict[str, str] = {}
-        self._user_discovery_conflicts = conflicts
+        observed_uids: set[str] = set()
+        self._user_discovery_uids = observed_uids
 
         @callback
-        def note_conflict(uid: str, title: str) -> None:
-            conflicts[uid] = title
+        def note_conflict(uid: str, _title: str) -> None:
+            observed_uids.add(uid)
 
         @callback
         def note_endpoint(endpoint: pizone.ControllerEndpoint) -> None:
             if self.hass.config.recovery_mode:
                 return
-            if entry := self._async_unresolved_legacy_entry(endpoint.uid):
-                conflicts[endpoint.uid] = entry.title
+            observed_uids.add(endpoint.uid)
 
         unsubscribe = async_dispatcher_connect(
             self.hass, _SIGNAL_LEGACY_CONFLICT, note_conflict
@@ -292,6 +291,17 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         if selected_uid in self._async_current_ids(include_ignore=True):
             return self.async_abort(reason="already_configured")
+        if (
+            selected_uid in (self._user_discovery_uids or set())
+            or self._async_shelf_candidate_for_uid(selected_uid) is not None
+        ) and (legacy := self._async_unresolved_legacy_entry(selected_uid)) is not None:
+            return self.async_abort(
+                reason="legacy_entry_conflict",
+                description_placeholders={
+                    "entry_title": legacy.title,
+                    "controller_uid": selected_uid,
+                },
+            )
         return self.async_abort(reason="no_devices_found")
 
     async def async_step_manual_host(
@@ -568,10 +578,10 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_current_discovery_conflicts(self) -> dict[str, str]:
-        """Refresh only observed conflict UIDs against current registry ownership."""
+        """Classify only observed UIDs against current registry ownership."""
         return {
             uid: entry.title
-            for uid in self._user_discovery_conflicts or {}
+            for uid in self._user_discovery_uids or set()
             if (entry := self._async_unresolved_legacy_entry(uid)) is not None
         }
 
