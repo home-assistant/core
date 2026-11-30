@@ -1406,3 +1406,14 @@ async def test_add_dataset_discarded_keeps_border_agent(hass: HomeAssistant) -> 
     assert entry.tlv == DATASET_1_LARGER_TIMESTAMP
     assert entry.preferred_border_agent_id == "230C6A1AC57F6F4BE262ACF32E5EF52C"
     assert entry.preferred_extended_address == "AEEB2F594B570BBF"
+
+
+async def test_network_tlvs(hass: HomeAssistant) -> None:
+    """The TLVs stored for a network are found by its extended PAN ID, in any case."""
+    await dataset_store.async_add_dataset(hass, "test", DATASET_1)
+    await dataset_store.async_add_dataset(hass, "test", DATASET_2)
+    store = await dataset_store.async_get_store(hass)
+    xpan = next(iter(store.datasets.values())).extended_pan_id
+
+    assert store.async_network_tlvs(xpan.upper()) == frozenset({DATASET_1})
+    assert store.async_network_tlvs("0102030405060708") == frozenset()
