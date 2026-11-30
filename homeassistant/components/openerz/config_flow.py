@@ -96,11 +96,16 @@ class OpenERZConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle import from configuration.yaml."""
         zip_code = import_config[CONF_ZIP]
         waste_type = import_config[CONF_WASTE_TYPE]
-        await self.async_set_unique_id(f"{zip_code}_{waste_type}")
+        unique_id = f"{zip_code}_{waste_type}"
+        # YAML allowed several sensors with the same postcode and waste type
+        # under different names; give each named sensor its own entry
+        if name := import_config.get(CONF_NAME):
+            unique_id = f"{unique_id}_{name}"
+        await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured()
         # The YAML sensor did not validate its configuration, so neither does
         # the import: any postcode and waste type is imported as before.
         return self.async_create_entry(
-            title=import_config.get(CONF_NAME) or _default_title(zip_code, waste_type),
+            title=name or _default_title(zip_code, waste_type),
             data={CONF_ZIP: zip_code, CONF_WASTE_TYPE: waste_type},
         )

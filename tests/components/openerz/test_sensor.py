@@ -9,8 +9,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant.components.openerz.const import DOMAIN
 from homeassistant.components.openerz.coordinator import SCAN_INTERVAL
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -115,3 +117,34 @@ async def test_yaml_import(
     assert issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
+
+
+async def test_yaml_import_same_zip_and_type(
+    hass: HomeAssistant, mock_openerz_connector: MagicMock
+) -> None:
+    """Test named YAML sensors with the same postcode and waste type are all kept."""
+    yaml_config = {
+        SENSOR_DOMAIN: [
+            {"platform": DOMAIN, "name": "A", "zip": 8001, "waste_type": "paper"},
+            {"platform": DOMAIN, "name": "B", "zip": 8001, "waste_type": "paper"},
+        ]
+    }
+    assert await async_setup_component(hass, SENSOR_DOMAIN, yaml_config)
+    await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert sorted(entry.unique_id for entry in entries) == [
+        "8001_paper_A",
+        "8001_paper_B",
+    ]
+    assert hass.states.get("sensor.a").state == NEXT_PICKUP
+    assert hass.states.get("sensor.b").state == NEXT_PICKUP
+
+    # Importing the same YAML again, as on every restart, adds nothing
+    for platform_config in yaml_config[SENSOR_DOMAIN]:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=platform_config
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2

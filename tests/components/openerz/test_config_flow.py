@@ -117,7 +117,7 @@ async def test_user_flow_already_configured(
         (
             {CONF_ZIP: 8001, CONF_WASTE_TYPE: "paper", CONF_NAME: "Paper"},
             "Paper",
-            "8001_paper",
+            "8001_paper_Paper",
         ),
         ({CONF_ZIP: 8001, CONF_WASTE_TYPE: "paper"}, "Paper 8001", "8001_paper"),
         # Postcodes and waste types the UI does not offer are imported as is
