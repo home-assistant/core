@@ -1507,7 +1507,9 @@ async def test_remove_device_waiting_for_lock_during_unload(
     mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
 
     assert not response["success"]
-    assert response["error"]["translation_key"] == "remove_device_not_loaded"
+    assert response["error"]["message"] == (
+        "ENGIE Belgium is not loaded. Try again once the integration is running"
+    )
     assert OFFTAKE_TOTAL_HOURS_UNIQUE_ID in _unique_ids(
         entity_registry, mock_config_entry, BAN
     )
