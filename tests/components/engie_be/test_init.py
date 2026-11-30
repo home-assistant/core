@@ -989,7 +989,7 @@ async def test_queued_contracts_retry_after_stop_does_nothing(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert client.async_get_energy_contracts.call_count == 2
-    assert "Error" not in caplog.text
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
