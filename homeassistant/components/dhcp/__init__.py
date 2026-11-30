@@ -400,9 +400,9 @@ class DeviceTrackerRegisteredWatcher(WatcherBase):
     @callback
     def _async_process_device_data(self, data: ConnectedDeviceData) -> None:
         """Process a device tracker state."""
-        ip_address = data["ip"]
-        hostname = data["host_name"] or ""
-        mac_address = data["mac"]
+        ip_address = data.ip
+        hostname = data.host_name or ""
+        mac_address = data.mac
 
         if ip_address is None or mac_address is None:
             return

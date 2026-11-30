@@ -3,10 +3,9 @@
 from datetime import timedelta
 from enum import StrEnum
 import logging
-from typing import Final, TypedDict
+from typing import Final
 
 from homeassistant.helpers.deprecation import EnumWithDeprecatedMembers
-from homeassistant.util.signal_type import SignalType
 
 DOMAIN: Final = "device_tracker"
 
@@ -100,16 +99,3 @@ ATTR_SOURCE_TYPE: Final = "source_type"
 ATTR_TRACKING_TYPE: Final = "tracking_type"
 ATTR_CONSIDER_HOME: Final = "consider_home"
 ATTR_IP: Final = "ip"
-
-
-class ConnectedDeviceData(TypedDict):
-    """Data of a connected device registered by a device tracker entity."""
-
-    ip: str | None
-    mac: str | None
-    host_name: str | None
-
-
-CONNECTED_DEVICE_REGISTERED = SignalType[ConnectedDeviceData](
-    "device_tracker_connected_device_registered"
-)

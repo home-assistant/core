@@ -37,7 +37,6 @@ from .const import (
     CONF_NEW_DEVICE_DEFAULTS,
     CONF_SCAN_INTERVAL,
     CONF_TRACK_NEW,
-    CONNECTED_DEVICE_REGISTERED,
     DEFAULT_CONSIDER_HOME,
     DEFAULT_TRACK_NEW,
     DOMAIN,
@@ -45,7 +44,6 @@ from .const import (
     LOGGER,
     PLATFORM_TYPE_LEGACY,
     SCAN_INTERVAL,
-    ConnectedDeviceData,
     DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
     ScannerEntityStateAttribute,
@@ -54,8 +52,10 @@ from .const import (
     TrackingType,
 )
 from .entity import (
+    CONNECTED_DEVICE_REGISTERED,
     BaseScannerEntity,
     BaseTrackerEntity,
+    ConnectedDeviceData,
     ScannerEntity,
     ScannerEntityDescription,
     TrackerEntity,

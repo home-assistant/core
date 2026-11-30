@@ -1,6 +1,7 @@
 """Provide functionality to keep track of devices."""
 
 from collections.abc import Collection
+from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING, Any, final, override
 
@@ -31,12 +32,11 @@ from homeassistant.helpers.entity import CalculatedState, Entity, EntityDescript
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.frame import ReportBehavior, report_usage
 from homeassistant.loader import async_suggest_report_issue
+from homeassistant.util.signal_type import SignalType
 
 from .const import (
     CONF_ASSOCIATED_ZONE,
-    CONNECTED_DEVICE_REGISTERED,
     DOMAIN,
-    ConnectedDeviceData,
     DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
     ScannerEntityStateAttribute,
@@ -46,6 +46,20 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectedDeviceData:
+    """Data of a connected device registered by a device tracker entity."""
+
+    ip: str | None
+    mac: str | None
+    host_name: str | None
+
+
+CONNECTED_DEVICE_REGISTERED = SignalType[ConnectedDeviceData](
+    "device_tracker_connected_device_registered"
+)
 
 
 @callback
