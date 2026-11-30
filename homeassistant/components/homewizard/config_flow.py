@@ -183,15 +183,28 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
         ):
             return self.async_abort(reason="invalid_discovery_parameters")
 
-        self.ip_address = discovery_info.host
+        # Devices can advertise IPv6 addresses next to their IPv4 address.
+        # Prefer the IPv4 address so the configured host stays stable.
+        ipv4_address = next(
+            (
+                address
+                for address in discovery_info.ip_addresses
+                if address.version == 4
+                and not address.is_link_local
+                and not address.is_unspecified
+            ),
+            None,
+        )
+        if ipv4_address is None:
+            return self.async_abort(reason="ipv6_not_supported")
+
+        self.ip_address = str(ipv4_address)
         self.product_type = discovery_info.properties[CONF_PRODUCT_TYPE]
         self.product_name = discovery_info.properties[CONF_PRODUCT_NAME]
         self.serial = discovery_info.properties[CONF_SERIAL]
 
         await self.async_set_unique_id(f"{self.product_type}_{self.serial}")
-        self._abort_if_unique_id_configured(
-            updates={CONF_IP_ADDRESS: discovery_info.host}
-        )
+        self._abort_if_unique_id_configured(updates={CONF_IP_ADDRESS: self.ip_address})
 
         return await self.async_step_discovery_confirm()
 

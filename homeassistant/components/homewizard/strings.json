@@ -5,6 +5,7 @@
       "device_not_supported": "This device is not supported",
       "flow_closed": "The setup was closed before the device was authorized.",
       "invalid_discovery_parameters": "Invalid discovery parameters",
+      "ipv6_not_supported": "IPv6 is not supported.",
       "reauth_enable_api_successful": "Enabling API was successful",
       "unknown_error": "[%key:common::config_flow::error::unknown%]",
       "unsupported_api_version": "Detected unsupported API version",

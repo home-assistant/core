@@ -388,6 +388,77 @@ async def test_discovery_flow_updates_new_ip(
     assert mock_config_entry.data[CONF_IP_ADDRESS] == "1.0.0.127"
 
 
+async def test_discovery_flow_prefers_ipv4_address(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test discovery uses the IPv4 address when an IPv6 address comes first."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address("2001:db8::1"),
+            ip_addresses=[
+                ip_address("2001:db8::1"),
+                ip_address("fe80::1"),
+                ip_address("169.254.1.1"),
+                ip_address("1.0.0.127"),
+            ],
+            port=80,
+            hostname="p1meter-ddeeff.local.",
+            type="",
+            name="",
+            properties={
+                "api_enabled": "1",
+                "path": "/api/v1",
+                "product_name": "P1 Meter",
+                "product_type": "HWE-P1",
+                "serial": "5c2fafabcdef",
+            },
+        ),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    assert mock_config_entry.data[CONF_IP_ADDRESS] == "1.0.0.127"
+
+
+async def test_discovery_flow_aborts_ipv6_only(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test discovery aborts and keeps the entry when only IPv6 is advertised."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address("2001:db8::1"),
+            ip_addresses=[ip_address("2001:db8::1"), ip_address("fe80::1")],
+            port=80,
+            hostname="p1meter-ddeeff.local.",
+            type="",
+            name="",
+            properties={
+                "api_enabled": "1",
+                "path": "/api/v1",
+                "product_name": "P1 Meter",
+                "product_type": "HWE-P1",
+                "serial": "5c2fafabcdef",
+            },
+        ),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "ipv6_not_supported"
+
+    assert mock_config_entry.data[CONF_IP_ADDRESS] == "127.0.0.1"
+
+
 @pytest.mark.usefixtures("mock_homewizardenergy", "mock_setup_entry")
 async def test_manual_flow_ignores_pending_discovery_for_same_device(
     hass: HomeAssistant,
