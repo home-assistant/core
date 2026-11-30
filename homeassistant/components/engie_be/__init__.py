@@ -276,7 +276,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> N
 async def _async_sync_households(
     hass: HomeAssistant, entry: EngieBeConfigEntry
 ) -> None:
-    """Add and remove households to match the business agreements of the account."""
+    """Add and remove households and devices to match the business agreements of the account."""
     runtime_data = entry.runtime_data
     async with runtime_data.household_lock:
         if not runtime_data.relations.any_agreements:
