@@ -1,5 +1,13 @@
 """The SolarEdge integration."""
 
+from aiosolaredge.v2 import (
+    AuthenticationError,
+    PermissionDeniedError,
+    RateLimitError,
+    SolarEdgeV2,
+    SolarEdgeV2Error,
+)
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_TOKEN, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
@@ -9,16 +17,9 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
 )
 from homeassistant.helpers import config_entry_oauth2_flow, device_registry as dr
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import (
-    SolarEdgeApiError,
-    SolarEdgeAuthError,
-    SolarEdgeRateLimitError,
-    SolarEdgeV2,
-)
 from .const import CONF_SITE_ID, DATA_API_CLIENT, DATA_MODULES_COORDINATOR, DOMAIN
-from .coordinator import SolarEdgeModulesCoordinator
+from .coordinator import SolarEdgeAuth, SolarEdgeModulesCoordinator, SolarEdgeSite
 from .types import SolarEdgeConfigEntry, SolarEdgeData
 
 PLATFORMS = [Platform.SENSOR]
@@ -39,41 +40,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolarEdgeConfigEntry) ->
             hass, entry, implementation
         )
 
-        async def async_get_access_token() -> str:
-            await oauth_session.async_ensure_token_valid()
-            return oauth_session.token["access_token"]
-
-        api = SolarEdgeV2(async_get_clientsession(hass), async_get_access_token)
+        client = SolarEdgeV2(SolarEdgeAuth(hass, oauth_session))
         try:
-            response = await api.get_details(site_id)
-        except SolarEdgeAuthError as ex:
+            site = await client.site(site_id)
+        except (AuthenticationError, PermissionDeniedError) as ex:
             raise ConfigEntryAuthFailed from ex
-        except SolarEdgeRateLimitError as ex:
+        except RateLimitError as ex:
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key=(
-                    "monthly_credit_limit" if ex.monthly_limit else "rate_limit"
+                    "monthly_credit_limit" if ex.monthly_exhausted else "rate_limit"
                 ),
                 retry_after=ex.retry_after,
             ) from ex
-        except SolarEdgeApiError as ex:
+        except (SolarEdgeV2Error, ValueError) as ex:
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="cannot_retrieve_details",
             ) from ex
 
-        if "details" not in response:
-            raise ConfigEntryNotReady(
-                translation_domain=DOMAIN,
-                translation_key="missing_details",
-            )
-
-        if response["details"].get("status", "").lower() != "active":
+        if (site.activation_status or "").lower() != "active":
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
                 translation_key="site_not_active",
             )
 
+        api = SolarEdgeSite(client, site_id)
+        api.remember("site", site)
         entry.runtime_data[DATA_API_CLIENT] = api
 
         # Register the site device up front so per-battery devices can resolve it

@@ -19,8 +19,7 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 
-from .api import SolarEdgeV2
-from .const import CONF_SITE_ID, DATA_API_CLIENT, DATA_SERVICES, DOMAIN, LOGGER
+from .const import DATA_API_CLIENT, DATA_SERVICES, DOMAIN, LOGGER
 from .coordinator import (
     SolarEdgeDataService,
     SolarEdgeDetailsDataService,
@@ -28,6 +27,7 @@ from .coordinator import (
     SolarEdgeInventoryDataService,
     SolarEdgeOverviewDataService,
     SolarEdgePowerFlowDataService,
+    SolarEdgeSite,
     SolarEdgeStorageDataService,
 )
 from .types import SolarEdgeConfigEntry
@@ -294,8 +294,9 @@ async def async_setup_entry(
     if DATA_API_CLIENT not in entry.runtime_data:
         return
 
-    api = entry.runtime_data[DATA_API_CLIENT]
-    sensor_factory = SolarEdgeSensorFactory(hass, entry, entry.data[CONF_SITE_ID], api)
+    sensor_factory = SolarEdgeSensorFactory(
+        hass, entry, entry.runtime_data[DATA_API_CLIENT]
+    )
     entry.runtime_data[DATA_SERVICES] = sensor_factory.all_services
 
     # Set up and refresh base services first
@@ -344,17 +345,16 @@ class SolarEdgeSensorFactory:
         self,
         hass: HomeAssistant,
         config_entry: SolarEdgeConfigEntry,
-        site_id: str,
-        api: SolarEdgeV2,
+        site: SolarEdgeSite,
     ) -> None:
         """Initialize the factory."""
 
-        details = SolarEdgeDetailsDataService(hass, config_entry, api, site_id)
-        overview = SolarEdgeOverviewDataService(hass, config_entry, api, site_id)
-        inventory = SolarEdgeInventoryDataService(hass, config_entry, api, site_id)
-        flow = SolarEdgePowerFlowDataService(hass, config_entry, api, site_id)
-        energy = SolarEdgeEnergyDetailsService(hass, config_entry, api, site_id)
-        storage = SolarEdgeStorageDataService(hass, config_entry, api, site_id)
+        details = SolarEdgeDetailsDataService(hass, config_entry, site)
+        overview = SolarEdgeOverviewDataService(hass, config_entry, site)
+        inventory = SolarEdgeInventoryDataService(hass, config_entry, site)
+        flow = SolarEdgePowerFlowDataService(hass, config_entry, site)
+        energy = SolarEdgeEnergyDetailsService(hass, config_entry, site)
+        storage = SolarEdgeStorageDataService(hass, config_entry, site)
 
         self.all_services: list[SolarEdgeDataService] = [
             details,

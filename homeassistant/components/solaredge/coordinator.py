@@ -1,11 +1,28 @@
 """Provides the data update coordinators for SolarEdge."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
-from datetime import datetime, timedelta
+import asyncio
+from collections.abc import Callable, Coroutine, Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, override
 
-from aiohttp import ClientResponseError
+from aiosolaredge.v2 import (
+    AbstractAuth,
+    AuthenticationError,
+    BatteryEnergy,
+    BatteryTelemetry,
+    Inventory,
+    MeterTelemetry,
+    Overview,
+    PermissionDeniedError,
+    RateLimitError,
+    Reading,
+    Resolution,
+    Site,
+    SolarEdgeV2,
+    SolarEdgeV2Error,
+)
 from solaredge_web import EnergyData, SolarEdgeWeb
 
 from homeassistant.components.recorder import get_instance
@@ -20,14 +37,15 @@ from homeassistant.components.recorder.statistics import (
     get_last_statistics,
     statistics_during_period,
 )
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, UnitOfEnergy
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import aiohttp_client
+from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util, slugify, snakecase
+from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.unit_conversion import EnergyConverter
 
-from .api import SolarEdgeV2
 from .const import (
     CONF_SITE_ID,
     DETAILS_UPDATE_DELAY,
@@ -39,10 +57,200 @@ from .const import (
     OVERVIEW_UPDATE_DELAY,
     POWER_FLOW_UPDATE_DELAY,
     STORAGE_DATA_UPDATE_DELAY,
+    TELEMETRY_CACHE_DURATION,
 )
 
 if TYPE_CHECKING:
     from .types import SolarEdgeConfigEntry
+
+# Month, year and lifetime totals change slowly; refresh them once a day to
+# stay within the API's monthly allowance.
+DAILY = timedelta(hours=24)
+
+
+class SolarEdgeAuth(AbstractAuth):
+    """Give the library Home Assistant's OAuth access token."""
+
+    def __init__(self, hass: HomeAssistant, oauth_session: OAuth2Session) -> None:
+        """Initialize the auth."""
+        super().__init__(aiohttp_client.async_get_clientsession(hass))
+        self._oauth_session = oauth_session
+
+    @override
+    async def async_get_access_token(self) -> str:
+        """Return a valid access token."""
+        await self._oauth_session.async_ensure_token_valid()
+        return str(self._oauth_session.token["access_token"])
+
+
+@dataclass
+class _Response:
+    """A shared response and the period it belongs to."""
+
+    fetched: datetime
+    period: date | None
+    value: Any
+
+
+class SolarEdgeSite:
+    """The site's V2 client and the responses its coordinators share.
+
+    Several coordinators need the same response (for example the day's
+    overview feeds both the overview and energy-details sensors), so each
+    response is fetched once and reused while it is fresh. This also keeps
+    the monthly-limit block and meter support shared across coordinators.
+    """
+
+    def __init__(self, client: SolarEdgeV2, site_id: str) -> None:
+        """Initialize the site."""
+        self.client = client
+        self.site_id = site_id
+        self._responses: dict[str, _Response] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._monthly_limit_until: datetime | None = None
+        self.meter_supported: bool | None = None
+
+    def remember(self, key: str, value: Any) -> None:
+        """Store a response fetched outside a coordinator."""
+        self._responses[key] = _Response(dt_util.utcnow(), None, value)
+
+    async def fetch[T](
+        self,
+        key: str,
+        max_age: timedelta,
+        request: Callable[[], Coroutine[Any, Any, T]],
+        *,
+        period: date | None = None,
+    ) -> tuple[T, bool]:
+        """Return a fresh response and whether it was fetched just now."""
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            now = dt_util.utcnow()
+            cached = self._responses.get(key)
+            if (
+                cached is not None
+                and cached.period == period
+                and now - cached.fetched < max_age
+            ):
+                return cached.value, False
+            if (
+                self._monthly_limit_until is not None
+                and now < self._monthly_limit_until
+            ):
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="monthly_credit_limit",
+                    retry_after=(self._monthly_limit_until - now).total_seconds(),
+                )
+            try:
+                value = await request()
+            except (AuthenticationError, PermissionDeniedError) as err:
+                raise ConfigEntryAuthFailed from err
+            except RateLimitError as err:
+                if not err.monthly_exhausted:
+                    raise UpdateFailed(
+                        translation_domain=DOMAIN,
+                        translation_key="rate_limit",
+                        retry_after=err.retry_after,
+                    ) from err
+                local = dt_util.now()
+                self._monthly_limit_until = dt_util.as_utc(
+                    (
+                        local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                        + timedelta(days=32)
+                    ).replace(day=1)
+                )
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="monthly_credit_limit",
+                    retry_after=(self._monthly_limit_until - now).total_seconds(),
+                ) from err
+            except SolarEdgeV2Error as err:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="api_request_failed",
+                    translation_placeholders={
+                        "service": key,
+                        "status": str(err.http_status),
+                    },
+                ) from err
+            self._responses[key] = _Response(now, period, value)
+            return value, True
+
+    async def site(self) -> Site:
+        """Return the site details."""
+        site, _ = await self.fetch(
+            "site", DETAILS_UPDATE_DELAY, lambda: self.client.site(self.site_id)
+        )
+        return site
+
+    async def inventory(self) -> Inventory:
+        """Return the site's devices."""
+        inventory, _ = await self.fetch(
+            "inventory",
+            INVENTORY_UPDATE_DELAY,
+            lambda: self.client.inventory(self.site_id),
+        )
+        return inventory
+
+    async def day_overview(self, now: datetime) -> Overview:
+        """Return today's energy totals."""
+        midnight = _midnight(now)
+        overview, _ = await self.fetch(
+            "overview",
+            TELEMETRY_CACHE_DURATION,
+            lambda: self.client.overview(self.site_id, midnight, now),
+            period=midnight.date(),
+        )
+        return overview
+
+    async def meters(self, now: datetime) -> dict[str, MeterTelemetry]:
+        """Return meter telemetry, or nothing if the site has no meters."""
+        if self.meter_supported is False:
+            return {}
+        try:
+            meters, _ = await self.fetch(
+                "meters",
+                TELEMETRY_CACHE_DURATION,
+                lambda: self.client.meter_telemetry(
+                    self.site_id, now - timedelta(hours=1), now
+                ),
+            )
+        except UpdateFailed as err:
+            if not _not_found(err):
+                raise
+            self.meter_supported = False
+            return {}
+        self.meter_supported = True
+        return meters
+
+    async def production_power(self, now: datetime) -> float | None:
+        """Return the newest production power, from meters or the site."""
+        if (
+            power := _meter_value(await self.meters(now), "production_power")
+        ) is not None:
+            return power
+        readings, _ = await self.fetch(
+            "power",
+            TELEMETRY_CACHE_DURATION,
+            lambda: self.client.power(self.site_id, now - timedelta(hours=1), now),
+        )
+        return _latest(readings)
+
+    async def storage(self, now: datetime) -> dict[str, BatteryTelemetry]:
+        """Return today's battery telemetry, or nothing without storage."""
+        midnight = _midnight(now)
+        try:
+            storage, _ = await self.fetch(
+                "storage",
+                STORAGE_DATA_UPDATE_DELAY,
+                lambda: self.client.storage_telemetry(self.site_id, midnight, now),
+                period=midnight.date(),
+            )
+        except UpdateFailed as err:
+            if not _not_found(err):
+                raise
+            return {}
+        return storage
 
 
 class SolarEdgeDataService(ABC):
@@ -54,12 +262,11 @@ class SolarEdgeDataService(ABC):
         self,
         hass: HomeAssistant,
         config_entry: SolarEdgeConfigEntry,
-        api: SolarEdgeV2,
-        site_id: str,
+        site: SolarEdgeSite,
     ) -> None:
         """Initialize the data object."""
-        self.api = api
-        self.site_id = site_id
+        self.site = site
+        self.site_id = site.site_id
 
         self.data: dict[str, Any] = {}
         self.attributes: dict[str, Any] = {}
@@ -92,6 +299,18 @@ class SolarEdgeDataService(ABC):
 class SolarEdgeOverviewDataService(SolarEdgeDataService):
     """Get and update the latest overview data."""
 
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: SolarEdgeConfigEntry,
+        site: SolarEdgeSite,
+    ) -> None:
+        """Initialize the overview data service."""
+        super().__init__(hass, config_entry, site)
+        self._lifetime: float | None = None
+        self._lifetime_day: date | None = None
+        self._lifetime_day_energy: float | None = None
+
     @property
     @override
     def update_interval(self) -> timedelta:
@@ -101,48 +320,76 @@ class SolarEdgeOverviewDataService(SolarEdgeDataService):
     @override
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
-        try:
-            data = await self.api.get_overview(self.site_id)
-            overview = data["overview"]
-        except KeyError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="missing_data",
-                translation_placeholders={"service": "overview"},
-            ) from ex
-        except ClientResponseError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="api_request_failed",
-                translation_placeholders={
-                    "service": "overview",
-                    "status": str(ex.status),
-                },
-            ) from None
+        site = self.site
+        now = dt_util.now()
+        month_start = _midnight(now).replace(day=1)
+        year_start = month_start.replace(month=1)
 
-        self.data = {}
+        overview = await site.day_overview(now)
+        monthly, _ = await site.fetch(
+            "energy_month",
+            DAILY,
+            lambda: site.client.energy(
+                site.site_id, month_start, now, Resolution.TOTAL
+            ),
+            period=month_start.date(),
+        )
+        yearly, _ = await site.fetch(
+            "energy_year",
+            DAILY,
+            lambda: site.client.energy(site.site_id, year_start, now, Resolution.TOTAL),
+            period=year_start.date(),
+        )
+        lifetime, refreshed = await site.fetch(
+            "lifetime", DAILY, lambda: site.client.lifetime_energy(site.site_id)
+        )
 
-        energy_keys = ["lifeTimeData", "lastYearData", "lastMonthData", "lastDayData"]
-        for key, value in overview.items():
-            if key in energy_keys:
-                data = value["energy"]
-            elif key == "currentPower":
-                data = value["power"]
-            else:
-                data = value
-            self.data[key] = data
-
-        # Sanity check the energy values. SolarEdge API sometimes
-        # reports "lifetimedata" of zero,
-        # while values for last Year, Month and Day energy are still OK.
-        # See https://github.com/home-assistant/core/issues/59285 .
-        if self.data.get("lifeTimeData") == 0 and any(
-            (self.data.get(key) or 0) > 0 for key in energy_keys[1:]
-        ):
+        today = overview.production.total if overview.production else None
+        month = _latest(monthly)
+        year = _latest(yearly)
+        api_lifetime = lifetime.value
+        # The API sometimes reports a lifetime of zero while the period totals
+        # are fine; see https://github.com/home-assistant/core/issues/59285.
+        if api_lifetime == 0 and any((v or 0) > 0 for v in (today, month, year)):
             LOGGER.warning("Ignoring invalid lifetime energy value 0")
-            self.data.pop("lifeTimeData")
+            api_lifetime = None
 
+        self.data = {
+            "lifeTimeData": self._estimate_lifetime(
+                api_lifetime, today, now.date(), refreshed
+            ),
+            "lastYearData": year,
+            "lastMonthData": month,
+            "lastDayData": today,
+            "currentPower": await site.production_power(now),
+        }
         LOGGER.debug("Updated SolarEdge overview: %s", self.data)
+
+    def _estimate_lifetime(
+        self,
+        api_lifetime: float | None,
+        today: float | None,
+        day: date,
+        refreshed: bool,
+    ) -> float | None:
+        """Advance lifetime energy with today's production between refreshes."""
+        if api_lifetime is None:
+            return self._lifetime
+        if refreshed or self._lifetime is None:
+            self._lifetime = max(self._lifetime or 0.0, api_lifetime)
+        elif today is not None:
+            if self._lifetime_day != day:
+                delta = today
+            elif self._lifetime_day_energy is None:
+                delta = 0.0
+            else:
+                delta = max(0.0, today - self._lifetime_day_energy)
+            self._lifetime += delta
+        else:
+            return self._lifetime
+        self._lifetime_day = day
+        self._lifetime_day_energy = today
+        return self._lifetime
 
 
 class SolarEdgeDetailsDataService(SolarEdgeDataService):
@@ -157,46 +404,15 @@ class SolarEdgeDetailsDataService(SolarEdgeDataService):
     @override
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
-
-        try:
-            data = await self.api.get_details(self.site_id)
-            details = data["details"]
-        except KeyError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="missing_data",
-                translation_placeholders={"service": "details"},
-            ) from ex
-        except ClientResponseError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="api_request_failed",
-                translation_placeholders={
-                    "service": "details",
-                    "status": str(ex.status),
-                },
-            ) from None
-
-        self.data = {}
-        self.attributes = {}
-
-        for key, value in details.items():
-            key = snakecase(key)
-
-            if key == "primary_module":
-                for module_key, module_value in value.items():
-                    self.attributes[snakecase(module_key)] = module_value
-            elif key in [
-                "peak_power",
-                "type",
-                "name",
-                "last_update_time",
-                "installation_date",
-            ]:
-                self.attributes[key] = value
-            elif key == "status":
-                self.data["status"] = value
-
+        site = await self.site.site()
+        self.data = {"status": site.activation_status}
+        self.attributes = {
+            "name": site.name,
+            "peak_power": site.peak_power,
+            "installation_date": (
+                site.installation_date.isoformat() if site.installation_date else None
+            ),
+        }
         LOGGER.debug(
             "Updated SolarEdge details: %s, %s",
             self.data.get("status"),
@@ -216,49 +432,20 @@ class SolarEdgeInventoryDataService(SolarEdgeDataService):
     @override
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
-        try:
-            data = await self.api.get_inventory(self.site_id)
-            inventory = data["Inventory"]
-        except KeyError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="missing_data",
-                translation_placeholders={"service": "inventory"},
-            ) from ex
-        except ClientResponseError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="api_request_failed",
-                translation_placeholders={
-                    "service": "inventory",
-                    "status": str(ex.status),
-                },
-            ) from None
-
+        inventory = await self.site.inventory()
         self.data = {}
         self.attributes = {}
-
-        for key, value in inventory.items():
-            self.data[key] = len(value)
-            self.attributes[key] = {key: value}
-
+        for key in ("inverters", "meters", "batteries", "gateways", "sensors"):
+            devices = _unique_devices(getattr(inventory, key, []))
+            self.data[key] = len(devices)
+            self.attributes[key] = {key: [device.raw for device in devices]}
         LOGGER.debug("Updated SolarEdge inventory: %s, %s", self.data, self.attributes)
 
 
 class SolarEdgeEnergyDetailsService(SolarEdgeDataService):
-    """Get and update the latest power flow data."""
+    """Get and update today's energy details."""
 
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        config_entry: SolarEdgeConfigEntry,
-        api: SolarEdgeV2,
-        site_id: str,
-    ) -> None:
-        """Initialize the power flow data service."""
-        super().__init__(hass, config_entry, api, site_id)
-
-        self.unit = None
+    unit = UnitOfEnergy.WATT_HOUR
 
     @property
     @override
@@ -269,57 +456,19 @@ class SolarEdgeEnergyDetailsService(SolarEdgeDataService):
     @override
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
-        try:
-            now = dt_util.now()
-            midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            data = await self.api.get_energy_details(
-                self.site_id,
-                midnight,
-                now,
-                time_unit="DAY",
-            )
-            energy_details = data["energyDetails"]
-        except KeyError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="missing_data",
-                translation_placeholders={"service": "power flow"},
-            ) from ex
-        except ClientResponseError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="api_request_failed",
-                translation_placeholders={
-                    "service": "energy details",
-                    "status": str(ex.status),
-                },
-            ) from None
-
-        if "meters" not in energy_details:
-            LOGGER.debug(
-                "Missing meters in energy details data. Assuming site does not have any"
-            )
-            return
-
-        self.data = {}
-        self.attributes = {}
-        self.unit = energy_details["unit"]
-
-        for meter in energy_details["meters"]:
-            if "type" not in meter or "values" not in meter:
-                continue
-            if meter["type"] not in [
-                "Production",
-                "SelfConsumption",
-                "FeedIn",
-                "Purchased",
-                "Consumption",
-            ]:
-                continue
-            if len(meter["values"][0]) == 2:
-                self.data[meter["type"]] = meter["values"][0]["value"]
-                self.attributes[meter["type"]] = {"date": meter["values"][0]["date"]}
-
+        now = dt_util.now()
+        overview = await self.site.day_overview(now)
+        production = overview.production
+        consumption = overview.consumption
+        values = {
+            "Production": production.total if production else None,
+            "SelfConsumption": production.to_self_consumption if production else None,
+            "FeedIn": production.to_grid if production else None,
+            "Purchased": consumption.from_grid if consumption else None,
+            "Consumption": consumption.total if consumption else None,
+        }
+        self.data = {key: value for key, value in values.items() if value is not None}
+        self.attributes = {key: {"date": now.isoformat()} for key in self.data}
         LOGGER.debug(
             "Updated SolarEdge energy details: %s, %s", self.data, self.attributes
         )
@@ -328,17 +477,7 @@ class SolarEdgeEnergyDetailsService(SolarEdgeDataService):
 class SolarEdgePowerFlowDataService(SolarEdgeDataService):
     """Get and update the latest power flow data."""
 
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        config_entry: SolarEdgeConfigEntry,
-        api: SolarEdgeV2,
-        site_id: str,
-    ) -> None:
-        """Initialize the power flow data service."""
-        super().__init__(hass, config_entry, api, site_id)
-
-        self.unit = None
+    unit = UnitOfPower.WATT
 
     @property
     @override
@@ -349,73 +488,58 @@ class SolarEdgePowerFlowDataService(SolarEdgeDataService):
     @override
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
-        try:
-            data = await self.api.get_current_power_flow(self.site_id)
-            power_flow = data["siteCurrentPowerFlow"]
-        except KeyError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="missing_data",
-                translation_placeholders={"service": "power flow"},
-            ) from ex
-        except ClientResponseError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="api_request_failed",
-                translation_placeholders={
-                    "service": "power flow",
-                    "status": str(ex.status),
-                },
-            ) from None
+        now = dt_util.now()
+        meters = await self.site.meters(now)
+        imported = _meter_value(meters, "import_power")
+        exported = _meter_value(meters, "export_power")
 
-        if power_flow is None:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="missing_data",
-                translation_placeholders={"service": "power flow"},
-            )
+        self.data = {
+            "PV": await self.site.production_power(now),
+            "LOAD": _meter_value(meters, "consumption_power"),
+            "GRID": None,
+        }
+        self.attributes = {key: {"status": "Active"} for key in self.data}
 
-        power_from = []
-        power_to = []
+        if imported is not None or exported is not None:
+            net_grid = (imported or 0.0) - (exported or 0.0)
+            self.data["GRID"] = abs(net_grid)
+            if net_grid < 0:
+                self.data["grid_flow_direction"] = "export"
+                if self.data["GRID"]:
+                    self.data["GRID"] *= -1
+            else:
+                self.data["grid_flow_direction"] = "import"
 
-        if "connections" not in power_flow:
-            LOGGER.debug(
-                "Missing connections in power flow data. Assuming site does not"
-                " have any"
-            )
-            return
-
-        for connection in power_flow["connections"]:
-            power_from.append(connection["from"].lower())
-            power_to.append(connection["to"].lower())
-
-        self.data = {}
-        self.attributes = {}
-        self.unit = power_flow["unit"]
-
-        for key, value in power_flow.items():
-            if key in ["LOAD", "PV", "GRID", "STORAGE"]:
-                self.data[key] = value.get("currentPower")
-                self.attributes[key] = {"status": value["status"]}
-
-            if key == "GRID":
-                if key.lower() in power_to:
-                    if self.data[key]:
-                        self.data[key] *= -1
-                    self.data["grid_flow_direction"] = "export"
-                elif key.lower() in power_from:
-                    self.data["grid_flow_direction"] = "import"
-
-            if key == "STORAGE":
-                if key.lower() in power_to:
-                    if self.data[key]:
-                        self.data[key] *= -1
-                    self.data["storage_flow_direction"] = "charge"
-                elif key.lower() in power_from:
-                    self.data["storage_flow_direction"] = "discharge"
-                self.data["storage_level"] = value["chargeLevel"]
-
+        if (await self.site.inventory()).batteries:
+            self._add_storage(await self.site.storage(now))
         LOGGER.debug("Updated SolarEdge power flow: %s, %s", self.data, self.attributes)
+
+    def _add_storage(self, storage: dict[str, BatteryTelemetry]) -> None:
+        """Add the batteries' combined power and, for one battery, its level."""
+        charge = _sum_latest(battery.charge_power for battery in storage.values())
+        discharge = _sum_latest(battery.discharge_power for battery in storage.values())
+        level = (
+            _latest(next(iter(storage.values())).state_of_energy)
+            if len(storage) == 1
+            else None
+        )
+        power: float | None = None
+        status: str | None = None
+        if charge is not None or discharge is not None:
+            net = (discharge or 0.0) - (charge or 0.0)
+            power = abs(net)
+            status = "Charging" if net < 0 else "Discharging" if net > 0 else "Idle"
+            if net < 0:
+                self.data["storage_flow_direction"] = "charge"
+                if power:
+                    power *= -1
+            elif net > 0:
+                self.data["storage_flow_direction"] = "discharge"
+        if level is None and power is None:
+            return
+        self.data["STORAGE"] = power
+        self.data["storage_level"] = level
+        self.attributes["STORAGE"] = {"status": status}
 
 
 class SolarEdgeStorageDataService(SolarEdgeDataService):
@@ -431,93 +555,107 @@ class SolarEdgeStorageDataService(SolarEdgeDataService):
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
         now = dt_util.now()
-        start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        try:
-            data = await self.api.get_storage_data(
-                self.site_id,
-                start_of_day,
-                now,
-            )
-        except ClientResponseError as ex:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="api_request_failed",
-                translation_placeholders={
-                    "service": "storage",
-                    "status": str(ex.status),
-                },
-            ) from None
-        storage_data = data.get("storageData")
-        if storage_data is None:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="data_unavailable",
-                translation_placeholders={"service": "storage"},
-            )
-
-        batteries = storage_data.get("batteries")
-        if batteries is None:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="data_unavailable",
-                translation_placeholders={"service": "battery"},
+        midnight = _midnight(now)
+        storage = await self.site.storage(now)
+        counters: dict[str, BatteryEnergy] = {}
+        if storage:
+            counters, _ = await self.site.fetch(
+                "storage_energy",
+                STORAGE_DATA_UPDATE_DELAY,
+                lambda: self.site.client.storage_lifetime_energy(
+                    self.site_id, midnight, now
+                ),
+                period=midnight.date(),
             )
 
         self.data = {}
         self.attributes = {}
-
-        if not batteries:
-            LOGGER.debug("No batteries found in storage data")
-            return
-
-        # Aggregate totals across all batteries
-        total_charge_energy: float | None = None
-        total_discharge_energy: float | None = None
-
-        for battery in batteries:
-            serial = battery.get("serialNumber")
-            if not serial:
-                LOGGER.debug("Skipping battery without serialNumber")
+        total_charge: float | None = None
+        total_discharge: float | None = None
+        for serial, battery in storage.items():
+            if not (
+                battery.state_of_energy
+                or battery.charge_power
+                or battery.discharge_power
+            ):
                 continue
-
-            telemetries = battery.get("telemetries", [])
-
-            if not telemetries:
-                continue
-
-            latest = telemetries[-1]
-
-            # Per-battery current values
-            self.data[f"{serial}_state_of_charge"] = latest.get(
-                "batteryPercentageState"
+            charge = _latest(battery.charge_power)
+            discharge = _latest(battery.discharge_power)
+            self.data[f"{serial}_state_of_charge"] = _latest(battery.state_of_energy)
+            self.data[f"{serial}_power"] = (
+                None
+                if charge is None and discharge is None
+                else (discharge or 0) - (charge or 0)
             )
-            self.data[f"{serial}_power"] = latest.get("power")
+            energy = counters.get(serial)
+            charged = _delta(energy.charged) if energy else None
+            discharged = _delta(energy.discharged) if energy else None
+            self.data[f"{serial}_charge_energy"] = charged
+            self.data[f"{serial}_discharge_energy"] = discharged
+            if charged is not None:
+                total_charge = (total_charge or 0) + charged
+            if discharged is not None:
+                total_discharge = (total_discharge or 0) + discharged
 
-            # Compute daily charge/discharge delta from lifetime counters
-            charge_energy: float | None = None
-            discharge_energy: float | None = None
-            if len(telemetries) >= 2:
-                first = telemetries[0]
-                first_charge = first.get("lifeTimeEnergyCharged")
-                latest_charge = latest.get("lifeTimeEnergyCharged")
-                if first_charge is not None and latest_charge is not None:
-                    charge_energy = latest_charge - first_charge
-                    total_charge_energy = (total_charge_energy or 0) + charge_energy
-                first_discharge = first.get("lifeTimeEnergyDischarged")
-                latest_discharge = latest.get("lifeTimeEnergyDischarged")
-                if first_discharge is not None and latest_discharge is not None:
-                    discharge_energy = latest_discharge - first_discharge
-                    total_discharge_energy = (
-                        total_discharge_energy or 0
-                    ) + discharge_energy
-
-            self.data[f"{serial}_charge_energy"] = charge_energy
-            self.data[f"{serial}_discharge_energy"] = discharge_energy
-
-        self.data["charge_energy"] = total_charge_energy
-        self.data["discharge_energy"] = total_discharge_energy
-
+        self.data["charge_energy"] = total_charge
+        self.data["discharge_energy"] = total_discharge
         LOGGER.debug("Updated SolarEdge storage data: %s", self.data)
+
+
+def _midnight(now: datetime) -> datetime:
+    """Return the start of the local day."""
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _not_found(err: UpdateFailed) -> bool:
+    """Return whether a failed request means the endpoint is not available."""
+    cause = err.__cause__
+    return isinstance(cause, SolarEdgeV2Error) and cause.http_status == 404
+
+
+def _latest(readings: list[Reading]) -> float | None:
+    """Return the newest non-null value."""
+    return next(
+        (reading.value for reading in reversed(readings) if reading.value is not None),
+        None,
+    )
+
+
+def _sum_latest(series: Iterable[list[Reading]]) -> float | None:
+    """Return the sum of each series' newest value, or None if none have one."""
+    total: float | None = None
+    for readings in series:
+        if (value := _latest(readings)) is not None:
+            total = (total or 0) + value
+    return total
+
+
+def _meter_value(meters: dict[str, MeterTelemetry], name: str) -> float | None:
+    """Return the sum of each meter's newest value for one series."""
+    return _sum_latest(getattr(meter, name) for meter in meters.values())
+
+
+def _delta(readings: list[Reading]) -> float | None:
+    """Return the change between the first and last counter sample."""
+    if len(readings) < 2 or readings[0].value is None or readings[-1].value is None:
+        return None
+    return readings[-1].value - readings[0].value
+
+
+def _unique_devices(devices: list[Any]) -> list[Any]:
+    """Return devices with a serial number, once per serial.
+
+    Virtual meters have no serial, and a physical meter is listed once per
+    role, so one entry per serial counts each device once.
+    """
+    seen: set[str] = set()
+    result = []
+    for device in devices:
+        if device.serial_number is None or device.serial_number in seen:
+            continue
+        seen.add(device.serial_number)
+        result.append(device)
+    return result
 
 
 class SolarEdgeModulesCoordinator(DataUpdateCoordinator[None]):
