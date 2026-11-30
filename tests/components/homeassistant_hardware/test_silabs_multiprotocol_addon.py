@@ -394,6 +394,85 @@ async def test_option_flow_addon_not_installed_revert_firmware(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures(
+    "addon_not_installed", "options_flow_poll_addon_state", "mock_firmware_client"
+)
+async def test_option_flow_addon_not_installed_revert_firmware_zha(
+    hass: HomeAssistant,
+    uninstall_addon: AsyncMock,
+) -> None:
+    """Test reverting the firmware when the addon is gone but ZHA still uses it."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=TEST_DOMAIN,
+        options={},
+        title="Test HW",
+    )
+    config_entry.add_to_hass(hass)
+
+    zha_config_entry = MockConfigEntry(
+        data={
+            "device": {"path": "socket://core-silabs-multiprotocol:9999"},
+            "radio_type": "ezsp",
+        },
+        domain=ZHA_DOMAIN,
+        options={},
+        title="Test Multiprotocol",
+    )
+    zha_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "uninstall_addon"
+
+    stored_backup = Mock()
+
+    with (
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager.async_load_network_settings",
+            side_effect=OSError,
+        ),
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager._async_read_backups_from_database",
+            return_value=[stored_backup],
+        ),
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager.restore_backup",
+            autospec=True,
+        ) as mock_restore_backup,
+        patch("homeassistant.components.zha.radio_manager.RETRY_DELAY_S", 0),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {silabs_multiprotocol_addon.CONF_DISABLE_MULTI_PAN: True},
+        )
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        assert result["step_id"] == "uninstall_multiprotocol_addon"
+
+        await hass.async_block_till_done()
+        uninstall_addon.assert_not_called()
+
+        result = await hass.config_entries.options.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        assert result["step_id"] == "install_zigbee_firmware"
+
+        await hass.async_block_till_done()
+
+        result = await hass.config_entries.options.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    mock_restore_backup.assert_called_once()
+    assert mock_restore_backup.mock_calls[0].args[0].chosen_backup is stored_backup
+    assert zha_config_entry.data == {
+        "device": {
+            "path": "/dev/ttyTEST123",
+            "baudrate": 115200,
+            "flow_control": "hardware",
+        },
+        "radio_type": "ezsp",
+    }
+
+
 @pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
 async def test_option_flow_firmware_flash_failure(
     hass: HomeAssistant,
