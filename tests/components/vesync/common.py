@@ -111,6 +111,9 @@ DEVICE_FIXTURES: dict[str, list[tuple[str, str, str]]] = {
     "Dual Air Fryer": [
         ("post", "/cloud/v2/deviceManaged/bypassV2", "air-fryer-CAF-TF101S-detail.json")
     ],
+    "Aura Thermostat": [
+        ("post", "/cloud/v2/deviceManaged/bypassV2", "thermostat-detail.json")
+    ],
 }
 
 

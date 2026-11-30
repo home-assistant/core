@@ -27,6 +27,7 @@ from probatio.humanize import humanize_error
 
 from homeassistant.components import assist_satellite, stt, tts, voice_support
 from homeassistant.components.assist_pipeline import (
+    SATELLITE_ABORT,
     AudioSettings,
     PipelineEvent,
     PipelineEventType,
@@ -904,7 +905,7 @@ class EsphomeAssistSatellite(
         _LOGGER.debug("Requested pipeline abort")
         self._audio_queue.put_nowait(None)
         if self._pipeline_task is not None:
-            self._pipeline_task.cancel()
+            self._pipeline_task.cancel(SATELLITE_ABORT)
 
     async def _start_udp_server(self) -> int:
         """Start a UDP server on a random free port."""

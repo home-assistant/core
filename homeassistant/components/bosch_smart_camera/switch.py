@@ -29,13 +29,15 @@ async def async_setup_entry(
         known.intersection_update(coordinator.data)
         new = set(coordinator.data) - known
         known.update(new)
-        for camera_id in new:
-            async_add_entities(
-                [
-                    BoschPrivacyModeSwitch(coordinator, camera_id),
-                    BoschMotionDetectionSwitch(coordinator, camera_id),
-                ]
+        async_add_entities(
+            switch(coordinator, camera_id)
+            for camera_id in new
+            for switch in (
+                BoschPrivacyModeSwitch,
+                BoschNotificationsSwitch,
+                BoschMotionDetectionSwitch,
             )
+        )
 
     entry.async_on_unload(coordinator.async_add_listener(_add_new_cameras))
     _add_new_cameras()
@@ -80,6 +82,47 @@ class BoschPrivacyModeSwitch(BoschCameraEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the privacy mode off."""
         await self.coordinator.async_set_privacy_mode(self._camera_id, False)
+
+
+class BoschNotificationsSwitch(BoschCameraEntity, SwitchEntity):
+    """Push notifications of a camera."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "notifications"
+
+    def __init__(self, coordinator: BoschCameraCoordinator, camera_id: str) -> None:
+        """Initialize the switch."""
+        super().__init__(coordinator, camera_id)
+        self._attr_unique_id = f"{camera_id}_notifications"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the camera reports a notifications state."""
+        state = self.coordinator.account_states.get(self._camera_id)
+        return (
+            super().available
+            and self._camera_id in self.coordinator.data
+            and state is not None
+            and state.notifications_enabled is not None
+        )
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return whether the push notifications are on."""
+        state = self.coordinator.account_states.get(self._camera_id)
+        return None if state is None else state.notifications_enabled
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the push notifications on."""
+        await self.coordinator.async_set_notifications(self._camera_id, True)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the push notifications off."""
+        await self.coordinator.async_set_notifications(self._camera_id, False)
 
 
 class BoschMotionDetectionSwitch(BoschCameraEntity, SwitchEntity):

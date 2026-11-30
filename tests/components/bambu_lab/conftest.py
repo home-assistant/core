@@ -82,8 +82,6 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
         remaining_minutes=73,
         current_layer=96,
         total_layers=240,
-        nozzle_temperature=220,
-        nozzle_target_temperature=220,
         bed_temperature=60,
         bed_target_temperature=60,
         chamber_temperature=38,

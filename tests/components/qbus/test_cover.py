@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from pytest_homeassistant.common import async_fire_mqtt_message
-from qbusmqttapi.state import QbusMqttShutterState
+from qbusmqttapi.state.shutter import QbusMqttShutterState
 
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
