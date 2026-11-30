@@ -1,6 +1,7 @@
 """Common config flow tests for integrations using InfraredConsumerConfigFlow."""
 
 from typing import Any, ClassVar
+from unittest.mock import Mock
 
 import pytest
 
@@ -103,7 +104,11 @@ class InfraredConsumerConfigFlowTests:
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "no_infrared_emitters"
 
-    @pytest.mark.usefixtures("mock_second_infrared_emitter")
+    @pytest.mark.usefixtures(
+        "mock_infrared_emitter_entity",
+        "mock_infrared_receiver_entity",
+        "mock_second_infrared_emitter",
+    )
     @pytest.mark.parametrize(
         "emitter_entity_id",
         [
@@ -120,6 +125,8 @@ class InfraredConsumerConfigFlowTests:
         """Test reconfiguring updates the entry, keeps its other data and reloads it."""
         original_data = dict(init_integration.data)
         original_title = init_integration.title
+        unload_callback = Mock()
+        init_integration.async_on_unload(unload_callback)
 
         result = await init_integration.start_reconfigure_flow(hass)
 
@@ -130,8 +137,10 @@ class InfraredConsumerConfigFlowTests:
             *self.RECONFIGURE_INPUT,
             *self._infrared_input(),
         }
-        for key, entity_id in self._infrared_input().items():
-            assert get_schema_suggested_value(schema, key) == entity_id
+        assert {
+            key: get_schema_suggested_value(schema, key)
+            for key in self._infrared_input()
+        } == self._infrared_input()
 
         user_input = {
             **self.RECONFIGURE_INPUT,
@@ -146,6 +155,7 @@ class InfraredConsumerConfigFlowTests:
         assert result["reason"] == "reconfigure_successful"
         assert init_integration.data == {**original_data, **user_input}
         assert init_integration.title == original_title
+        unload_callback.assert_called_once()
         assert init_integration.state is ConfigEntryState.LOADED
 
     @pytest.mark.usefixtures(
@@ -287,6 +297,9 @@ class InfraredReceiverConsumerConfigFlowTests(InfraredConsumerConfigFlowTests):
         assert result["reason"] == "reconfigure_successful"
         assert mock_config_entry.data[self.RECEIVER_KEY] == RECEIVER_ENTITY_ID
 
+    @pytest.mark.usefixtures(
+        "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+    )
     async def test_reconfigure_flow_remove_receiver(
         self, hass: HomeAssistant, init_integration: MockConfigEntry
     ) -> None:
