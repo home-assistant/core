@@ -266,3 +266,20 @@ async def test_remove_device(
     response = await client.remove_device(device_entry.id)
     assert response["success"]
     assert device_registry.async_get(device_entry.id) is None
+
+
+async def test_setup_monthly_limit_waits_for_reset(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Without Retry-After, setup retries when the monthly allowance resets."""
+    solaredge_client.site.side_effect = RateLimitError(None, True)
+    with patch(
+        "homeassistant.components.solaredge.seconds_until_month_reset",
+        return_value=86400.0,
+    ) as reset:
+        await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    reset.assert_called_once()

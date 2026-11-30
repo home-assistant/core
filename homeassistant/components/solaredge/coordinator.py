@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 import asyncio
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, override
 
 from aiosolaredge.v2 import (
@@ -109,10 +109,22 @@ class SolarEdgeSite:
         self._locks: dict[str, asyncio.Lock] = {}
         self._monthly_limit_until: datetime | None = None
         self.meter_supported: bool | None = None
+        # Calendar days, months and years are the site's, not Home Assistant's.
+        self.timezone: tzinfo = dt_util.get_default_time_zone()
+
+    def now(self) -> datetime:
+        """Return the current time in the site's timezone."""
+        return dt_util.now(self.timezone)
 
     def remember(self, key: str, value: Any) -> None:
         """Store a response fetched outside a coordinator."""
         self._responses[key] = _Response(dt_util.utcnow(), None, value)
+        if isinstance(value, Site):
+            self._use_timezone(value)
+
+    def _use_timezone(self, site: Site) -> None:
+        if site.timezone and (zone := dt_util.get_time_zone(site.timezone)):
+            self.timezone = zone
 
     async def fetch[T](
         self,
@@ -152,12 +164,8 @@ class SolarEdgeSite:
                         translation_key="rate_limit",
                         retry_after=err.retry_after,
                     ) from err
-                local = dt_util.now()
-                self._monthly_limit_until = dt_util.as_utc(
-                    (
-                        local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-                        + timedelta(days=32)
-                    ).replace(day=1)
+                self._monthly_limit_until = now + timedelta(
+                    seconds=seconds_until_month_reset(self.now())
                 )
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
@@ -181,6 +189,7 @@ class SolarEdgeSite:
         site, _ = await self.fetch(
             "site", DETAILS_UPDATE_DELAY, lambda: self.client.site(self.site_id)
         )
+        self._use_timezone(site)
         return site
 
     async def inventory(self) -> Inventory:
@@ -321,7 +330,7 @@ class SolarEdgeOverviewDataService(SolarEdgeDataService):
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
         site = self.site
-        now = dt_util.now()
+        now = self.site.now()
         month_start = _midnight(now).replace(day=1)
         year_start = month_start.replace(month=1)
 
@@ -408,7 +417,8 @@ class SolarEdgeDetailsDataService(SolarEdgeDataService):
         self.data = {"status": site.activation_status}
         self.attributes = {
             "name": site.name,
-            "peak_power": site.peak_power,
+            # The library reports watts; this attribute has always been kW.
+            "peak_power": None if site.peak_power is None else site.peak_power / 1000,
             "installation_date": (
                 site.installation_date.isoformat() if site.installation_date else None
             ),
@@ -456,7 +466,7 @@ class SolarEdgeEnergyDetailsService(SolarEdgeDataService):
     @override
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
-        now = dt_util.now()
+        now = self.site.now()
         overview = await self.site.day_overview(now)
         production = overview.production
         consumption = overview.consumption
@@ -488,7 +498,7 @@ class SolarEdgePowerFlowDataService(SolarEdgeDataService):
     @override
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
-        now = dt_util.now()
+        now = self.site.now()
         meters = await self.site.meters(now)
         imported = _meter_value(meters, "import_power")
         exported = _meter_value(meters, "export_power")
@@ -554,7 +564,7 @@ class SolarEdgeStorageDataService(SolarEdgeDataService):
     @override
     async def async_update_data(self) -> None:
         """Update the data from the SolarEdge Monitoring API."""
-        now = dt_util.now()
+        now = self.site.now()
         midnight = _midnight(now)
         storage = await self.site.storage(now)
         counters: dict[str, BatteryEnergy] = {}
@@ -600,6 +610,13 @@ class SolarEdgeStorageDataService(SolarEdgeDataService):
         self.data["charge_energy"] = total_charge
         self.data["discharge_energy"] = total_discharge
         LOGGER.debug("Updated SolarEdge storage data: %s", self.data)
+
+
+def seconds_until_month_reset(now: datetime) -> float:
+    """Return the seconds until the next calendar month starts in now's zone."""
+    first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    reset = (first + timedelta(days=32)).replace(day=1)
+    return (reset - now).total_seconds()
 
 
 def _midnight(now: datetime) -> datetime:

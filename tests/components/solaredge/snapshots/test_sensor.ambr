@@ -1333,7 +1333,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SolarEdge Site details',
       'installation_date': '2024-01-01T00:00:00+00:00',
       'name': 'Test Site',
-      'peak_power': 5500.0,
+      'peak_power': 5.5,
     }),
     'context': <ANY>,
     'entity_id': 'sensor.solaredge_site_details',
