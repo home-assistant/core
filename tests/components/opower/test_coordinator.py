@@ -1854,3 +1854,41 @@ async def test_coordinator_migrates_cost_before_a_consumption_backfill(
     assert issue_registry.async_get_issue(
         DOMAIN, f"return_to_grid_migration_{mock_config_entry.entry_id}_111111"
     )
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize(
+    ("statistic_id", "sums"),
+    [
+        pytest.param(CONSUMPTION_ID, [1.0, 3.0, 6.0, 10.0], id="consumption"),
+        pytest.param(COST_ID, [0.1, 0.3, 0.6, 1.0], id="cost"),
+    ],
+)
+async def test_coordinator_read_missing_from_a_later_response(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    statistic_id: str,
+    sums: list[float],
+) -> None:
+    """Test a stored hour missing from a later response keeps its row, and the sums after it stay right."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(8, 1.0, 0.1),
+        _hour_read(9, 2.0, 0.2),
+        _hour_read(10, 3.0, 0.3),
+    ]
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(8, 1.0, 0.1),
+        _hour_read(10, 3.0, 0.3),
+        _hour_read(11, 4.0, 0.4),
+    ]
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {statistic_id})
+    assert [s["sum"] for s in stats[statistic_id]] == pytest.approx(sums)

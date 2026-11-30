@@ -56,8 +56,6 @@ class _StatisticSeries:
     metadata: StatisticMetaData
     rows: list[tuple[datetime, float]]
     last_start: float | None
-    # Starts of reads in the window without a row here (unpriced reads)
-    gaps: list[datetime] = field(default_factory=list)
 
 
 @dataclass
@@ -65,8 +63,7 @@ class _Baseline:
     """Where a statistic resumes from.
 
     Rows at or before `after` are already stored; None means every row is
-    written. `kept` holds stored rows to write back for reads that came without
-    a value.
+    written. `kept` holds stored rows after it that no new row replaces.
     """
 
     total: float
@@ -82,7 +79,7 @@ def _should_update(series: _StatisticSeries) -> bool:
         series.last_start is not None
         and series.rows[-1][0].timestamp() < series.last_start
     ):
-        # Rewriting up to rows[-1] would break the sums of the newer statistics
+        # Likely a truncated response
         _LOGGER.debug(
             "Reads for %s end before its last statistic; skipping",
             series.metadata["statistic_id"],
@@ -357,11 +354,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 for cost_read in cost_reads
                 if cost_read.provided_cost is not None
             ]
-            unpriced = [
-                cost_read.start_time
-                for cost_read in cost_reads
-                if cost_read.provided_cost is None
-            ]
             all_series = [
                 _StatisticSeries(
                     consumption_metadata, consumption_rows, last_consumption_start
@@ -373,13 +365,11 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     cost_metadata,
                     [(start, max(0, cost)) for start, cost in priced],
                     last_cost_start,
-                    unpriced,
                 ),
                 _StatisticSeries(
                     compensation_metadata,
                     [(start, max(0, -cost)) for start, cost in priced],
                     last_starts[compensation_statistic_id],
-                    unpriced,
                 ),
             ]
             if last_consumption_start is None:
@@ -421,73 +411,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             )
         return starts
 
-    def _get_statistics(
-        self, start: datetime, statistic_ids: set[str]
-    ) -> dict[str, list[Any]]:
-        """Get the statistics at start, or else all of them from start on.
-
-        Falls back to the open-ended query only if one of them has no statistic
-        at start.
-        """
-        stats: dict[str, list[Any]] = {}
-        for end in (start + timedelta(seconds=1), None):
-            stats = statistics_during_period(
-                self.hass, start, end, statistic_ids, "hour", None, {"sum"}
-            )
-            if all(stats.get(statistic_id) for statistic_id in statistic_ids):
-                break
-            if end:
-                _LOGGER.debug(
-                    "Not found. Trying to find the oldest statistic after %s",
-                    start,
-                )
-        return stats
-
-    def _get_kept_rows(
-        self, series_baselines: list[tuple[_StatisticSeries, _Baseline]]
-    ) -> None:
-        """Set the stored rows to keep for reads that came without a value.
-
-        Without them the rows after such a read would be rewritten around a
-        stored row that isn't, breaking the sums that follow. One query covers
-        every statistic.
-        """
-        gaps_by_id: dict[str, list[datetime]] = {}
-        for series, baseline in series_baselines:
-            if baseline.after is None or series.last_start is None:
-                continue
-            if gaps := [
-                gap
-                for gap in series.gaps
-                if baseline.after < gap.timestamp() <= series.last_start
-            ]:
-                gaps_by_id[series.metadata["statistic_id"]] = gaps
-        if not gaps_by_id:
-            return
-        all_gaps = sorted(gap for gaps in gaps_by_id.values() for gap in gaps)
-        stats = statistics_during_period(
-            self.hass,
-            all_gaps[0],
-            all_gaps[-1] + timedelta(seconds=1),
-            set(gaps_by_id),
-            "hour",
-            None,
-            {"state"},
-        )
-        for series, baseline in series_baselines:
-            statistic_id = series.metadata["statistic_id"]
-            if statistic_id not in gaps_by_id:
-                continue
-            stored = {
-                record["start"]: float(record.get("state") or 0.0)
-                for record in stats.get(statistic_id, [])
-            }
-            baseline.kept = [
-                (gap, stored[gap.timestamp()])
-                for gap in gaps_by_id[statistic_id]
-                if gap.timestamp() in stored
-            ]
-
     def _get_baselines(
         self, all_series: list[_StatisticSeries]
     ) -> list[_Baseline | None]:
@@ -499,7 +422,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         update): writing it from 0 for this window alone would leave its older
         history missing for good, so it waits for the next update.
         """
-        by_start: dict[datetime, set[str]] = {}
+        by_start: dict[datetime, list[_StatisticSeries]] = {}
         starts: list[datetime | None] = []
         for series in all_series:
             if series.last_start is None:
@@ -509,13 +432,23 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 series.rows[0][0], dt_util.utc_from_timestamp(series.last_start)
             )
             starts.append(start)
-            by_start.setdefault(start, set()).add(series.metadata["statistic_id"])
+            by_start.setdefault(start, []).append(series)
         stats_by_start: dict[datetime, dict[str, list[Any]]] = {}
-        for start, statistic_ids in by_start.items():
-            _LOGGER.debug("Getting statistics at: %s", start)
-            stats_by_start[start] = self._get_statistics(start, statistic_ids)
+        for start, group in by_start.items():
+            _LOGGER.debug("Getting statistics from: %s", start)
+            stats_by_start[start] = statistics_during_period(
+                self.hass,
+                start,
+                dt_util.utc_from_timestamp(
+                    max(cast(float, series.last_start) for series in group)
+                )
+                + timedelta(seconds=1),
+                {series.metadata["statistic_id"] for series in group},
+                "hour",
+                None,
+                {"state", "sum"},
+            )
         baselines: list[_Baseline | None] = []
-        resuming: list[tuple[_StatisticSeries, _Baseline]] = []
         for series, series_start in zip(all_series, starts, strict=True):
             if series_start is None:
                 baselines.append(_Baseline(0.0, None))
@@ -524,12 +457,23 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             if not records:
                 baselines.append(None)
                 continue
-            baseline = _Baseline(
-                float(records[0].get("sum") or 0.0), records[0]["start"]
+            # A stored row the response has no new value for (unpriced, or the
+            # read is missing) is written back, so the sums after it stay right
+            new_starts = {start.timestamp() for start, _ in series.rows}
+            baselines.append(
+                _Baseline(
+                    float(records[0].get("sum") or 0.0),
+                    records[0]["start"],
+                    [
+                        (
+                            dt_util.utc_from_timestamp(record["start"]),
+                            float(record.get("state") or 0.0),
+                        )
+                        for record in records[1:]
+                        if record["start"] not in new_starts
+                    ],
+                )
             )
-            baselines.append(baseline)
-            resuming.append((series, baseline))
-        self._get_kept_rows(resuming)
         return baselines
 
     async def _async_add_statistics(
