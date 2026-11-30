@@ -34,7 +34,7 @@ async def start_flow(hass: HomeAssistant) -> tuple[str, str]:
         "solaredge", context={"source": "user"}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"use_oauth": True, "site_id": "123"}
+        result["flow_id"], {"site_id": "123"}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"implementation": "synthetic-app"}

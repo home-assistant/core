@@ -107,7 +107,7 @@ async def test_new_v2_entry_keeps_validated_web_login(
         "solaredge", context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"site_id": "123", "use_oauth": True, "web_auth": NEW_WEB}
+        result["flow_id"], {"site_id": "123", "web_auth": NEW_WEB}
     )
     assert web_login.called
     assert web_login.call_args.kwargs["username"] == NEW_WEB["username"]
@@ -133,7 +133,7 @@ async def test_new_v2_invalid_web_login_stays_on_form(
         "solaredge", context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"site_id": "123", "use_oauth": True, "web_auth": NEW_WEB}
+        result["flow_id"], {"site_id": "123", "web_auth": NEW_WEB}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
@@ -176,7 +176,7 @@ async def test_v1_to_v2_reconfigure_applies_web_settings_after_consent(
     )
     entry.add_to_hass(hass)
     result = await entry.start_reconfigure_flow(hass)
-    submitted: dict = {"use_oauth": True}
+    submitted: dict = {}
     if web is not None:
         submitted["web_auth"] = web
     result = await hass.config_entries.flow.async_configure(
@@ -214,7 +214,7 @@ async def test_v1_to_v2_invalid_web_login_keeps_entry(
     entry.add_to_hass(hass)
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"use_oauth": True, "web_auth": NEW_WEB}
+        result["flow_id"], {"web_auth": NEW_WEB}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reconfigure"
@@ -231,7 +231,7 @@ async def test_duplicate_site_v2_entry_aborts_without_saving(
     token_request: AsyncMock,
     web_login: MagicMock,
 ) -> None:
-    """An already configured site is not duplicated and keeps its own settings."""
+    """An already configured site is refused before sign-in, keeping its settings."""
     await _register_implementation(hass)
     existing = MockConfigEntry(domain="solaredge", data=deepcopy(V1_ENTRY))
     existing.add_to_hass(hass)
@@ -239,10 +239,12 @@ async def test_duplicate_site_v2_entry_aborts_without_saving(
         "solaredge", context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"site_id": "123", "use_oauth": True, "web_auth": NEW_WEB}
+        result["flow_id"], {"site_id": "123", "web_auth": NEW_WEB}
     )
-    result = await _authorize(hass, hass_client, v2_api, token_request, result)
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"site_id": "already_configured"}
+    web_login.assert_not_called()
+    token_request.assert_not_awaited()
+    assert v2_api.calls == []
     assert hass.config_entries.async_entries("solaredge") == [existing]
     assert existing.data == V1_ENTRY

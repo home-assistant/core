@@ -1,6 +1,7 @@
 """Synthetic V2 runtime/config-flow regressions; no live provider responses."""
 
 from datetime import datetime, timedelta
+import math
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiosolaredge.v2 import (
@@ -214,11 +215,7 @@ async def test_native_oauth_flow(
         initial["flow_id"],
         {}
         if source == SOURCE_REAUTH
-        else (
-            {"site_id": "123", "use_oauth": True}
-            if source == SOURCE_USER
-            else {"use_oauth": True}
-        ),
+        else ({"site_id": "123"} if source == SOURCE_USER else {}),
     )
     assert result["step_id"] == "pick_implementation"
     result = await hass.config_entries.flow.async_configure(
@@ -317,7 +314,7 @@ def test_retry_deadline() -> None:
     """
     now = dt_util.utcnow()
     assert retry_deadline(None, now) == now + timedelta(days=32)
-    assert retry_deadline(float("nan"), now) == now + timedelta(days=32)
+    assert retry_deadline(math.nan, now) == now + timedelta(days=32)
     assert retry_deadline(60, now) == now + timedelta(hours=1)
     assert retry_deadline(3456000, now) == now + timedelta(days=40)
 
@@ -330,7 +327,7 @@ async def test_site_id_rejected_before_oauth(hass: HomeAssistant, site_id: str) 
         "solaredge", context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        initial["flow_id"], {"site_id": site_id, "use_oauth": True}
+        initial["flow_id"], {"site_id": site_id}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "invalid_site"

@@ -2,11 +2,9 @@
 
 from collections.abc import Mapping
 import logging
-import socket
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 
 from aiohttp import ClientError, ClientResponseError
-import aiosolaredge
 from aiosolaredge.v2 import RateLimitError, SolarEdgeV2, SolarEdgeV2Error
 import probatio
 from solaredge_web import SolarEdgeWeb
@@ -21,7 +19,6 @@ from homeassistant.const import (
     CONF_API_KEY,
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
-    CONF_NAME,
     CONF_PASSWORD,
     CONF_USERNAME,
 )
@@ -37,14 +34,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import slugify
 
-from .const import (
-    CONF_SECTION_API_AUTH,
-    CONF_SECTION_WEB_AUTH,
-    CONF_SITE_ID,
-    DEFAULT_NAME,
-    DOMAIN,
-    LOGGER,
-)
+from .const import CONF_SECTION_WEB_AUTH, CONF_SITE_ID, DEFAULT_NAME, DOMAIN, LOGGER
 from .oauth_callback import CALLBACK_VALIDATED, async_register_pending
 from .v2_budget import get_budget
 from .v2_runtime import BudgetAuth, async_repair_authorization, safe_metadata
@@ -106,23 +96,6 @@ class SolarEdgeConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         """Return True if site_id exists in configuration."""
         return site_id in self._async_current_site_ids()
 
-    async def _async_check_site(self, site_id: str, api_key: str) -> bool:
-        """Check if we can connect to the soleredge api service."""
-        session = async_get_clientsession(self.hass)
-        api = aiosolaredge.SolarEdge(api_key, session)
-        try:
-            response = await api.get_details(site_id)
-            if response["details"]["status"].lower() != "active":
-                self._errors[CONF_SITE_ID] = "site_not_active"
-                return False
-        except TimeoutError, ClientError, socket.gaierror:
-            self._errors[CONF_SITE_ID] = "cannot_connect"
-            return False
-        except KeyError:
-            self._errors[CONF_SITE_ID] = "invalid_api_key"
-            return False
-        return True
-
     async def _async_check_web_login(
         self, site_id: str, username: str, password: str
     ) -> bool:
@@ -171,167 +144,53 @@ class SolarEdgeConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step when user initializes an integration or reconfigures it."""
+        """Ask for the site and optional web login, then link it with OAuth."""
         self._errors = {}
-        entry = None
-        if self.source == SOURCE_RECONFIGURE:
-            entry = self._get_reconfigure_entry()
-
-        current_oauth = entry is not None and entry.data.get("api_version") == 2
-        use_oauth = (
-            user_input.get("use_oauth", current_oauth)
-            if user_input is not None
-            else current_oauth
-        )
-        keep_oauth = current_oauth and use_oauth
-        if user_input is not None and use_oauth and not keep_oauth:
-            site_id = entry.data[CONF_SITE_ID] if entry else user_input[CONF_SITE_ID]
-            if not site_id.isascii() or not site_id.isdecimal():
+        if user_input is not None:
+            site_id = user_input[CONF_SITE_ID]
+            if self._site_in_configuration_exists(site_id):
+                self._errors[CONF_SITE_ID] = "already_configured"
+            elif not site_id.isascii() or not site_id.isdecimal():
                 return self.async_abort(reason="invalid_site")
-            if await self._async_stage_web_update(site_id, user_input):
+            elif await self._async_stage_web_update(site_id, user_input):
                 self._oauth_site_id = site_id
                 return await self.async_step_oauth_application()
-        elif user_input is not None:
-            name = slugify(user_input.get(CONF_NAME, DEFAULT_NAME))
-            if self.source == SOURCE_RECONFIGURE:
-                if TYPE_CHECKING:
-                    assert entry
-                site_id = entry.data[CONF_SITE_ID]
-            else:
-                site_id = user_input[CONF_SITE_ID]
-            api_auth = user_input.get(CONF_SECTION_API_AUTH, {})
-            web_auth = user_input.get(CONF_SECTION_WEB_AUTH, {})
-            api_key = api_auth.get(CONF_API_KEY)
-            username = web_auth.get(CONF_USERNAME)
-
-            if self.source != SOURCE_RECONFIGURE and self._site_in_configuration_exists(
-                site_id
-            ):
-                self._errors[CONF_SITE_ID] = "already_configured"
-            elif keep_oauth and api_key:
-                # Never merge a V1 key into a kept V2 entry; switching is explicit.
-                self._errors["base"] = "api_key_with_oauth"
-            elif current_oauth and not use_oauth and not api_key:
-                # Web credentials alone are not explicit, validated V1 API intent.
-                self._errors["base"] = "v1_api_key_required"
-            elif not keep_oauth and not api_key and not username:
-                self._errors["base"] = "auth_missing"
-            else:
-                api_key_ok = True
-                if api_key:
-                    api_key_ok = await self._async_check_site(site_id, api_key)
-
-                web_login_ok = True
-                if api_key_ok and username:
-                    web_login_ok = await self._async_check_web_login(
-                        site_id, username, web_auth[CONF_PASSWORD]
-                    )
-
-                if api_key_ok and web_login_ok:
-                    # A web-only V2 edit keeps the native OAuth context. Saved web
-                    # credentials change only when the web section is submitted:
-                    # blank fields clear them, a validated pair replaces them.
-                    web_submitted = CONF_SECTION_WEB_AUTH in user_input
-                    data = (
-                        {
-                            key: value
-                            for key, value in entry.data.items()
-                            if not web_submitted
-                            or key not in (CONF_USERNAME, CONF_PASSWORD)
-                        }
-                        if keep_oauth and entry
-                        else {}
-                    )
-                    data[CONF_SITE_ID] = site_id
-                    if api_key:
-                        data[CONF_API_KEY] = api_key
-                    if username:
-                        data[CONF_USERNAME] = username
-                        data[CONF_PASSWORD] = web_auth[CONF_PASSWORD]
-
-                    if self.source == SOURCE_RECONFIGURE:
-                        if TYPE_CHECKING:
-                            assert entry
-                        return self.async_update_reload_and_abort(entry, data=data)
-
-                    return self.async_create_entry(title=name, data=data)
-        elif self.source == SOURCE_RECONFIGURE:
-            if TYPE_CHECKING:
-                assert entry
-            user_input = {
-                "use_oauth": current_oauth,
-                CONF_SECTION_API_AUTH: {CONF_API_KEY: entry.data.get(CONF_API_KEY, "")},
-                CONF_SECTION_WEB_AUTH: {
-                    CONF_USERNAME: entry.data.get(CONF_USERNAME, ""),
-                    CONF_PASSWORD: entry.data.get(CONF_PASSWORD, ""),
-                },
-            }
         else:
             user_input = {}
-
-        data_schema_dict: dict[probatio.Marker, Any] = {
-            probatio.Optional("use_oauth", default=current_oauth): bool
-        }
-        if self.source != SOURCE_RECONFIGURE:
-            data_schema_dict[
-                # Name field is no longer allowed in config flow schemas
-                # pylint: disable-next=home-assistant-config-flow-name-field
-                probatio.Required(
-                    CONF_NAME, default=user_input.get(CONF_NAME, DEFAULT_NAME)
-                )
-            ] = str
-            data_schema_dict[
+        data_schema = probatio.Schema(
+            {
                 probatio.Required(
                     CONF_SITE_ID, default=user_input.get(CONF_SITE_ID, "")
-                )
-            ] = str
-
-        data_schema_dict.update(
-            {
-                probatio.Optional(CONF_SECTION_API_AUTH): section(
-                    probatio.Schema(
-                        {
-                            probatio.Optional(
-                                probatio.Secret(CONF_API_KEY), default=""
-                            ): str,
-                        }
-                    ),
-                    options={"collapsed": False},
-                ),
-                probatio.Optional(CONF_SECTION_WEB_AUTH): section(
-                    probatio.Schema(
-                        {
-                            probatio.Inclusive(
-                                CONF_USERNAME, "web_account", default=""
-                            ): str,
-                            probatio.Inclusive(
-                                probatio.Secret(CONF_PASSWORD),
-                                "web_account",
-                                default="",
-                            ): str,
-                        }
-                    ),
-                    options={"collapsed": False},
-                ),
+                ): str,
+                **self._web_auth_schema(),
             }
         )
-        data_schema = probatio.Schema(data_schema_dict)
-
-        step_id = "user"
-        description_placeholders = {}
-        if self.source == SOURCE_RECONFIGURE:
-            if TYPE_CHECKING:
-                assert entry
-            step_id = "reconfigure"
-            description_placeholders["site_id"] = entry.data[CONF_SITE_ID]
-
-        # pylint: disable-next=home-assistant-step_id-match-method
         return self.async_show_form(
-            step_id=step_id,
+            step_id="user",
             data_schema=self.add_suggested_values_to_schema(data_schema, user_input),
             errors=self._errors,
-            description_placeholders=description_placeholders,
         )
+
+    @staticmethod
+    def _web_auth_schema() -> dict[probatio.Marker, Any]:
+        """Return the optional web login section."""
+        return {
+            probatio.Optional(CONF_SECTION_WEB_AUTH): section(
+                probatio.Schema(
+                    {
+                        probatio.Inclusive(
+                            CONF_USERNAME, "web_account", default=""
+                        ): str,
+                        probatio.Inclusive(
+                            probatio.Secret(CONF_PASSWORD),
+                            "web_account",
+                            default="",
+                        ): str,
+                    }
+                ),
+                options={"collapsed": False},
+            )
+        }
 
     async def async_step_oauth_application(
         self, user_input: dict[str, Any] | None = None
@@ -389,8 +248,38 @@ class SolarEdgeConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle a reconfiguration flow initiated by the user."""
-        return await self.async_step_user(user_input)
+        """Update the web login; an entry still on an API key links OAuth too."""
+        self._errors = {}
+        entry = self._get_reconfigure_entry()
+        site_id = entry.data[CONF_SITE_ID]
+        if user_input is not None and await self._async_stage_web_update(
+            site_id, user_input
+        ):
+            if entry.data.get("api_version") != 2:
+                self._oauth_site_id = site_id
+                return await self.async_step_oauth_application()
+            data = dict(entry.data)
+            if self._pending_web is not None:
+                # Blank fields clear the web login, a validated pair replaces it.
+                data.pop(CONF_USERNAME, None)
+                data.pop(CONF_PASSWORD, None)
+                data.update(self._pending_web)
+            return self.async_update_reload_and_abort(entry, data=data)
+        if user_input is None:
+            user_input = {
+                CONF_SECTION_WEB_AUTH: {
+                    CONF_USERNAME: entry.data.get(CONF_USERNAME, ""),
+                    CONF_PASSWORD: entry.data.get(CONF_PASSWORD, ""),
+                }
+            }
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(self._web_auth_schema()), user_input
+            ),
+            errors=self._errors,
+            description_placeholders={"site_id": site_id},
+        )
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]

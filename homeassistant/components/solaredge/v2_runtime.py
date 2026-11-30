@@ -11,7 +11,6 @@ from aiosolaredge.v2 import (
     AbstractAuth,
     BatteryEnergy,
     InvalidResponseError,
-    Inventory,
     Overview,
     Reading,
 )
@@ -38,18 +37,6 @@ PERIODS = {
 
 
 INVENTORY = ("inverters", "meters", "batteries", "gateways")
-# Device fields kept in the stored inventory, so a change can be detected.
-_DEVICE_FIELDS = (
-    "serialNumber",
-    "manufacturer",
-    "model",
-    "firmware",
-    "nameplate",
-    "type",
-    "active",
-    "meterType",
-    "form",
-)
 POWER_WINDOW = timedelta(hours=2)
 
 
@@ -86,27 +73,6 @@ def period_start(now: datetime, zone: str, period: str) -> datetime:
     if period == "year":
         start = start.replace(month=1)
     return start
-
-
-def inventory_state(inventory: Inventory) -> dict[str, list[dict[str, Any]]]:
-    """Store the inventory as allowlisted device fields by type."""
-    return {
-        key: [
-            {name: device.raw[name] for name in _DEVICE_FIELDS if name in device.raw}
-            for device in getattr(inventory, key)
-        ]
-        for key in INVENTORY
-    }
-
-
-def latest_power(samples: list[Reading], now: datetime) -> Reading:
-    """Use the newest 15-minute average; a newest null stays null."""
-    if not samples:
-        raise InvalidResponseError("No power samples")
-    reading = samples[-1]
-    if reading.timestamp > now or now - reading.timestamp > POWER_WINDOW:
-        raise InvalidResponseError("Power sample outside requested window")
-    return reading
 
 
 def overview_readings(

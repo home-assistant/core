@@ -7,20 +7,18 @@
     },
     "error": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "api_key_with_oauth": "Turn V2 OAuth off to switch this entry to a V1 API key. The V2 authorization was kept.",
-      "auth_missing": "You must provide either an API key or a username and password.",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_api_key": "[%key:common::config_flow::error::invalid_api_key%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "oauth_credentials_conflict": "This Client ID already has different saved credentials. Review it in Application credentials before continuing; the saved secret has not been replaced.",
       "oauth_credentials_required": "Enter both Client ID and Client secret. Neither may be blank. V2 will not fall back to V1.",
-      "site_not_active": "The site is not active for the provided API key",
-      "unknown": "[%key:common::config_flow::error::unknown%]",
-      "v1_api_key_required": "Switching from V2 OAuth to V1 requires a valid V1 API key. The V2 authorization was kept."
+      "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
       "oauth_application": {
-        "data": { "client_id": "Client ID", "client_secret": "Client secret" },
+        "data": {
+          "client_id": "Client ID",
+          "client_secret": "Client secret"
+        },
         "description": "Enter your SolarEdge developer application credentials here. Home Assistant stores them in its native Application Credentials registry, then opens secured SolarEdge sign-in and consent. Register your Home Assistant external HTTPS URL followed by /auth/external/callback/solaredge as the callback. No refresh token is needed. Existing entry, site and history are preserved.",
         "title": "SolarEdge V2 OAuth application"
       },
@@ -34,30 +32,12 @@
         "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
       },
       "reauth_confirm": {
-        "description": "Renew access to the same site with SITE_DATA and DEVICE_DATA scopes. Basic V2 supports lifetime and calendar energy, directional daily energy, inventory and observed daily battery counter deltas. Average power is a separate 15-minute sample polled every two hours, not instantaneous. Unsupported current readings and their history remain unchanged.",
+        "description": "Sign in to SolarEdge again to authorize the same site with the SITE_DATA and DEVICE_DATA scopes. Entries set up with a SolarEdge API key need this once, because SolarEdge no longer accepts API keys; existing entities and history are kept.",
         "title": "Authorize SolarEdge Basic V2"
       },
       "reconfigure": {
-        "data": {
-          "api_key": "[%key:common::config_flow::data::api_key%]",
-          "password": "[%key:common::config_flow::data::password%]",
-          "use_oauth": "API version: V2 OAuth ON / deprecated V1 OFF",
-          "username": "[%key:common::config_flow::data::username%]"
-        },
-        "data_description": {
-          "api_key": "[%key:component::solaredge::config::step::user::data_description::api_key%]",
-          "password": "[%key:component::solaredge::config::step::user::data_description::password%]",
-          "username": "[%key:component::solaredge::config::step::user::data_description::username%]"
-        },
-        "description": "Update site {site_id}. Official Basic V2 replaces the API key while retaining entry and history: daily lifetime, four-hourly calendar energy and battery counter deltas, weekly site and inventory data, and a separate 15-minute average power sample every two hours. Current power, flow directions and battery percentage do not have equivalent Basic readings. Web module credentials are retained.",
+        "description": "Update the web account for site {site_id}. An entry that still uses a SolarEdge API key continues to SolarEdge sign-in, because SolarEdge no longer accepts API keys; its history is kept.",
         "sections": {
-          "api_auth": {
-            "data": {
-              "api_key": "[%key:common::config_flow::data::api_key%]"
-            },
-            "description": "[%key:component::solaredge::config::step::user::sections::api_auth::description%]",
-            "name": "[%key:component::solaredge::config::step::user::sections::api_auth::name%]"
-          },
           "web_auth": {
             "data": {
               "password": "[%key:common::config_flow::data::password%]",
@@ -71,27 +51,13 @@
       },
       "user": {
         "data": {
-          "api_key": "[%key:common::config_flow::data::api_key%]",
-          "name": "The name of this installation",
-          "password": "[%key:common::config_flow::data::password%]",
-          "site_id": "The SolarEdge site ID",
-          "use_oauth": "API version: V2 OAuth ON / deprecated V1 OFF",
-          "username": "[%key:common::config_flow::data::username%]"
+          "site_id": "The SolarEdge site ID"
         },
         "data_description": {
-          "api_key": "Optional, used for general site sensors",
-          "password": "Required if username is provided",
-          "username": "Optional, used for detailed module-level production statistics"
+          "site_id": "The numeric site ID shown in the SolarEdge monitoring portal"
         },
-        "description": "Provide the site ID and choose official Basic V2 OAuth. Lifetime energy is daily; calendar energy and daily battery deltas update every four hours; inventory and site metadata weekly. A separate 15-minute average power sample updates every two hours. Instantaneous power and current battery percentage are not replaced by averages. Leave legacy credentials unchanged when migrating.",
+        "description": "Enter the site ID, then sign in to SolarEdge to authorize Home Assistant. Lifetime energy is daily; calendar energy and daily battery deltas update every four hours; inventory and site metadata weekly. A separate 15-minute average power sample updates every two hours.",
         "sections": {
-          "api_auth": {
-            "data": {
-              "api_key": "[%key:common::config_flow::data::api_key%]"
-            },
-            "description": "Optionally provide your SolarEdge API key. Used for real-time detailed site sensors",
-            "name": "API key authentication"
-          },
           "web_auth": {
             "data": {
               "password": "[%key:common::config_flow::data::password%]",
@@ -107,7 +73,9 @@
   },
   "entity": {
     "sensor": {
-      "average_power": { "name": "Average power (15-minute sample)" },
+      "average_power": {
+        "name": "Average power (15-minute sample)"
+      },
       "batteries": {
         "name": "Batteries"
       },
@@ -203,23 +171,8 @@
     }
   },
   "exceptions": {
-    "api_request_failed": {
-      "message": "Error requesting {service} data: {status}"
-    },
-    "cannot_retrieve_details": {
-      "message": "Could not retrieve details from SolarEdge API"
-    },
-    "data_unavailable": {
-      "message": "{service} data not available from API"
-    },
-    "missing_data": {
-      "message": "Missing {service} data, skipping update"
-    },
-    "missing_details": {
-      "message": "Missing details data in SolarEdge response"
-    },
-    "site_not_active": {
-      "message": "The SolarEdge site is not active"
+    "api_key_retired": {
+      "message": "SolarEdge no longer accepts API keys. Sign in to SolarEdge to keep using this site."
     }
   }
 }

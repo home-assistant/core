@@ -53,18 +53,16 @@ ORDER = [
 @pytest.mark.parametrize(
     ("submitted", "expected_web", "error"),
     [
-        pytest.param({"use_oauth": True}, WEB_OLD, None, id="omitted-keeps"),
+        pytest.param({}, WEB_OLD, None, id="omitted-keeps"),
         pytest.param(
-            {"use_oauth": True, "web_auth": {"username": "", "password": ""}},
+            {"web_auth": {"username": "", "password": ""}},
             {},
             None,
             id="blank-clears",
         ),
+        pytest.param({"web_auth": WEB_NEW}, WEB_NEW, None, id="replaced"),
         pytest.param(
-            {"use_oauth": True, "web_auth": WEB_NEW}, WEB_NEW, None, id="replaced"
-        ),
-        pytest.param(
-            {"use_oauth": True, "web_auth": WEB_NEW},
+            {"web_auth": WEB_NEW},
             None,
             "invalid_auth",
             id="replacement-rejected",

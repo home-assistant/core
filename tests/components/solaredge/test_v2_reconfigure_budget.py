@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 from aiosolaredge.v2 import RateLimitError
 import pytest
@@ -182,25 +182,8 @@ async def test_transport_429_still_pauses_every_entry(
     assert (await restored._load())["blocked"] == deadline
 
 
-@pytest.mark.usefixtures("recorder_mock")
-@pytest.mark.parametrize(("api_version", "expected"), [(2, True), (None, False)])
-async def test_reconfigure_defaults_to_current_protocol(
-    hass: HomeAssistant, api_version: int | None, expected: bool
-) -> None:
-    """The native initial schema must not suggest an implicit protocol change."""
-    data = entry_data() if api_version else {"site_id": "123", "api_key": "synthetic"}
-    entry = MockConfigEntry(domain="solaredge", data=data)
-    entry.add_to_hass(hass)
-    initial = await entry.start_reconfigure_flow(hass)
-    marker = next(
-        key for key in initial["data_schema"].schema if key.schema == "use_oauth"
-    )
-    assert marker.default() is expected
-    assert marker.description["suggested_value"] is expected
-
-
 @pytest.mark.usefixtures("recorder_mock", "mock_setup_entry")
-@pytest.mark.parametrize("selection", ["omitted", "kept", "unchanged", "cleared"])
+@pytest.mark.parametrize("selection", ["omitted", "unchanged", "cleared"])
 async def test_v2_web_reconfigure_keeps_oauth(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -227,15 +210,13 @@ async def test_v2_web_reconfigure_keeps_oauth(
     web = {"username": "synthetic-web", "password": "synthetic-new-password"}
     expected = {**original, "password": "synthetic-new-password"}
     submitted: dict = {"web_auth": web}
-    if selection == "kept":
-        submitted["use_oauth"] = True
-    elif selection == "unchanged":
+    if selection == "unchanged":
         # Exactly the prefilled form, as the frontend submits it.
         web = {"username": "synthetic-web", "password": "synthetic-old-password"}
-        submitted = {"use_oauth": True, "api_auth": {"api_key": ""}, "web_auth": web}
+        submitted = {"web_auth": web}
         expected = original
     elif selection == "cleared":
-        submitted = {"use_oauth": True, "web_auth": {"username": "", "password": ""}}
+        submitted = {"web_auth": {"username": "", "password": ""}}
         expected = {
             key: value
             for key, value in original.items()
@@ -270,55 +251,3 @@ async def test_v2_web_reconfigure_keeps_oauth(
     assert saved.unique_id == "synthetic-identity"
     assert registry.async_get(entity.entity_id).unique_id == "123_lifetime_energy"
     assert registry.async_get(entity.entity_id).config_entry_id == entry.entry_id
-
-
-@pytest.mark.usefixtures("recorder_mock", "mock_setup_entry")
-@pytest.mark.parametrize(
-    ("case", "use_oauth", "details", "error"),
-    [
-        ("missing_key", False, None, ("base", "v1_api_key_required")),
-        ("invalid_key", False, {}, ("site_id", "invalid_api_key")),
-        ("key_while_v2", True, None, ("base", "api_key_with_oauth")),
-        ("explicit_v1", False, {"details": {"status": "Active"}}, None),
-    ],
-)
-async def test_v2_protocol_switch_requires_explicit_valid_v1(
-    hass: HomeAssistant,
-    solaredge_api: Mock,
-    case: str,
-    use_oauth: bool,
-    details: dict | None,
-    error: tuple[str, str] | None,
-) -> None:
-    """Only an explicit V1 choice with a validated V1 key can replace V2."""
-    original = entry_data()
-    entry = MockConfigEntry(domain="solaredge", data=deepcopy(original))
-    entry.add_to_hass(hass)
-    initial = await entry.start_reconfigure_flow(hass)
-    submitted: dict = {"use_oauth": use_oauth}
-    if case == "missing_key":
-        submitted["web_auth"] = {"username": "synthetic-web", "password": "synthetic"}
-    else:
-        submitted["api_auth"] = {"api_key": "synthetic-v1-key"}
-    if details is not None:
-        solaredge_api.get_details.return_value = details
-    with (
-        patch.object(SolarEdgeConfigFlow, "_async_check_web_login") as web,
-        patch.object(hass.config_entries, "async_reload", return_value=True) as reload,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            initial["flow_id"], submitted
-        )
-        await hass.async_block_till_done()
-    web.assert_not_awaited()
-    assert solaredge_api.get_details.await_count == (0 if details is None else 1)
-    if error:
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {error[0]: error[1]}
-        assert dict(entry.data) == original
-        reload.assert_not_awaited()
-    else:
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == "reconfigure_successful"
-        assert dict(entry.data) == {"site_id": "123", "api_key": "synthetic-v1-key"}
-        reload.assert_awaited_once_with(entry.entry_id)

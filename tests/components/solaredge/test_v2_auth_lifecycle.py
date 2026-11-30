@@ -52,7 +52,7 @@ async def test_saved_credential_appearing_while_form_open(hass: HomeAssistant) -
         "solaredge", context={"source": "user"}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"site_id": "123", "use_oauth": True}
+        result["flow_id"], {"site_id": "123"}
     )
     assert result["step_id"] == "oauth_application"
     await async_import_client_credential(
@@ -239,7 +239,7 @@ async def test_two_open_forms_reconcile_intent(
             "solaredge", context={"source": "user"}
         )
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"site_id": "123", "use_oauth": True}
+            result["flow_id"], {"site_id": "123"}
         )
         assert result["step_id"] == "oauth_application"
         flows.append(result["flow_id"])
