@@ -20,7 +20,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.discovery_flow import DiscoveryKey
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.setup import async_setup_component
 
@@ -3406,3 +3409,208 @@ async def test_discovery_updates_default_legacy_title_without_replacing_identity
         )
     } == devices_before
     mock_discovery_service.create_controller.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    (
+        "reported_uids",
+        "expected_type",
+        "expected_reason",
+        "expected_placeholders",
+        "expected_errors",
+        "expected_card_uids",
+    ),
+    [
+        pytest.param(
+            ["000000001"],
+            FlowResultType.ABORT,
+            "legacy_entry_conflict",
+            {"entry_title": "Legacy 1", "controller_uid": "000000001"},
+            None,
+            [],
+            id="fresh-conflict-offline-history",
+        ),
+        pytest.param(
+            ["000000003", "000000001"],
+            FlowResultType.ABORT,
+            "legacy_discovery_conflicts",
+            {"controllers": "- 000000001 (Legacy 1)\n- 000000003 (Legacy 3)"},
+            None,
+            [],
+            id="multiple-conflicts-sorted",
+        ),
+        pytest.param(
+            [],
+            FlowResultType.FORM,
+            None,
+            None,
+            {"base": "no_devices_found"},
+            [],
+            id="offline-history-not-discovered",
+        ),
+        pytest.param(
+            ["000000007"],
+            FlowResultType.FORM,
+            None,
+            None,
+            {"base": "no_devices_found"},
+            [],
+            id="ignore-only-kept",
+        ),
+        pytest.param(
+            ["000000001", "000000005"],
+            FlowResultType.ABORT,
+            "continue_setup",
+            None,
+            None,
+            ["000000005"],
+            id="healthy-handoff-priority",
+        ),
+    ],
+)
+async def test_user_search_reports_only_fresh_discovery_conflicts(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    reported_uids: list[str],
+    expected_type: FlowResultType,
+    expected_reason: str | None,
+    expected_placeholders: dict | None,
+    expected_errors: dict | None,
+    expected_card_uids: list[str],
+) -> None:
+    """Search surfaces actual scan conflicts without inferring offline discoveries."""
+    entries = []
+    for title, uids in (
+        ("Legacy 1", ("000000001", "000000002")),
+        ("Legacy 3", ("000000003", "000000004")),
+    ):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=DOMAIN,
+            title=title,
+            data={"retained": True},
+            options={"retained_option": True},
+            version=2,
+            minor_version=1,
+            disabled_by=ConfigEntryDisabler.USER,
+        )
+        entry.add_to_hass(hass)
+        entries.append(entry)
+        for uid in uids:
+            device_registry.async_get_or_create(
+                config_entry_id=entry.entry_id, identifiers={(DOMAIN, uid)}
+            )
+    ignored = MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_IGNORE,
+        unique_id="000000007",
+        data={},
+    )
+    ignored.add_to_hass(hass)
+    devices_before = {device.id: device for device in device_registry.devices}
+    controllers = [
+        create_mock_controller(uid, f"192.0.2.{index + 1}")
+        for index, uid in enumerate(reported_uids)
+    ]
+    with (
+        patch_discovered_controllers(controllers),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_finish_user_discover(hass, result)
+    remove.assert_not_called()
+    assert result["type"] is expected_type
+    assert result.get("reason") == expected_reason
+    assert result.get("description_placeholders") == expected_placeholders
+    assert result.get("errors") == expected_errors
+    assert (
+        sorted(
+            flow["context"].get("unique_id")
+            for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+            if flow["context"].get("source")
+            == config_entries.SOURCE_INTEGRATION_DISCOVERY
+        )
+        == expected_card_uids
+    )
+    assert hass.config_entries.async_entries(DOMAIN) == [*entries, ignored]
+    assert [entry.unique_id for entry in entries] == [DOMAIN, DOMAIN]
+    assert [entry.data for entry in entries] == [{"retained": True}, {"retained": True}]
+    assert [entry.options for entry in entries] == [
+        {"retained_option": True},
+        {"retained_option": True},
+    ]
+    assert all(entry.disabled_by is ConfigEntryDisabler.USER for entry in entries)
+    assert {device.id: device for device in device_registry.devices} == devices_before
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_user_search_conflict_listener_is_scoped_to_each_scan(
+    hass: HomeAssistant,
+) -> None:
+    """Completed and cancelled scans cannot retain listeners or old conflicts."""
+    handler = config_flow.IZoneConfigFlow()
+    handler.hass = hass
+    with patch_discovered_controllers([]):
+        await handler._async_run_user_discovery()
+    async_dispatcher_send(hass, "izone_legacy_discovery_conflict", "old", "Old AC")
+    await hass.async_block_till_done()
+    assert handler._user_discovery_conflicts == {}
+    scan_started = asyncio.Event()
+    never_finish = asyncio.Event()
+
+    async def pending_scan(_hass: HomeAssistant) -> None:
+        scan_started.set()
+        await never_finish.wait()
+
+    with patch(
+        "homeassistant.components.izone.discovery.async_scan", side_effect=pending_scan
+    ):
+        task = asyncio.create_task(handler._async_run_user_discovery())
+        await scan_started.wait()
+        async_dispatcher_send(
+            hass, "izone_legacy_discovery_conflict", "000000001", "Fresh AC"
+        )
+        await hass.async_block_till_done()
+        assert handler._user_discovery_conflicts == {"000000001": "Fresh AC"}
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    async_dispatcher_send(hass, "izone_legacy_discovery_conflict", "late", "Late AC")
+    await hass.async_block_till_done()
+    assert handler._user_discovery_conflicts == {"000000001": "Fresh AC"}
+    with patch_discovered_controllers([]):
+        await handler._async_run_user_discovery()
+    assert handler._user_discovery_conflicts == {}
+
+
+@pytest.mark.parametrize(
+    ("reason", "placeholders", "expected_description"),
+    [
+        (
+            "legacy_entry_conflict",
+            {"entry_title": "Legacy 1", "controller_uid": "000000001"},
+            'The saved iZone entry "Legacy 1" has unresolved controller history for 000000001. Review its controller ownership and matching ignored discoveries in Settings > Devices & services, or contact the integration maintainer before retrying. This setup flow has kept the entry and its settings.',
+        ),
+        (
+            "legacy_discovery_conflicts",
+            {"controllers": "- 000000001 (Legacy 1)\n- 000000003 (Legacy 3)"},
+            "Discovered controllers have unresolved history in these saved iZone entries:\n- 000000001 (Legacy 1)\n- 000000003 (Legacy 3)\nReview their controller ownership and matching ignored discoveries in Settings > Devices & services, or contact the integration maintainer before retrying. This setup flow has kept the entries and their settings.",
+        ),
+    ],
+)
+async def test_user_search_conflict_guidance_translations(
+    hass: HomeAssistant,
+    reason: str,
+    placeholders: dict[str, str],
+    expected_description: str,
+) -> None:
+    """Single and plural scan guidance renders actionable ownership instructions."""
+    translations = await async_get_translations(hass, "en", "config", {DOMAIN})
+    assert (
+        translations[f"component.izone.config.abort.{reason}"].format(**placeholders)
+        == expected_description
+    )

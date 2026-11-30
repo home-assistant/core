@@ -22,6 +22,11 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_HOST
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, callback
 from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.helpers.dispatcher import (
+    SignalType,
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
@@ -38,6 +43,8 @@ from .const import DOMAIN, VERIFY_FAILURE_KEYS
 _LOGGER = logging.getLogger(__name__)
 
 SELECTED_CONTROLLER_UID = "selected_controller_uid"
+
+_SIGNAL_LEGACY_CONFLICT = SignalType[str, str]("izone_legacy_discovery_conflict")
 
 # Wait after IASD for ASPort replies (matches pizone discover_all wait).
 USER_SCAN_WAIT_SECONDS = SCAN_TIMEOUT
@@ -80,6 +87,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     _discovered_controller_uid: str | None = None
     _user_discovery_task: asyncio.Task[None] | None = None
     _user_discovery_failed: bool = False
+    _user_discovery_conflicts: dict[str, str] | None = None
     _update_host_entry: ConfigEntry | None = None
     _update_host: str | None = None
 
@@ -136,15 +144,27 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_run_user_discovery(self) -> None:
         """Scan and wait for the progress step (no unique_id work here)."""
         self._user_discovery_failed = False
+        conflicts: dict[str, str] = {}
+        self._user_discovery_conflicts = conflicts
+
+        @callback
+        def note_conflict(uid: str, title: str) -> None:
+            conflicts[uid] = title
+
+        unsubscribe = async_dispatcher_connect(
+            self.hass, _SIGNAL_LEGACY_CONFLICT, note_conflict
+        )
         try:
-            await izone_discovery.async_scan(self.hass)
-        except OSError:
-            _LOGGER.debug("Unable to start iZone discovery service", exc_info=True)
-            self._user_discovery_failed = True
-            return
-        # Sleep is the ASPort reply window; the event loop processes datagrams
-        # and eager discovery-flow inits during it (no post-sleep drain).
-        await asyncio.sleep(USER_SCAN_WAIT_SECONDS)
+            try:
+                await izone_discovery.async_scan(self.hass)
+            except OSError:
+                _LOGGER.debug("Unable to start iZone discovery service", exc_info=True)
+                self._user_discovery_failed = True
+                return
+            # Observe only discovery conflicts during this scan's reply window.
+            await asyncio.sleep(USER_SCAN_WAIT_SECONDS)
+        finally:
+            unsubscribe()
 
     async def async_step_discover(
         self, _user_input: dict[str, Any] | None = None
@@ -181,6 +201,26 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
 
         candidates = self._async_user_candidates()
         if not candidates:
+            if conflicts := self._user_discovery_conflicts:
+                if len(conflicts) > 1:
+                    return self.async_abort(
+                        reason="legacy_discovery_conflicts",
+                        description_placeholders={
+                            "controllers": "\n".join(
+                                f"- {uid} ({conflicts[uid]})"
+                                for uid in sorted(conflicts)
+                            )
+                        },
+                    )
+                return self.async_abort(
+                    reason="legacy_entry_conflict",
+                    description_placeholders={
+                        "entry_title": ", ".join(
+                            conflicts[uid] for uid in sorted(conflicts)
+                        ),
+                        "controller_uid": ", ".join(sorted(conflicts)),
+                    },
+                )
             _LOGGER.debug("No controllers found on the Discovered shelf")
             return self._async_show_manual_host_form(
                 errors={"base": "no_devices_found"}
@@ -437,6 +477,13 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         if (
             legacy := async_bind_legacy_entry(self.hass, uid)
         ) and legacy.unique_id != uid:
+            if self.context.get("source") in (
+                config_entries.SOURCE_HOMEKIT,
+                config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            ):
+                async_dispatcher_send(
+                    self.hass, _SIGNAL_LEGACY_CONFLICT, uid, legacy.title
+                )
             raise AbortFlow(
                 "legacy_entry_conflict",
                 description_placeholders={
