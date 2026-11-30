@@ -124,6 +124,7 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
         self.volume_level: float | None = None
         self.volume_target: str | None = None
         self.volume_muted = False
+        self.power_saving_mode = ""
         self.is_on = False
         self.connected = False
         self.skipped_updates = 0
@@ -215,6 +216,7 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
                 await self.async_update_sources()
             await self.async_update_volume()
             await self.async_update_playing()
+            self.power_saving_mode = await self.client.get_power_saving_mode()
         except BraviaNotFound as err:
             if self.skipped_updates < 10:
                 self.connected = False
@@ -457,3 +459,16 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
     async def async_terminate_apps(self) -> None:
         """Send command to terminate all applications."""
         await self.client.terminate_apps()
+
+    @catch_braviatv_errors
+    async def async_set_power_saving_mode(self, mode: str) -> None:
+        """Set the power saving mode."""
+        if not await self.client.set_power_saving_mode(mode):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="power_saving_mode_rejected",
+                translation_placeholders={
+                    "device": self.config_entry.title,
+                    "mode": mode,
+                },
+            )
