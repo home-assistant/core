@@ -1387,7 +1387,16 @@ async def test_options_section_fields(hass: HomeAssistant) -> None:
     }
 
 
-async def test_options_section_fields_not_migrated(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("version", "minor_version", "section_key"),
+    [
+        pytest.param(1, 2, "advanced_options", id="v1_advanced_options"),
+        pytest.param(2, 1, "additional_options", id="v2_additional_options"),
+    ],
+)
+async def test_options_section_fields_not_migrated(
+    hass: HomeAssistant, version: int, minor_version: int, section_key: str
+) -> None:
     """Test section fields of an entry that was not migrated yet are kept."""
     config_entry = MockConfigEntry(
         data={},
@@ -1396,14 +1405,14 @@ async def test_options_section_fields_not_migrated(hass: HomeAssistant) -> None:
             "name": "My template",
             "template_type": "binary_sensor",
             "state": "{{ True }}",
-            "additional_options": {
+            section_key: {
                 "availability": "{{ True }}",
                 "delay_on": {"seconds": 1},
             },
         },
         title="My template",
-        version=2,
-        minor_version=1,
+        version=version,
+        minor_version=minor_version,
         disabled_by=config_entries.ConfigEntryDisabler.USER,
     )
     config_entry.add_to_hass(hass)
@@ -1414,24 +1423,29 @@ async def test_options_section_fields_not_migrated(hass: HomeAssistant) -> None:
     assert get_schema_suggested_value(section_schema, "availability") == "{{ True }}"
     assert get_schema_suggested_value(section_schema, "delay_on") == {"seconds": 1}
 
+    # Availability is cleared, it must not be restored by the migration
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         user_input={
             "state": "{{ False }}",
-            "additional_options": {
-                "availability": "{{ True }}",
-                "delay_on": {"seconds": 2},
-            },
+            "additional_options": {"delay_on": {"seconds": 2}},
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {
+    expected_options = {
         "name": "My template",
         "template_type": "binary_sensor",
         "state": "{{ False }}",
-        "availability": "{{ True }}",
         "delay_on": {"seconds": 2},
     }
+    assert config_entry.options == expected_options
+
+    assert await hass.config_entries.async_set_disabled_by(config_entry.entry_id, None)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is config_entries.ConfigEntryState.LOADED
+    assert (config_entry.version, config_entry.minor_version) == (3, 1)
+    assert config_entry.options == expected_options
 
 
 async def test_options_climate_sections(hass: HomeAssistant) -> None:

@@ -133,6 +133,7 @@ from .fan import (
     CONF_SPEED_COUNT,
     async_create_preview_fan,
 )
+from .helpers import migrate_entry_options
 from .light import (
     CONF_HS_ACTION,
     CONF_LEVEL,
@@ -683,8 +684,7 @@ async def _options_suggested_values(
 ) -> dict[str, Any]:
     """Return the stored options, nested in the sections of the options schema."""
     schema = options_schema(handler.options["template_type"], options=handler.options)
-    # Entries that were not migrated yet store the options in sections
-    return _nest_sections(schema, _flatten_sections(schema, handler.options))
+    return _nest_sections(schema, handler.options)
 
 
 async def _get_forecast_description_place_holders(
@@ -697,7 +697,13 @@ async def _get_forecast_description_place_holders(
 
 
 async def choose_options_step(options: dict[str, Any]) -> str:
-    """Return next step_id for options flow according to template_type."""
+    """Return next step_id for options flow according to template_type.
+
+    Also migrates the options of entries that were not set up yet, e.g. disabled ones.
+    """
+    migrated = migrate_entry_options(options)
+    options.clear()
+    options.update(migrated)
     return cast(str, options["template_type"])
 
 
