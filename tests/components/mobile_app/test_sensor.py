@@ -32,6 +32,8 @@ from homeassistant.util.unit_system import (
     UnitSystem,
 )
 
+BATTERY_STATE_ENTITY_ID = "sensor.test_1_battery_state"
+
 
 @pytest.mark.parametrize(
     ("unit_system", "state_unit", "state1", "state2"),
@@ -787,60 +789,103 @@ async def test_dispatcher_cleanup_on_unload(
     assert hass.states.get("sensor.test_1_test_after_reload").state == "123"
 
 
-async def test_reregister_without_device_class(
+@pytest.mark.parametrize("disabled", [False, True], ids=["loaded", "not_loaded"])
+@pytest.mark.parametrize(
+    ("field", "value", "registry_key"),
+    [
+        pytest.param(
+            "device_class", "battery", "original_device_class", id="device_class"
+        ),
+        pytest.param(
+            "unit_of_measurement", PERCENTAGE, "unit_of_measurement", id="unit"
+        ),
+        pytest.param("state_class", "measurement", "capabilities", id="state_class"),
+        pytest.param(
+            "entity_category", "diagnostic", "entity_category", id="entity_category"
+        ),
+    ],
+)
+async def test_reregister_without_field(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+    field: str,
+    value: str,
+    registry_key: str,
+    disabled: bool,
+) -> None:
+    """Test a sensor registered again without a field drops the old value."""
+    webhook_id = create_registrations[1]["webhook_id"]
+    webhook_url = f"/api/webhook/{webhook_id}"
+    sensor = {
+        "name": "Battery State",
+        "type": "sensor",
+        "unique_id": "battery_state",
+    }
+
+    reg_resp = await webhook_client.post(
+        webhook_url,
+        json={
+            "type": "register_sensor",
+            "data": {**sensor, field: value, "state": 100, "disabled": disabled},
+        },
+    )
+    assert reg_resp.status == HTTPStatus.CREATED
+    await hass.async_block_till_done()
+    entity_entry = entity_registry.async_get(BATTERY_STATE_ENTITY_ID)
+    assert entity_entry is not None
+    assert getattr(entity_entry, registry_key) is not None
+
+    # The second registration enables a disabled entity in the registry, but it
+    # is only loaded on the reload below.
+    reg_resp = await webhook_client.post(
+        webhook_url,
+        json={
+            "type": "register_sensor",
+            "data": {**sensor, "state": "Not Charging", "disabled": False},
+        },
+    )
+    assert reg_resp.status == HTTPStatus.CREATED
+    await hass.async_block_till_done()
+    entity_entry = entity_registry.async_get(BATTERY_STATE_ENTITY_ID)
+    assert entity_entry is not None
+    assert getattr(entity_entry, registry_key) is None
+
+    entry = hass.config_entries.async_entries("mobile_app")[1]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(BATTERY_STATE_ENTITY_ID).state == "Not Charging"
+
+
+async def test_reregister_keeps_user_device_class(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     create_registrations: tuple[dict[str, Any], dict[str, Any]],
     webhook_client: TestClient,
 ) -> None:
-    """Test a sensor registered again without device class drops the old one."""
-    webhook_id = create_registrations[1]["webhook_id"]
-    webhook_url = f"/api/webhook/{webhook_id}"
-    entity_id = "sensor.test_1_battery_state"
-
-    reg_resp = await webhook_client.post(
-        webhook_url,
-        json={
-            "type": "register_sensor",
-            "data": {
-                "device_class": "battery",
-                "name": "Battery State",
-                "state": 100,
-                "type": "sensor",
-                "unique_id": "battery_state",
-            },
+    """Test a registration without device class keeps the one the user set."""
+    webhook_url = f"/api/webhook/{create_registrations[1]['webhook_id']}"
+    registration = {
+        "type": "register_sensor",
+        "data": {
+            "name": "Battery State",
+            "state": 100,
+            "type": "sensor",
+            "unique_id": "battery_state",
         },
-    )
+    }
+
+    reg_resp = await webhook_client.post(webhook_url, json=registration)
     assert reg_resp.status == HTTPStatus.CREATED
     await hass.async_block_till_done()
-    entity_entry = entity_registry.async_get(entity_id)
-    assert entity_entry is not None
-    assert entity_entry.original_device_class == "battery"
+    entity_registry.async_update_entity(BATTERY_STATE_ENTITY_ID, device_class="battery")
 
-    reg_resp = await webhook_client.post(
-        webhook_url,
-        json={
-            "type": "register_sensor",
-            "data": {
-                "name": "Battery State",
-                "state": "Not Charging",
-                "type": "sensor",
-                "unique_id": "battery_state",
-            },
-        },
-    )
+    reg_resp = await webhook_client.post(webhook_url, json=registration)
     assert reg_resp.status == HTTPStatus.CREATED
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).state == "Not Charging"
-    entity_entry = entity_registry.async_get(entity_id)
+    entity_entry = entity_registry.async_get(BATTERY_STATE_ENTITY_ID)
     assert entity_entry is not None
-    assert entity_entry.original_device_class is None
-
-    entry = hass.config_entries.async_entries("mobile_app")[1]
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert hass.states.get(entity_id).state == "Not Charging"
+    assert entity_entry.device_class == "battery"
