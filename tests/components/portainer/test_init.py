@@ -632,6 +632,7 @@ async def test_migration_v5_uses_subentry_for_detached_numeric_container(
         device_id=container_device.id,
         original_name="Container",
     )
+    entity_registry.async_update_entity(legacy_entity.entity_id, name="Custom name")
 
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -640,6 +641,85 @@ async def test_migration_v5_uses_subentry_for_detached_numeric_container(
     assert migrated_entity is not None
     assert migrated_entity.unique_id == f"{entry.entry_id}_3_1_container"
     assert migrated_entity.device_id == container_device.id
+    assert migrated_entity.name == "Custom name"
+    endpoint_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry.entry_id}_1"), config_entry_id=entry.entry_id
+    )
+    assert endpoint_device is not None
+    assert endpoint_device.id != container_device.id
+
+
+async def test_migration_v5_skips_container_without_endpoint(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a detached stale container does not prevent setup."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_TEST_CONFIG,
+        unique_id=TEST_INSTANCE_ID,
+        version=5,
+        minor_version=1,
+    )
+    entry.add_to_hass(hass)
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{entry.entry_id}_stale")},
+        model="Container",
+        name="stale",
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 4
+    assert device_registry.async_get(stale_device.id) is not None
+    assert (
+        f"Could not determine the endpoint for container device {stale_device.id}"
+        in caplog.text
+    )
+
+
+async def test_migration_v5_skips_container_without_name(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a container without an endpoint-aware identifier remains untouched."""
+    entry = _create_v5_config_entry()
+    entry.add_to_hass(hass)
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=_subentry_id(entry, "3"),
+        identifiers={(DOMAIN, f"{entry.entry_id}_stale")},
+        model="Container",
+        name="stale",
+    )
+    legacy_entity = entity_registry.async_get_or_create(
+        domain=Platform.SWITCH,
+        platform=DOMAIN,
+        unique_id=f"{entry.entry_id}_stale_container",
+        config_entry=entry,
+        config_subentry_id=_subentry_id(entry, "3"),
+        device_id=stale_device.id,
+        original_name="Stale container",
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 4
+    assert entity_registry.async_get(legacy_entity.entity_id) == legacy_entity
+    assert (
+        f"Could not determine the name for container device {stale_device.id}"
+        in caplog.text
+    )
 
 
 @pytest.mark.parametrize(

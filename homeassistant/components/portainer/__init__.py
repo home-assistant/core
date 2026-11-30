@@ -349,9 +349,11 @@ def _async_migrate_container_entity_registry(
             ):
                 endpoint_id = subentry.unique_id
         if endpoint_id is None:
-            raise ValueError(
-                f"Could not determine the endpoint for container device {device.id}"
+            _LOGGER.warning(
+                "Could not determine the endpoint for container device %s; skipping migration",
+                device.id,
             )
+            continue
 
         # Retained legacy identifiers can look like IDs from another endpoint.
         container_prefix = f"{entry_id_prefix}{endpoint_id}_"
@@ -363,11 +365,21 @@ def _async_migrate_container_entity_registry(
             and identifier.removeprefix(container_prefix)
         ]
         if not container_names:
-            raise ValueError(
-                f"Could not determine the name for container device {device.id}"
+            _LOGGER.warning(
+                "Could not determine the name for container device %s; skipping migration",
+                device.id,
             )
+            continue
 
         container_name = max(container_names, key=len)
+        if container_name.isdigit():
+            # A numeric legacy container identifier collides with an endpoint.
+            legacy_identifier = (DOMAIN, f"{entry_id_prefix}{container_name}")
+            if legacy_identifier in device.identifiers:
+                device_registry.async_update_device(
+                    device.id,
+                    new_identifiers=device.identifiers - {legacy_identifier},
+                )
         canonical_prefix = f"{container_prefix}{container_name}_"
         legacy_prefix = f"{entry_id_prefix}{container_name}_"
         for entity in er.async_entries_for_device(
