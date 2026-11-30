@@ -206,10 +206,9 @@ class InfraredReceiverEntity(RestoreEntity):
         _WARNED_NONE_CALLBACKS.add(key)
         _LOGGER.warning(
             "Infrared signal callback %s returned None instead of a bool, which is "
-            "deprecated and will stop working in Home Assistant 2028.1. None "
-            "counts as not recognized, so the signal does not update the receiver "
-            "state. It should return True if it recognized the signal, False "
-            "otherwise. Please %s",
+            "deprecated. None counts as not recognized, so the signal does not "
+            "update the receiver state. It should return True if it recognized the "
+            "signal, False otherwise. Please %s",
             key,
             async_suggest_report_issue(self.hass, module=module),
         )
