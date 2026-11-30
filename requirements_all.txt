@@ -2882,7 +2882,7 @@ python-overseerr==0.10.1
 python-picnic-api2==2.0.1
 
 # homeassistant.components.pooldose
-python-pooldose==0.9.10
+python-pooldose==0.9.15
 
 # homeassistant.components.hr_energy_qube
 python-qube-heatpump==1.19.0
