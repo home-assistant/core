@@ -39,7 +39,11 @@ from habluetooth import (
 from home_assistant_bluetooth import BluetoothServiceInfo, BluetoothServiceInfoBleak
 
 from homeassistant.components import usb
-from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry
+from homeassistant.config_entries import (
+    SOURCE_INTEGRATION_DISCOVERY,
+    ConfigEntry,
+    ConfigEntryState,
+)
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HassJob, HomeAssistant, callback as hass_callback
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -75,6 +79,7 @@ from .api import (
     async_register_callback,
     async_register_event_driven,
     async_register_scanner,
+    async_remote_scanner_enabled,
     async_remove_scanner,
     async_request_active_scan,
     async_scanner_by_source,
@@ -140,6 +145,7 @@ __all__ = [
     "async_register_callback",
     "async_register_event_driven",
     "async_register_scanner",
+    "async_remote_scanner_enabled",
     "async_remove_scanner",
     "async_request_active_scan",
     "async_scanner_by_source",
@@ -413,6 +419,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             details,
             entry.data.get(CONF_SOURCE_DEVICE_ID),
         )
+        if source_entry.state is ConfigEntryState.LOADED and not _get_manager(
+            hass
+        ).async_scanner_by_source(address):
+            # The source entry skipped the scanner while this entry was
+            # disabled. Reload it so it connects the scanner again.
+            hass.config_entries.async_schedule_reload(source_entry_id)
         return
     manager = _get_manager(hass)
     address = entry.unique_id
@@ -459,3 +471,11 @@ async def async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
+    if (
+        entry.disabled_by
+        and (source_entry_id := entry.data.get(CONF_SOURCE_CONFIG_ENTRY_ID))
+        and (source_entry := hass.config_entries.async_get_entry(source_entry_id))
+        and source_entry.state is ConfigEntryState.LOADED
+    ):
+        # Reload the source entry so it releases the scanner and the device
+        hass.config_entries.async_schedule_reload(source_entry_id)
