@@ -29,21 +29,6 @@ async def test_diagnostics(
         hass, hass_client, mock_config_entry
     )
     assert diagnostics == snapshot
-    assert diagnostics == {
-        "sync": {
-            "last_update_success": True,
-            "error_type": None,
-            "loaded_once": True,
-            "client_ready": True,
-        },
-        "realtime": {"connected": True},
-        "shopping_lists": {
-            "count": 1,
-            "pending_operations": 0,
-            "item_count": 2,
-            "completed_item_count": 1,
-        },
-    }
 
     serialized = json.dumps(diagnostics)
     for private_value in (
