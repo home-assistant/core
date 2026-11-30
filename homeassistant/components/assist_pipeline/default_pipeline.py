@@ -41,6 +41,7 @@ from .const import (
     SAMPLE_RATE,
     SAMPLE_WIDTH,
     SAMPLES_PER_CHUNK,
+    SATELLITE_ABORT,
 )
 from .error import (
     IntentRecognitionError,
@@ -177,6 +178,8 @@ def async_resolve_tts_engine_language_voice(
 
 class _PipelineController(Protocol):
     """Home Assistant services exposed to a pipeline processor."""
+
+    wake_word_verification: str | None
 
     @property
     def hass(self) -> HomeAssistant:
@@ -1524,6 +1527,21 @@ class _DefaultPipelineProcessor:
         finally:
             await self._async_close_audio_run()
 
+    async def _async_wake_word_verdict(
+        self, audio_run: voice_support.AudioRun
+    ) -> voice_support.WakeWordAccepted | voice_support.WakeWordRejected | None:
+        """Wait for the wake word verdict and record how verification ended."""
+        try:
+            wake_word_verdict = await audio_run.async_wake_word()
+        except asyncio.CancelledError as err:
+            self.host.wake_word_verification = (
+                "satellite_aborted" if err.args == (SATELLITE_ABORT,) else "cancelled"
+            )
+            raise
+        if audio_run.wake_word_timed_out:
+            self.host.wake_word_verification = "timed_out"
+        return wake_word_verdict
+
     async def _async_execute(self, request: _PipelineProcessorRequest) -> None:
         """Run the stages."""
         current_stage: PipelineStage | None = self.host.start_stage
@@ -1542,7 +1560,7 @@ class _DefaultPipelineProcessor:
 
             if self._audio_run is not None:
                 stt_stream = self._audio_run.async_stream()
-                wake_word_verdict = await self._audio_run.async_wake_word()
+                wake_word_verdict = await self._async_wake_word_verdict(self._audio_run)
                 if isinstance(wake_word_verdict, voice_support.WakeWordAccepted):
                     # Something that found the wake word knows where it
                     # ends better than the threshold a device crossed.

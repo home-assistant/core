@@ -187,6 +187,9 @@
       }
     },
     "sensor": {
+      "charcoal_filter_saturation": {
+        "name": "Charcoal filter saturation"
+      },
       "core_target_temperature": {
         "name": "Core target temperature"
       },
@@ -223,6 +226,9 @@
       },
       "finish": {
         "name": "Finish"
+      },
+      "grease_filter_saturation": {
+        "name": "Grease filter saturation"
       },
       "milk_cleaning_counter": {
         "name": "Milk pipework cleaning cycles"
@@ -826,6 +832,7 @@
           "schupfnudeln_potato_noodels": "Schupfnudeln (potato noodels)",
           "sea_devil_fillet_3_cm": "Sea devil (fillet, 3 cm)",
           "sea_devil_fillet_4_cm": "Sea devil (fillet, 4 cm)",
+          "seed_bread": "Seed bread",
           "seeded_loaf": "Seeded loaf",
           "separate_rinse_starch": "Separate rinse/starch",
           "shabbat_program": "Shabbat program",

@@ -17,6 +17,11 @@
           "3": "mdi:numeric-3-box"
         }
       }
+    },
+    "sensor": {
+      "counter": {
+        "default": "mdi:counter"
+      }
     }
   },
   "services": {

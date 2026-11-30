@@ -180,7 +180,7 @@ async def test_load_pipelines(hass: HomeAssistant) -> None:
 def mock_chat_session_id() -> Generator[Mock]:
     """Mock the conversation ID of chat sessions."""
     with patch(
-        "homeassistant.helpers.chat_session.ulid_now", return_value="mock-ulid"
+        "homeassistant.helpers.chat_session.secure_ulid_now", return_value="mock-ulid"
     ) as mock_ulid_now:
         yield mock_ulid_now
 
@@ -3360,6 +3360,7 @@ async def test_pipeline_audio_agent_listening_end_stops_audio(
     audio_run = Mock(spec=voice_support.AudioRun)
     audio_run.listening = False
     audio_run.speech_ended_ms = None
+    audio_run.wake_word_timed_out = False
     audio_run.async_wake_word = AsyncMock(return_value=None)
     audio_run.async_close = AsyncMock()
 
