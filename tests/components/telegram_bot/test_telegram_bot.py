@@ -1,14 +1,24 @@
 """Tests for the telegram_bot component."""
 
+import asyncio
 import base64
+from collections.abc import AsyncGenerator, Callable
+from datetime import timedelta
 import errno
 import io
+from ipaddress import ip_address
 import os
 from pathlib import Path
 import ssl
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 import httpcore2
 import httpx2
 import pytest
@@ -2129,6 +2139,171 @@ async def test_url_verify_ssl_no_unverified_retry(
     assert [call.args[1] for call in mock_client.call_args_list] == [True]
     assert err.value.translation_key == translation_key
     assert not issue_registry.issues
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_url_verify_ssl_left_out_cert_error_restored_issue(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_broadcast_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the warning is logged again for an issue restored inactive after a restart."""
+    hass_storage[ir.STORAGE_KEY] = {
+        "version": ir.STORAGE_VERSION_MAJOR,
+        "minor_version": ir.STORAGE_VERSION_MINOR,
+        "data": {
+            "issues": [
+                {
+                    "config_entry_id": None,
+                    "config_subentry_id": None,
+                    "created": "2026-01-01T00:00:00+00:00",
+                    "dismissed_version": None,
+                    "domain": DOMAIN,
+                    "is_persistent": False,
+                    "issue_id": CERT_ISSUE_ID,
+                }
+            ]
+        },
+    }
+    await issue_registry.async_load()
+    issue = issue_registry.async_get_issue(DOMAIN, CERT_ISSUE_ID)
+    assert issue is not None
+    assert not issue.active
+
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+        side_effect=[
+            _cert_verify_error(),
+            AsyncMock(status_code=200, content=b"mock content"),
+        ],
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_PHOTO,
+            {TelegramBotServiceArgument.URL: CERT_URL},
+            blocking=True,
+        )
+
+    assert f"The SSL certificate of {CERT_ORIGIN} could not be verified" in caplog.text
+    issue = issue_registry.async_get_issue(DOMAIN, CERT_ISSUE_ID)
+    assert issue is not None
+    assert issue.active
+
+
+@pytest.fixture
+async def self_signed_server(
+    hass: HomeAssistant,
+    aiohttp_server: Callable[[], TestServer],
+    tmp_path: Path,
+    socket_enabled: None,
+) -> AsyncGenerator[str]:
+    """Serve a file over loopback TLS with a self-signed certificate."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Telegram bot test")])
+    now = dt_util.utcnow()
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "server.pem"
+    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_path = tmp_path / "server.key"
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(cert_path, key_path)
+
+    async def handle(request: web.Request) -> web.Response:
+        return web.Response(body=b"mock content")
+
+    app = web.Application()
+    app.router.add_get("/photo.jpg", handle)
+    server = await aiohttp_server(app, ssl=server_context)
+
+    loop = asyncio.get_running_loop()
+    original_handler = loop.get_exception_handler()
+
+    def exception_handler(
+        loop: asyncio.AbstractEventLoop, context: dict[str, Any]
+    ) -> None:
+        # A client rejecting the certificate can reset the server's TLS handshake
+        if context.get(
+            "message"
+        ) == "Error on transport creation for incoming connection" and isinstance(
+            context.get("exception"), (ConnectionResetError, ssl.SSLError)
+        ):
+            return
+        assert original_handler is not None
+        original_handler(loop, context)
+
+    loop.set_exception_handler(exception_handler)
+    try:
+        yield f"https://127.0.0.1:{server.port}/photo.jpg"
+    finally:
+        await hass.async_block_till_done()
+        loop.set_exception_handler(original_handler)
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_url_verify_ssl_left_out_self_signed_server(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    self_signed_server: str,
+) -> None:
+    """Test the unverified retry with the exception chain of a real TLS connection."""
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_PHOTO,
+            {
+                TelegramBotServiceArgument.URL: self_signed_server,
+                TelegramBotServiceArgument.VERIFY_SSL: True,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "failed_to_load_url"
+    assert not issue_registry.issues
+
+    await hass.services.async_call(
+        DOMAIN,
+        TelegramBotService.SEND_PHOTO,
+        {TelegramBotServiceArgument.URL: self_signed_server},
+        blocking=True,
+    )
+
+    telegram_bot.Bot.send_photo.assert_called_once()
+    origin = self_signed_server.removesuffix("/photo.jpg")
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_verify_ssl_default_{origin}"
+    )
+    assert issue is not None
+    assert issue.translation_placeholders == {"url": origin}
 
 
 @pytest.mark.usefixtures("mock_external_calls")

@@ -1292,7 +1292,10 @@ async def load_data(
                 raise
         origin = _url_origin(url)
         issue_id = f"deprecated_verify_ssl_default_{origin}"
-        if ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None:
+        # Non-persistent issues are restored inactive after a restart
+        if (
+            issue := ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        ) is None or not issue.active:
             _LOGGER.warning(
                 "The SSL certificate of %s could not be verified, downloading "
                 "without verification because verify_ssl is not set. This will "
