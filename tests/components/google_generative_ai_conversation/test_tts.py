@@ -35,7 +35,6 @@ from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.setup import async_setup_component
 
 from tests.components.tts.common import retrieve_media
 
@@ -128,9 +127,7 @@ async def setup_fixture(
     config_entry.runtime_data = mock_genai_client
 
     hass.config_entries.async_add_subentry(config_entry, sub_entry)
-    await hass.config_entries.async_setup(config_entry.entry_id)
-
-    assert await async_setup_component(hass, DOMAIN, config)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
