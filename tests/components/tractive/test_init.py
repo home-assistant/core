@@ -12,12 +12,14 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.tractive.const import DOMAIN
+from homeassistant.components.tractive.coordinator import TRACKABLES_RECHECK_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import init_integration
+from .conftest import PET_ID, TRACKER_ID
 
 BATTERY_ENTITY_ID = "sensor.tracker_device_id_123_battery"
 ACTIVITY_ENTITY_ID = "sensor.test_pet_activity_time"
@@ -277,6 +279,100 @@ async def test_tracker_replaced_reloads_entry(
         (DOMAIN, NEW_TRACKER_ID), mock_config_entry.entry_id
     )
     assert hass.states.get(BATTERY_ENTITY_ID).state == "50"
+
+
+def _reassign_trackers(client: AsyncMock, tracker_ids: dict[str, str]) -> None:
+    """Make the client return the known trackables with the given pet to tracker IDs."""
+    client.async_fetch_trackables.return_value = [
+        Trackable(
+            pet_id=pet_id,
+            tracker_id=tracker_id,
+            pet_details=trackable.pet_details,
+            tracker_details={**trackable.tracker_details, "_id": tracker_id},
+        )
+        for trackable in client.async_fetch_trackables.return_value
+        if (tracker_id := tracker_ids.get(pet_id := trackable.pet_id))
+    ]
+
+
+async def test_trackers_swapped_between_pets(
+    hass: HomeAssistant,
+    mock_tractive_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the entry is reloaded when known pets swap trackers."""
+    _add_new_trackable(mock_tractive_client)
+    await init_integration(hass, mock_config_entry)
+
+    assert hass.states.get(BATTERY_ENTITY_ID).state == "96"
+    assert hass.states.get(NEW_BATTERY_ENTITY_ID).state == "50"
+
+    _reassign_trackers(
+        mock_tractive_client, {PET_ID: NEW_TRACKER_ID, NEW_PET_ID: TRACKER_ID}
+    )
+    freezer.tick(TRACKABLES_RECHECK_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(BATTERY_ENTITY_ID).state == "50"
+    assert hass.states.get(NEW_BATTERY_ENTITY_ID).state == "96"
+
+
+async def test_tracker_reused_by_new_pet(
+    hass: HomeAssistant,
+    mock_tractive_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the entry is reloaded when a new pet gets the tracker of a known pet."""
+    await init_integration(hass, mock_config_entry)
+
+    assert hass.states.get(BATTERY_ENTITY_ID).state == "96"
+    assert hass.states.get(ACTIVITY_ENTITY_ID)
+
+    existing = mock_tractive_client.async_fetch_trackables.return_value[0]
+    pet_details = deepcopy(existing.pet_details)
+    pet_details["_id"] = NEW_PET_ID
+    pet_details["details"]["name"] = "Other Pet"
+    mock_tractive_client.async_fetch_trackables.return_value = [
+        Trackable(
+            pet_id=NEW_PET_ID,
+            tracker_id=TRACKER_ID,
+            pet_details=pet_details,
+            tracker_details=existing.tracker_details,
+            health_available=True,
+        )
+    ]
+    mock_tractive_client.status.pets[NEW_PET_ID] = PetStatus(minutes_active=10)
+    freezer.tick(TRACKABLES_RECHECK_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(NEW_ACTIVITY_ENTITY_ID).state == "10"
+    assert hass.states.get(ACTIVITY_ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+async def test_recheck_without_changes_does_not_reload(
+    hass: HomeAssistant,
+    mock_tractive_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the periodic recheck does not reload the entry when nothing changed."""
+    await init_integration(hass, mock_config_entry)
+
+    assert mock_tractive_client.async_fetch_status.call_count == 1
+
+    freezer.tick(TRACKABLES_RECHECK_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_tractive_client.async_fetch_trackables.call_count == 2
+    assert mock_tractive_client.async_fetch_status.call_count == 1
+    assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
 async def test_new_trackable_health_sensors(
