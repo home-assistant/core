@@ -255,7 +255,8 @@ class SolarEdgeConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
         if user_input is not None and await self._async_stage_web_update(
             site_id, user_input
         ):
-            if entry.data.get("api_version") != 2:
+            if CONF_API_KEY in entry.data:
+                # The retired API key is replaced by an OAuth grant.
                 self._oauth_site_id = site_id
                 return await self.async_step_oauth_application()
             data = dict(entry.data)
@@ -264,7 +265,10 @@ class SolarEdgeConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
                 data.pop(CONF_USERNAME, None)
                 data.pop(CONF_PASSWORD, None)
                 data.update(self._pending_web)
-            return self.async_update_reload_and_abort(entry, data=data)
+            if data.get("api_version") == 2 or CONF_USERNAME in data:
+                return self.async_update_reload_and_abort(entry, data=data)
+            # A web-only entry cannot clear its only login.
+            self._errors["base"] = "web_login_required"
         if user_input is None:
             user_input = {
                 CONF_SECTION_WEB_AUTH: {

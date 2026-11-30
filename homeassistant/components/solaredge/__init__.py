@@ -60,7 +60,9 @@ async def async_remove_config_entry_device(
         return True
     site_id = config_entry.data[CONF_SITE_ID]
     current = {site_id}
-    if coordinator := config_entry.runtime_data.get("v2_coordinator"):
+    # Home Assistant removes runtime_data when the entry is unloaded.
+    runtime_data = getattr(config_entry, "runtime_data", None) or {}
+    if coordinator := runtime_data.get("v2_coordinator"):
         current.update(
             f"{site_id}_{serial}"
             for serial in battery_serials(coordinator.state["inventory"])

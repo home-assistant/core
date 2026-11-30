@@ -251,3 +251,46 @@ async def test_v2_web_reconfigure_keeps_oauth(
     assert saved.unique_id == "synthetic-identity"
     assert registry.async_get(entity.entity_id).unique_id == "123_lifetime_energy"
     assert registry.async_get(entity.entity_id).config_entry_id == entry.entry_id
+
+
+@pytest.mark.usefixtures("recorder_mock", "mock_setup_entry")
+@pytest.mark.parametrize(
+    ("web", "error"),
+    [
+        ({"username": "synthetic-web", "password": "synthetic-new"}, None),
+        ({"username": "", "password": ""}, "web_login_required"),
+    ],
+    ids=["new-password", "cleared"],
+)
+async def test_web_only_reconfigure_skips_oauth(
+    hass: HomeAssistant, web: dict[str, str], error: str | None
+) -> None:
+    """A web-only entry saves its login without OAuth but keeps one login."""
+    original = {
+        "site_id": "123",
+        "username": "synthetic-web",
+        "password": "synthetic-old",
+    }
+    entry = MockConfigEntry(domain="solaredge", data=deepcopy(original))
+    entry.add_to_hass(hass)
+    initial = await entry.start_reconfigure_flow(hass)
+    with (
+        patch.object(SolarEdgeConfigFlow, "_async_check_web_login", return_value=True),
+        patch.object(
+            SolarEdgeConfigFlow, "async_step_oauth_application", new_callable=AsyncMock
+        ) as oauth,
+        patch.object(hass.config_entries, "async_reload", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            initial["flow_id"], {"web_auth": web}
+        )
+        await hass.async_block_till_done()
+    oauth.assert_not_awaited()
+    if error:
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": error}
+        assert dict(entry.data) == original
+        return
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert dict(entry.data) == {**original, "password": "synthetic-new"}

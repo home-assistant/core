@@ -11,7 +11,8 @@
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "oauth_credentials_conflict": "This Client ID already has different saved credentials. Review it in Application credentials before continuing; the saved secret has not been replaced.",
       "oauth_credentials_required": "Enter both Client ID and Client secret. Neither may be blank. V2 will not fall back to V1.",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "web_login_required": "Enter the web account login; this entry has no other way to read data."
     },
     "step": {
       "oauth_application": {

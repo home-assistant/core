@@ -148,3 +148,19 @@ async def test_remove_device_v2(
     assert not await async_remove_config_entry_device(hass, entry, device("123"))
     assert not await async_remove_config_entry_device(hass, entry, device("123_B1"))
     assert await async_remove_config_entry_device(hass, entry, device("123_OLD"))
+
+
+async def test_remove_device_v2_unloaded(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """An unloaded entry still protects its site device without failing."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_SITE_ID: "123", "api_version": 2})
+    entry.add_to_hass(hass)
+
+    def device(identifier: str) -> dr.DeviceEntry:
+        return device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, identifier)}
+        )
+
+    assert not await async_remove_config_entry_device(hass, entry, device("123"))
+    assert await async_remove_config_entry_device(hass, entry, device("123_OLD"))
