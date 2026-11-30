@@ -94,13 +94,7 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryData,
 )
-from homeassistant.const import (
-    CONF_CLIENT_ID,
-    CONF_PASSWORD,
-    CONF_PORT,
-    CONF_PROTOCOL,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -124,8 +118,7 @@ ADD_ON_DISCOVERY_INFO = {
 
 MOCK_BROKER_FORM_DATA = {
     mqtt.CONF_BROKER: "127.0.0.1",
-    mqtt.CONF_PORT: "1883",
-    mqtt.CONF_PROTOCOL: "5",
+    CONF_PORT: "1883",
     OTHER_SETTINGS: {
         mqtt.CONF_TRANSPORT: "tcp",
         SET_CLIENT_CERT: False,
@@ -135,7 +128,6 @@ MOCK_BROKER_FORM_DATA = {
 MOCK_BROKER_ENTRY_DATA = {
     "broker": "127.0.0.1",
     "port": 1883,
-    "protocol": "5",
     "transport": "tcp",
 }
 
@@ -676,7 +668,6 @@ async def test_hassio_confirm(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == {
         "broker": "core-mosquitto",
-        "protocol": "5",
         "port": 1883,
         "username": "mock-user",
         "password": "mock-pass",
@@ -774,7 +765,6 @@ async def test_addon_flow_with_supervisor_addon_running(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == {
         "broker": "core-mosquitto",
-        "protocol": "5",
         "port": 1883,
         "username": "mock-user",
         "password": "mock-pass",
@@ -841,7 +831,6 @@ async def test_addon_flow_with_supervisor_addon_installed(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == {
         "broker": "core-mosquitto",
-        "protocol": "5",
         "port": 1883,
         "username": "mock-user",
         "password": "mock-pass",
@@ -1080,7 +1069,6 @@ async def test_addon_flow_with_supervisor_addon_not_installed(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == {
         "broker": "core-mosquitto",
-        "protocol": "5",
         "port": 1883,
         "username": "mock-user",
         "password": "mock-pass",
@@ -1177,7 +1165,6 @@ async def test_option_flow(
         await hass.async_block_till_done(wait_background_tasks=True)
         assert config_entry.data == {
             mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "5",
         }
         assert config_entry.options == {
             mqtt.CONF_DISCOVERY: True,
@@ -1268,7 +1255,6 @@ async def test_bad_certificate_validation(
     test_input = {
         mqtt.CONF_BROKER: "another-broker",
         CONF_PORT: 2345,
-        mqtt.CONF_PROTOCOL: "5",
         OTHER_SETTINGS: {
             mqtt.CONF_CERTIFICATE: file_id[mqtt.CONF_CERTIFICATE],
             mqtt.CONF_CLIENT_CERT: file_id[mqtt.CONF_CLIENT_CERT],
@@ -1796,7 +1782,6 @@ async def test_step_hassio_reauth(
     mock_try_connection.assert_called_once_with(
         {
             "broker": "core-mosquitto",
-            CONF_PROTOCOL: "5",
             "port": 1883,
             "username": "mock-user",
             "password": "mock-pass",
@@ -2044,7 +2029,6 @@ async def test_reconfigure_with_tls_client_key_formats(
         config_entry,
         data={
             mqtt.CONF_BROKER: "test-broker",
-            CONF_PROTOCOL: "5",
             CONF_PORT: 1234,
             CONF_USERNAME: "user",
             CONF_PASSWORD: "pass",
@@ -2068,13 +2052,11 @@ async def test_reconfigure_with_tls_client_key_formats(
         CONF_USERNAME: "user",
         CONF_PASSWORD: PWD_NOT_CHANGED,
         mqtt.CONF_TLS_INSECURE: None,
-        CONF_PROTOCOL: "5",
     }
     suggested_other_settings = {
         "username": None,
         "password": None,
         "tls_insecure": True,
-        "protocol": None,
         OTHER_SETTINGS: None,
     }
 
@@ -2097,7 +2079,6 @@ async def test_reconfigure_with_tls_client_key_formats(
         user_input={
             mqtt.CONF_BROKER: "another-broker",
             CONF_PORT: 2345,
-            CONF_PROTOCOL: "5",
             CONF_USERNAME: "us3r",
             CONF_PASSWORD: "p4ss",
             OTHER_SETTINGS: {
@@ -2190,7 +2171,6 @@ async def test_setup_with_advanced_settings(
             CONF_PORT: 2345,
             CONF_USERNAME: "user",
             CONF_PASSWORD: "secret",
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 mqtt.CONF_KEEPALIVE: 30,
                 SET_CA_CERT: "auto",
@@ -2206,8 +2186,6 @@ async def test_setup_with_advanced_settings(
             },
         },
     )
-
-    assert result["data_schema"].schema[CONF_PROTOCOL]
 
     for key in (
         CONF_CLIENT_ID,
@@ -2234,7 +2212,6 @@ async def test_setup_with_advanced_settings(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 2345,
-            CONF_PROTOCOL: "5",
             CONF_USERNAME: "user",
             CONF_PASSWORD: "secret",
             OTHER_SETTINGS: {
@@ -2259,7 +2236,6 @@ async def test_setup_with_advanced_settings(
     # Check config entry result
     assert config_entry.data == {
         mqtt.CONF_BROKER: "test-broker",
-        CONF_PROTOCOL: "5",
         CONF_PORT: 2345,
         CONF_USERNAME: "user",
         CONF_PASSWORD: "secret",
@@ -2332,7 +2308,6 @@ async def test_setup_with_certificates(
             user_input={
                 mqtt.CONF_BROKER: "test-broker",
                 CONF_PORT: 2345,
-                CONF_PROTOCOL: "5",
                 CONF_USERNAME: "user",
                 CONF_PASSWORD: "secret",
                 OTHER_SETTINGS: {
@@ -2355,7 +2330,6 @@ async def test_setup_with_certificates(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 2345,
-            CONF_PROTOCOL: "5",
             CONF_USERNAME: "user",
             CONF_PASSWORD: "secret",
             OTHER_SETTINGS: {
@@ -2385,7 +2359,6 @@ async def test_setup_with_certificates(
             user_input={
                 mqtt.CONF_BROKER: "test-broker",
                 CONF_PORT: 1234,
-                CONF_PROTOCOL: "5",
                 CONF_USERNAME: "user",
                 CONF_PASSWORD: "secret",
                 OTHER_SETTINGS: {
@@ -2407,7 +2380,6 @@ async def test_setup_with_certificates(
     # Check config entry data is set
     assert result["data"] == {
         mqtt.CONF_BROKER: "test-broker",
-        CONF_PROTOCOL: "5",
         CONF_PORT: 1234,
         CONF_USERNAME: "user",
         CONF_PASSWORD: "secret",
@@ -2436,7 +2408,6 @@ async def test_change_websockets_transport_to_tcp(
         data={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 1234,
-            CONF_PROTOCOL: "5",
             mqtt.CONF_TRANSPORT: "websockets",
             mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
             mqtt.CONF_WS_PATH: "/some_path",
@@ -2455,7 +2426,6 @@ async def test_change_websockets_transport_to_tcp(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 1234,
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 SET_CA_CERT: "off",
                 SET_CLIENT_CERT: False,
@@ -2472,7 +2442,6 @@ async def test_change_websockets_transport_to_tcp(
     assert config_entry.data == {
         mqtt.CONF_BROKER: "test-broker",
         CONF_PORT: 1234,
-        CONF_PROTOCOL: "5",
         mqtt.CONF_TRANSPORT: "tcp",
     }
 
@@ -2533,7 +2502,6 @@ async def test_reconfigure_flow_form(
         user_input={
             mqtt.CONF_BROKER: "10.10.10,10",
             CONF_PORT: 1234,
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 SET_CA_CERT: "custom",
                 SET_CLIENT_CERT: True,
@@ -2549,7 +2517,6 @@ async def test_reconfigure_flow_form(
     assert entry.data == {
         mqtt.CONF_BROKER: "10.10.10,10",
         CONF_PORT: 1234,
-        CONF_PROTOCOL: "5",
         mqtt.CONF_TRANSPORT: "websockets",
         mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
         mqtt.CONF_WS_PATH: "/some_new_path",
@@ -2574,7 +2541,6 @@ async def test_reconfigure_with_certificate_files(
         data={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 8883,
-            CONF_PROTOCOL: "5",
             mqtt.CONF_CERTIFICATE: MOCK_GENERIC_CERT.decode(encoding="utf-8"),
             mqtt.CONF_CLIENT_CERT: MOCK_GENERIC_CERT.decode(encoding="utf-8"),
             mqtt.CONF_CLIENT_KEY: MOCK_CLIENT_KEY.decode(encoding="utf-8"),
@@ -2591,7 +2557,6 @@ async def test_reconfigure_with_certificate_files(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 8883,
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 SET_CA_CERT: "custom",
                 SET_CLIENT_CERT: True,
@@ -2607,7 +2572,6 @@ async def test_reconfigure_with_certificate_files(
     assert config_entry.data == {
         mqtt.CONF_BROKER: "test-broker",
         CONF_PORT: 8883,
-        CONF_PROTOCOL: "5",
         mqtt.CONF_TRANSPORT: "tcp",
         CONF_CERTIFICATE_FILE: mock_certificate_files[CONF_CERTIFICATE_FILE],
         CONF_CLIENT_CERT_FILE: mock_certificate_files[CONF_CLIENT_CERT_FILE],
@@ -2653,7 +2617,7 @@ async def test_reconfigure_reloads_entry_that_failed_to_set_up(
         domain=DOMAIN,
         version=mqtt.CONFIG_ENTRY_VERSION,
         minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
-        data={mqtt.CONF_BROKER: "test-broker", CONF_PORT: 8883, CONF_PROTOCOL: "5"},
+        data={mqtt.CONF_BROKER: "test-broker", CONF_PORT: 8883},
         state=ConfigEntryState.SETUP_RETRY,
     )
     config_entry.add_to_hass(hass)
@@ -2666,7 +2630,6 @@ async def test_reconfigure_reloads_entry_that_failed_to_set_up(
             user_input={
                 mqtt.CONF_BROKER: "test-broker",
                 CONF_PORT: 8883,
-                CONF_PROTOCOL: "5",
                 OTHER_SETTINGS: {
                     SET_CA_CERT: "custom",
                     SET_CLIENT_CERT: True,
@@ -2704,7 +2667,6 @@ async def test_reconfigure_ignores_file_paths_of_disabled_settings(
         data={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 8883,
-            CONF_PROTOCOL: "5",
         }
         | mock_certificate_files,
     )
@@ -2718,7 +2680,6 @@ async def test_reconfigure_ignores_file_paths_of_disabled_settings(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 8883,
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 SET_CA_CERT: set_ca_cert,
                 SET_CLIENT_CERT: False,
@@ -2734,7 +2695,6 @@ async def test_reconfigure_ignores_file_paths_of_disabled_settings(
         == {
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 8883,
-            CONF_PROTOCOL: "5",
             mqtt.CONF_TRANSPORT: "tcp",
         }
         | expected_ca_settings
@@ -2857,7 +2817,6 @@ async def test_certificate_file_path_validation(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 8883,
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: other_settings,
         },
     )
@@ -2870,7 +2829,6 @@ async def test_certificate_file_path_validation(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 8883,
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 SET_CA_CERT: "custom",
                 SET_CLIENT_CERT: True,
@@ -2883,7 +2841,6 @@ async def test_certificate_file_path_validation(
     assert result["data"] == {
         mqtt.CONF_BROKER: "test-broker",
         CONF_PORT: 8883,
-        CONF_PROTOCOL: "5",
         mqtt.CONF_TRANSPORT: "tcp",
         CONF_CERTIFICATE_FILE: mock_certificate_files[CONF_CERTIFICATE_FILE],
         CONF_CLIENT_CERT_FILE: mock_certificate_files[CONF_CLIENT_CERT_FILE],
@@ -2924,7 +2881,6 @@ async def test_certificate_file_path_settings_invalid(
     user_input = {
         mqtt.CONF_BROKER: "test-broker",
         CONF_PORT: 8883,
-        CONF_PROTOCOL: "5",
         OTHER_SETTINGS: {
             SET_CA_CERT: "custom",
             SET_CLIENT_CERT: True,
@@ -2982,7 +2938,6 @@ async def test_certificate_file_cannot_be_read(
     user_input = {
         mqtt.CONF_BROKER: "test-broker",
         CONF_PORT: 8883,
-        CONF_PROTOCOL: "5",
         OTHER_SETTINGS: {
             SET_CA_CERT: "custom",
             SET_CLIENT_CERT: True,
@@ -3037,7 +2992,6 @@ async def test_certificate_files_cannot_be_loaded(
     user_input = {
         mqtt.CONF_BROKER: "test-broker",
         CONF_PORT: 8883,
-        CONF_PROTOCOL: "5",
         OTHER_SETTINGS: {
             SET_CA_CERT: "custom",
             SET_CLIENT_CERT: True,
@@ -3161,7 +3115,6 @@ async def test_certificate_file_content_validation(
     user_input = {
         mqtt.CONF_BROKER: "test-broker",
         CONF_PORT: 8883,
-        CONF_PROTOCOL: "5",
         OTHER_SETTINGS: {
             SET_CA_CERT: "custom",
             SET_CLIENT_CERT: True,
@@ -3192,7 +3145,6 @@ async def test_certificate_file_content_validation(
         == {
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 8883,
-            CONF_PROTOCOL: "5",
             mqtt.CONF_TRANSPORT: "tcp",
         }
         | file_paths
@@ -3210,7 +3162,6 @@ async def test_certificate_file_content_validation(
             CONF_USERNAME: "mqtt-user",
             CONF_PASSWORD: "mqtt-password",
             CONF_PORT: 1234,
-            CONF_PROTOCOL: "5",
             mqtt.CONF_TRANSPORT: "websockets",
             mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
             mqtt.CONF_WS_PATH: "/some_path",
@@ -3253,7 +3204,6 @@ async def test_reconfigure_no_changed_password(
         CONF_USERNAME: "mqtt-user",
         CONF_PASSWORD: "mqtt-password",
         CONF_PORT: 1234,
-        CONF_PROTOCOL: "5",
         mqtt.CONF_CERTIFICATE: "auto",
         mqtt.CONF_TRANSPORT: "websockets",
         mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
