@@ -1,5 +1,6 @@
 """Test init of Tractive integration."""
 
+import asyncio
 from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import AsyncMock
@@ -466,3 +467,49 @@ async def test_new_trackable_fetch_unauthorized(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.parametrize(
+    "fetch_error", [None, UnauthorizedError(), TractiveError("Boom")]
+)
+async def test_new_trackable_fetch_result_ignored_after_unload(
+    hass: HomeAssistant,
+    mock_tractive_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+    fetch_error: Exception | None,
+) -> None:
+    """Test a fetch still running at unload does not act on its outcome."""
+    await init_integration(hass, mock_config_entry)
+
+    _add_new_trackable(mock_tractive_client)
+    fetch_outcome = AsyncMock(
+        return_value=mock_tractive_client.async_fetch_trackables.return_value,
+        side_effect=fetch_error,
+    )
+    fetch_started = asyncio.Event()
+    release_fetch = asyncio.Event()
+
+    async def _blocked_fetch() -> list[Trackable]:
+        fetch_started.set()
+        await release_fetch.wait()
+        return await fetch_outcome()
+
+    mock_tractive_client.async_fetch_trackables.side_effect = _blocked_fetch
+    mock_tractive_client.send_error_event(None)
+    await fetch_started.wait()
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    release_fetch.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, NEW_TRACKER_ID), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert not hass.config_entries.flow.async_progress()
+    assert "Failed to fetch new Tractive trackables" not in caplog.text
