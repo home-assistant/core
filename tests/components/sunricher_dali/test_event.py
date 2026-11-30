@@ -12,9 +12,9 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.event import (
-    ATTR_EVENT_TYPE,
     ATTR_PRESS_COUNT,
     ButtonEventType,
+    EventEntityStateAttribute,
 )
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
@@ -159,7 +159,7 @@ async def test_panel_button_events(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state != STATE_UNKNOWN
-    assert state.attributes[ATTR_EVENT_TYPE] == expected_event_type
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == expected_event_type
     assert state.attributes.get(ATTR_PRESS_COUNT) == expected_press_count
 
     sibling_state = hass.states.get(sibling_entity_id)
@@ -211,7 +211,12 @@ async def test_rapid_consecutive_events_preserved_in_order(
     def _record_button_1(event: Event[EventStateChangedData]) -> None:
         new_state = event.data["new_state"]
         assert new_state is not None
-        button_1_events.append((new_state.state, new_state.attributes[ATTR_EVENT_TYPE]))
+        button_1_events.append(
+            (
+                new_state.state,
+                new_state.attributes[EventEntityStateAttribute.EVENT_TYPE],
+            )
+        )
 
     @callback
     def _record_button_2(event: Event[EventStateChangedData]) -> None:
@@ -219,7 +224,7 @@ async def test_rapid_consecutive_events_preserved_in_order(
         assert new_state is not None
         button_2_events.append(
             (
-                new_state.attributes[ATTR_EVENT_TYPE],
+                new_state.attributes[EventEntityStateAttribute.EVENT_TYPE],
                 new_state.attributes.get(ATTR_PRESS_COUNT),
             )
         )
