@@ -3,7 +3,6 @@
 from typing import override
 
 from PySrDaliGateway import CallbackEventType, Device
-from PySrDaliGateway.const import PANEL_CONFIGS
 from PySrDaliGateway.types import PanelEventType, PanelStatus
 
 from homeassistant.components.event import (
@@ -20,7 +19,12 @@ from .types import DaliCenterConfigEntry
 
 PARALLEL_UPDATES = 0
 
-_SUPPORTED_PANEL_TYPES = frozenset({"0302", "0304", "0306", "0308"})
+_PANEL_BUTTON_COUNTS: dict[str, int] = {
+    "0302": 2,
+    "0304": 4,
+    "0306": 6,
+    "0308": 8,
+}
 
 _PANEL_EVENT_MAP: dict[PanelEventType, ButtonEventType] = {
     PanelEventType.PRESS: ButtonEventType.SINGLE_PRESS,
@@ -36,17 +40,12 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Sunricher DALI event entities from config entry."""
-    entities = [
+    async_add_entities(
         SunricherDaliPanelButtonEvent(hass, device, entry, button_number)
         for device in entry.runtime_data.devices
-        if device.dev_type in _SUPPORTED_PANEL_TYPES
-        for button_number in range(
-            1, PANEL_CONFIGS[device.dev_type]["button_count"] + 1
-        )
-    ]
-
-    if entities:
-        async_add_entities(entities)
+        if (button_count := _PANEL_BUTTON_COUNTS.get(device.dev_type)) is not None
+        for button_number in range(1, button_count + 1)
+    )
 
 
 class SunricherDaliPanelButtonEvent(DaliDeviceEntity, EventEntity):
@@ -54,12 +53,7 @@ class SunricherDaliPanelButtonEvent(DaliDeviceEntity, EventEntity):
 
     _attr_device_class = EventDeviceClass.BUTTON
     _attr_translation_key = "button"
-    _attr_event_types: list[str] = [
-        ButtonEventType.SINGLE_PRESS,
-        ButtonEventType.MULTI_PRESS,
-        ButtonEventType.LONG_PRESS_START,
-        ButtonEventType.LONG_PRESS_END,
-    ]
+    _attr_event_types: list[str] = [*_PANEL_EVENT_MAP.values()]
 
     def __init__(
         self,

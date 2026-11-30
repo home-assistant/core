@@ -85,52 +85,14 @@ MOTION_SENSOR_DATA: dict[str, Any] = {
     "channel": 0,
 }
 
-PANEL_DATA: dict[str, dict[str, Any]] = {
-    "0302": {
-        "dev_id": "03020000306A242121110E",
-        "dev_type": "0302",
-        "name": "2-Key Panel 0000-30",
-        "model": "DALI-2 2-Key Push Button Panel",
-        "color_mode": None,
-        "address": 30,
-        "channel": 0,
-    },
-    "0304": {
-        "dev_id": "03040000316A242121110E",
-        "dev_type": "0304",
-        "name": "4-Key Panel 0000-31",
-        "model": "DALI-2 4-Key Push Button Panel",
-        "color_mode": None,
-        "address": 31,
-        "channel": 0,
-    },
-    "0306": {
-        "dev_id": "03060000326A242121110E",
-        "dev_type": "0306",
-        "name": "6-Key Panel 0000-32",
-        "model": "DALI-2 6-Key Push Button Panel",
-        "color_mode": None,
-        "address": 32,
-        "channel": 0,
-    },
-    "0308": {
-        "dev_id": "03080000336A242121110E",
-        "dev_type": "0308",
-        "name": "8-Key Panel 0000-33",
-        "model": "DALI-2 8-Key Push Button Panel",
-        "color_mode": None,
-        "address": 33,
-        "channel": 0,
-    },
-    "0300": {
-        "dev_id": "03000000346A242121110E",
-        "dev_type": "0300",
-        "name": "Device 0300 0000-34",
-        "model": "Unknown",
-        "color_mode": None,
-        "address": 34,
-        "channel": 0,
-    },
+PANEL_DEVICE_DATA: dict[str, Any] = {
+    "dev_id": "03020000306A242121110E",
+    "dev_type": "0302",
+    "name": "2-Key Panel 0000-30",
+    "model": "DALI-2 2-Key Push Button Panel",
+    "color_mode": None,
+    "address": 30,
+    "channel": 0,
 }
 
 
@@ -220,15 +182,9 @@ def mock_motion_sensor_device() -> MagicMock:
 
 
 @pytest.fixture
-def panel_dev_type() -> str:
-    """Return the default panel device type for event tests."""
-    return "0306"
-
-
-@pytest.fixture
-def mock_panel_device(panel_dev_type: str) -> MagicMock:
+def mock_panel_device() -> MagicMock:
     """Return a mocked panel device."""
-    return _create_mock_device(PANEL_DATA[panel_dev_type])
+    return _create_mock_device(PANEL_DEVICE_DATA)
 
 
 def _create_scene_device_property(
