@@ -629,20 +629,31 @@ async def test_subentry_unsupported_reasoning_effort(
 @pytest.mark.parametrize(
     ("side_effect", "error"),
     [
-        (APIConnectionError(request=None), "cannot_connect"),
+        (
+            APIConnectionError(
+                request=httpx2.Request("GET", "https://api.openai.com/v1/models")
+            ),
+            "cannot_connect",
+        ),
         (
             AuthenticationError(
-                response=httpx2.Response(status_code=None, request=""),
+                response=httpx2.Response(
+                    401,
+                    request=httpx2.Request("GET", "https://api.openai.com/v1/models"),
+                ),
                 body=None,
-                message=None,
+                message="Invalid API key",
             ),
             "invalid_auth",
         ),
         (
             BadRequestError(
-                response=httpx2.Response(status_code=None, request=""),
+                response=httpx2.Response(
+                    400,
+                    request=httpx2.Request("GET", "https://api.openai.com/v1/models"),
+                ),
                 body=None,
-                message=None,
+                message="Bad request",
             ),
             "unknown",
         ),
@@ -1796,9 +1807,11 @@ async def test_reconfigure_invalid_auth(
         "homeassistant.components.openai_conversation.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         side_effect=AuthenticationError(
-            response=httpx2.Response(status_code=None, request=""),
+            response=httpx2.Response(
+                401, request=httpx2.Request("GET", "https://api.openai.com/v1/models")
+            ),
             body=None,
-            message=None,
+            message="Invalid API key",
         ),
     ):
         result = await hass.config_entries.flow.async_configure(

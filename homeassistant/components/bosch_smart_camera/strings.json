@@ -38,6 +38,9 @@
       }
     },
     "switch": {
+      "notifications": {
+        "name": "Notifications"
+      },
       "privacy_mode": {
         "name": "Privacy mode"
       }
@@ -60,6 +63,9 @@
     },
     "light_failed": {
       "message": "Unable to switch the camera light."
+    },
+    "notifications_failed": {
+      "message": "Unable to change the notifications at Bosch."
     },
     "privacy_mode_failed": {
       "message": "Unable to change the privacy mode at Bosch."

@@ -23,7 +23,6 @@ from homeassistant.components.anthropic.coordinator import (
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent, issue_registry as ir
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import create_content_block, model_list
@@ -76,7 +75,7 @@ async def test_model_pagination(
             ],
         ) as mock_next_page,
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert mock_model_list.await_args_list == [
@@ -120,7 +119,7 @@ async def test_model_lifecycle_refresh(
             has_more=False,
         ),
     ]
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert (
         issue_registry.async_get_issue(
@@ -184,7 +183,7 @@ async def test_inactive_models_cached_until_active_metadata_changes(
         AsyncPage(data=[updated_active_model], has_more=False),
         AsyncPage(data=[retired_model], has_more=False),
     ]
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     coordinator = mock_config_entry.runtime_data
     assert coordinator.data == [active_model, deprecated_model]
@@ -228,7 +227,7 @@ async def test_reactivated_model_replaces_cached_inactive_model(
         AsyncPage(data=[active_model, reactivated_model], has_more=False),
         AsyncPage(data=[], has_more=False),
     ]
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     freezer.tick(UPDATE_INTERVAL_CONNECTED)
@@ -262,7 +261,7 @@ async def test_later_inactive_metadata_takes_precedence(
         AsyncPage(data=[model], has_more=False),
         AsyncPage(data=[deprecated_model], has_more=False),
     ]
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.runtime_data.data == [deprecated_model]
@@ -282,7 +281,7 @@ async def test_empty_model_catalogue(
     """An empty successful catalogue does not refetch inactive models every poll."""
     mock_model_list.side_effect = None
     mock_model_list.return_value = AsyncPage(data=[], has_more=False)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     coordinator = mock_config_entry.runtime_data
     assert coordinator.data == []
@@ -347,7 +346,7 @@ async def test_scheduled_lifecycle_refresh(
         AsyncPage(data=[active_model], has_more=False),
         AsyncPage(data=[inactive_model], has_more=False),
     ]
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     mock_model_list.reset_mock()
 
@@ -390,7 +389,7 @@ async def test_passed_retirement_date_retries_until_model_is_retired(
         AsyncPage(data=[updated_active_model], has_more=False),
         AsyncPage(data=[], has_more=False),
     ]
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     coordinator = mock_config_entry.runtime_data
     assert coordinator.data == [active_model, deprecated_model]
@@ -468,7 +467,7 @@ async def test_inactive_fetch_failure_retries_without_committing_partial_data(
         AsyncPage(data=[active_model], has_more=False),
         AsyncPage(data=[retired_model], has_more=False),
     ]
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     coordinator = mock_config_entry.runtime_data
 

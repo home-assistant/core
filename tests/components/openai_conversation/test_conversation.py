@@ -90,29 +90,39 @@ async def test_entity(
     [
         (
             RateLimitError(
-                response=httpx2.Response(status_code=429, request=""),
+                response=httpx2.Response(
+                    429,
+                    request=httpx2.Request(
+                        "POST", "https://api.openai.com/v1/responses"
+                    ),
+                ),
                 body=None,
-                message=None,
+                message="Rate limit exceeded",
             ),
             "Rate limited or insufficient funds",
         ),
         (
             AuthenticationError(
-                response=httpx2.Response(status_code=401, request=""),
+                response=httpx2.Response(
+                    401,
+                    request=httpx2.Request(
+                        "POST", "https://api.openai.com/v1/responses"
+                    ),
+                ),
                 body=None,
-                message=None,
+                message="Invalid API key",
             ),
             "Error talking to OpenAI",
         ),
     ],
 )
+@pytest.mark.usefixtures("mock_init_component")
 async def test_error_handling(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component,
     mock_create_stream: AsyncMock,
-    exception,
-    message,
+    exception: RateLimitError | AuthenticationError,
+    message: str,
 ) -> None:
     """Test that we handle errors when calling completion API."""
     mock_create_stream.return_value = [exception]
