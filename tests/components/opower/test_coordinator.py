@@ -899,13 +899,11 @@ async def test_coordinator_unpriced_reads_get_their_cost_later(
         pytest.param(
             ReadResolution.DAY, [(40, 1.0), (0, None)], 40 + 30, id="cost_lags_40_days"
         ),
-        # Further back than MAX_COST_LAG: not published at this resolution
+        # Further back than MAX_COST_LAG: left, to bound the refetch
         pytest.param(
             ReadResolution.DAY, [(100, 1.0), (0, None)], 30, id="cost_lag_beyond_bound"
         ),
-        # Within MAX_COST_LAG of the last usage but not of now: hourly reads only
-        # go back MAX_COST_LAG from now, so reaching back would skip the hours
-        # between the last cost statistic and the start of the hourly reads
+        # Within MAX_COST_LAG of the last usage but not of now: left, as above
         pytest.param(
             ReadResolution.HOUR,
             [(59, 1.0), (0, None)],
@@ -1892,3 +1890,26 @@ async def test_coordinator_read_missing_from_a_later_response(
 
     stats = await _get_stats(hass, {statistic_id})
     assert [s["sum"] for s in stats[statistic_id]] == pytest.approx(sums)
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_duplicate_read_in_a_response(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test a read repeated in one response is counted once."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(8, 1.0, 0.1),
+        _hour_read(9, 2.0, 0.2),
+        _hour_read(9, 2.0, 0.2),
+        _hour_read(10, 3.0, 0.3),
+    ]
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CONSUMPTION_ID, COST_ID})
+    assert [s["sum"] for s in stats[CONSUMPTION_ID]] == [1.0, 3.0, 6.0]
+    assert [s["sum"] for s in stats[COST_ID]] == pytest.approx([0.1, 0.3, 0.6])

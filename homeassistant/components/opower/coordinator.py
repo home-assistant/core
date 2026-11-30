@@ -42,8 +42,9 @@ from .const import CONF_LOGIN_DATA, CONF_TOTP_SECRET, CONF_UTILITY, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-# How far before now hourly reads go, and so the fetch reaches back for late-priced
-# cost: reaching further would skip the hours before the hourly reads.
+# How far before now hourly reads go, and how far back the fetch reaches for cost
+# that lags usage. Cost lagging further is left, so an account whose pricing
+# stopped isn't refetched at length on every update.
 MAX_COST_LAG = timedelta(days=2 * 30)
 
 type OpowerConfigEntry = ConfigEntry[OpowerCoordinator]
@@ -62,7 +63,7 @@ class _StatisticSeries:
 class _Baseline:
     """Where a statistic resumes from.
 
-    Rows at or before `after` are already stored; None means every row is
+    Rows at or before `after` are not written; None means every row is
     written. `kept` holds stored rows after it that no new row replaces.
     """
 
@@ -281,7 +282,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 last_changed_per_account[account.utility_account_id] = (
                     dt_util.utc_from_timestamp(last_consumption_start)
                 )
-            # Also before a backfill, which keeps a statistic's stored rows
+            # Before a backfill too: it keeps stored rows, so they're migrated first
             migrated = await self._async_maybe_migrate_statistics(
                 account.utility_account_id,
                 # Only a source with statistics and a target without needs it
@@ -501,8 +502,9 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 continue
             total = baseline.total
             statistics = []
+            # New rows replace kept ones, and a later duplicate an earlier one
             for start, state in sorted(
-                series.rows + baseline.kept, key=lambda row: row[0]
+                {**dict(baseline.kept), **dict(series.rows)}.items()
             ):
                 if baseline.after is None or start.timestamp() > baseline.after:
                     total += state
