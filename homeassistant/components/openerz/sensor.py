@@ -1,70 +1,100 @@
 """Support for OpenERZ API for Zurich city waste disposal system."""
 
-from datetime import timedelta
 from typing import override
 
-from openerz_api.main import OpenERZConnector
 import probatio
 
 from homeassistant.components.sensor import (
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
     SensorEntity,
 )
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_NAME
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-SCAN_INTERVAL = timedelta(hours=12)
+from .const import (
+    CONF_WASTE_TYPE,
+    CONF_ZIP,
+    DEFAULT_WASTE_TYPE,
+    DOMAIN,
+    INTEGRATION_TITLE,
+)
+from .coordinator import OpenERZConfigEntry, OpenERZCoordinator
 
-CONF_ZIP = "zip"
-CONF_WASTE_TYPE = "waste_type"
+BREAKS_IN_HA_VERSION = "2027.7.0"
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
         probatio.Required(CONF_ZIP): cv.positive_int,
-        probatio.Required(CONF_WASTE_TYPE, default="waste"): cv.string,
+        probatio.Required(CONF_WASTE_TYPE, default=DEFAULT_WASTE_TYPE): cv.string,
         probatio.Optional(CONF_NAME): cv.string,
     }
 )
 
 
-def setup_platform(
+async def async_setup_platform(
     hass: HomeAssistant,
     config: ConfigType,
-    add_entities: AddEntitiesCallback,
+    async_add_entities: AddEntitiesCallback,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Set up the sensor platform."""
-    api_connector = OpenERZConnector(config[CONF_ZIP], config[CONF_WASTE_TYPE])
-    add_entities([OpenERZSensor(api_connector, config.get(CONF_NAME))], True)
+    """Import the YAML sensor platform into a config entry."""
+    await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=config
+    )
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version=BREAKS_IN_HA_VERSION,
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": INTEGRATION_TITLE,
+        },
+    )
 
 
-class OpenERZSensor(SensorEntity):
-    """Representation of a Sensor."""
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: OpenERZConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the Open ERZ sensor from a config entry."""
+    async_add_entities([OpenERZSensor(entry.runtime_data, entry)])
 
-    def __init__(self, api_connector, name):
+
+class OpenERZSensor(CoordinatorEntity[OpenERZCoordinator], SensorEntity):
+    """Sensor holding the date of the next pickup."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
+
+    def __init__(
+        self, coordinator: OpenERZCoordinator, entry: OpenERZConfigEntry
+    ) -> None:
         """Initialize the sensor."""
-        self._state = None
-        self._name = name
-        self.api_connector = api_connector
+        super().__init__(coordinator)
+        self._attr_unique_id = entry.entry_id
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            entry_type=DeviceEntryType.SERVICE,
+            name=entry.title,
+        )
 
     @property
     @override
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
-
-    @property
-    @override
-    def native_value(self):
-        """Return the state of the sensor."""
-        return self._state
-
-    def update(self) -> None:
-        """Fetch new state data for the sensor.
-
-        This is the only method that should fetch new data for Home Assistant.
-        """
-        self._state = self.api_connector.find_next_pickup(day_offset=31)
+    def native_value(self) -> str | None:
+        """Return the date of the next pickup."""
+        return self.coordinator.data
