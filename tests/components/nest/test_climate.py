@@ -896,6 +896,26 @@ async def test_thermostat_set_temperature_hvac_mode(
             # Cool moved past heat and pushed it; cool is kept, heat is lowered
             {"heatCelsius": 16.33333, "coolCelsius": 18.0},
         ),
+        (
+            {
+                "heatCelsius": 19.0,
+                "coolCelsius": 25.0,
+            },
+            32.0,
+            32.0,
+            # Heat pushed cool to the maximum; cool stays at the maximum
+            {"heatCelsius": 30.33333, "coolCelsius": 32.0},
+        ),
+        (
+            {
+                "heatCelsius": 19.0,
+                "coolCelsius": 25.0,
+            },
+            10.0,
+            10.0,
+            # Cool pushed heat to the minimum; heat stays at the minimum
+            {"heatCelsius": 10.0, "coolCelsius": 11.66667},
+        ),
     ],
 )
 async def test_thermostat_set_temperature_range_too_close(

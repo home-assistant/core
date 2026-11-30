@@ -347,7 +347,10 @@ class ThermostatEntity(ClimateEntity):
                     high_moved = abs(
                         high_temp - (self.native_target_temperature_high or high_temp)
                     )
-                    if low_moved > high_moved:
+                    # Stay within MIN_TEMP and MAX_TEMP at the ends of the range.
+                    if (
+                        low_moved > high_moved and low_temp + MIN_TEMP_RANGE <= MAX_TEMP
+                    ) or high_temp - MIN_TEMP_RANGE < MIN_TEMP:
                         high_temp = low_temp + MIN_TEMP_RANGE
                     else:
                         low_temp = high_temp - MIN_TEMP_RANGE
