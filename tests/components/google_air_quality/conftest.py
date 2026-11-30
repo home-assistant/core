@@ -118,16 +118,10 @@ def mock_client_api(request: pytest.FixtureRequest) -> Generator[Mock]:
     filename = getattr(request, "param", "air_quality_data.json")
     responses = load_json_object_fixture(filename, DOMAIN)
 
-    with (
-        patch(
-            "homeassistant.components.google_air_quality.GoogleAirQualityApi",
-            autospec=True,
-        ) as mock_api,
-        patch(
-            "homeassistant.components.google_air_quality.config_flow.GoogleAirQualityApi",
-            new=mock_api,
-        ),
-    ):
+    with patch(
+        "homeassistant.components.google_air_quality.coordinator.GoogleAirQualityApi",
+        autospec=True,
+    ) as mock_api:
         api = mock_api.return_value
         api.async_get_current_conditions.return_value = (
             AirQualityCurrentConditionsData.from_dict(responses)
@@ -145,7 +139,7 @@ async def mock_setup_integration(
     """Fixture to set up the integration."""
     mock_config_entry.add_to_hass(hass)
     with patch(
-        "homeassistant.components.google_air_quality.GoogleAirQualityApi",
+        "homeassistant.components.google_air_quality.coordinator.GoogleAirQualityApi",
         return_value=mock_api,
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)

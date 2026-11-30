@@ -4,7 +4,6 @@ import logging
 from typing import Any, override
 
 from google_air_quality_api.api import GoogleAirQualityApi
-from google_air_quality_api.auth import Auth
 from google_air_quality_api.exceptions import (
     GoogleAirQualityApiError,
     InvalidCustomLAQIConfigurationError,
@@ -29,7 +28,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import SectionConfig, section
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     CountrySelector,
     LocationSelector,
@@ -47,7 +45,7 @@ from .const import (
     DOMAIN,
     SECTION_API_KEY_OPTIONS,
 )
-from .coordinator import GoogleAirQualityConfigEntry
+from .coordinator import GoogleAirQualityConfigEntry, create_api
 
 _LOGGER = logging.getLogger(__name__)
 AIR_QUALITY_COVERAGE_URL = (
@@ -108,13 +106,10 @@ async def _validate_input(
     return False
 
 
-def _get_location_schema(hass: HomeAssistant) -> probatio.Schema:
+def _location_schema(hass: HomeAssistant) -> probatio.Schema:
     """Return the schema for a location with default values from the hass config."""
     return probatio.Schema(
         {
-            # Name field is no longer allowed in config flow schemas
-            # pylint: disable-next=home-assistant-config-flow-name-field
-            probatio.Required(CONF_NAME, default=hass.config.location_name): str,
             probatio.Required(
                 CONF_LOCATION,
                 default={
@@ -145,6 +140,16 @@ def _get_location_schema(hass: HomeAssistant) -> probatio.Schema:
     )
 
 
+def _location_title(hass: HomeAssistant, location: dict[str, float]) -> str:
+    """Return the title for a location, using the home name when it matches home."""
+    if (
+        abs(location[CONF_LATITUDE] - hass.config.latitude) <= 1e-4
+        and abs(location[CONF_LONGITUDE] - hass.config.longitude) <= 1e-4
+    ):
+        return hass.config.location_name
+    return f"{location[CONF_LATITUDE]:.5f}, {location[CONF_LONGITUDE]:.5f}"
+
+
 def _is_location_already_configured(
     hass: HomeAssistant, new_data: dict[str, float], epsilon: float = 1e-4
 ) -> bool:
@@ -164,12 +169,13 @@ def _is_location_already_configured(
     return False
 
 
-def _is_location_name_already_configured(hass: HomeAssistant, new_data: str) -> bool:
-    """Check if the location name is already configured."""
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        for subentry in entry.subentries.values():
-            if subentry.title.lower() == new_data.lower():
-                return True
+def _is_location_name_already_configured(
+    entry: GoogleAirQualityConfigEntry, new_data: str
+) -> bool:
+    """Check if the location name is already configured in the entry."""
+    for subentry in entry.subentries.values():
+        if subentry.title.lower() == new_data.lower():
+            return True
     return False
 
 
@@ -195,11 +201,10 @@ class GoogleAirQualityConfigFlow(ConfigFlow, domain=DOMAIN):
             self._async_abort_entries_match({CONF_API_KEY: api_key})
             if _is_location_already_configured(self.hass, user_input[CONF_LOCATION]):
                 return self.async_abort(reason="already_configured")
-            session = async_get_clientsession(self.hass)
-            auth = Auth(session, user_input[CONF_API_KEY], referrer=referrer)
-            api = GoogleAirQualityApi(auth)
+            location = user_input[CONF_LOCATION]
+            api = create_api(self.hass, api_key, referrer)
             if await _validate_input(user_input, api, errors, description_placeholders):
-                subentry_data = dict(user_input[CONF_LOCATION])
+                subentry_data = dict(location)
                 custom_opts = user_input.get(CUSTOM_LOCAL_AQI_OPTIONS)
                 if custom_opts and custom_opts.get(CONF_ENABLE_CUSTOM_LAQI):
                     subentry_data[CUSTOM_LOCAL_AQI_OPTIONS] = custom_opts
@@ -213,20 +218,17 @@ class GoogleAirQualityConfigFlow(ConfigFlow, domain=DOMAIN):
                         {
                             "subentry_type": "location",
                             "data": subentry_data,
-                            "title": user_input[CONF_NAME],
+                            "title": _location_title(self.hass, location),
                             "unique_id": None,
                         },
                     ],
                 )
         else:
             user_input = {}
-        schema = STEP_USER_DATA_SCHEMA.schema.copy()
-        schema.update(_get_location_schema(self.hass).schema)
+        data_schema = STEP_USER_DATA_SCHEMA.extend(_location_schema(self.hass))
         return self.async_show_form(
             step_id="user",
-            data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(schema), user_input
-            ),
+            data_schema=self.add_suggested_values_to_schema(data_schema, user_input),
             errors=errors,
             description_placeholders=description_placeholders,
         )
@@ -244,13 +246,24 @@ class GoogleAirQualityConfigFlow(ConfigFlow, domain=DOMAIN):
 class LocationSubentryFlowHandler(ConfigSubentryFlow):
     """Handle a subentry flow for location."""
 
+    def _get_location_schema(self) -> probatio.Schema:
+        """Return the schema for a location with a name, for the subentry flow."""
+        return probatio.Schema(
+            {
+                probatio.Required(
+                    CONF_NAME, default=self.hass.config.location_name
+                ): str,
+            }
+        ).extend(_location_schema(self.hass))
+
     async def async_step_location(
         self,
         user_input: dict[str, Any] | None = None,
     ) -> SubentryFlowResult:
         """Handle the location step."""
-        if self._get_entry().state is not ConfigEntryState.LOADED:
-            return self.async_abort(reason="entry_not_loaded")
+        entry = self._get_entry()
+        if entry.disabled_by:
+            return self.async_abort(reason="entry_disabled")
 
         errors: dict[str, str] = {}
         description_placeholders: dict[str, str] = {
@@ -259,33 +272,58 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
         if user_input is not None:
             if _is_location_already_configured(self.hass, user_input[CONF_LOCATION]):
                 errors["base"] = "location_already_configured"
-            if _is_location_name_already_configured(self.hass, user_input[CONF_NAME]):
+            if _is_location_name_already_configured(entry, user_input[CONF_NAME]):
                 errors["base"] = "location_name_already_configured"
-            api: GoogleAirQualityApi = self._get_entry().runtime_data.api
             if errors:
                 return self.async_show_form(
                     step_id="location",
                     data_schema=self.add_suggested_values_to_schema(
-                        _get_location_schema(self.hass), user_input
+                        self._get_location_schema(), user_input
                     ),
                     errors=errors,
                     description_placeholders=description_placeholders,
+                )
+            if entry.state is ConfigEntryState.LOADED:
+                api = entry.runtime_data.api
+            else:
+                api = create_api(
+                    self.hass,
+                    entry.data[CONF_API_KEY],
+                    entry.data.get(CONF_REFERRER),
                 )
             if await _validate_input(user_input, api, errors, description_placeholders):
                 data = dict(user_input[CONF_LOCATION])
                 custom_options = user_input.get(CUSTOM_LOCAL_AQI_OPTIONS)
                 if custom_options and custom_options.get(CONF_ENABLE_CUSTOM_LAQI):
                     data[CUSTOM_LOCAL_AQI_OPTIONS] = custom_options
-                return self.async_create_entry(
+                result = self.async_create_entry(
                     title=user_input[CONF_NAME],
                     data=data,
                 )
+                # The reload listener is only installed once setup succeeds,
+                # so non-loaded entries need an explicit reload. Defer it so
+                # the flow manager commits the new subentry before the reload
+                # builds the coordinator map.
+                if not entry.update_listeners:
+
+                    def _schedule_reload() -> None:
+                        """Reload the entry once the subentry is committed."""
+                        if (
+                            self.hass.config_entries.async_get_entry(entry.entry_id)
+                            is not None
+                        ):
+                            self.hass.config_entries.async_schedule_reload(
+                                entry.entry_id
+                            )
+
+                    self.hass.loop.call_soon(_schedule_reload)
+                return result
         else:
             user_input = {}
         return self.async_show_form(
             step_id="location",
             data_schema=self.add_suggested_values_to_schema(
-                _get_location_schema(self.hass), user_input
+                self._get_location_schema(), user_input
             ),
             errors=errors,
             description_placeholders=description_placeholders,
