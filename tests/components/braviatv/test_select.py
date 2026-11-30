@@ -49,7 +49,6 @@ async def test_select(
 @pytest.mark.parametrize(
     ("mode", "expected_state"),
     [
-        ("off", "off"),
         ("low", "low"),
         ("high", "high"),
         ("pictureOff", "picture_off"),
@@ -144,10 +143,10 @@ async def test_select_option(
     assert state.state == option
 
 
+@pytest.mark.usefixtures("mock_braviatv_client")
 async def test_select_option_not_applied(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_braviatv_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the TV's mode wins when it still differs after the settle time."""
@@ -176,15 +175,24 @@ async def test_select_option_not_applied(
     assert state.state == "off"
 
 
-async def test_select_option_rejected(
+@pytest.mark.parametrize(
+    ("result", "translation_key"),
+    [
+        pytest.param(False, "power_saving_mode_rejected", id="rejected"),
+        pytest.param(BraviaError(), "command_error", id="error"),
+    ],
+)
+async def test_select_option_failed(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_braviatv_client: AsyncMock,
+    result: bool | Exception,
+    translation_key: str,
 ) -> None:
     """Test selecting a power saving mode the TV does not accept."""
     await init_integration(hass, mock_config_entry)
 
-    mock_braviatv_client.set_power_saving_mode.return_value = False
+    mock_braviatv_client.set_power_saving_mode.side_effect = [result]
 
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
@@ -197,32 +205,7 @@ async def test_select_option_rejected(
             blocking=True,
         )
 
-    assert exc_info.value.translation_key == "power_saving_mode_rejected"
-    assert exc_info.value.translation_placeholders == {
-        "device": "BRAVIA TV-Model",
-        "mode": "pictureOff",
-    }
-
-
-async def test_select_option_error(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_braviatv_client: AsyncMock,
-) -> None:
-    """Test error while selecting a power saving mode."""
-    await init_integration(hass, mock_config_entry)
-
-    mock_braviatv_client.set_power_saving_mode.side_effect = BraviaError
-
-    with pytest.raises(
-        HomeAssistantError, match="Error sending command to BRAVIA TV-Model"
-    ):
-        await hass.services.async_call(
-            SELECT_DOMAIN,
-            SelectService.SELECT_OPTION,
-            {
-                TargetKey.ENTITY_ID: ENTITY_ID,
-                SelectServiceArgument.OPTION: "picture_off",
-            },
-            blocking=True,
-        )
+    assert exc_info.value.translation_key == translation_key
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "off"

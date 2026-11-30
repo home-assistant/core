@@ -1,6 +1,6 @@
 """Select support for Bravia TV."""
 
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory
@@ -12,7 +12,7 @@ from .entity import BraviaTVEntity
 
 PARALLEL_UPDATES = 1
 
-# Select option to the mode name used by the TV API
+# State keys must be snake_case, the TV API uses camelCase
 POWER_SAVING_MODES: dict[str, str] = {
     "off": "off",
     "low": "low",
@@ -40,7 +40,8 @@ async def async_setup_entry(
 
     coordinator = config_entry.runtime_data
     unique_id = config_entry.unique_id
-    assert unique_id is not None
+    if TYPE_CHECKING:
+        assert unique_id is not None
 
     async_add_entities([BraviaTVPowerSavingModeSelect(coordinator, unique_id)])
 
