@@ -19,7 +19,7 @@ DoorBirdPy==3.0.13
 HAP-python==5.2.0
 
 # homeassistant.components.tasmota
-HATasmota==0.10.2
+HATasmota==0.11.0
 
 # homeassistant.components.hue_ble
 HueBLE==2.4.1
@@ -230,7 +230,7 @@ aioazuredevops==2.2.2
 aiobafi6==0.9.0
 
 # homeassistant.components.bambu_lab
-aiobambulab==0.0.1
+aiobambulab==0.1.0
 
 # homeassistant.components.amazon_polly
 # homeassistant.components.aws
