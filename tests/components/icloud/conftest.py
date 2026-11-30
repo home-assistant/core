@@ -252,6 +252,7 @@ def mock_icloud_service(
         service_instance = MagicMock()
         service_instance.requires_2fa = False
         service_instance.devices = MockDevicesContainer(USER_INFO, icloud_devices)
+        service_instance.account.refresh_storage.return_value = AccountStorage(STORAGE)
 
         service_mock.return_value = service_instance
         yield service_mock

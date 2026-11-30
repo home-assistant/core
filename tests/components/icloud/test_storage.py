@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyicloud.exceptions import PyiCloudAPIResponseException
-from pyicloud.services.account import AccountStorage
+from pyicloud.services.account import AccountService, AccountStorage
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import MagicMock
@@ -16,8 +16,17 @@ from homeassistant.components.icloud.const import DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .const import DEVICE
+from .const import DEVICE, STORAGE
+
+
+@pytest.fixture
+def storage_session(icloud_service: MagicMock) -> MagicMock:
+    """Mock the transport while using pyicloud's storage parsing."""
+    session = MagicMock()
+    icloud_service.account = AccountService("https://example.com", session, False, {})
+    return session
 
 
 @pytest.mark.parametrize(
@@ -84,6 +93,7 @@ async def test_storage_refresh_and_discovery(
             },
             "storageUsageByMedia": [
                 {"mediaKey": "docs", "displayLabel": "Documents", "usageInBytes": 0},
+                {"mediaKey": "mail"},
                 {
                     "mediaKey": "other",
                     "displayLabel": "Other",
@@ -101,6 +111,7 @@ async def test_storage_refresh_and_discovery(
         ("percentage", "10.0"),
         ("media_photos", STATE_UNKNOWN),
         ("media_docs", "0.0"),
+        ("media_mail", STATE_UNKNOWN),
         ("media_other", "20.0"),
     ):
         entity_id = entity_registry.async_get_entity_id(
@@ -164,46 +175,75 @@ async def test_storage_failure_and_recovery(
 
 
 @pytest.mark.parametrize(
-    ("usage", "expected_used", "expected_free", "expected_percentage"),
+    "payload",
     [
-        ({}, STATE_UNKNOWN, STATE_UNKNOWN, STATE_UNKNOWN),
-        (
-            {"usedStorageInBytes": 0, "totalStorageInBytes": 100_000_000_000},
-            "0.0",
-            "100.0",
-            "0.0",
+        pytest.param(
+            {"storageUsageInfo": {"totalStorageInBytes": 100}}, id="missing-used"
         ),
-        (
-            {"usedStorageInBytes": 0, "totalStorageInBytes": 0},
-            "0.0",
-            "0.0",
-            STATE_UNKNOWN,
+        pytest.param(
+            {"storageUsageInfo": {"usedStorageInBytes": 40}}, id="missing-total"
         ),
-        (
-            {"totalStorageInBytes": 100_000_000_000},
-            STATE_UNKNOWN,
-            STATE_UNKNOWN,
-            STATE_UNKNOWN,
+        pytest.param(
+            {
+                "storageUsageInfo": {
+                    "totalStorageInBytes": 100,
+                    "usedStorageInBytes": 40,
+                },
+                "storageUsageByMedia": [{"usageInBytes": 40}],
+            },
+            id="missing-media-key",
         ),
     ],
 )
-async def test_storage_missing_or_zero_usage(
+async def test_storage_invalid_response(
     hass: HomeAssistant,
-    icloud_service: MagicMock,
+    storage_session: MagicMock,
+    devices_config_entry: MockConfigEntry,
     setup_entry: Callable[[Platform], Awaitable[None]],
     entity_registry: er.EntityRegistry,
-    usage: dict[str, int],
-    expected_used: str,
+    freezer: FrozenDateTimeFactory,
+    payload: dict[str, object],
+) -> None:
+    """Invalid storage responses make storage sensors unavailable."""
+    response = storage_session.post.return_value
+    response.json.return_value = STORAGE
+    await setup_entry(Platform.SENSOR)
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "test_account_id_storage_used"
+    )
+    assert hass.states.get(entity_id).state == "40.0"
+
+    response.json.return_value = payload
+    await _async_poll_storage(hass, freezer)
+
+    coordinator = devices_config_entry.runtime_data.storage_coordinator
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("total", "expected_free", "expected_percentage"),
+    [
+        (100_000_000_000, "100.0", "0.0"),
+        (0, "0.0", STATE_UNKNOWN),
+    ],
+)
+async def test_storage_zero_usage(
+    hass: HomeAssistant,
+    storage_session: MagicMock,
+    setup_entry: Callable[[Platform], Awaitable[None]],
+    entity_registry: er.EntityRegistry,
+    total: int,
     expected_free: str,
     expected_percentage: str,
 ) -> None:
-    """Missing data stays unknown and empty storage is a valid measurement."""
-    icloud_service.account.refresh_storage.return_value = AccountStorage(
-        {"storageUsageInfo": usage}
-    )
+    """Zero usage is valid and utilization needs a positive capacity."""
+    storage_session.post.return_value.json.return_value = {
+        "storageUsageInfo": {"usedStorageInBytes": 0, "totalStorageInBytes": total}
+    }
     await setup_entry(Platform.SENSOR)
     for key, expected in (
-        ("used", expected_used),
+        ("used", "0.0"),
         ("free", expected_free),
         ("percentage", expected_percentage),
     ):

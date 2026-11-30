@@ -444,22 +444,20 @@ def _as_reminder(reminder) -> IcloudReminder:
 class IcloudStorageData:
     """A snapshot of iCloud storage usage in bytes."""
 
-    total: int | None
-    used: int | None
+    total: int
+    used: int
     media: dict[str, int | None]
     labels: dict[str, str]
 
     @property
-    def free(self) -> int | None:
-        """Return remaining storage when both usage and capacity are known."""
-        if self.total is None or self.used is None:
-            return None
+    def free(self) -> int:
+        """Return remaining storage."""
         return self.total - self.used
 
     @property
     def percentage(self) -> float | None:
         """Return utilization when capacity is greater than zero."""
-        if not self.total or self.used is None:
+        if not self.total:
             return None
         return self.used / self.total * 100
 
@@ -485,8 +483,8 @@ class IcloudStorageCoordinator(DataUpdateCoordinator[IcloudStorageData]):
             raise UpdateFailed("iCloud account is not authenticated")
         storage = api.account.refresh_storage()
         return IcloudStorageData(
-            total=storage.usage.usage_data.get("totalStorageInBytes"),
-            used=storage.usage.usage_data.get("usedStorageInBytes"),
+            total=storage.usage.total_storage_in_bytes,
+            used=storage.usage.used_storage_in_bytes,
             media={
                 key: media.usage_data.get("usageInBytes")
                 for key, media in storage.usages_by_media.items()
@@ -503,7 +501,7 @@ class IcloudStorageCoordinator(DataUpdateCoordinator[IcloudStorageData]):
         try:
             async with asyncio.timeout(FETCH_TIMEOUT):
                 return await self.hass.async_add_executor_job(self._fetch)
-        except (PyiCloudException, RequestException, ValueError) as err:
+        except (KeyError, PyiCloudException, RequestException, ValueError) as err:
             raise UpdateFailed(f"Error fetching storage: {err}") from err
         except TimeoutError as err:
             raise UpdateFailed("Timed out fetching storage") from err
