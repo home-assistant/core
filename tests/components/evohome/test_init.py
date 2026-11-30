@@ -1,11 +1,13 @@
 """The tests for Evohome."""
 
+from copy import deepcopy
 from http import HTTPStatus
 from typing import Any, Final
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import aiohttp
 import evohomeasync2 as ec2
+from evohomeasync2.auth import AbstractTokenManager
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
@@ -34,7 +36,7 @@ from .conftest import (
     mock_post_request,
     setup_evohome,
 )
-from .const import USER_ID, USERNAME
+from .const import CACHED_TOKENS, USER_ID, USERNAME
 
 EXC_BAD_CONNECTION = aiohttp.ClientConnectionError(
     "Connection error",
@@ -504,6 +506,76 @@ async def test_import_yaml_location_idx_invalid(
     assert issue_registry.async_get_issue(
         DOMAIN, "yaml_import_failed_location_idx_invalid"
     )
+
+
+async def test_import_yaml_ignores_cached_tokens(
+    hass: HomeAssistant,
+    config: ConfigType,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the import checks the password, even if valid tokens are cached."""
+
+    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)
+
+    with (
+        patch(
+            "_evohome.credentials.CredentialsManagerBase._request",
+            side_effect=RSP_BAD_CREDENTIALS,
+        ),
+        patch("_evohome.auth.AbstractAuth._make_request", mock_make_request("default")),
+    ):
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: config})
+        await hass.async_block_till_done()
+
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert issue_registry.async_get_issue(DOMAIN, "yaml_import_failed_invalid_auth")
+    assert hass_storage[DOMAIN] == CACHED_TOKENS
+
+
+async def test_import_yaml_rejected_keeps_cached_tokens(
+    hass: HomeAssistant,
+    config: ConfigType,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test an import that is rejected after its login doesn't save its tokens."""
+
+    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)
+
+    await _async_setup_yaml(hass, config | {CONF_LOCATION_IDX: 1})  # it has only one
+
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert hass_storage[DOMAIN] == CACHED_TOKENS
+
+
+async def test_import_yaml_logs_in_once(
+    hass: HomeAssistant,
+    config: ConfigType,
+) -> None:
+    """Test the import logs in, and the setup then uses its tokens."""
+
+    token_requests: list[str] = []
+    post_request = mock_post_request("default")
+
+    async def counted_post_request(
+        self: AbstractTokenManager, url: str, /, **kwargs: Any
+    ) -> Any:
+        if "Token" in url:
+            token_requests.append(url)
+        return await post_request(self, url, **kwargs)
+
+    with (
+        mock_evohome_api("default"),
+        patch(
+            "evohomeasync2.auth.CredentialsManagerBase._post_request",
+            counted_post_request,
+        ),
+    ):
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: config})
+        await hass.async_block_till_done()
+
+    assert hass.config_entries.async_entries(DOMAIN)[0].state is ConfigEntryState.LOADED
+    assert len(token_requests) == 1  # by the import
 
 
 _STALE_ISSUES = {  # issue_id: translation_key
