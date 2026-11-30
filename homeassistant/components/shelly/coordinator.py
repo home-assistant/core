@@ -20,7 +20,10 @@ from aioshelly.rpc_device.models import ShellyLedStripEffect
 from aioshelly.rpc_device.utils import bluetooth_mac_from_primary_mac
 from propcache.api import cached_property
 
-from homeassistant.components.bluetooth import async_remove_scanner
+from homeassistant.components.bluetooth import (
+    async_remote_scanner_enabled,
+    async_remove_scanner,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_ID,
@@ -882,6 +885,10 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             if ble_scanner_mode == BLEScannerMode.DISABLED and self.connected:
                 await async_stop_scanner(self.device)
                 async_remove_scanner(self.hass, self.bluetooth_source)
+                return
+            if not async_remote_scanner_enabled(
+                self.hass, self.bluetooth_source, self.config_entry.entry_id
+            ):
                 return
             if await async_ensure_ble_enabled(self.device):
                 # BLE enable required a reboot, don't bother connecting
