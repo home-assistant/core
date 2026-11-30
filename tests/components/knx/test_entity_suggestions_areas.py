@@ -3,8 +3,10 @@
 from typing import Any
 
 from homeassistant.components.knx.storage.entity_suggestions.areas import (
+    async_project_areas,
     async_suggested_areas,
     device_space_ids,
+    floor_levels,
     space_names,
 )
 from homeassistant.core import HomeAssistant
@@ -248,6 +250,46 @@ async def test_suggested_areas(
         "R-12": {"name": "Laundry", "floor": "Annex / Cellar (2)", "area_id": None},
         # an existing area is found by its normalized name
         "A-1": {"name": "Garden", "floor": None, "area_id": garden.id},
+    }
+
+
+async def test_project_areas(hass: HomeAssistant) -> None:
+    """Test one entry per area space in project order, without spaces within them."""
+    areas = async_project_areas(hass, LOCATIONS)
+    suggested_areas = async_suggested_areas(hass, LOCATIONS)
+
+    assert [area["space_id"] for area in areas] == [
+        "R-1",
+        "C-1",
+        "T-1",
+        "R-5",
+        "R-7",
+        "R-2",
+        "R-6",
+        "R-3",
+        "R-4",
+        "R-8",
+        "R-9",
+        "R-10",
+        "R-11",
+        "R-12",
+        "A-1",
+    ]
+    assert all(
+        area == {"space_id": area["space_id"], **suggested_areas[area["space_id"]]}
+        for area in areas
+    )
+
+
+def test_floor_levels() -> None:
+    """Test a floor's level is its position among the floors of its building."""
+    assert floor_levels(LOCATIONS) == {
+        "House / Ground floor": 0,
+        "First floor": 1,
+        "Annex / Ground floor": 0,
+        "Attic": 1,
+        "Annex / Cellar": 2,
+        "Annex / Cellar (2)": 3,
     }
 
 

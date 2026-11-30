@@ -2,6 +2,8 @@
 
 from typing import TYPE_CHECKING
 
+from xknxproject.models import Space
+
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -12,7 +14,6 @@ from .const import (
     EntitySuggestion,
     EntitySuggestionsResult,
     ProviderSuggestion,
-    SuggestedArea,
     SuggestionFilter,
 )
 from .existing_config import ExistingConfigSuggestionProvider
@@ -82,14 +83,12 @@ def _matches(suggestion: EntitySuggestion, suggestion_filter: SuggestionFilter) 
     return suggestion_filter.include_configured or not suggestion["existing_entity_ids"]
 
 
-async def async_get_suggested_areas(
-    hass: HomeAssistant, knx: KNXModule
-) -> dict[str, SuggestedArea]:
-    """The suggested area of each space of the project, by its identifier."""
+async def async_get_project_locations(knx: KNXModule) -> dict[str, Space]:
+    """The building structure of the project; empty without a project."""
     project = await knx.project.get_knxproject()
     if project is None:
         return {}
-    return async_suggested_areas(hass, project.get("locations") or {})
+    return project.get("locations") or {}
 
 
 async def async_get_entity_suggestions(
@@ -106,7 +105,9 @@ async def async_get_entity_suggestions(
     """
     suggestion_filter = suggestion_filter or SuggestionFilter()
     entity_ids_by_group_address = _entity_ids_by_group_address(hass, knx)
-    suggested_areas = await async_get_suggested_areas(hass, knx)
+    suggested_areas = async_suggested_areas(
+        hass, await async_get_project_locations(knx)
+    )
     result = EntitySuggestionsResult(suggestions=[], providers={})
     for provider in SUGGESTION_PROVIDERS:
         provider_result = await provider.async_get_suggestions(hass, knx)

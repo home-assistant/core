@@ -207,7 +207,7 @@ def areas(
                         "F-0",
                         "Ground floor",
                         _space("Room", "R-1", "kitchen"),
-                        _space("Room", "R-2", "Bath"),
+                        _space("Room", "R-2", "Bath", _space("Segment", "S-1", "Tub")),
                     ),
                     _space(
                         "Floor", "F-2", "Second floor", _space("Room", "R-3", "Attic")
@@ -223,24 +223,35 @@ def areas(
 @pytest.mark.parametrize(
     ("registry", "expected"),
     [
-        pytest.param({"area_id": "kitchen"}, ("Kitchen", "first_floor"), id="area_id"),
         pytest.param(
-            {"area_from_space": "R-1"},
-            ("Kitchen", "first_floor"),
-            id="existing_area_keeps_its_floor",
+            {"area_id": "kitchen"}, ("Kitchen", "first_floor", None), id="area_id"
         ),
         pytest.param(
+            {"area_from_space": "R-1"},
+            ("Kitchen", "first_floor", None),
+            id="existing_area_keeps_its_floor",
+        ),
+        # an existing floor keeps its level
+        pytest.param(
             {"area_from_space": "R-2"},
-            ("Bath", "ground_floor"),
+            ("Bath", "ground_floor", None),
             id="new_area_on_existing_floor",
         ),
         pytest.param(
+            {"area_from_space": "S-1"},
+            ("Bath", "ground_floor", None),
+            id="area_of_segment",
+        ),
+        # the second floor of the building
+        pytest.param(
             {"area_from_space": "R-3"},
-            ("Attic", "second_floor"),
+            ("Attic", "second_floor", 1),
             id="new_area_on_new_floor",
         ),
         pytest.param(
-            {"area_from_space": "R-4"}, ("Garden", None), id="new_area_without_floor"
+            {"area_from_space": "R-4"},
+            ("Garden", None, None),
+            id="new_area_without_floor",
         ),
     ],
 )
@@ -249,9 +260,10 @@ async def test_create_entity_area(
     knx: KNXTestKit,
     hass_ws_client: WebSocketGenerator,
     area_registry: ar.AreaRegistry,
+    floor_registry: fr.FloorRegistry,
     entity_registry: er.EntityRegistry,
     registry: dict[str, str],
-    expected: tuple[str, str | None],
+    expected: tuple[str, str | None, int | None],
 ) -> None:
     """Test an entity is created in an existing or a new area."""
     await knx.setup_integration()
@@ -269,7 +281,12 @@ async def test_create_entity_area(
     assert res["success"], res
     entity = entity_registry.async_get(res["result"]["entity_id"])
     area_entry = area_registry.async_get_area(entity.area_id)
-    assert (area_entry.name, area_entry.floor_id) == expected
+    floor_entry = floor_registry.async_get_floor(area_entry.floor_id or "")
+    assert (
+        area_entry.name,
+        area_entry.floor_id,
+        floor_entry.level if floor_entry else None,
+    ) == expected
 
 
 @pytest.mark.usefixtures("areas")
@@ -518,19 +535,25 @@ async def test_ws_get_suggested_areas(
     knx: KNXTestKit,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test the suggested areas of the project are listed by space."""
+    """Test the areas of the project are listed in project order."""
     await knx.setup_integration()
     client = await hass_ws_client(hass)
 
     await client.send_json_auto_id({"type": "knx/get_suggested_areas"})
     res = await client.receive_json()
     assert res["success"], res
-    assert res["result"] == {
-        "R-1": {"name": "kitchen", "floor": "Ground floor", "area_id": "kitchen"},
-        "R-2": {"name": "Bath", "floor": "Ground floor", "area_id": None},
-        "R-3": {"name": "Attic", "floor": "Second floor", "area_id": None},
-        "R-4": {"name": "Garden", "floor": None, "area_id": None},
-    }
+    # the segment S-1 shares the area of its room
+    assert res["result"] == [
+        {
+            "space_id": "R-1",
+            "name": "kitchen",
+            "floor": "Ground floor",
+            "area_id": "kitchen",
+        },
+        {"space_id": "R-2", "name": "Bath", "floor": "Ground floor", "area_id": None},
+        {"space_id": "R-3", "name": "Attic", "floor": "Second floor", "area_id": None},
+        {"space_id": "R-4", "name": "Garden", "floor": None, "area_id": None},
+    ]
 
 
 async def test_ws_get_suggested_areas_without_project(
@@ -538,14 +561,14 @@ async def test_ws_get_suggested_areas_without_project(
     knx: KNXTestKit,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test there are no suggested areas without a project."""
+    """Test there are no areas without a project."""
     await knx.setup_integration()
     client = await hass_ws_client(hass)
 
     await client.send_json_auto_id({"type": "knx/get_suggested_areas"})
     res = await client.receive_json()
     assert res["success"], res
-    assert res["result"] == {}
+    assert res["result"] == []
 
 
 @pytest.mark.parametrize(

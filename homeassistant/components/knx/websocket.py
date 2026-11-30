@@ -25,6 +25,7 @@ from homeassistant.const import CONF_ENTITY_ID, CONF_PLATFORM, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -51,8 +52,9 @@ from .storage.entity_store_validation import (
 )
 from .storage.entity_suggestions import (
     async_get_entity_suggestions,
-    async_get_suggested_areas,
+    async_get_project_locations,
 )
+from .storage.entity_suggestions.areas import async_project_areas
 from .storage.entity_suggestions.const import SuggestionFilter
 from .storage.expose_controller import validate_expose_data
 from .storage.serialize import get_serialized_schema
@@ -327,8 +329,10 @@ async def ws_get_suggested_areas(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Send the suggested area of each space of the project, by its identifier."""
-    connection.send_result(msg["id"], await async_get_suggested_areas(hass, knx))
+    """Send the areas of the building structure of the project, in project order."""
+    connection.send_result(
+        msg["id"], async_project_areas(hass, await async_get_project_locations(knx))
+    )
 
 
 @websocket_api.require_admin
@@ -594,7 +598,7 @@ def ws_subscribe_telegram(
 
 
 # applied once to the entity registry when an entity is created, never stored
-_REGISTRY_OPTIONS_SCHEMA: Final = {
+_REGISTRY_OPTIONS_SCHEMA: Final[VolDictType] = {
     probatio.Optional("registry"): {
         probatio.Exclusive("area_id", "area"): str,
         probatio.Exclusive("area_from_space", "area"): str,

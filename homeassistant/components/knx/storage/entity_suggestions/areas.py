@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.normalized_name_base_registry import normalize_name
 
-from .const import SuggestedArea
+from .const import ProjectArea, SuggestedArea
 
 # spaces an area is created for - spaces within them belong to their area
 AREA_SPACE_TYPES: Final = frozenset(
@@ -163,3 +163,35 @@ def async_suggested_areas(
             locations, _area_and_floor_names(locations)
         ).items()
     }
+
+
+@callback
+def async_project_areas(
+    hass: HomeAssistant, locations: dict[str, Space]
+) -> list[ProjectArea]:
+    """One entry per room, corridor, stairway and area, in project order.
+
+    Spaces within these, eg. segments, share the area and are left out.
+    """
+    suggested_areas = async_suggested_areas(hass, locations)
+    return [
+        ProjectArea(
+            space_id=space["identifier"], **suggested_areas[space["identifier"]]
+        )
+        for space, _ in _iter_spaces(locations)
+        if space["type"] in AREA_SPACE_TYPES
+    ]
+
+
+def floor_levels(locations: dict[str, Space]) -> dict[str, int]:
+    """The level of each floor by its name: its position among its sibling floors."""
+    names = _area_and_floor_names(locations)
+    levels: dict[str, int] = {}
+    for spaces in (
+        locations,
+        *(space["spaces"] for space, _ in _iter_spaces(locations)),
+    ):
+        floors = [s for s in spaces.values() if s["type"] == SpaceType.FLOOR.value]
+        for level, floor in enumerate(floors):
+            levels[names[floor["identifier"]]] = level
+    return levels
