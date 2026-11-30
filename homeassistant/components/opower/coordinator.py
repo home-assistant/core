@@ -42,70 +42,50 @@ from .const import CONF_LOGIN_DATA, CONF_TOTP_SECRET, CONF_UTILITY, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-# Lookback for late-priced cost, on top of the 30 days re-read every update (the
-# library caps hourly reads at 60 days: up to 60 days for HOUR, 90 for DAY).
-# Longer lags are not reached for: such cost is only published per bill.
-MAX_COST_LAG = timedelta(days=60)
+# How far before now hourly reads go, and so the fetch reaches back for late-priced
+# cost: reaching further would skip the hours before the hourly reads.
+MAX_COST_LAG = timedelta(days=2 * 30)
 
 type OpowerConfigEntry = ConfigEntry[OpowerCoordinator]
 
 
 @dataclass
-class _StatisticPair:
-    """Rows for a pair of statistics and the last start of each, if stored."""
+class _StatisticSeries:
+    """Rows for one statistic and the start of its last stored row, if any."""
 
-    # (start, state, opposite state); a None state is not written
-    rows: list[tuple[datetime, float | None, float | None]]
-    last_start: float | None
-    opposite_last_start: float | None
     metadata: StatisticMetaData
-    opposite_metadata: StatisticMetaData
+    rows: list[tuple[datetime, float]]
+    last_start: float | None
     # Starts of reads in the window without a row here (unpriced reads)
     gaps: list[datetime] = field(default_factory=list)
-
-    @property
-    def last_stat_start(self) -> float | None:
-        """Return the start of the last statistic of the pair, if any."""
-        return max(
-            (
-                start
-                for start in (self.last_start, self.opposite_last_start)
-                if start is not None
-            ),
-            default=None,
-        )
 
 
 @dataclass
 class _Baseline:
-    """Where a pair of statistics resumes from.
+    """Where a statistic resumes from.
 
-    Rows at or before `after` (`opposite_after`) are already stored for the
-    statistic (its opposite); None means every row is written. `kept` holds
-    stored rows to write back for reads that came without a value.
+    Rows at or before `after` are already stored; None means every row is
+    written. `kept` holds stored rows to write back for reads that came without
+    a value.
     """
 
     total: float
-    opposite_total: float
     after: float | None
-    opposite_after: float | None
-    kept: list[tuple[datetime, float | None, float | None]] = field(
-        default_factory=list
-    )
+    kept: list[tuple[datetime, float]] = field(default_factory=list)
 
 
-def _should_update(pair: _StatisticPair) -> bool:
-    """Whether a pair has rows that can be written without a discontinuity."""
-    if not pair.rows:
+def _should_update(series: _StatisticSeries) -> bool:
+    """Whether a statistic has rows that can be written without a discontinuity."""
+    if not series.rows:
         return False
     if (
-        pair.last_stat_start is not None
-        and pair.rows[-1][0].timestamp() < pair.last_stat_start
+        series.last_start is not None
+        and series.rows[-1][0].timestamp() < series.last_start
     ):
         # Rewriting up to rows[-1] would break the sums of the newer statistics
         _LOGGER.debug(
             "Reads for %s end before its last statistic; skipping",
-            pair.metadata["statistic_id"],
+            series.metadata["statistic_id"],
         )
         return False
     return True
@@ -300,7 +280,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             last_consumption_start = last_starts[consumption_statistic_id]
             last_cost_start = last_starts[cost_statistic_id]
             if last_consumption_start is not None:
-                # Kept when this update writes nothing, so it never goes backward
+                # Advanced below only by consumption that is actually written
                 last_changed_per_account[account.utility_account_id] = (
                     dt_util.utc_from_timestamp(last_consumption_start)
                 )
@@ -338,7 +318,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 start_time = last_consumption_start
                 if (
                     last_cost_start is not None
-                    and start_time - MAX_COST_LAG.total_seconds()
+                    and (dt_util.utcnow() - MAX_COST_LAG).timestamp()
                     <= last_cost_start
                     < start_time
                 ):
@@ -352,17 +332,11 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 _LOGGER.debug("No recent usage/cost data. Skipping update")
                 continue
 
-            last_changed_per_account[account.utility_account_id] = max(
-                cost_reads[-1].start_time,
-                last_changed_per_account.get(
-                    account.utility_account_id, cost_reads[-1].start_time
-                ),
-            )
-
             # Usage for every read; cost only for the reads the utility has priced.
-            # Each pair resumes from its own statistics, so cost fills in once it's
+            # Each statistic resumes from its own rows, so cost fills in once it's
             # published.
-            consumption_rows: list[tuple[datetime, float | None, float | None]] = []
+            consumption_rows: list[tuple[datetime, float]] = []
+            return_rows: list[tuple[datetime, float]] = []
             for cost_read in cost_reads:
                 # Prefer the meter's own import and export registers when the
                 # utility publishes them. Splitting the net consumption on its
@@ -370,78 +344,66 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 # because an interval that is net-export can still contain real
                 # import (and vice versa).
                 if cost_read.imported is not None and cost_read.exported is not None:
-                    consumption_rows.append(
-                        (cost_read.start_time, cost_read.imported, cost_read.exported)
-                    )
+                    consumption_rows.append((cost_read.start_time, cost_read.imported))
+                    return_rows.append((cost_read.start_time, cost_read.exported))
                 else:
                     consumption_rows.append(
-                        (
-                            cost_read.start_time,
-                            max(0, cost_read.consumption),
-                            max(0, -cost_read.consumption),
-                        )
+                        (cost_read.start_time, max(0, cost_read.consumption))
                     )
-            cost_rows: list[tuple[datetime, float | None, float | None]] = [
-                (
-                    cost_read.start_time,
-                    max(0, cost_read.provided_cost),
-                    max(0, -cost_read.provided_cost),
-                )
+                    return_rows.append(
+                        (cost_read.start_time, max(0, -cost_read.consumption))
+                    )
+            priced = [
+                (cost_read.start_time, cost_read.provided_cost)
                 for cost_read in cost_reads
                 if cost_read.provided_cost is not None
             ]
-            last_return_start = last_starts[return_statistic_id]
-            if last_consumption_start is None:
-                # A consumption-only backfill fetches the full history at coarse
-                # resolution (bill, then day, then hour): leave statistics already
-                # stored to the next incremental update, which reads them at native
-                # resolution, instead of overwriting their finer rows.
-                if last_return_start is not None:
-                    # Return after its last statistic is written, so the pair
-                    # lines up again from the next update on
-                    consumption_rows = [
-                        (
-                            start,
-                            state,
-                            None
-                            if start.timestamp() <= last_return_start
-                            else opposite_state,
-                        )
-                        for start, state, opposite_state in consumption_rows
-                    ]
-                if (
-                    last_cost_start is not None
-                    or last_starts[compensation_statistic_id] is not None
-                ):
-                    _LOGGER.debug(
-                        "Backfilling consumption only; leaving %s as is",
-                        cost_statistic_id,
-                    )
-                    cost_rows = []
-            pairs = [
-                _StatisticPair(
-                    consumption_rows,
-                    last_consumption_start,
-                    last_return_start,
-                    consumption_metadata,
-                    return_metadata,
+            unpriced = [
+                cost_read.start_time
+                for cost_read in cost_reads
+                if cost_read.provided_cost is None
+            ]
+            all_series = [
+                _StatisticSeries(
+                    consumption_metadata, consumption_rows, last_consumption_start
                 ),
-                _StatisticPair(
-                    cost_rows,
-                    last_cost_start,
-                    last_starts[compensation_statistic_id],
+                _StatisticSeries(
+                    return_metadata, return_rows, last_starts[return_statistic_id]
+                ),
+                _StatisticSeries(
                     cost_metadata,
+                    [(start, max(0, cost)) for start, cost in priced],
+                    last_cost_start,
+                    unpriced,
+                ),
+                _StatisticSeries(
                     compensation_metadata,
-                    [
-                        cost_read.start_time
-                        for cost_read in cost_reads
-                        if cost_read.provided_cost is None
-                    ],
+                    [(start, max(0, -cost)) for start, cost in priced],
+                    last_starts[compensation_statistic_id],
+                    unpriced,
                 ),
             ]
-            await self._async_add_statistics(
-                [pair for pair in pairs if _should_update(pair)]
+            if last_consumption_start is None:
+                # A backfill fetches the full history at coarse resolution (bill,
+                # then day, then hour): a statistic already stored keeps its finer
+                # rows and is written only after its last one.
+                for series in all_series:
+                    if series.last_start is not None:
+                        series.rows = [
+                            row
+                            for row in series.rows
+                            if row[0].timestamp() > series.last_start
+                        ]
+            written = await self._async_add_statistics(
+                [series for series in all_series if _should_update(series)]
             )
+            if consumption_written := written.get(consumption_statistic_id):
+                last_changed_per_account[account.utility_account_id] = max(
+                    consumption_written,
+                    last_changed_per_account.get(
+                        account.utility_account_id, consumption_written
+                    ),
+                )
 
         return last_changed_per_account
 
@@ -461,19 +423,19 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         return starts
 
     def _get_statistics(
-        self, start: datetime, statistic_ids: set[str], required_ids: set[str]
+        self, start: datetime, statistic_ids: set[str]
     ) -> dict[str, list[Any]]:
         """Get the statistics at start, or else all of them from start on.
 
-        Falls back to the open-ended query only if one of required_ids has no
-        statistic at start.
+        Falls back to the open-ended query only if one of them has no statistic
+        at start.
         """
         stats: dict[str, list[Any]] = {}
         for end in (start + timedelta(seconds=1), None):
             stats = statistics_during_period(
                 self.hass, start, end, statistic_ids, "hour", None, {"sum"}
             )
-            if all(stats.get(statistic_id) for statistic_id in required_ids):
+            if all(stats.get(statistic_id) for statistic_id in statistic_ids):
                 break
             if end:
                 _LOGGER.debug(
@@ -482,213 +444,134 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 )
         return stats
 
-    def _get_baseline(
-        self, pair: _StatisticPair, stats: dict[str, list[Any]]
-    ) -> _Baseline | None:
-        """Return where a pair resumes from, given its statistics from its start.
-
-        A statistic that had no rows when the update started is written from 0.
-        None if one that had rows lost them since (cleared during the update):
-        writing it from 0 for this window alone would leave its older history
-        missing for good, so the pair waits for the next update.
-        """
-        statistic_id = pair.metadata["statistic_id"]
-        opposite_statistic_id = pair.opposite_metadata["statistic_id"]
-        primary = stats.get(statistic_id) or []
-        opposite = stats.get(opposite_statistic_id) or []
-        if (pair.last_start is not None and not primary) or (
-            pair.last_start is None
-            and pair.opposite_last_start is not None
-            and not opposite
-        ):
-            return None
-        anchor: float = (primary or opposite)[0]["start"]
-        total = float(primary[0].get("sum") or 0.0) if primary else 0.0
-        opposite_total = 0.0
-        opposite_after: float | None = None
-        if pair.opposite_last_start is not None:
-            before = [record for record in opposite if record["start"] <= anchor]
-            if not before:
-                # No row at the anchor (e.g. an hour that was unpriced): resume
-                # from its last row before it
-                before = statistics_during_period(
-                    self.hass,
-                    dt_util.utc_from_timestamp(anchor) - MAX_COST_LAG,
-                    dt_util.utc_from_timestamp(anchor),
-                    {opposite_statistic_id},
-                    "hour",
-                    None,
-                    {"sum"},
-                ).get(opposite_statistic_id, [])
-            if before:
-                opposite_total = float(before[-1].get("sum") or 0.0)
-                opposite_after = before[-1]["start"]
-            else:
-                opposite_after = anchor
-        return _Baseline(
-            total,
-            opposite_total,
-            anchor if pair.last_start is not None else None,
-            opposite_after,
-        )
-
     def _get_kept_rows(
-        self, pair: _StatisticPair, baseline: _Baseline
-    ) -> list[tuple[datetime, float | None, float | None]]:
-        """Return stored rows for reads in the window that came without a value.
+        self, series_baselines: list[tuple[_StatisticSeries, _Baseline]]
+    ) -> None:
+        """Set the stored rows to keep for reads that came without a value.
 
         Without them the rows after such a read would be rewritten around a
-        stored row that isn't, breaking the sums that follow. A side with no
-        stored row there (never stored, or cleared) gets None and isn't written.
+        stored row that isn't, breaking the sums that follow. One query covers
+        every statistic.
         """
-        afters = [
-            after
-            for after in (baseline.after, baseline.opposite_after)
-            if after is not None
-        ]
-        if not afters or pair.last_stat_start is None:
-            return []
-        gaps = [
-            gap
-            for gap in pair.gaps
-            if min(afters) < gap.timestamp() <= pair.last_stat_start
-        ]
-        if not gaps:
-            return []
+        gaps_by_id: dict[str, list[datetime]] = {}
+        for series, baseline in series_baselines:
+            if baseline.after is None or series.last_start is None:
+                continue
+            if gaps := [
+                gap
+                for gap in series.gaps
+                if baseline.after < gap.timestamp() <= series.last_start
+            ]:
+                gaps_by_id[series.metadata["statistic_id"]] = gaps
+        if not gaps_by_id:
+            return
+        all_gaps = sorted(gap for gaps in gaps_by_id.values() for gap in gaps)
         stats = statistics_during_period(
             self.hass,
-            gaps[0],
-            gaps[-1] + timedelta(seconds=1),
-            {pair.metadata["statistic_id"], pair.opposite_metadata["statistic_id"]},
+            all_gaps[0],
+            all_gaps[-1] + timedelta(seconds=1),
+            set(gaps_by_id),
             "hour",
             None,
             {"state"},
         )
-
-        def stored(statistic_id: str, after: float | None) -> dict[float, float]:
-            if after is None:
-                return {}
-            return {
+        for series, baseline in series_baselines:
+            statistic_id = series.metadata["statistic_id"]
+            if statistic_id not in gaps_by_id:
+                continue
+            stored = {
                 record["start"]: float(record.get("state") or 0.0)
                 for record in stats.get(statistic_id, [])
-                if record["start"] > after
             }
+            baseline.kept = [
+                (gap, stored[gap.timestamp()])
+                for gap in gaps_by_id[statistic_id]
+                if gap.timestamp() in stored
+            ]
 
-        states = stored(pair.metadata["statistic_id"], baseline.after)
-        opposite_states = stored(
-            pair.opposite_metadata["statistic_id"], baseline.opposite_after
-        )
-        kept: list[tuple[datetime, float | None, float | None]] = []
-        for gap in gaps:
-            state = states.get(gap.timestamp())
-            opposite_state = opposite_states.get(gap.timestamp())
-            if state is not None or opposite_state is not None:
-                kept.append((gap, state, opposite_state))
-        return kept
+    def _get_baselines(
+        self, all_series: list[_StatisticSeries]
+    ) -> list[_Baseline | None]:
+        """Return where each statistic resumes from.
 
-    def _get_baselines(self, pairs: list[_StatisticPair]) -> list[_Baseline | None]:
-        """Return where each pair resumes from.
-
-        Runs in the recorder executor, so all pairs share one job, and pairs that
-        resume from the same time share one query.
+        Runs in the recorder executor, so all statistics share one job, and those
+        that resume from the same time share one query. None for a statistic that
+        had rows when the update started but has none now (cleared during the
+        update): writing it from 0 for this window alone would leave its older
+        history missing for good, so it waits for the next update.
         """
-        # start -> (statistics to query, statistics the pairs resume from)
-        by_start: dict[datetime, tuple[set[str], set[str]]] = {}
+        by_start: dict[datetime, set[str]] = {}
         starts: list[datetime | None] = []
-        for pair in pairs:
-            last_stat_start = pair.last_stat_start
-            if last_stat_start is None:
+        for series in all_series:
+            if series.last_start is None:
                 starts.append(None)
                 continue
-            if pair.last_start is None:
-                # Only the opposite statistic has rows: resume it from its last one
-                start = dt_util.utc_from_timestamp(last_stat_start)
-            else:
-                start = min(
-                    pair.rows[0][0], dt_util.utc_from_timestamp(last_stat_start)
-                )
+            start = min(
+                series.rows[0][0], dt_util.utc_from_timestamp(series.last_start)
+            )
             starts.append(start)
-            statistic_ids, required_ids = by_start.setdefault(start, (set(), set()))
-            statistic_ids.update(
-                (pair.metadata["statistic_id"], pair.opposite_metadata["statistic_id"])
-            )
-            # The pair resumes from the primary statistic unless it was cleared
-            required_ids.add(
-                pair.metadata["statistic_id"]
-                if pair.last_start is not None
-                else pair.opposite_metadata["statistic_id"]
-            )
+            by_start.setdefault(start, set()).add(series.metadata["statistic_id"])
         stats_by_start: dict[datetime, dict[str, list[Any]]] = {}
-        for start, (statistic_ids, required_ids) in by_start.items():
+        for start, statistic_ids in by_start.items():
             _LOGGER.debug("Getting statistics at: %s", start)
-            stats_by_start[start] = self._get_statistics(
-                start, statistic_ids, required_ids
-            )
+            stats_by_start[start] = self._get_statistics(start, statistic_ids)
         baselines: list[_Baseline | None] = []
-        for pair, pair_start in zip(pairs, starts, strict=True):
-            if pair_start is None:
-                baselines.append(_Baseline(0.0, 0.0, None, None))
+        resuming: list[tuple[_StatisticSeries, _Baseline]] = []
+        for series, series_start in zip(all_series, starts, strict=True):
+            if series_start is None:
+                baselines.append(_Baseline(0.0, None))
                 continue
-            baseline = self._get_baseline(pair, stats_by_start[pair_start])
-            if baseline is not None:
-                baseline.kept = self._get_kept_rows(pair, baseline)
+            records = stats_by_start[series_start].get(series.metadata["statistic_id"])
+            if not records:
+                baselines.append(None)
+                continue
+            baseline = _Baseline(
+                float(records[0].get("sum") or 0.0), records[0]["start"]
+            )
             baselines.append(baseline)
+            resuming.append((series, baseline))
+        self._get_kept_rows(resuming)
         return baselines
 
-    async def _async_add_statistics(self, pairs: list[_StatisticPair]) -> None:
-        """Add pairs of statistics (consumption/return, cost/compensation).
+    async def _async_add_statistics(
+        self, all_series: list[_StatisticSeries]
+    ) -> dict[str, datetime]:
+        """Add statistics, each resuming from its own stored rows.
 
-        Rows at or before the statistics they resume from are skipped; the rest
+        Rows at or before the statistic it resumes from are skipped; the rest
         replace what's there, so data the utility corrects or prices later is
-        picked up.
+        picked up. Returns the start of the last row written per statistic.
         """
-        if not pairs:
-            return
+        if not all_series:
+            return {}
         baselines = await get_instance(self.hass).async_add_executor_job(
-            self._get_baselines, pairs
+            self._get_baselines, all_series
         )
-        for pair, baseline in zip(pairs, baselines, strict=True):
+        written: dict[str, datetime] = {}
+        for series, baseline in zip(all_series, baselines, strict=True):
+            statistic_id = series.metadata["statistic_id"]
             if baseline is None:
                 _LOGGER.debug(
                     "Statistics for %s were removed during the update; skipping",
-                    pair.metadata["statistic_id"],
+                    statistic_id,
                 )
                 continue
             total = baseline.total
-            opposite_total = baseline.opposite_total
             statistics = []
-            opposite_statistics = []
-            for start, state, opposite_state in sorted(
-                pair.rows + baseline.kept, key=lambda row: row[0]
+            for start, state in sorted(
+                series.rows + baseline.kept, key=lambda row: row[0]
             ):
-                timestamp = start.timestamp()
-                if state is not None and (
-                    baseline.after is None or timestamp > baseline.after
-                ):
+                if baseline.after is None or start.timestamp() > baseline.after:
                     total += state
                     statistics.append(
                         StatisticData(start=start, state=state, sum=total)
                     )
-                if opposite_state is not None and (
-                    baseline.opposite_after is None
-                    or timestamp > baseline.opposite_after
-                ):
-                    opposite_total += opposite_state
-                    opposite_statistics.append(
-                        StatisticData(
-                            start=start, state=opposite_state, sum=opposite_total
-                        )
-                    )
-            for metadata, data in (
-                (pair.metadata, statistics),
-                (pair.opposite_metadata, opposite_statistics),
-            ):
-                if not data:
-                    continue
-                _LOGGER.debug(
-                    "Adding %s statistics for %s", len(data), metadata["statistic_id"]
-                )
-                async_add_external_statistics(self.hass, metadata, data)
+            if not statistics:
+                continue
+            _LOGGER.debug("Adding %s statistics for %s", len(statistics), statistic_id)
+            async_add_external_statistics(self.hass, series.metadata, statistics)
+            written[statistic_id] = statistics[-1]["start"]
+        return written
 
     async def _async_maybe_migrate_statistics(
         self,
@@ -891,7 +774,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             if account.read_resolution is ReadResolution.DAY:
                 return cost_reads
 
-        hourly_start = end - timedelta(days=2 * 30)
+        hourly_start = end - MAX_COST_LAG
         if start is not None:
             hourly_start = max(start, hourly_start)
         _LOGGER.debug("Getting hourly cost reads: %s - %s", hourly_start, end)

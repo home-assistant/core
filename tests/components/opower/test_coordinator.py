@@ -1,9 +1,10 @@
 """Tests for the Opower coordinator."""
 
 import dataclasses
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from opower import AggregateType, CostRead, ReadResolution
 from opower.exceptions import ApiException
 import pytest
@@ -893,29 +894,49 @@ async def test_coordinator_unpriced_reads_get_their_cost_later(
 
 @pytest.mark.usefixtures("recorder_mock")
 @pytest.mark.parametrize(
-    ("first_run_reads", "expected_days_back"),
+    ("resolution", "first_run_reads", "expected_days_back"),
     [
-        pytest.param([(40, 1.0), (0, None)], 40 + 30, id="cost_lags_40_days"),
+        pytest.param(
+            ReadResolution.DAY, [(40, 1.0), (0, None)], 40 + 30, id="cost_lags_40_days"
+        ),
         # Further back than MAX_COST_LAG: not published at this resolution
-        pytest.param([(100, 1.0), (0, None)], 30, id="cost_lag_beyond_bound"),
-        pytest.param([(1, 1.0), (0, 1.0)], 30, id="cost_up_to_date"),
-        pytest.param([(0, None)], 30, id="no_cost_at_all"),
+        pytest.param(
+            ReadResolution.DAY, [(100, 1.0), (0, None)], 30, id="cost_lag_beyond_bound"
+        ),
+        # Within MAX_COST_LAG of the last usage but not of now: hourly reads only
+        # go back MAX_COST_LAG from now, so reaching back would skip the hours
+        # between the last cost statistic and the start of the hourly reads
+        pytest.param(
+            ReadResolution.HOUR,
+            [(59, 1.0), (0, None)],
+            30,
+            id="hourly_cost_lag_beyond_hourly_reads",
+        ),
+        pytest.param(
+            ReadResolution.DAY, [(1, 1.0), (0, 1.0)], 30, id="cost_up_to_date"
+        ),
+        pytest.param(ReadResolution.DAY, [(0, None)], 30, id="no_cost_at_all"),
     ],
 )
 async def test_coordinator_reaches_back_for_lagging_cost(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
+    resolution: ReadResolution,
     first_run_reads: list[tuple[int, float | None]],
     expected_days_back: int,
 ) -> None:
     """Test updates re-read far enough back for cost the utility publishes late, within a bound."""
     account = dataclasses.replace(
         mock_opower_api.async_get_accounts.return_value[0],
-        read_resolution=ReadResolution.DAY,
+        read_resolution=resolution,
     )
     mock_opower_api.async_get_accounts.return_value = [account]
-    last_day = dt_util.start_of_local_day() - timedelta(days=2)
+    # In the utility's time zone, where the fetch window is computed
+    tz = await dt_util.async_get_time_zone("America/Los_Angeles")
+    last_day = datetime.combine(
+        dt_util.now(tz).date() - timedelta(days=2), time(), tzinfo=tz
+    )
 
     mock_opower_api.async_get_cost_reads.return_value = [
         CostRead(
@@ -935,10 +956,8 @@ async def test_coordinator_reaches_back_for_lagging_cost(
     await async_wait_recording_done(hass)
 
     mock_opower_api.async_get_cost_reads.assert_awaited_once()
-    # Within an hour: the bound is counted in hours, so a DST change can shift it
     start = mock_opower_api.async_get_cost_reads.await_args.args[2]
-    expected = last_day - timedelta(days=expected_days_back)
-    assert start.timestamp() == pytest.approx(expected.timestamp(), abs=3600)
+    assert start == last_day - timedelta(days=expected_days_back)
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -1399,10 +1418,14 @@ async def test_coordinator_consumption_removed_during_update_waits(
         return [_hour_read(9, 2.0, None)]
 
     mock_opower_api.async_get_cost_reads.side_effect = clear_while_fetching
-    await coordinator._async_update_data()
+    data = await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {CONSUMPTION_ID})
     assert CONSUMPTION_ID not in stats
+    # Nothing was written, so last_changed stays at the last statistic
+    assert data[account.utility_account_id].last_changed == dt_util.as_utc(
+        datetime(2023, 1, 1, 8)
+    )
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -1551,7 +1574,7 @@ async def test_coordinator_opposite_without_a_row_at_the_resume_hour(
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
 ) -> None:
-    """Test compensation resumes from its last row when it has none at the hour the window starts."""
+    """Test compensation without a row at the hour the window starts resumes from its next row."""
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
     mock_opower_api.async_get_cost_reads.return_value = [
@@ -1586,5 +1609,148 @@ async def test_coordinator_opposite_without_a_row_at_the_resume_hour(
     stats = await _get_stats(hass, {COMPENSATION_ID})
     assert [(s["start"], s["sum"]) for s in stats[COMPENSATION_ID]] == [
         (dt_util.as_utc(datetime(2023, 1, 1, hour)).timestamp(), pytest.approx(total))
-        for hour, total in ((8, 0.5), (9, 1.1), (10, 1.8), (11, 2.6), (12, 3.5))
+        # Like consumption and cost (gap_before_last_stat), the window's first
+        # read is the baseline: no row at hour 9, and the sums carry on from 10
+        for hour, total in ((8, 0.5), (10, 1.2), (11, 2.0), (12, 2.9))
     ]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_backfill_rebuilds_cleared_cost_with_compensation_kept(
+    hass: HomeAssistant,
+    recorder_mock: Recorder,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test clearing consumption and cost re-imports the full cost history even though compensation has rows."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    # Compensation gets rows (of 0) for every priced read
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(hour, 1.0, 0.5) for hour in (8, 9, 10)
+    ]
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    recorder_mock.async_clear_statistics([CONSUMPTION_ID, COST_ID])
+    await async_wait_recording_done(hass)
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(hour, 1.0, 0.5) for hour in range(5, 11)
+    ]
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {COST_ID, COMPENSATION_ID})
+    assert [s["sum"] for s in stats[COST_ID]] == pytest.approx(
+        [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+    )
+    assert [s["sum"] for s in stats[COMPENSATION_ID]] == [0.0, 0.0, 0.0]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_backfill_with_a_newer_kept_statistic(
+    hass: HomeAssistant,
+    recorder_mock: Recorder,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test cleared consumption is re-imported even when the reads end before return's last row."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(hour, -1.0, None) for hour in (8, 9, 10)
+    ]
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    recorder_mock.async_clear_statistics([CONSUMPTION_ID])
+    await async_wait_recording_done(hass)
+    # The full history ends with a coarse read that starts before return's last row
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(7, 5.0, None)]
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CONSUMPTION_ID, RETURN_ID})
+    assert [(s["start"], s["sum"]) for s in stats[CONSUMPTION_ID]] == [
+        (dt_util.as_utc(datetime(2023, 1, 1, 7)).timestamp(), 5.0)
+    ]
+    assert [s["sum"] for s in stats[RETURN_ID]] == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_compensation_newer_than_cost(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test cost and compensation each resume from their own last row when compensation is newer."""
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    kwh = UnitOfEnergy.KILO_WATT_HOUR
+    async_add_external_statistics(
+        hass,
+        _metadata(CONSUMPTION_ID, kwh),
+        [_stat(hour, 1.0, hour - 7.0) for hour in range(8, 11)],
+    )
+    async_add_external_statistics(
+        hass,
+        _metadata(RETURN_ID, kwh),
+        [_stat(hour, 0.0, 0.0) for hour in range(8, 11)],
+    )
+    async_add_external_statistics(hass, _metadata(COST_ID), [_stat(8, 0.5, 0.5)])
+    async_add_external_statistics(
+        hass,
+        _metadata(COMPENSATION_ID),
+        [_stat(hour, 0.0, 0.0) for hour in range(8, 11)],
+    )
+    await async_wait_recording_done(hass)
+
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(11, 1.0, 0.7),
+        _hour_read(12, 1.0, 0.8),
+    ]
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {COST_ID, COMPENSATION_ID})
+    assert [s["sum"] for s in stats[COST_ID]] == pytest.approx([0.5, 1.2, 2.0])
+    assert [s["sum"] for s in stats[COMPENSATION_ID]] == [0.0] * 5
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_reaches_back_for_lagging_hourly_cost(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test an hourly account reaches back for lagging cost no further than the hourly reads go."""
+    freezer.move_to("2023-06-15 12:00:00-07:00")
+    account = dataclasses.replace(
+        mock_opower_api.async_get_accounts.return_value[0],
+        read_resolution=ReadResolution.HOUR,
+    )
+    mock_opower_api.async_get_accounts.return_value = [account]
+    tz = await dt_util.async_get_time_zone("America/Los_Angeles")
+    last_day = datetime(2023, 6, 13, tzinfo=tz)
+    mock_opower_api.async_get_cost_reads.return_value = [
+        CostRead(
+            start_time=last_day - timedelta(days=days_back),
+            end_time=last_day - timedelta(days=days_back - 1),
+            consumption=1.0,
+            provided_cost=cost,
+        )
+        for days_back, cost in ((40, 1.0), (0, None))
+    ]
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    mock_opower_api.async_get_cost_reads.reset_mock()
+    await coordinator._async_update_data()
+
+    mock_opower_api.async_get_cost_reads.assert_awaited_once()
+    # Reaching back 30 days before the last cost would start before the hourly reads
+    assert mock_opower_api.async_get_cost_reads.await_args.args[2] == datetime(
+        2023, 4, 16, 12, tzinfo=tz
+    )
