@@ -17,7 +17,7 @@ from homeassistant.components.izone.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -4697,3 +4697,195 @@ async def test_user_search_reports_ownership_restored_after_unclaimed_response(
         for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
             hass.config_entries.flow.async_abort(flow["flow_id"])
         await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    (
+        "legacy_histories",
+        "modern_uids",
+        "ignored_uids",
+        "dismissed_uids",
+        "expected_reason",
+        "expected_placeholders",
+    ),
+    [
+        pytest.param(
+            [["000000001", "000000002"]],
+            [],
+            [],
+            ["000000001"],
+            "legacy_entry_conflict",
+            {"entry_title": "Restored AC", "controller_uid": "000000001"},
+            id="dismissed-offered-card-retains-guidance",
+        ),
+        pytest.param(
+            [["000000001", "000000002"]],
+            [],
+            ["000000001"],
+            [],
+            "legacy_entry_conflict",
+            {"entry_title": "Restored AC", "controller_uid": "000000001"},
+            id="ignore-cannot-hide-ambiguous-history",
+        ),
+        pytest.param(
+            [["000000001", "000000002"]],
+            ["000000001"],
+            [],
+            [],
+            "already_configured",
+            None,
+            id="modern-owner-precedes-legacy-history",
+        ),
+        pytest.param(
+            [],
+            [],
+            ["000000001"],
+            [],
+            "already_configured",
+            None,
+            id="ignore-only-remains-configured",
+        ),
+        pytest.param(
+            [["000000001"]],
+            [],
+            [],
+            [],
+            "no_devices_found",
+            None,
+            id="bindable-single-history-policy-unchanged",
+        ),
+    ],
+)
+async def test_user_search_validated_selection_keeps_current_conflict_guidance(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    legacy_histories: list[list[str]],
+    modern_uids: list[str],
+    ignored_uids: list[str],
+    dismissed_uids: list[str],
+    expected_reason: str,
+    expected_placeholders: dict | None,
+) -> None:
+    """A validated offered choice survives card dismissal and later Ignore restoration."""
+    cards = {}
+    for uid, host in (("000000001", "192.0.2.1"), ("000000005", "192.0.2.5")):
+        cards[uid] = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "unique_id": uid,
+            },
+            data={CONF_HOST: host},
+        )
+        assert cards[uid]["type"] is FlowResultType.FORM
+    with patch_discovered_controllers([]):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_finish_user_discover(hass, result)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "select_controller"
+    restored = [
+        _restore_owner_after_search_observation(
+            hass, device_registry, DOMAIN, config_entries.SOURCE_USER, history
+        )
+        for history in legacy_histories
+    ]
+    restored.extend(
+        _restore_owner_after_search_observation(
+            hass, device_registry, uid, config_entries.SOURCE_USER, [uid]
+        )
+        for uid in modern_uids
+    )
+    restored.extend(
+        _restore_owner_after_search_observation(
+            hass, device_registry, uid, config_entries.SOURCE_IGNORE, []
+        )
+        for uid in ignored_uids
+    )
+    for uid in dismissed_uids:
+        hass.config_entries.flow.async_abort(cards[uid]["flow_id"])
+    devices_before = {device.id: device for device in device_registry.devices}
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {config_flow.SELECTED_CONTROLLER_UID: "000000001"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == expected_reason
+    assert result.get("description_placeholders") == expected_placeholders
+    assert result.get("next_flow") is None
+    remove.assert_not_called()
+    assert {
+        entry.entry_id: entry for entry in hass.config_entries.async_entries(DOMAIN)
+    } == {entry.entry_id: entry for entry in restored}
+    assert all(
+        hass.config_entries.async_get_entry(entry.entry_id) is entry
+        for entry in restored
+    )
+    assert all(
+        entry.data == {"retained": True}
+        and entry.options == {"retained_option": True}
+        and entry.disabled_by is ConfigEntryDisabler.USER
+        for entry in restored
+    )
+    assert {device.id: device for device in device_registry.devices} == devices_before
+    assert cards["000000005"]["flow_id"] in {
+        flow["flow_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    }
+    assert DOMAIN not in hass.config.components
+    for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_user_search_rejects_unoffered_uid_before_ownership_lookup(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A forged offline UID is schema-rejected, then an offered healthy choice works."""
+    with patch_discovered_controllers(
+        [
+            create_mock_controller("000000001", "192.0.2.1"),
+            create_mock_controller("000000005", "192.0.2.5"),
+        ]
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_finish_user_discover(hass, result)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "select_controller"
+    offline_owner = _restore_owner_after_search_observation(
+        hass,
+        device_registry,
+        DOMAIN,
+        config_entries.SOURCE_USER,
+        ["000000008", "000000009"],
+    )
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        with pytest.raises(InvalidData):
+            await hass.config_entries.flow.async_configure(
+                result["flow_id"], {config_flow.SELECTED_CONTROLLER_UID: "000000009"}
+            )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {config_flow.SELECTED_CONTROLLER_UID: "000000005"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "continue_setup"
+    assert result["next_flow"] in {
+        (config_entries.FlowType.CONFIG_FLOW, flow["flow_id"])
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        if flow["context"].get("unique_id") == "000000005"
+    }
+    remove.assert_not_called()
+    assert hass.config_entries.async_entries(DOMAIN) == [offline_owner]
+    assert offline_owner.unique_id == DOMAIN
+    assert offline_owner.data == {"retained": True}
+    assert offline_owner.options == {"retained_option": True}
+    assert offline_owner.disabled_by is ConfigEntryDisabler.USER
+    for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+    await hass.async_block_till_done()

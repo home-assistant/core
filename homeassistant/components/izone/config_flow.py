@@ -281,6 +281,14 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             return await self.async_step_discovery_done()
         selected_uid = user_input[SELECTED_CONTROLLER_UID]
+        if (legacy := self._async_unresolved_legacy_entry(selected_uid)) is not None:
+            return self.async_abort(
+                reason="legacy_entry_conflict",
+                description_placeholders={
+                    "entry_title": legacy.title,
+                    "controller_uid": selected_uid,
+                },
+            )
         by_uid = {
             candidate.uid: candidate for candidate in self._async_search_candidates()
         }
@@ -291,17 +299,6 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         if selected_uid in self._async_current_ids(include_ignore=True):
             return self.async_abort(reason="already_configured")
-        if (
-            selected_uid in (self._user_discovery_uids or set())
-            or self._async_shelf_candidate_for_uid(selected_uid) is not None
-        ) and (legacy := self._async_unresolved_legacy_entry(selected_uid)) is not None:
-            return self.async_abort(
-                reason="legacy_entry_conflict",
-                description_placeholders={
-                    "entry_title": legacy.title,
-                    "controller_uid": selected_uid,
-                },
-            )
         return self.async_abort(reason="no_devices_found")
 
     async def async_step_manual_host(
