@@ -12,7 +12,6 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    ATTR_DESCRIPTION,
     ATTR_DUE,
     DATA_COMPONENT,
     DOMAIN,
@@ -57,7 +56,7 @@ TODO_ITEM_FIELDS = [
     TodoItemFieldDescription(
         service_field=TodoServiceArgument.DESCRIPTION,
         validation=probatio.Any(cv.string, None),
-        todo_item_field=ATTR_DESCRIPTION,
+        todo_item_field="description",
         required_feature=TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM,
     ),
 ]
