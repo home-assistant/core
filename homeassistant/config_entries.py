@@ -79,7 +79,7 @@ from .helpers.json import (
     json_fragment,
     save_json,
 )
-from .helpers.start import async_at_start
+from .helpers.start import async_at_started
 from .helpers.typing import ConfigType, DiscoveryInfoType, NoEventData, Undefined
 from .loader import async_suggest_report_issue
 from .setup import (
@@ -2549,12 +2549,13 @@ class ConfigEntries:
             ]
             self._unloaded_colliding_entries = [entry for entry, _ in removed_entries]
 
-            # Remove at start, when the registries have loaded; scripts such as
-            # check_config load config entries but never start
+            # Remove once started, when the registries have loaded and save
+            # without the long startup delay; scripts such as check_config load
+            # config entries but never start
             async def _async_remove_collisions(hass: HomeAssistant) -> None:
                 await self._async_remove_unique_id_collisions(removed_entries)
 
-            async_at_start(self.hass, _async_remove_collisions)
+            async_at_started(self.hass, _async_remove_collisions)
 
         if migrated_domains:
             _LOGGER.info(
@@ -3169,7 +3170,7 @@ class ConfigEntries:
 
         The entries have the same domain and unique id as an entry which was
         loaded. They stay in the store until they are backed up and their
-        devices, entities and issues are removed and saved.
+        devices, entities and issues are removed.
         """
         timestamp = f"{utcnow():%Y%m%d%H%M%S}"
         path = self.hass.config.path(
@@ -3223,13 +3224,6 @@ class ConfigEntries:
                     for entry, kept_entry in removed_entries
                 ),
             },
-        )
-        # Registries delay saving while starting, save them before the entries
-        # leave the store so a hard stop can't lose the cleanup or the issue
-        await asyncio.gather(
-            dr.async_get(self.hass).async_save(),
-            er.async_get(self.hass).async_save(),
-            ir.async_get(self.hass).async_save(),
         )
         for entry, kept_entry in removed_entries:
             _LOGGER.warning(

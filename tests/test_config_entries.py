@@ -69,7 +69,6 @@ from homeassistant.helpers import (
 from homeassistant.helpers.discovery_flow import DiscoveryKey
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.json import json_dumps
-from homeassistant.helpers.registry import BaseRegistry
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -11468,7 +11467,7 @@ async def test_load_unique_id_collisions_backup_fails(
 
 
 @pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
-async def test_load_unique_id_collisions_finish_at_start(
+async def test_load_unique_id_collisions_finish_at_started(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     caplog: pytest.LogCaptureFixture,
@@ -11477,7 +11476,7 @@ async def test_load_unique_id_collisions_finish_at_start(
     issue_registry: ir.IssueRegistry,
     tmp_path: Path,
 ) -> None:
-    """Test colliding entries are backed up and removed at start."""
+    """Test colliding entries are backed up and removed once started."""
     hass.config.config_dir = str(tmp_path)
     (tmp_path / ".storage").mkdir()
     # Registry entries are created through config entries known to hass
@@ -11540,32 +11539,16 @@ async def test_load_unique_id_collisions_finish_at_start(
     assert [entry["entry_id"] for entry in saved_entries] == ["a1", "a2"]
     assert saved_entries[1] == _stored_entry("a2", "test", "uid")
 
-    # Registry saves are no-ops in tests, record what each save would write
-    registry_saves = []
-
-    async def _async_save(registry: BaseRegistry) -> None:
-        stored = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
-        registry_saves.append(
-            (
-                registry._store.key,
-                [entry["entry_id"] for entry in stored],
-                issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id)
-                is not None,
-                device_registry.async_get(registry_entries["a2"][0]) is None,
-                [
-                    entity_id
-                    for entity_id in registry_entries["a2"][1:]
-                    if entity_registry.async_get(entity_id)
-                ],
-            )
-        )
-
+    # Nothing is removed while starting
     hass.set_state(CoreState.starting)
-    with patch.object(
-        BaseRegistry, "async_save", autospec=True, side_effect=_async_save
-    ):
-        hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
-        await hass.async_block_till_done()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    await hass.async_block_till_done()
+    assert not backup_path.exists()
+    assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id) is None
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
 
     assert json_loads(backup_path.read_text()) == {
         "entries": [_stored_entry("a2", "test", "uid")]
@@ -11578,21 +11561,14 @@ async def test_load_unique_id_collisions_finish_at_start(
     assert device_registry.async_get(device_id) is not None
     for entity_id in entity_ids:
         assert entity_registry.async_get(entity_id) is not None
-
-    # While starting, registries delay saving by minutes, so the cleanup and the
-    # issue are saved right away, before the entry leaves the config entry store
-    assert sorted(registry_saves) == [
-        (key, ["a1", "a2"], True, True, [])
-        for key in sorted((dr.STORAGE_KEY, er.STORAGE_KEY, ir.STORAGE_KEY))
-    ]
-    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
-    assert [entry["entry_id"] for entry in saved_entries] == ["a1", "a2"]
+    device_id, *entity_ids = registry_entries["a2"]
+    assert device_registry.async_get(device_id) is None
+    for entity_id in entity_ids:
+        assert entity_registry.async_get(entity_id) is None
 
     await flush_store(manager._store)
     saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
     assert [entry["entry_id"] for entry in saved_entries] == ["a1"]
-
-    hass.set_state(CoreState.running)
 
 
 @pytest.mark.parametrize("mode", ["recovery_mode", "safe_mode"])
