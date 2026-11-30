@@ -111,7 +111,6 @@ _SCRIPT_FIELDS_SCHEMA = probatio.Schema(
             }
         },
     },
-    extra=probatio.ALLOW_EXTRA,
 )
 
 
@@ -250,8 +249,10 @@ async def _async_validate_config_item(  # noqa: C901
     try:
         validated_config = SCRIPT_ENTITY_SCHEMA(config)
         if CONF_FIELDS in config:
-            validated_config = await hass.async_add_executor_job(
-                _SCRIPT_FIELDS_SCHEMA, validated_config
+            validated_config.update(
+                await hass.async_add_executor_job(
+                    _SCRIPT_FIELDS_SCHEMA, {CONF_FIELDS: validated_config[CONF_FIELDS]}
+                )
             )
     except probatio.Invalid as err:
         if raise_on_errors:
@@ -339,9 +340,19 @@ async def _async_collect_errors(
 
     if isinstance(config, dict) and CONF_FIELDS in config:
         try:
-            await hass.async_add_executor_job(_SCRIPT_FIELDS_SCHEMA, config)
+            await hass.async_add_executor_job(
+                _SCRIPT_FIELDS_SCHEMA, {CONF_FIELDS: config[CONF_FIELDS]}
+            )
         except probatio.Invalid as err:
             errors.extend(iter_validation_errors(err))
+            key_order = {key: index for index, key in enumerate(config)}
+            errors.sort(
+                key=lambda info: (
+                    key_order.get(info.path[0], len(config))
+                    if info.path
+                    else len(config)
+                )
+            )
 
     if not isinstance(config, dict) or CONF_SEQUENCE not in config:
         return errors
