@@ -6,7 +6,6 @@ from homeassistant.components.knx.storage.entity_suggestions.areas import (
     async_project_areas,
     async_suggested_areas,
     device_space_ids,
-    floor_levels,
     space_names,
 )
 from homeassistant.core import HomeAssistant
@@ -279,18 +278,6 @@ async def test_project_areas(hass: HomeAssistant) -> None:
         area == {"space_id": area["space_id"], **suggested_areas[area["space_id"]]}
         for area in areas
     )
-
-
-def test_floor_levels() -> None:
-    """Test a floor's level is its position among the floors of its building."""
-    assert floor_levels(LOCATIONS) == {
-        "House / Ground floor": 0,
-        "First floor": 1,
-        "Annex / Ground floor": 0,
-        "Attic": 1,
-        "Annex / Cellar": 2,
-        "Annex / Cellar (2)": 3,
-    }
 
 
 def test_device_space_ids() -> None:

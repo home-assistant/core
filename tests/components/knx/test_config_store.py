@@ -183,10 +183,15 @@ def areas(
     floor_registry: fr.FloorRegistry,
     hass_storage: dict[str, Any],
 ) -> None:
-    """Create the area "Kitchen" on the first floor, an empty ground floor and a project."""
+    """Create areas and floors, and a project with a building structure.
+
+    "Living room" and "Bedroom" have no floor, like the areas of onboarding.
+    """
     first_floor = floor_registry.async_create("First floor")
     floor_registry.async_create("Ground floor")
     area_registry.async_create("Kitchen", floor_id=first_floor.floor_id)
+    area_registry.async_create("Living room")
+    area_registry.async_create("Bedroom")
     hass_storage[KNX_PROJECT_STORAGE_KEY] = {
         "version": 1,
         "data": {
@@ -208,9 +213,14 @@ def areas(
                         "Ground floor",
                         _space("Room", "R-1", "kitchen"),
                         _space("Room", "R-2", "Bath", _space("Segment", "S-1", "Tub")),
+                        _space("Room", "R-5", "Living room"),
                     ),
                     _space(
-                        "Floor", "F-2", "Second floor", _space("Room", "R-3", "Attic")
+                        "Floor",
+                        "F-2",
+                        "Second floor",
+                        _space("Room", "R-3", "Attic"),
+                        _space("Room", "R-6", "Bedroom"),
                     ),
                     _space("Room", "R-4", "Garden"),
                 )
@@ -242,11 +252,21 @@ def areas(
             ("Bath", "ground_floor", None),
             id="area_of_segment",
         ),
-        # the second floor of the building
+        # a new floor has no level - ETS has none
         pytest.param(
             {"area_from_space": "R-3"},
-            ("Attic", "second_floor", 1),
+            ("Attic", "second_floor", None),
             id="new_area_on_new_floor",
+        ),
+        pytest.param(
+            {"area_from_space": "R-5"},
+            ("Living room", "ground_floor", None),
+            id="existing_area_without_floor_on_existing_floor",
+        ),
+        pytest.param(
+            {"area_from_space": "R-6"},
+            ("Bedroom", "second_floor", None),
+            id="existing_area_without_floor_on_new_floor",
         ),
         pytest.param(
             {"area_from_space": "R-4"},
@@ -292,19 +312,24 @@ async def test_create_entity_area(
 @pytest.mark.usefixtures("areas")
 @pytest.mark.parametrize("command", ["knx/validate_entity", "knx/create_entity"])
 @pytest.mark.parametrize(
-    ("registry", "path"),
+    ("registry", "path", "message"),
     [
         pytest.param(
-            {"area_id": "unknown"}, ["registry", "area_id"], id="unknown_area_id"
+            {"area_id": "unknown"},
+            ["registry", "area_id"],
+            "Area unknown not found",
+            id="unknown_area_id",
         ),
         pytest.param(
             {"area_from_space": "unknown"},
             ["registry", "area_from_space"],
+            "Space unknown not found",
             id="unknown_space",
         ),
         pytest.param(
             {"area_from_space": "F-0"},
             ["registry", "area_from_space"],
+            "Space F-0 has no area",
             id="space_without_area",
         ),
     ],
@@ -317,6 +342,7 @@ async def test_entity_area_invalid(
     command: str,
     registry: dict[str, str],
     path: list[str],
+    message: str,
 ) -> None:
     """Test an area that can't be set is a validation error, and nothing is created."""
     await knx.setup_integration()
@@ -334,6 +360,7 @@ async def test_entity_area_invalid(
     assert res["success"], res
     assert not res["result"]["success"]
     assert res["result"]["errors"][0]["path"] == path
+    assert res["result"]["errors"][0]["message"] == message
     assert KNX_CONFIG_STORAGE_KEY not in hass_storage
 
 
@@ -551,7 +578,19 @@ async def test_ws_get_suggested_areas(
             "area_id": "kitchen",
         },
         {"space_id": "R-2", "name": "Bath", "floor": "Ground floor", "area_id": None},
+        {
+            "space_id": "R-5",
+            "name": "Living room",
+            "floor": "Ground floor",
+            "area_id": "living_room",
+        },
         {"space_id": "R-3", "name": "Attic", "floor": "Second floor", "area_id": None},
+        {
+            "space_id": "R-6",
+            "name": "Bedroom",
+            "floor": "Second floor",
+            "area_id": "bedroom",
+        },
         {"space_id": "R-4", "name": "Garden", "floor": None, "area_id": None},
     ]
 

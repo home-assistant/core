@@ -181,17 +181,3 @@ def async_project_areas(
         for space, _ in _iter_spaces(locations)
         if space["type"] in AREA_SPACE_TYPES
     ]
-
-
-def floor_levels(locations: dict[str, Space]) -> dict[str, int]:
-    """The level of each floor by its name: its position among its sibling floors."""
-    names = _area_and_floor_names(locations)
-    levels: dict[str, int] = {}
-    for spaces in (
-        locations,
-        *(space["spaces"] for space, _ in _iter_spaces(locations)),
-    ):
-        floors = [s for s in spaces.values() if s["type"] == SpaceType.FLOOR.value]
-        for level, floor in enumerate(floors):
-            levels[names[floor["identifier"]]] = level
-    return levels

@@ -9,7 +9,6 @@ from typing import (
     Annotated,
     Any,
     Final,
-    NamedTuple,
     TypedDict,
     get_args,
     get_origin,
@@ -46,7 +45,7 @@ from .entity_store_validation import (
     validate_entity_data,
 )
 from .entity_suggestions import async_get_project_locations
-from .entity_suggestions.areas import async_suggested_areas, floor_levels
+from .entity_suggestions.areas import async_suggested_areas, space_names
 from .entity_suggestions.const import SuggestedArea
 from .expose_controller import (
     ExposeConfig,
@@ -95,32 +94,28 @@ class EntityRegistryOptions(TypedDict, total=False):
     area_from_space: str
 
 
-class ProjectAreaToCreate(NamedTuple):
-    """An area of the building structure to get or create, with its floor."""
-
-    name: str
-    floor: str | None
-    # level of the floor if it has to be created
-    floor_level: int | None
-
-
 @callback
-def _async_get_or_create_area(hass: HomeAssistant, area: ProjectAreaToCreate) -> str:
+def _async_get_or_create_area(hass: HomeAssistant, name: str, floor: str | None) -> str:
     """Return the id of the area of this name, creating it on its floor if missing.
 
-    The floor of an existing area, and an existing floor, are kept as they are.
+    An existing area without a floor is put on the floor; one with a floor keeps
+    it. A missing floor is created without a level - ETS has none.
     """
     area_registry = ar.async_get(hass)
-    if existing := area_registry.async_get_area_by_name(area.name):
-        return existing.id
+    area = area_registry.async_get_area_by_name(name)
+    if area is not None and (area.floor_id is not None or floor is None):
+        return area.id
     floor_id: str | None = None
-    if area.floor is not None:
+    if floor is not None:
         floor_registry = fr.async_get(hass)
         floor_entry = floor_registry.async_get_floor_by_name(
-            area.floor
-        ) or floor_registry.async_create(area.floor, level=area.floor_level)
+            floor
+        ) or floor_registry.async_create(floor)
         floor_id = floor_entry.floor_id
-    return area_registry.async_create(area.name, floor_id=floor_id).id
+    if area is None:
+        return area_registry.async_create(name, floor_id=floor_id).id
+    # areas from onboarding, eg. "Living room", have no floor
+    return area_registry.async_update(area.id, floor_id=floor_id).id
 
 
 def to_storage_dict(data: KnxEntityData[Any]) -> dict[str, Any]:
@@ -341,8 +336,8 @@ class KNXConfigStore:
 
     async def validate_registry_options(
         self, options: EntityRegistryOptions, data: KnxEntityData[Any]
-    ) -> str | ProjectAreaToCreate | None:
-        """Return the area id, or the project area to get or create, for a new entity.
+    ) -> str | SuggestedArea | None:
+        """Return the area id, or the suggested area to get or create, for a new entity.
 
         Raise EntityStoreValidationException if the options can't be applied.
         """
@@ -351,26 +346,14 @@ class KNXConfigStore:
             locations = await async_get_project_locations(
                 self.hass.data[KNX_MODULE_KEY]
             )
-        area = validate_config_store_data(
-            partial(
-                self._registry_area,
-                data,
-                async_suggested_areas(self.hass, locations),
-            ),
-            dict(options),
-        )
-        if area is None or isinstance(area, str):
-            return area
-        return ProjectAreaToCreate(
-            area["name"],
-            area["floor"],
-            floor_levels(locations).get(area["floor"]) if area["floor"] else None,
+        return validate_config_store_data(
+            partial(self._registry_area, data, locations), dict(options)
         )
 
     def _registry_area(
         self,
         data: KnxEntityData[Any],
-        suggested_areas: dict[str, SuggestedArea],
+        locations: dict[str, Space],
         options: dict[str, Any],
     ) -> str | SuggestedArea | None:
         """Return the area of the registry options or raise probatio.Invalid."""
@@ -380,7 +363,14 @@ class KNXConfigStore:
                 raise Invalid(f"Area {area_id} not found", path=["registry", "area_id"])
             area = area_id
         elif (space_id := options.get("area_from_space")) is not None:
-            if (area := suggested_areas.get(space_id)) is None:
+            if space_id not in space_names(locations):
+                raise Invalid(
+                    f"Space {space_id} not found",
+                    path=["registry", "area_from_space"],
+                )
+            if (
+                area := async_suggested_areas(self.hass, locations).get(space_id)
+            ) is None:
                 raise Invalid(
                     f"Space {space_id} has no area",
                     path=["registry", "area_from_space"],
@@ -421,7 +411,7 @@ class KNXConfigStore:
             area_id = (
                 area
                 if isinstance(area, str)
-                else _async_get_or_create_area(self.hass, area)
+                else _async_get_or_create_area(self.hass, area["name"], area["floor"])
             )
             # an area deleted meanwhile is left out, as deleting it clears it anyway
             if ar.async_get(self.hass).async_get_area(area_id):
