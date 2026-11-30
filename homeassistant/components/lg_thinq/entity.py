@@ -73,19 +73,10 @@ class ThinQEntity(CoordinatorEntity[DeviceDataUpdateCoordinator]):
     @property
     @override
     def suggested_object_id(self) -> str | None:
-        """Keep raw location identifiers in entity IDs, not localized labels."""
-        if (
-            self.location is not None
-            and hasattr(self, "_attr_translation_placeholders")
-            and (translation_key := self._name_translation_key) is not None
-            and (
-                name := self.platform_data.object_id_platform_translations.get(
-                    translation_key
-                )
-            )
-            is not None
-        ):
-            return name.format(location=self.location)
+        """Keep raw location identifiers in entity IDs."""
+        if self.location is not None and (key := self._name_translation_key):
+            if name := self.platform_data.object_id_platform_translations.get(key):
+                return name.format(location=self.location)
         return super().suggested_object_id
 
     @property

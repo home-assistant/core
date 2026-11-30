@@ -65,7 +65,7 @@ async def test_localized_location_preserves_object_id(
             PlatformData,
             "_async_get_translations",
             return_value={
-                "component.lg_thinq.entity.sensor.target_temperature_for_location.name": "{location} Temperatur"
+                "component.lg_thinq.entity.sensor.target_temperature_for_location.name": "{location} Temperatur"  # codespell:ignore temperatur
             },
         ),
     ):
@@ -75,7 +75,7 @@ async def test_localized_location_preserves_object_id(
         "sensor.test_kimchi_refrigerator_middle_temperatur"
     )
     assert middle is not None
-    assert middle.original_name == "Mitte Temperatur"
+    assert middle.original_name == "Mitte Temperatur"  # codespell:ignore temperatur
     assert entity_registry.async_regenerate_entity_id(middle) == middle.entity_id
     assert (
         entity_registry.async_get("sensor.test_kimchi_refrigerator_mitte_temperatur")
