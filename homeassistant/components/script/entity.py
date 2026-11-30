@@ -77,6 +77,8 @@ class BaseScriptEntity(ToggleEntity, ABC):
     )
 
     raw_config: ConfigType | None
+    # The configuration as written, with use_blueprint, when it uses a blueprint
+    raw_blueprint_inputs: ConfigType | None
 
     @cached_property
     @abstractmethod
@@ -130,7 +132,7 @@ class UnavailableScriptEntity(BaseScriptEntity):
         self._attr_name = raw_config.get(CONF_ALIAS, key) if raw_config else key
         self._attr_unique_id = key
         self.raw_config = raw_config
-        self._raw_blueprint_inputs = raw_blueprint_inputs
+        self.raw_blueprint_inputs = raw_blueprint_inputs
         self._validation_error = validation_error
         self._validation_status = validation_status
 
@@ -158,7 +160,7 @@ class UnavailableScriptEntity(BaseScriptEntity):
         """Return referenced blueprint or None."""
         # The config is invalid, but it can still point at its blueprint. Once
         # the blueprint was applied, only its inputs hold that reference.
-        for config in (self._raw_blueprint_inputs, self.raw_config):
+        for config in (self.raw_blueprint_inputs, self.raw_config):
             if (
                 config is not None
                 and isinstance(blueprint := config.get(CONF_USE_BLUEPRINT), dict)
@@ -270,7 +272,7 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
         self._changed = asyncio.Event()
         self.raw_config = raw_config
         self._trace_config = cfg[CONF_TRACE]
-        self._blueprint_inputs = blueprint_inputs
+        self.raw_blueprint_inputs = blueprint_inputs
         self._attr_name = self.script.name
 
     @property
@@ -317,9 +319,9 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
     @override
     def referenced_blueprint(self) -> str | None:
         """Return referenced blueprint or None."""
-        if self._blueprint_inputs is None:
+        if self.raw_blueprint_inputs is None:
             return None
-        path: str = self._blueprint_inputs[CONF_USE_BLUEPRINT][CONF_PATH]
+        path: str = self.raw_blueprint_inputs[CONF_USE_BLUEPRINT][CONF_PATH]
         return path
 
     @cached_property
@@ -357,7 +359,6 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
     ) -> ServiceResponse:
         """Start the run of a script."""
         self.async_set_context(context)
-        coro = self._async_run(variables, context)
         if wait:
             # If we are executing in parallel, we need to copy the script stack so
             # that if this script is called in parallel, it will not be seen in the
@@ -368,7 +369,7 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
             if script_stack := script_stack_cv.get():
                 script_stack_cv.set(script_stack.copy())
 
-            script_result = await coro
+            script_result = await self._async_run(variables, context)
             return script_result.service_response if script_result else None
 
         # Caller does not want to wait for called script to finish so let script run in
@@ -377,11 +378,24 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
         script_stack_cv.set([])
 
         self._changed.clear()
-        self.hass.async_create_task(coro, eager_start=True)
+        self.hass.async_create_task(
+            self._async_run_in_background(variables, context), eager_start=True
+        )
         # Wait for first state change so we can guarantee that
         # it is written to the State Machine before we return.
         await self._changed.wait()
         return None
+
+    async def _async_run_in_background(
+        self, variables: dict[str, Any] | None, context: Context
+    ) -> None:
+        """Run the script for a caller which does not wait for it to finish."""
+        try:
+            await self._async_run(variables, context)
+        except Exception:  # noqa: BLE001
+            # The script logged the error and the trace stored it. If the run
+            # failed before it started, nothing else releases the caller.
+            self._changed.set()
 
     async def _async_run(
         self, variables: dict[str, Any] | None, context: Context
@@ -390,7 +404,7 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
             self.hass,
             self._attr_unique_id,
             self.raw_config,
-            self._blueprint_inputs,
+            self.raw_blueprint_inputs,
             context,
             self._trace_config,
         ) as script_trace:

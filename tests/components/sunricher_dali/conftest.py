@@ -138,8 +138,8 @@ def _create_mock_device(device_data: dict[str, Any]) -> MagicMock:
     device.dev_sn = device_data.get("dev_sn", f"DEVSN-{device_data['address']:04d}")
     device.area_name = device_data.get("area_name", "Test Area")
     device.area_id = device_data.get("area_id", "test_area")
-    device.turn_on = MagicMock()
-    device.turn_off = MagicMock()
+    device.async_turn_on = AsyncMock()
+    device.async_turn_off = AsyncMock()
     device.read_status = MagicMock()
     device.register_listener = MagicMock(return_value=lambda: None)
     return device
