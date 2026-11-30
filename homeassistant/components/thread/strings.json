@@ -13,6 +13,9 @@
     "invalid_dataset": {
       "message": "Invalid dataset"
     },
+    "pending_dataset_write_timed_out": {
+      "message": "The border router did not answer the Thread network change in time. It may still take it."
+    },
     "preferred_extended_address_required": {
       "message": "Must set preferred extended address with preferred border agent ID"
     }

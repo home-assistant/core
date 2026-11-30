@@ -41,6 +41,9 @@
     "dataset_discarded": {
       "message": "The network is moving to the new dataset, but Home Assistant could not record it: a dataset for the same network, at least as new as this one, was stored while the border router was being updated. Check the Thread panel; the stored network may not match the one the mesh is switching to."
     },
+    "dataset_propagating": {
+      "message": "This network is still mid-change: a pending dataset sent from Home Assistant has {remaining} seconds of its delay left. Wait for it to complete, then try again."
+    },
     "invalid_channel": {
       "message": "The channel must be between 11 and 26, not {channel}."
     },

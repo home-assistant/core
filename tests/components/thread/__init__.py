@@ -1,5 +1,9 @@
 """Tests for the Thread integration."""
 
+from homeassistant.components.thread import async_get_propagation_windows
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+
 DATASET_1 = (
     "0E080000000000010000000300000F35060004001FFFE0020811111111222222220708FDAD70BF"
     "E5AA15DD051000112233445566778899AABBCCDDEEFF030E4F70656E54687265616444656D6F01"
@@ -345,3 +349,26 @@ ROUTER_DISCOVERY_HASS_STATE_BITMAP_NOT_ACTIVE = {
     },
     "interface_index": None,
 }
+
+# Where the Thread integration keeps its propagation windows
+PROPAGATION_WINDOWS_STORAGE_KEY = "thread.propagation_windows"
+PROPAGATION_WINDOWS_STORAGE_VERSION = 1
+# How long after an unanswered write its window stays open past the delay.
+LATE_TAKE_S = 20
+
+
+async def async_open_window(
+    hass: HomeAssistant, extended_pan_id: str, seconds: float
+) -> None:
+    """Have a pending dataset of the network propagate for seconds."""
+
+    async def write() -> None:
+        return
+
+    async def in_flight(err: HomeAssistantError) -> bool:
+        return True
+
+    windows = await async_get_propagation_windows(hass)
+    await windows.async_write(
+        (extended_pan_id,), seconds, write, write_timeout=60, in_flight=in_flight
+    )
