@@ -35,9 +35,11 @@ async def _async_validate_media(
     title = "Unnamed collection"
 
     for user_media in user_input[CONF_MEDIA]:
-        if user_media["media_content_id"] == IMAGE_MEDIA_URI:
+        media_id = user_media["media_content_id"]
+        # A collection must not include itself through another collection.
+        if media_id == IMAGE_MEDIA_URI or media_id.startswith(f"{URI_SCHEME}{DOMAIN}/"):
             errors[CONF_MEDIA] = "invalid_selection"
-            placeholders["error"] = IMAGE_MEDIA_URI
+            placeholders["error"] = media_id
             break
 
         try:

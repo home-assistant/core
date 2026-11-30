@@ -28,6 +28,12 @@
     }
   },
   "exceptions": {
+    "collection_not_found": {
+      "message": "The image collection could not be found."
+    },
+    "collection_not_playable": {
+      "message": "Select an image from the collection to play."
+    },
     "invalid_media_type": {
       "message": "Selected media {id} has type {mime_type}, which is not an image, and cannot be shown by {entity}."
     },

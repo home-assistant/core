@@ -87,6 +87,11 @@ async def test_config_flow(
             {"error": "Mock directory failed to browse"},
         ),
         (
+            ["media-source://collection_image/family"],
+            "invalid_selection",
+            {"error": "media-source://collection_image/family"},
+        ),
+        (
             [MOCK_MEDIA_DIR_URI_1, IMAGE_MEDIA_URI],
             "invalid_selection",
             {"error": IMAGE_MEDIA_URI},
