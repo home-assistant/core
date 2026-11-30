@@ -33,12 +33,10 @@ from homeassistant.helpers.frame import ReportBehavior, report_usage
 from homeassistant.loader import async_suggest_report_issue
 
 from .const import (
-    ATTR_HOST_NAME,
-    ATTR_IP,
-    ATTR_MAC,
     CONF_ASSOCIATED_ZONE,
     CONNECTED_DEVICE_REGISTERED,
     DOMAIN,
+    ConnectedDeviceData,
     DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
     ScannerEntityStateAttribute,
@@ -63,11 +61,7 @@ def _async_connected_device_registered(
     async_dispatcher_send(
         hass,
         CONNECTED_DEVICE_REGISTERED,
-        {
-            ATTR_IP: ip_address,
-            ATTR_MAC: mac,
-            ATTR_HOST_NAME: hostname,
-        },
+        ConnectedDeviceData(ip=ip_address, mac=mac, host_name=hostname),
     )
 
 
