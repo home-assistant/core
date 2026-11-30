@@ -26,6 +26,7 @@ from zwave_js_server.const.command_class.multilevel_sensor import (
     CC_SPECIFIC_SENSOR_TYPE,
     HUMIDITY_SENSORS,
     ILLUMINANCE_SENSORS,
+    SIGNAL_STRENGTH_SENSORS,
     TEMPERATURE_SENSORS,
     AirPressureScale,
     BloodPressureScale,
@@ -37,6 +38,7 @@ from zwave_js_server.const.command_class.multilevel_sensor import (
     MultilevelSensorType,
     PowerScale as MultilevelSensorPowerScale,
     PressureScale,
+    RfSignalStrengthScale,
     TemperatureScale,
     UltravioletScale,
     VoltageScale,
@@ -113,7 +115,6 @@ from .const import (
     ENTITY_DESC_KEY_POWER,
     ENTITY_DESC_KEY_POWER_FACTOR,
     ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-    ENTITY_DESC_KEY_TARGET_TEMPERATURE,
     ENTITY_DESC_KEY_TOTAL_INCREASING,
     ENTITY_DESC_KEY_VOLTAGE,
     LOGGER,
@@ -184,33 +185,6 @@ ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] 
         device_class=SensorDeviceClass.POWER_FACTOR,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
-    ),
-    (
-        ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-        SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_SIGNAL_STRENGTH,
-        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-    ),
-    (
-        ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        UnitOfTemperature.CELSIUS,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-    ),
-    (
-        ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        UnitOfTemperature.FAHRENHEIT,
-    ): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_TARGET_TEMPERATURE,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
     ),
     (
         ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
@@ -1460,6 +1434,32 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             device_class=SensorDeviceClass.POWER,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfPower.WATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_MULTILEVEL},
+            type={ValueType.NUMBER},
+            all_available_cc_specific={
+                (
+                    MULTILEVEL_SENSOR_CC_SPECIFIC_SCALE,
+                    RfSignalStrengthScale.POWER_LEVEL,
+                ),
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_SENSOR_TYPE, sensor_type)
+                for sensor_type in SIGNAL_STRENGTH_SENSORS
+            },
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="signal_strength_dbm",
+            device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         ),
     ),
     NewZWaveDiscoverySchema(

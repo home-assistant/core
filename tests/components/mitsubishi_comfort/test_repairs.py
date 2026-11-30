@@ -22,7 +22,6 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.setup import async_setup_component
 
@@ -109,7 +108,8 @@ async def test_fix_flow_sets_missing_address(
             client, flow_id, json={dr.format_mac(MOCK_MAC): "192.168.1.50"}
         )
     assert data["type"] == "create_entry"
-    assert mock_probe.call_args.kwargs["session"] is async_get_clientsession(hass)
+    # A shared session would pool the probe's connection on the adapter.
+    assert "session" not in mock_probe.call_args.kwargs
     # The probe must authenticate with the cached local secrets; without them
     # every correct IP would be rejected as cannot_connect.
     probed = mock_probe.call_args.args[0]
