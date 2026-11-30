@@ -18,6 +18,7 @@ from homeassistant.components.thread import (
     async_add_dataset,
     async_get_dataset,
     async_get_dataset_lock,
+    async_get_propagation_windows,
     async_run_dataset_change,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -161,7 +162,10 @@ async def _async_refused_mid_change(
     msg: dict,
     data: OTBRData,
 ) -> bool:
-    """Refuse a write while the router holds a pending dataset; return whether it did."""
+    """Refuse a write while the mesh is mid-change; return whether it did.
+
+    Mid-change: the router holds a pending dataset, or a window is open.
+    """
     try:
         pending = await data.get_pending_dataset_tlvs()
     except HomeAssistantError as exc:
@@ -169,6 +173,22 @@ async def _async_refused_mid_change(
         return True
     if pending is not None:
         _send_refusal(connection, msg, "pending_dataset_in_place")
+        return True
+
+    try:
+        active = await data.get_active_dataset()
+    except HomeAssistantError as exc:
+        connection.send_error(msg["id"], "get_dataset_failed", str(exc))
+        return True
+    if active is None:
+        return False
+    if not active.extended_pan_id:
+        # No network to check a window for.
+        _send_refusal(connection, msg, "router_dataset_invalid")
+        return True
+    windows = await async_get_propagation_windows(hass)
+    if remaining := windows.seconds_left(active.extended_pan_id.lower()):
+        _send_refusal(connection, msg, "dataset_propagating", remaining=str(remaining))
         return True
     return False
 
@@ -284,6 +304,15 @@ async def websocket_set_network(
                 f"using channel {allowed_channel}",
             )
             return
+
+        # Until its window closes, the stored dataset is ahead of the mesh.
+        if xpan := dataset.get(MeshcopTLVType.EXTPANID):
+            windows = await async_get_propagation_windows(hass)
+            if remaining := windows.seconds_left(str(xpan).lower()):
+                _send_refusal(
+                    connection, msg, "dataset_propagating", remaining=str(remaining)
+                )
+                return
 
         if await _async_refused_mid_change(hass, connection, msg, data):
             return
