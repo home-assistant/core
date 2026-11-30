@@ -126,6 +126,9 @@
       "comfort_temperature": {
         "name": "Comfort temperature"
       },
+      "dhw_hygiene_temperature": {
+        "name": "DHW legionella protection temperature"
+      },
       "dhw_hysteresis_switch_off": {
         "name": "DHW hysteresis switch off"
       },
@@ -759,6 +762,9 @@
       }
     },
     "switch": {
+      "dhw_hygiene": {
+        "name": "DHW legionella protection"
+      },
       "quickmode_comfort": {
         "name": "Intensive"
       },
@@ -802,6 +808,9 @@
     },
     "quickmode_not_activated": {
       "message": "Unable to activate ViCare quickmode {quickmode}. Only one quickmode can be active at a time; another one may already be running."
+    },
+    "switch_not_changed": {
+      "message": "Unable to change {entity}, the ViCare device did not accept the command"
     }
   },
   "issues": {

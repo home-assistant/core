@@ -161,6 +161,11 @@
       "zigbee_signal_strength": {
         "default": "mdi:wifi"
       }
+    },
+    "switch": {
+      "dhw_hygiene": {
+        "default": "mdi:bacteria-outline"
+      }
     }
   },
   "services": {

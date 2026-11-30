@@ -11,9 +11,10 @@ from PyViCare.PyViCareUtils import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import MODULE, setup_integration
@@ -196,3 +197,131 @@ def activate_quickmode(mock_vicare: MockPyViCare, device: int, quickmode: str) -
             feature["properties"]["active"]["value"] = True
             return
     pytest.fail(f"quickmode {quickmode} not found in fixture")
+
+
+DHW_HYGIENE_SWITCH = "switch.model0_dhw_legionella_protection"
+
+
+def dhw_hygiene_feature(mock_vicare: MockPyViCare) -> dict:
+    """Return the legionella protection feature of the first mocked device."""
+    return next(
+        feature
+        for feature in mock_vicare.services["gateway0"]._features["deviceId0"]
+        if feature["feature"] == "heating.dhw.hygiene"
+    )
+
+
+@pytest.mark.parametrize(
+    ("enabled", "expected_state"),
+    [
+        pytest.param(False, STATE_OFF, id="disabled"),
+        pytest.param(True, STATE_ON, id="enabled"),
+    ],
+)
+async def test_dhw_hygiene_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    enabled: bool,
+    expected_state: str,
+) -> None:
+    """Test that the legionella protection switch follows the enabled flag."""
+    mock_vicare = MockPyViCare([Fixture({"type:heatpump"}, "vicare/Vitocal250A.json")])
+    dhw_hygiene_feature(mock_vicare)["properties"]["enabled"]["value"] = enabled
+
+    await setup_switch_platform(hass, mock_config_entry, mock_vicare)
+
+    assert hass.states.get(DHW_HYGIENE_SWITCH).state == expected_state
+
+
+async def test_dhw_hygiene_turn_on_with_enable_command(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a device with the enable/disable pair is enabled by command name."""
+    mock_vicare = MockPyViCare([Fixture({"type:heatpump"}, "vicare/Vitocal250A.json")])
+    await setup_switch_platform(hass, mock_config_entry, mock_vicare)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: DHW_HYGIENE_SWITCH},
+        blocking=True,
+    )
+
+    device = mock_vicare.devices[0]
+    device.service.setProperty.assert_called_once_with(
+        device.accessor, "heating.dhw.hygiene", "enable", {}
+    )
+
+
+async def test_dhw_hygiene_turn_off_prefers_set_enabled(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that the setEnabled command is used when the device serves it."""
+    mock_vicare = MockPyViCare([Fixture({"type:heatpump"}, "vicare/Vitocal250A.json")])
+    hygiene = dhw_hygiene_feature(mock_vicare)
+    hygiene["properties"]["enabled"]["value"] = True
+    hygiene["commands"]["setEnabled"] = {
+        "isExecutable": True,
+        "name": "setEnabled",
+        "params": {"enabled": {"constraints": {}, "required": True, "type": "boolean"}},
+        "uri": hygiene["uri"] + "/commands/setEnabled",
+    }
+    await setup_switch_platform(hass, mock_config_entry, mock_vicare)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: DHW_HYGIENE_SWITCH},
+        blocking=True,
+    )
+
+    device = mock_vicare.devices[0]
+    device.service.setProperty.assert_called_once_with(
+        device.accessor, "heating.dhw.hygiene", "setEnabled", {"enabled": False}
+    )
+
+
+async def test_dhw_hygiene_refused_command(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a command the device refuses is raised as a clear error."""
+    mock_vicare = MockPyViCare([Fixture({"type:heatpump"}, "vicare/Vitocal250A.json")])
+    await setup_switch_platform(hass, mock_config_entry, mock_vicare)
+    mock_vicare.devices[0].service.setProperty.side_effect = PyViCareCommandError(
+        {"statusCode": 400, "extendedPayload": "COMMAND_NOT_EXECUTABLE"}
+    )
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: DHW_HYGIENE_SWITCH},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "switch_not_changed"
+
+
+async def test_no_dhw_hygiene_switch_without_feature(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a device without legionella protection gets no switch for it."""
+    await setup_switch_platform(
+        hass,
+        mock_config_entry,
+        MockPyViCare([Fixture({"type:boiler"}, "vicare/Vitodens300W.json")]),
+    )
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not [
+        entry
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entry.translation_key == "dhw_hygiene"
+    ]
