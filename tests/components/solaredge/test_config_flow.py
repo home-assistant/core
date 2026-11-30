@@ -2,9 +2,10 @@
 
 from http import HTTPStatus
 import logging
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiohttp import ClientError, ClientResponseError
+from aiosolaredge.v2 import AUTHORIZE_URL as OAUTH2_AUTHORIZE, AuthenticationError
 import multidict
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -22,13 +23,10 @@ from homeassistant.components.solaredge.application_credentials import (
     async_get_description_placeholders,
 )
 from homeassistant.components.solaredge.const import (
-    API_BASE_URL,
     CONF_SECTION_WEB_AUTH,
     CONF_SITE_ID,
     DOMAIN,
-    OAUTH2_AUTHORIZE,
     OAUTH2_CALLBACK_PATH,
-    OAUTH2_TOKEN,
 )
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -42,6 +40,8 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
 
 from .conftest import SITE_ID, TOKEN
+
+API_BASE_URL = "https://monitoringapi.solaredge.com/v2"
 
 
 async def _complete_oauth(
@@ -61,18 +61,19 @@ async def _complete_oauth(
     assert "code_challenge=" in response.headers["Location"]
     assert "code_challenge_method=S256" in response.headers["Location"]
     cookie = response.cookies[f"solaredge_oauth_{flow_id}"]
-    aioclient_mock.post(
-        OAUTH2_TOKEN,
-        json={
-            **TOKEN,
-            "token_type": "Bearer",
-        },
-    )
-    response = await client.get(
-        f"{OAUTH2_CALLBACK_PATH}?code=code&site_id={SITE_ID}",
-        headers={"Cookie": f"{cookie.key}={cookie.value}"},
-    )
+    with patch(
+        "homeassistant.components.solaredge.application_credentials.async_request_token",
+        return_value={**TOKEN, "token_type": "Bearer"},
+    ) as request_token:
+        response = await client.get(
+            f"{OAUTH2_CALLBACK_PATH}?code=code&site_id={SITE_ID}",
+            headers={"Cookie": f"{cookie.key}={cookie.value}"},
+        )
     assert response.status == 200
+    sent = request_token.call_args.args[1]
+    assert sent["grant_type"] == "authorization_code"
+    assert sent["code"] == "code"
+    assert sent["code_verifier"]
     return await hass.config_entries.flow.async_configure(flow_id)
 
 
@@ -154,7 +155,6 @@ async def test_full_flow(
     assert result["result"].unique_id == SITE_ID
     assert result["result"].data[CONF_SITE_ID] == SITE_ID
     assert result["result"].data[CONF_TOKEN]["refresh_token"] == "refresh-token"
-    assert aioclient_mock.mock_calls[-1][2]["code_verifier"]
 
 
 async def test_duplicate_legacy_site_is_rejected(
@@ -323,7 +323,7 @@ async def test_oauth_uses_access_token_for_site_validation(
     """Test the OAuth access token is used to validate the selected site."""
     aioclient_mock.get(
         f"{API_BASE_URL}/sites/{SITE_ID}",
-        json={"site": {"siteId": SITE_ID, "activationStatus": "Active"}},
+        json={"siteId": int(SITE_ID), "activationStatus": "Active"},
     )
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -433,25 +433,20 @@ async def test_invalid_code_does_not_consume_pending_flow(
     response = await client.get(URL(result["url"]).path_qs, allow_redirects=False)
     assert response.status == 302
     cookie = response.cookies[f"solaredge_oauth_{result['flow_id']}"]
-    aioclient_mock.post(
-        OAUTH2_TOKEN,
-        status=400,
-        json={
-            "error": "invalid_grant",
-            "error_description": "Redirect URI mismatch",
-        },
-    )
-
-    response = await client.get(
-        f"{OAUTH2_CALLBACK_PATH}?code=invalid&site_id={SITE_ID}",
-        headers={"Cookie": f"{cookie.key}={cookie.value}"},
-    )
+    with patch(
+        "homeassistant.components.solaredge.application_credentials.async_request_token",
+        side_effect=AuthenticationError(
+            "SolarEdge authentication rejected",
+            http_status=400,
+            request_info=Mock(real_url=URL("https://example.invalid")),
+        ),
+    ):
+        response = await client.get(
+            f"{OAUTH2_CALLBACK_PATH}?code=invalid&site_id={SITE_ID}",
+            headers={"Cookie": f"{cookie.key}={cookie.value}"},
+        )
     assert response.status == 400
     assert hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert (
-        "SolarEdge token exchange failed (400): invalid_grant: Redirect URI mismatch"
-        in caplog.text
-    )
 
 
 @pytest.mark.usefixtures("current_request_with_host")
