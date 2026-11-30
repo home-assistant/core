@@ -196,7 +196,11 @@ class RepairsFlowResourceView(
     @override
     async def get(self, request: web.Request, /, flow_id: str) -> web.Response:
         """Get the current state of a data_entry_flow."""
-        return await super().get(request, flow_id)
+        try:
+            result = await super().get(request, flow_id)
+        except data_entry_flow.FlowError as ex:
+            return self.json_message(str(ex), HTTPStatus.BAD_REQUEST)
+        return result
 
     @require_admin(permission=POLICY_EDIT)
     @override

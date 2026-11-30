@@ -25,7 +25,12 @@ from pytest_homeassistant.typing import (
 )
 
 from homeassistant import data_entry_flow
-from homeassistant.components.repairs import FlowType, RepairsFlow, RepairsFlowResult
+from homeassistant.components.repairs import (
+    FlowType,
+    RepairsFlow,
+    RepairsFlowResult,
+    repairs_flow_manager,
+)
 from homeassistant.components.repairs.const import DOMAIN
 from homeassistant.config_entries import (
     ConfigEntryDisabler,
@@ -106,6 +111,7 @@ EXPECTED_DATA = {
     "unknown_entry": None,
     "unknown_entry_via_form": None,
     "repairs_flow_issue": None,
+    "repairs_flow_issue_fail": None,
 }
 
 
@@ -114,7 +120,7 @@ class MockFixFlow(RepairsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, str] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Handle the first step of a fix flow."""
 
         assert self.issue_id in EXPECTED_DATA
@@ -124,7 +130,7 @@ class MockFixFlow(RepairsFlow):
 
     async def async_step_custom_step(
         self, user_input: dict[str, str] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Handle a custom_step step of a fix flow."""
         if user_input is not None:
             return self.async_create_entry(data={})
@@ -139,7 +145,7 @@ class MockFixFlowAbort(RepairsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, str] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Handle the first step of a fix flow."""
         return self.async_abort(reason="not_given")
 
@@ -159,14 +165,14 @@ async def mock_repairs_integration(hass: HomeAssistant) -> None:
 
         if issue_id == "abort_issue1":
             return MockFixFlowAbort()
-        if issue_id in [
+        if issue_id in (
             "issue_3",
             "invalid_flow",
             "unknown_entry",
             "unknown_entry_via_form",
-        ]:
+        ):
             return MockFixFlowNextFlow()
-        if issue_id == "repairs_flow_issue":
+        if issue_id in ("repairs_flow_issue", "repairs_flow_issue_fail"):
             return MockFixFlowNextFlowRepairsFlow()
         return MockFixFlow()
 
@@ -622,40 +628,57 @@ async def test_fix_issue_next_flow_repair_flow(
 
     client = await hass_client()
 
+    repairs_issue = {
+        "issue_id": "repairs_flow_issue",
+        "domain": "fake_integration",
+        "is_fixable": True,
+        "severity": "error",
+        "translation_key": "fake_key",
+    }
+
     ir.async_create_issue(
-        hass,
-        issue_id="repairs_flow_issue",
-        domain="fake_integration",
-        is_fixable=True,
-        severity="error",
-        translation_key="fake_key",
+        hass, **repairs_issue | {"issue_id": "repairs_flow_issue_fail"}
     )
 
     ir.async_create_issue(hass, **DEFAULT_ISSUES[0])
 
     url = "/api/repairs/issues/fix"
 
-    resp = await client.post(
-        url, json={"handler": "fake_integration", "issue_id": "repairs_flow_issue"}
-    )
-
-    assert resp.status == HTTPStatus.OK
-    data = await resp.json()
+    async with client.post(
+        url, json={"handler": "fake_integration", "issue_id": "repairs_flow_issue_fail"}
+    ) as resp:
+        assert resp.ok
+        data = await resp.json()
     assert data["type"] == data_entry_flow.FlowResultType.FORM
     flow_id = data["flow_id"]
     # Test issue removed after flow start error handling
-    resp = await client.post(f"{url}/{flow_id}", json={"remove_issue": True})
-    assert resp.status != HTTPStatus.OK
-    data = await resp.json()
-    assert data["message"] == "issue issue_1 not found in next_flow"
+    async with client.post(f"{url}/{flow_id}", json={}) as resp:
+        assert resp.status == HTTPStatus.BAD_REQUEST
+        data = await resp.json()
+    assert data["message"] == "issue issue_1 does not exist"
     # Resurrect the issue
     ir.async_create_issue(hass, **DEFAULT_ISSUES[0])
+
+    async with client.get(f"{url}/{flow_id}") as resp:
+        assert resp.status == HTTPStatus.BAD_REQUEST
+        data = await resp.json()
+    assert data["message"] == "issue issue_1 does not exist"
+    flow_mgr = repairs_flow_manager(hass)
+    flow_mgr.async_abort(flow_id)
+    ir.async_create_issue(hass, **repairs_issue)
+    ir.async_create_issue(hass, **DEFAULT_ISSUES[0])
     issue = issue_registry.async_get_issue("fake_integration", "issue_1")
-    # Retry
-    resp = await client.post(f"{url}/{flow_id}", json={})
+    async with client.post(
+        url, json={"handler": "fake_integration", "issue_id": "repairs_flow_issue"}
+    ) as resp:
+        assert resp.ok
+        data = await resp.json()
     assert resp.ok
     data = await resp.json()
-    assert data["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert data["type"] == data_entry_flow.FlowResultType.FORM
+    async with client.post(f"{url}/{data['flow_id']}", json={}) as resp:
+        assert resp.ok
+        data = await resp.json()
     assert data["result"] == {
         "breaks_in_ha_version": issue.breaks_in_ha_version,
         "created": ANY,

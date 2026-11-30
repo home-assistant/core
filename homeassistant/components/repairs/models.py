@@ -141,12 +141,14 @@ class RepairsFlow(
             case FlowType.REPAIRS_FLOW:
                 from . import repairs_flow_manager  # noqa: PLC0415
 
-                repairs_flow = repairs_flow_manager(self.hass).async_get(flow_id)
+                flow_mgr = repairs_flow_manager(self.hass)
+                repairs_flow = flow_mgr.async_get(flow_id)
                 if (
                     issue := ir.async_get(self.hass).async_get_issue(
                         repairs_flow["handler"], repairs_flow["context"]["issue_id"]
                     )
                 ) is None:
+                    flow_mgr.async_abort(flow_id)
                     raise data_entry_flow.FlowError(
                         f"issue {repairs_flow['context']['issue_id']} does not exist"
                     )
