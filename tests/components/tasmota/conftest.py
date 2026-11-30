@@ -40,6 +40,28 @@ def disable_status_sensor(status_sensor_disabled):
         yield
 
 
+@pytest.fixture
+def update_entity_mqtt_disabled() -> bool:
+    """Fixture to allow the update platform to use MQTT."""
+    return True
+
+
+@pytest.fixture(autouse=True)
+def disable_update_entity_mqtt(update_entity_mqtt_disabled: bool) -> Generator[None]:
+    """Keep the update platform off MQTT.
+
+    Its subscriptions and STATUS2 polls would disturb the tests of other platforms.
+    """
+    if not update_entity_mqtt_disabled:
+        yield
+        return
+    with (
+        patch("hatasmota.update.TasmotaUpdate.subscribe_topics"),
+        patch("hatasmota.update.TasmotaUpdate.poll_status"),
+    ):
+        yield
+
+
 @pytest.fixture(autouse=True)
 def mock_github_api() -> Generator[AsyncMock]:
     """Mock the GitHub release API to prevent network requests."""

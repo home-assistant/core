@@ -4,10 +4,19 @@ import asyncio
 import copy
 from datetime import timedelta
 import json
-from unittest.mock import AsyncMock
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from aiogithubapi import GitHubConnectionException, GitHubRatelimitException
 from freezegun.api import FrozenDateTimeFactory
+from hatasmota.const import CONF_DEEP_SLEEP
+from hatasmota.update import TasmotaUpdate
+from hatasmota.utils import (
+    config_get_state_online,
+    get_topic_command_status,
+    get_topic_stat_status,
+    get_topic_tele_will,
+)
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -40,6 +49,33 @@ from .test_common import (
     OLDER_VERSION,
     mock_github_release,
 )
+
+RELEASE_FIRMWARE = f"{DEFAULT_VERSION}(release-tasmota)"
+
+
+@pytest.fixture
+def update_entity_mqtt_disabled() -> bool:
+    """Let the update platform use MQTT in these tests."""
+    return False
+
+
+async def async_report_firmware(
+    hass: HomeAssistant, config: dict[str, Any], version: str
+) -> None:
+    """Send a STATUS2 message with the firmware version a device runs."""
+    async_fire_mqtt_message(
+        hass,
+        get_topic_stat_status(config, 2),
+        json.dumps({"StatusFWR": {"Version": version}}),
+    )
+    await hass.async_block_till_done()
+
+
+def get_update_entity_id(entity_registry: er.EntityRegistry, mac: str) -> str | None:
+    """Return the entity ID of the update entity of a device."""
+    return entity_registry.async_get_entity_id(
+        Platform.UPDATE, DOMAIN, dr.format_mac(mac)
+    )
 
 
 @pytest.fixture
@@ -102,10 +138,10 @@ async def test_device_update_entity(
     assert device_entry is not None
     assert device_entry.sw_version == DEFAULT_VERSION
 
-    entity_id = entity_registry.async_get_entity_id(
-        Platform.UPDATE, DOMAIN, dr.format_mac(mac)
-    )
-    assert entity_id is not None, "Update entity should exist for each Tasmota device"
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+
+    entity_id = get_update_entity_id(entity_registry, mac)
+    assert entity_id is not None, "Update entity should exist for a release build"
 
     state = hass.states.get(entity_id)
     assert state is not None
@@ -138,28 +174,22 @@ async def test_device_update_entity_rediscovered(
 
     async_fire_mqtt_message(hass, config_topic, json.dumps(config))
     await hass.async_block_till_done()
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
 
-    assert (
-        entity_registry.async_get_entity_id(Platform.UPDATE, DOMAIN, dr.format_mac(mac))
-        is not None
-    )
+    assert get_update_entity_id(entity_registry, mac) is not None
 
     # Empty config removes the device and its update entity
     async_fire_mqtt_message(hass, config_topic, "")
     await hass.async_block_till_done()
 
-    assert (
-        entity_registry.async_get_entity_id(Platform.UPDATE, DOMAIN, dr.format_mac(mac))
-        is None
-    )
+    assert get_update_entity_id(entity_registry, mac) is None
 
     # Rediscovery creates a new update entity
     async_fire_mqtt_message(hass, config_topic, json.dumps(config))
     await hass.async_block_till_done()
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
 
-    entity_id = entity_registry.async_get_entity_id(
-        Platform.UPDATE, DOMAIN, dr.format_mac(mac)
-    )
+    entity_id = get_update_entity_id(entity_registry, mac)
     assert entity_id is not None
     state = hass.states.get(entity_id)
     assert state is not None
@@ -213,10 +243,9 @@ async def test_device_update_entity_github_failure(
         json.dumps(config),
     )
     await hass.async_block_till_done()
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
 
-    entity_id = entity_registry.async_get_entity_id(
-        Platform.UPDATE, DOMAIN, dr.format_mac(mac)
-    )
+    entity_id = get_update_entity_id(entity_registry, mac)
     assert entity_id is not None
 
     state = hass.states.get(entity_id)
@@ -256,10 +285,9 @@ async def test_device_update_entity_refreshes_on_firmware_change(
 
     async_fire_mqtt_message(hass, config_topic, json.dumps(config))
     await hass.async_block_till_done()
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
 
-    entity_id = entity_registry.async_get_entity_id(
-        Platform.UPDATE, DOMAIN, dr.format_mac(mac)
-    )
+    entity_id = get_update_entity_id(entity_registry, mac)
     assert entity_id is not None
 
     state = hass.states.get(entity_id)
@@ -318,13 +346,191 @@ async def test_setup_not_blocked_by_slow_github_refresh(
     mac = config["mac"]
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
     await hass.async_block_till_done()
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
 
-    entity_id = entity_registry.async_get_entity_id(
-        Platform.UPDATE, DOMAIN, dr.format_mac(mac)
-    )
+    entity_id = get_update_entity_id(entity_registry, mac)
     assert entity_id is not None
 
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.attributes[ATTR_INSTALLED_VERSION] == DEFAULT_VERSION
     assert state.attributes[ATTR_LATEST_VERSION] == NEWER_VERSION
+
+
+@pytest.mark.parametrize(
+    ("firmware", "is_release"),
+    [
+        pytest.param(RELEASE_FIRMWARE, True, id="release"),
+        pytest.param(
+            f"{DEFAULT_VERSION}(release-solo1)single-core", True, id="release_solo1"
+        ),
+        pytest.param(f"{DEFAULT_VERSION}(tasmota)", False, id="self_built"),
+        pytest.param(f"{DEFAULT_VERSION}(85cff52-tasmota32)", False, id="development"),
+        pytest.param(f"{DEFAULT_VERSION}(TasmoCompiler-esp32)", False, id="compiler"),
+        pytest.param("unknown", False, id="unparsable"),
+    ],
+)
+async def test_update_entity_only_for_release_builds(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    firmware: str,
+    is_release: bool,
+) -> None:
+    """Test the update entity is only created for official release builds."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    mac = config["mac"]
+
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+
+    # The build is not known before STATUS2 is received
+    assert get_update_entity_id(entity_registry, mac) is None
+
+    await async_report_firmware(hass, config, firmware)
+
+    assert (get_update_entity_id(entity_registry, mac) is not None) is is_release
+
+
+@pytest.mark.parametrize(
+    "firmware",
+    [
+        pytest.param(f"{DEFAULT_VERSION}(tasmota)", id="self_built"),
+        pytest.param("unknown", id="unparsable"),
+    ],
+)
+async def test_update_entity_removed_when_build_changes(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    firmware: str,
+) -> None:
+    """Test the update entity is removed when the device leaves the release build."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    mac = config["mac"]
+
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+
+    entity_id = get_update_entity_id(entity_registry, mac)
+    assert entity_id is not None
+    assert hass.states.get(entity_id) is not None
+
+    await async_report_firmware(hass, config, firmware)
+
+    assert get_update_entity_id(entity_registry, mac) is None
+    assert hass.states.get(entity_id) is None
+
+    # Back on a release build, the update entity is offered again
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+
+    entity_id = get_update_entity_id(entity_registry, mac)
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+
+
+async def test_firmware_polled_when_device_comes_online(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test STATUS2 is polled when the device comes online."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    mac = config["mac"]
+
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+    mqtt_mock.async_publish.reset_mock()
+
+    async_fire_mqtt_message(
+        hass, get_topic_tele_will(config), config_get_state_online(config)
+    )
+    # The poll is published from a debounce timer task
+    for _ in range(3):
+        await hass.async_block_till_done()
+
+    mqtt_mock.async_publish.assert_any_call(
+        get_topic_command_status(config), "2", 0, False, message_expiry_interval=None
+    )
+
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+    assert get_update_entity_id(entity_registry, mac) is not None
+
+
+async def test_firmware_polled_on_discovery_with_deep_sleep(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test STATUS2 is polled on each discovery of a device with deep sleep."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config[CONF_DEEP_SLEEP] = 1
+    mac = config["mac"]
+    poll = (get_topic_command_status(config), "2", 0, False)
+
+    for _ in range(2):
+        mqtt_mock.async_publish.reset_mock()
+        # A device with deep sleep sends its discovery message when it wakes up
+        async_fire_mqtt_message(
+            hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config)
+        )
+        # The poll is published from a debounce timer task
+        for _ in range(3):
+            await hass.async_block_till_done()
+
+        mqtt_mock.async_publish.assert_any_call(*poll, message_expiry_interval=None)
+
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+    assert get_update_entity_id(entity_registry, mac) is not None
+
+
+async def test_firmware_tracking_stopped_when_device_removed(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+) -> None:
+    """Test the STATUS2 subscription is dropped when the device is removed."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    mac = config["mac"]
+
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+
+    with patch.object(TasmotaUpdate, "unsubscribe_topics") as unsubscribe_topics:
+        async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", "")
+        await hass.async_block_till_done()
+
+    unsubscribe_topics.assert_awaited_once()
+
+
+async def test_firmware_tracking_stopped_on_unload(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+) -> None:
+    """Test the STATUS2 subscriptions are dropped when the config entry is unloaded."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    mac = config["mac"]
+
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    with patch.object(TasmotaUpdate, "unsubscribe_topics") as unsubscribe_topics:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    unsubscribe_topics.assert_awaited_once()

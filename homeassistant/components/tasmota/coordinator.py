@@ -1,17 +1,19 @@
 """Data update coordinators for Tasmota."""
 
+from dataclasses import dataclass
 from datetime import timedelta
 import logging
 from typing import override
 
 from aiogithubapi import GitHubAPI, GitHubException, GitHubReleaseModel
+from hatasmota.mqtt import TasmotaMQTTClient
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-type TasmotaConfigEntry = ConfigEntry[TasmotaLatestReleaseUpdateCoordinator]
+type TasmotaConfigEntry = ConfigEntry[TasmotaData]
 
 
 RETRY_AFTER_UPDATE_FAILURE = timedelta(minutes=30).total_seconds()
@@ -43,3 +45,11 @@ class TasmotaLatestReleaseUpdateCoordinator(DataUpdateCoordinator[GitHubReleaseM
                 "No data received", retry_after=RETRY_AFTER_UPDATE_FAILURE
             )
         return response.data
+
+
+@dataclass
+class TasmotaData:
+    """Runtime data of a Tasmota config entry."""
+
+    coordinator: TasmotaLatestReleaseUpdateCoordinator
+    mqtt_client: TasmotaMQTTClient

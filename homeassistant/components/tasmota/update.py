@@ -1,7 +1,10 @@
 """Update entity for Tasmota."""
 
+from functools import partial
 import re
 from typing import override
+
+from hatasmota.update import TasmotaFirmware, TasmotaUpdate, TasmotaUpdateConfig
 
 from homeassistant.components.update import (
     UpdateDeviceClass,
@@ -10,14 +13,14 @@ from homeassistant.components.update import (
 )
 from homeassistant.const import Platform
 from homeassistant.core import Event, HassJobType, HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceEntry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_device_registry_updated_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DATA_REMOVE_DISCOVER_COMPONENT
+from .const import DATA_REMOVE_DISCOVER_COMPONENT, DOMAIN
 from .coordinator import TasmotaConfigEntry, TasmotaLatestReleaseUpdateCoordinator
 from .discovery import TASMOTA_DISCOVERY_DEVICE_DISCOVERED
 
@@ -27,24 +30,95 @@ async def async_setup_entry(
     config_entry: TasmotaConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Tasmota update entities."""
-    coordinator = config_entry.runtime_data
+    """Set up Tasmota update entities.
+
+    The update entity is only offered while a device runs an official release
+    build, as reported in STATUS2. For self-built or development firmware the
+    latest Tasmota release is not relevant.
+    """
+    runtime_data = config_entry.runtime_data
 
     device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
     added_macs: set[str] = set()
+    tasmota_updates: dict[str, TasmotaUpdate] = {}
+    device_macs: dict[str, str] = {}
 
     @callback
-    def async_device_discovered(mac: str) -> None:
-        """Create update entity for a newly discovered Tasmota device."""
+    def async_firmware_updated(mac: str, firmware: TasmotaFirmware | None) -> None:
+        """Add or remove the update entity when the device reports its firmware."""
+        if firmware is None or not firmware.is_release:
+            added_macs.discard(mac)
+            if entity_id := entity_registry.async_get_entity_id(
+                Platform.UPDATE, DOMAIN, dr.format_mac(mac)
+            ):
+                entity_registry.async_remove(entity_id)
+            return
         if mac not in added_macs and (
             device := device_registry.async_get_device_by_connection(
                 (CONNECTION_NETWORK_MAC, mac), config_entry.entry_id
             )
         ):
             added_macs.add(mac)
-            entity = TasmotaUpdateEntity(coordinator, device, mac)
+            entity = TasmotaUpdateEntity(runtime_data.coordinator, device, mac)
             entity.async_on_remove(lambda: added_macs.discard(mac))
             async_add_entities([entity])
+
+    async def async_device_discovered(
+        mac: str, update_config: TasmotaUpdateConfig
+    ) -> None:
+        """Follow the firmware of a discovered Tasmota device."""
+        if (tasmota_update := tasmota_updates.get(mac)) is None:
+            device = device_registry.async_get_device_by_connection(
+                (CONNECTION_NETWORK_MAC, mac), config_entry.entry_id
+            )
+            if device is None:
+                return
+            device_macs[device.id] = mac
+            tasmota_update = TasmotaUpdate(
+                config=update_config, mqtt_client=runtime_data.mqtt_client
+            )
+            tasmota_update.set_on_state_callback(partial(async_firmware_updated, mac))
+            tasmota_updates[mac] = tasmota_update
+            await tasmota_update.subscribe_topics()
+        elif not tasmota_update.config_same(update_config):
+            tasmota_update.config_update(update_config)
+            await tasmota_update.subscribe_topics()
+        if tasmota_update.deep_sleep_enabled:
+            # Devices with deep sleep enabled are not polled when they come online,
+            # but they send their discovery message each time they wake up
+            await tasmota_update.poll_status()
+
+    @callback
+    def async_device_removed(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+        """Stop following the firmware of a removed device."""
+        if (mac := device_macs.pop(event.data["device_id"], None)) is not None and (
+            tasmota_update := tasmota_updates.pop(mac, None)
+        ) is not None:
+            config_entry.async_create_task(hass, tasmota_update.unsubscribe_topics())
+
+    @callback
+    def async_device_removed_filter(
+        event_data: dr.EventDeviceRegistryUpdatedData,
+    ) -> bool:
+        """Filter device registry events for removed devices."""
+        return event_data["action"] == "remove"
+
+    async def async_unsubscribe_all() -> None:
+        """Stop following the firmware of all devices."""
+        for tasmota_update in tasmota_updates.values():
+            await tasmota_update.unsubscribe_topics()
+        tasmota_updates.clear()
+        device_macs.clear()
+
+    config_entry.async_on_unload(
+        hass.bus.async_listen(
+            dr.EVENT_DEVICE_REGISTRY_UPDATED,
+            async_device_removed,
+            event_filter=async_device_removed_filter,
+        )
+    )
+    config_entry.async_on_unload(async_unsubscribe_all)
 
     hass.data[DATA_REMOVE_DISCOVER_COMPONENT.format(Platform.UPDATE)] = (
         async_dispatcher_connect(
