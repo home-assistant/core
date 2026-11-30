@@ -14,6 +14,7 @@ from pytest_homeassistant.common import (
     MockUser,
     async_capture_events,
     async_fire_time_changed,
+    async_test_home_assistant,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -26,7 +27,6 @@ from homeassistant.components.timer import (
     DOMAIN,
     Timer,
     TimerEntityStateAttribute,
-    TimerStorageCollection,
 )
 from homeassistant.components.timer.const import (
     EVENT_TIMER_CANCELLED,
@@ -56,9 +56,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
-from homeassistant.helpers.collection import IDManager
 from homeassistant.helpers.restore_state import StoredState, async_get
-from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
@@ -167,6 +165,7 @@ async def test_ws_create_with_device_id_links_entity_to_device(
     device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,
     storage_setup,
+    hass_storage: dict[str, Any],
 ) -> None:
     """Test a timer created with a device_id is attached to that device."""
     assert await storage_setup(items=[])
@@ -200,24 +199,6 @@ async def test_ws_create_with_device_id_links_entity_to_device(
             "type": f"{DOMAIN}/update",
             f"{DOMAIN}_id": "new_timer",
             CONF_NAME: "New Timer",
-        }
-    )
-    resp = await client.receive_json()
-    assert resp["success"]
-    assert resp["result"][CONF_DEVICE_ID] == device.id
-
-    store = Store(hass, 1, DOMAIN)
-    await store.async_save({"items": [resp["result"]]})
-    restored_collection = TimerStorageCollection(Store(hass, 1, DOMAIN), IDManager())
-    await restored_collection.async_load()
-    assert restored_collection.data["new_timer"][CONF_DEVICE_ID] == device.id
-
-    await client.send_json(
-        {
-            "id": 3,
-            "type": f"{DOMAIN}/update",
-            f"{DOMAIN}_id": "new_timer",
-            CONF_NAME: "New Timer",
             CONF_DEVICE_ID: "deleted-device",
         }
     )
@@ -226,7 +207,7 @@ async def test_ws_create_with_device_id_links_entity_to_device(
 
     await client.send_json(
         {
-            "id": 4,
+            "id": 3,
             "type": f"{DOMAIN}/update",
             f"{DOMAIN}_id": "new_timer",
             CONF_NAME: "New Timer",
@@ -239,6 +220,46 @@ async def test_ws_create_with_device_id_links_entity_to_device(
     entity_entry = entity_registry.async_get("timer.new_timer")
     assert entity_entry is not None
     assert entity_entry.device_id is None
+
+    await client.send_json(
+        {
+            "id": 4,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+            CONF_DEVICE_ID: device.id,
+        }
+    )
+    resp = await client.receive_json()
+    assert resp["success"]
+    entity_entry = entity_registry.async_get("timer.new_timer")
+    assert entity_entry is not None
+    assert entity_entry.device_id == device.id
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+        }
+    )
+    resp = await client.receive_json()
+    assert resp["success"]
+    assert resp["result"][CONF_DEVICE_ID] == device.id
+
+    await hass.async_stop()
+    assert hass_storage[DOMAIN]["data"]["items"][0][CONF_DEVICE_ID] == device.id
+
+    async with async_test_home_assistant(
+        config_dir=hass.config.config_dir
+    ) as restarted_hass:
+        assert await async_setup_component(restarted_hass, DOMAIN, {DOMAIN: {}})
+        await restarted_hass.async_block_till_done()
+
+        entity_entry = er.async_get(restarted_hass).async_get("timer.new_timer")  # pylint: disable=home-assistant-tests-registry-fixtures
+        assert entity_entry is not None
+        assert entity_entry.device_id == device.id
 
 
 async def test_stale_device_id_does_not_prevent_startup(
