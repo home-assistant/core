@@ -795,6 +795,7 @@ async def test_no_assumed_state_without_known_end_state(
     [
         pytest.param("my", CoverState.OPEN, id="my"),
         pytest.param("close", CoverState.CLOSED, id="close"),
+        pytest.param("open", CoverState.CLOSED, id="open"),
         pytest.param("tiltPositive", STATE_UNKNOWN, id="tilt-step"),
     ],
 )
@@ -808,7 +809,9 @@ async def test_assumed_state_follows_other_executions(
 ) -> None:
     """Test that the assumed state follows commands not sent by the cover.
 
-    For example the my position button or the vendor app.
+    For example the my position button or the vendor app. Setups where every
+    device lacks state feedback poll so rarely that an execution of the vendor
+    app registers and completes within one poll.
     """
     await setup_overkiz_integration(fixture=TILT_ONLY_VENETIAN_BLIND.fixture)
 
@@ -823,19 +826,14 @@ async def test_assumed_state_follows_other_executions(
                 command_name=command_name,
                 label="Jaloezie - TaHoma",
                 source="mobile:app",
-            )
-        ],
-        [
+            ),
             execution_state_changed_event(
                 exec_id="app-exec",
                 new_state=ExecutionState.COMPLETED,
                 old_state=ExecutionState.IN_PROGRESS,
-            )
+            ),
         ],
         update_interval=UPDATE_INTERVAL_ALL_ASSUMED_STATE,
-    )
-    await async_deliver_events(
-        hass, freezer, mock_client, update_interval=UPDATE_INTERVAL_ALL_ASSUMED_STATE
     )
 
     assert hass.states.get(TILT_ONLY_VENETIAN_BLIND.entity_id).state == expected_state

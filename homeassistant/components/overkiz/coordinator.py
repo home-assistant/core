@@ -103,6 +103,10 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.devices: dict[str, Device] = {d.device_url: d for d in devices}
         self.setup_device_urls = set(self.devices)
         self.executions: dict[str, set[OverkizDeviceCommand]] = {}
+        # Device commands registered since the last poll started, in order.
+        # An execution can register and complete within one poll, so pending
+        # executions don't show every command.
+        self.registered_commands: list[OverkizDeviceCommand] = []
         # A gateway reports its devices' states from cache while it is
         # unreachable, so nothing in the device payload reveals the outage.
         self.unreachable_gateways: set[str] = {
@@ -122,6 +126,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
     @override
     async def _async_update_data(self) -> dict[str, Device]:
         """Fetch Overkiz data via event listener."""
+        self.registered_commands = []
         try:
             events = await self.client.fetch_events()
         except (
@@ -223,15 +228,17 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
     def register_execution(self, exec_id: str, actions: list[Action]) -> None:
         """Track the device commands of an execution until it completes or fails."""
-        # The action queue can merge concurrent action groups under one
-        # exec_id, so accumulate rather than overwrite.
-        self.executions.setdefault(exec_id, set()).update(
+        commands = [
             OverkizDeviceCommand(
                 device_url=action.device_url, command_name=command.name
             )
             for action in actions
             for command in action.commands
-        )
+        ]
+        # The action queue can merge concurrent action groups under one
+        # exec_id, so accumulate rather than overwrite.
+        self.executions.setdefault(exec_id, set()).update(commands)
+        self.registered_commands.extend(commands)
 
 
 @EVENT_HANDLERS.register(EventName.GATEWAY_DOWN)

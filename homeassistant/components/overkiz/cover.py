@@ -55,6 +55,8 @@ class OverkizCoverDescription(CoverEntityDescription):
     open_command: OverkizCommand | None = None
     close_command: OverkizCommand | None = None
     stop_command: OverkizCommand | None = None
+    # Other commands that close the cover, for the assumed state
+    other_close_commands: tuple[OverkizCommand, ...] = ()
     current_position_state: OverkizState | None = None
     invert_position: bool = True
     set_position_command: OverkizCommand | None = None
@@ -165,6 +167,8 @@ COVER_DESCRIPTIONS: list[OverkizCoverDescription] = [
         open_tilt_command=OverkizCommand.MY,
         close_tilt_command=OverkizCommand.CLOSE,
         stop_tilt_command=OverkizCommand.STOP,
+        # Open turns the slats to the other closed end
+        other_close_commands=(OverkizCommand.OPEN,),
     ),
     # Needs override to support very specific tilt commands
     # (rts:ExteriorVenetianBlindRTSComponent)
@@ -811,18 +815,17 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
     def _handle_coordinator_update(self) -> None:
         """Assume the state of the last full movement of the device.
 
-        Running commands of the device are followed whatever started them, for
-        example the my position button or the vendor app.
+        Commands of the device are followed whatever started them, for example
+        the my position button or the vendor app.
         """
         if self.assumed_state:
-            for device_commands in self.coordinator.executions.values():
-                for device_command in device_commands:
-                    if (
-                        device_command.device_url == self.device.device_url
-                        and (closed := self._closed_after(device_command.command_name))
-                        is not None
-                    ):
-                        self._assumed_is_closed = closed
+            for device_command in self.coordinator.registered_commands:
+                if (
+                    device_command.device_url == self.device.device_url
+                    and (closed := self._closed_after(device_command.command_name))
+                    is not None
+                ):
+                    self._assumed_is_closed = closed
 
         super()._handle_coordinator_update()
 
@@ -832,7 +835,10 @@ class OverkizCover(OverkizDescriptiveEntity, CoverEntity, RestoreEntity):
         # A cycle command toggles the cover, so its end state is not known
         if command_name == OverkizCommand.CYCLE:
             return None
-        if command_name == description.close_command:
+        if (
+            command_name == description.close_command
+            or command_name in description.other_close_commands
+        ):
             return True
         if command_name == description.open_command:
             return False
