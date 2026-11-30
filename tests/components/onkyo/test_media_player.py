@@ -527,6 +527,40 @@ async def test_net_not_available(
     )
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        pytest.param(
+            status.NotAvailable.parse(Code.NST, b"N/A"),
+            id="unavailable",
+        ),
+        pytest.param(
+            status.NetPlayStatus.parse(Code.NST, b"Q--"),
+            id="unknown-playback",
+        ),
+    ],
+)
+async def test_net_play_status_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    read_queue: asyncio.Queue,
+    message: Status,
+) -> None:
+    """Test an unavailable play status disables transport until a valid report."""
+    await _select_net_source(hass, freezer, read_queue)
+    await receive_messages(read_queue, *NET_TRACK_MESSAGES, message)
+
+    assert (state := hass.states.get(ENTITY_ID)) is not None
+    assert state.state == STATE_ON
+    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & NET_FEATURES
+
+    await receive_messages(read_queue, _net_play_status(NetPlaybackState.PAUSED))
+
+    assert (state := hass.states.get(ENTITY_ID)) is not None
+    assert state.state == STATE_PAUSED
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] & NET_FEATURES == NET_FEATURES
+
+
 async def test_net_position(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

@@ -655,6 +655,10 @@ class OnkyoMediaPlayer(MediaPlayerEntity):
         match message:
             case status.NetPlayStatus(playback=playback) if playback is not None:
                 self._set_net_state(NET_PLAYBACK_STATES[playback])
+            case (
+                status.NetPlayStatus() | status.NotAvailable(kind=Kind.NET_PLAY_STATUS)
+            ):
+                self._set_net_state(None)
             case status.NetTitle(text=text):
                 self._attr_media_title = _net_text(text)
                 self._attr_media_content_type = MediaType.MUSIC
@@ -714,7 +718,7 @@ class OnkyoMediaPlayer(MediaPlayerEntity):
             return position + (dt_util.utcnow() - updated_at).total_seconds()
         return float(position)
 
-    def _set_net_state(self, state: MediaPlayerState) -> None:
+    def _set_net_state(self, state: MediaPlayerState | None) -> None:
         if state is not self._net_state:
             # Anchor the position where the old state left it
             if (expected := self._expected_net_position()) is not None:
