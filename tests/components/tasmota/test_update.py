@@ -44,13 +44,15 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .conftest import setup_tasmota_helper
 from .test_common import (
     DEFAULT_CONFIG,
-    DEFAULT_VERSION,
     NEWER_VERSION,
     OLDER_VERSION,
     mock_github_release,
 )
 
-RELEASE_FIRMWARE = f"{DEFAULT_VERSION}(release-tasmota)"
+# Official release builds have "release-" in their build tag since Tasmota 14.0.0
+INSTALLED_VERSION = "14.4.0"
+RELEASE_FIRMWARE = f"{INSTALLED_VERSION}(release-tasmota)"
+DEVICE_CONFIG = DEFAULT_CONFIG | {"sw": INSTALLED_VERSION}
 
 
 @pytest.fixture
@@ -105,7 +107,7 @@ def mock_github_latest_release(
     ("mock_github_latest_release", "expected_update_state"),
     [
         ("v" + OLDER_VERSION, STATE_OFF),
-        ("v" + DEFAULT_VERSION, STATE_OFF),
+        ("v" + INSTALLED_VERSION, STATE_OFF),
         ("v" + NEWER_VERSION, STATE_ON),
     ],
     indirect=["mock_github_latest_release"],
@@ -121,7 +123,7 @@ async def test_device_update_entity(
     """Test that an update entity is created and reports correct version state."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
 
     async_fire_mqtt_message(
@@ -136,7 +138,7 @@ async def test_device_update_entity(
         hass.config_entries.async_entries("tasmota")[0].entry_id,
     )
     assert device_entry is not None
-    assert device_entry.sw_version == DEFAULT_VERSION
+    assert device_entry.sw_version == INSTALLED_VERSION
 
     await async_report_firmware(hass, config, RELEASE_FIRMWARE)
 
@@ -145,7 +147,7 @@ async def test_device_update_entity(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] == DEFAULT_VERSION
+    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
     assert state.attributes[
         ATTR_LATEST_VERSION
     ] == mock_github_latest_release.removeprefix("v")
@@ -168,7 +170,7 @@ async def test_device_update_entity_rediscovered(
     """Test the update entity is recreated when a device is rediscovered."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
     config_topic = f"{DEFAULT_PREFIX}/{mac}/config"
 
@@ -194,7 +196,7 @@ async def test_device_update_entity_rediscovered(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == DEFAULT_VERSION
+    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
     assert state.attributes[ATTR_LATEST_VERSION] == NEWER_VERSION
 
 
@@ -234,7 +236,7 @@ async def test_device_update_entity_github_failure(
     """Test the update entity handles GitHub outages, rate limits and empty responses."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
 
     async_fire_mqtt_message(
@@ -264,7 +266,7 @@ async def test_device_update_entity_github_failure(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == DEFAULT_VERSION
+    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
     assert state.attributes[ATTR_LATEST_VERSION] == NEWER_VERSION
     assert state.attributes[ATTR_RELEASE_URL] == (
         f"https://github.com/arendst/Tasmota/releases/tag/v{NEWER_VERSION}"
@@ -279,7 +281,7 @@ async def test_device_update_entity_refreshes_on_firmware_change(
     """Test the update entity reflects firmware changes reported by the device."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
     config_topic = f"{DEFAULT_PREFIX}/{mac}/config"
 
@@ -293,7 +295,7 @@ async def test_device_update_entity_refreshes_on_firmware_change(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == DEFAULT_VERSION
+    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
 
     # Device reports a newer firmware version over MQTT
     updated_config = copy.deepcopy(config)
@@ -342,7 +344,7 @@ async def test_setup_not_blocked_by_slow_github_refresh(
     refresh_proceed.set()
     await hass.async_block_till_done()
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
     await hass.async_block_till_done()
@@ -353,7 +355,7 @@ async def test_setup_not_blocked_by_slow_github_refresh(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] == DEFAULT_VERSION
+    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
     assert state.attributes[ATTR_LATEST_VERSION] == NEWER_VERSION
 
 
@@ -362,11 +364,13 @@ async def test_setup_not_blocked_by_slow_github_refresh(
     [
         pytest.param(RELEASE_FIRMWARE, True, id="release"),
         pytest.param(
-            f"{DEFAULT_VERSION}(release-solo1)single-core", True, id="release_solo1"
+            f"{INSTALLED_VERSION}(release-solo1)single-core", True, id="release_solo1"
         ),
-        pytest.param(f"{DEFAULT_VERSION}(tasmota)", False, id="self_built"),
-        pytest.param(f"{DEFAULT_VERSION}(85cff52-tasmota32)", False, id="development"),
-        pytest.param(f"{DEFAULT_VERSION}(TasmoCompiler-esp32)", False, id="compiler"),
+        pytest.param(f"{INSTALLED_VERSION}(tasmota)", False, id="self_built"),
+        pytest.param(
+            f"{INSTALLED_VERSION}(85cff52-tasmota32)", False, id="development"
+        ),
+        pytest.param(f"{INSTALLED_VERSION}(TasmoCompiler-esp32)", False, id="compiler"),
         pytest.param("unknown", False, id="unparsable"),
     ],
 )
@@ -380,7 +384,7 @@ async def test_update_entity_only_for_release_builds(
     """Test the update entity is only created for official release builds."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
 
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
@@ -397,7 +401,7 @@ async def test_update_entity_only_for_release_builds(
 @pytest.mark.parametrize(
     "firmware",
     [
-        pytest.param(f"{DEFAULT_VERSION}(tasmota)", id="self_built"),
+        pytest.param(f"{INSTALLED_VERSION}(tasmota)", id="self_built"),
         pytest.param("unknown", id="unparsable"),
     ],
 )
@@ -410,7 +414,7 @@ async def test_update_entity_removed_when_build_changes(
     """Test the update entity is removed when the device leaves the release build."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
 
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
@@ -444,7 +448,7 @@ async def test_firmware_polled_when_device_comes_online(
     """Test STATUS2 is polled when the device comes online."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
 
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
@@ -474,7 +478,7 @@ async def test_firmware_polled_on_discovery_with_deep_sleep(
     """Test STATUS2 is polled on each discovery of a device with deep sleep."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     config[CONF_DEEP_SLEEP] = 1
     mac = config["mac"]
     poll = (get_topic_command_status(config), "2", 0, False)
@@ -503,7 +507,7 @@ async def test_firmware_tracking_follows_topic_change(
     """Test STATUS2 is followed on the new topic after a discovery update."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
 
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
@@ -531,7 +535,7 @@ async def test_firmware_polled_on_discovery_after_deep_sleep_enabled(
     """Test a device is polled on discovery, not when online, once deep sleep is on."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
     poll = call(
         get_topic_command_status(config), "2", 0, False, message_expiry_interval=None
@@ -565,7 +569,7 @@ async def test_firmware_tracking_stopped_when_device_removed(
     """Test the STATUS2 subscription is dropped when the device is removed."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
 
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
@@ -585,7 +589,7 @@ async def test_firmware_tracking_stopped_on_unload(
     """Test the STATUS2 subscriptions are dropped when the config entry is unloaded."""
     await setup_tasmota_helper(hass)
 
-    config = copy.deepcopy(DEFAULT_CONFIG)
+    config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
 
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
