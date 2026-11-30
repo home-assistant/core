@@ -32,7 +32,7 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.helpers.typing import DiscoveryInfoType
 from homeassistant.util.network import is_host_valid, is_ipv6_address
 
-from . import discovery as izone_discovery
+from . import async_bind_legacy_entry, discovery as izone_discovery
 from .const import DOMAIN, VERIFY_FAILURE_KEYS
 
 _LOGGER = logging.getLogger(__name__)
@@ -150,6 +150,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         self, _user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Broadcast discovery with a progress UI, then continue to discovery_done."""
+        self._async_abort_if_recovery_mode()
         if not self._user_discovery_task:
             self._user_discovery_task = self.hass.async_create_task(
                 self._async_run_user_discovery()
@@ -242,6 +243,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Enter a controller IP or hostname, then hand off or confirm."""
+        self._async_abort_if_recovery_mode()
         if user_input is None:
             return self._async_show_manual_host_form()
 
@@ -282,6 +284,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Offer to save a typed host for a controller that is already set up."""
+        self._async_abort_if_recovery_mode()
         entry = self._update_host_entry
         host = self._update_host
         assert entry is not None
@@ -308,6 +311,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_devices_found")
 
         device_uid = model.split(" ", 1)[1]
+        self._async_bind_legacy_entry(device_uid)
 
         # async_set_unique_id + _abort_if_unique_id_configured handles both existing
         # entries (including SOURCE_IGNORE) and stale in-progress flows for this UID.
@@ -339,6 +343,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovered_controller_host = endpoint.host
 
         # Re-check after awaiting discovery to catch mid-flight configuration.
+        self._async_bind_legacy_entry(device_uid)
         self._abort_if_unique_id_configured()
 
         self._async_fan_out_discovered_endpoints(
@@ -354,12 +359,39 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle fan-out, YAML import secondaries, and runtime discovery."""
         uid = self.context["unique_id"]
+        assert uid is not None
+        self._async_bind_legacy_entry(uid)
         host = discovery_info[CONF_HOST]
         await self.async_set_unique_id(uid)
         self._abort_if_unique_id_configured()
         # Persist through confirm into entry data as CONF_HOST.
         self._discovered_controller_host = host
         return await self.async_step_confirm()
+
+    @override
+    async def async_step_ignore(self, user_input: dict[str, Any]) -> ConfigFlowResult:
+        """Ignore a stale discovery card only if it still has no configured owner."""
+        self._async_abort_if_recovery_mode()
+        uid = user_input["unique_id"]
+        for flow in self._async_in_progress(include_uninitialized=True):
+            if (
+                flow["flow_id"] != self.flow_id
+                and flow["context"].get("unique_id") == uid
+                and flow["context"].get("source")
+                in (
+                    config_entries.SOURCE_HOMEKIT,
+                    config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                )
+            ):
+                self.hass.config_entries.flow.async_abort(flow["flow_id"])
+        await self.async_set_unique_id(uid, raise_on_progress=False)
+        self._async_bind_legacy_entry(uid)
+        existing = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, uid
+        )
+        if existing is not None and existing.source != config_entries.SOURCE_IGNORE:
+            return self.async_abort(reason="already_configured")
+        return self.async_create_entry(title=user_input["title"], data={})
 
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -389,6 +421,21 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     # -- Private helpers
+
+    @callback
+    def _async_abort_if_recovery_mode(self) -> None:
+        """Defer flows until device and entity registries are available."""
+        if self.hass.config.recovery_mode:
+            raise AbortFlow("recovery_mode")
+
+    @callback
+    def _async_bind_legacy_entry(self, uid: str) -> None:
+        """Bind matching registry history or block an unresolved legacy match."""
+        self._async_abort_if_recovery_mode()
+        if (
+            legacy := async_bind_legacy_entry(self.hass, uid)
+        ) and legacy.unique_id != uid:
+            raise AbortFlow("already_configured")
 
     @callback
     def _async_user_candidates(self) -> list[_ShelfCandidate]:
@@ -485,6 +532,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         The typed host is shelved, not ``endpoint.host``: pizone resolves names, and
         a name is how the user follows a bridge that discovery can't reach.
         """
+        self._async_bind_legacy_entry(endpoint.uid)
         existing = self.hass.config_entries.async_entry_for_domain_unique_id(
             DOMAIN, endpoint.uid
         )
@@ -548,6 +596,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         endpoint: pizone.ControllerEndpoint,
     ) -> ConfigFlowResult:
         """Create the config entry for a chosen discovered endpoint."""
+        self._async_bind_legacy_entry(endpoint.uid)
         await self.async_set_unique_id(endpoint.uid)
         self._abort_if_unique_id_configured()
         return self.async_create_entry(

@@ -212,6 +212,57 @@ async def async_migrate_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> N
     hass.config_entries.async_update_entry(entry, version=2, minor_version=2)
 
 
+@callback
+def async_bind_legacy_entry(hass: HomeAssistant, uid: str) -> IZoneConfigEntry | None:
+    """Bind only a legacy entry whose registry unambiguously matches ``uid``.
+
+    Return matching legacy history even if it cannot be bound so flows can block
+    that controller without deleting or replacing the unresolved entry.
+    """
+    matches: list[tuple[IZoneConfigEntry, set[str]]] = []
+    for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False):
+        if entry.unique_id != DOMAIN:
+            continue
+        uids = {
+            identifier[1]
+            for device in dr.async_entries_for_config_entry(
+                dr.async_get(hass), entry.entry_id
+            )
+            for identifier in device.identifiers
+            if identifier[0] == DOMAIN
+        } or {
+            entity.unique_id
+            for entity in er.async_entries_for_config_entry(
+                er.async_get(hass), entry.entry_id
+            )
+            if entity.domain == Platform.CLIMATE and "_" not in entity.unique_id
+        }
+        uids -= {
+            other.unique_id
+            for other in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+            if other.entry_id != entry.entry_id
+        }
+        if uid in uids:
+            matches.append((entry, uids))
+    if not matches:
+        return None
+    entry, uids = matches[0]
+    if (
+        len(matches) == 1
+        and uids == {uid}
+        and not hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, uid)
+    ):
+        hass.config_entries.async_update_entry(
+            entry,
+            unique_id=uid,
+            title=f"iZone {uid}" if entry.title == "iZone Aircon" else entry.title,
+            data={key: value for key, value in entry.data.items() if key != CONF_HOST},
+            version=2,
+            minor_version=2,
+        )
+    return entry
+
+
 async def _async_resolve_legacy_entry(
     hass: HomeAssistant, entry: IZoneConfigEntry
 ) -> None:

@@ -5,10 +5,11 @@
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "continue_setup": "Continue setting up the discovered iZone controller.",
       "discovery_failed": "Failed to start iZone discovery. Make sure your network is properly configured.",
-      "discovery_started": "iZone discovery has started. Your controllers will appear as discovered devices under Settings \u003e Devices \u0026 services.",
+      "discovery_started": "iZone discovery has started. Your controllers will appear as discovered devices under Settings > Devices & services.",
       "host_updated": "Updated the address of {title}.",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
       "other_controller": "A different iZone controller answered at the address this controller was discovered at.",
+      "recovery_mode": "Restart Home Assistant in normal mode before setting up iZone.",
       "unpaired_bridge": "This iZone Smart Hub is not paired with an air conditioner.",
       "unreadable_reply": "A device answered at the controller's address, but not with iZone controller data."
     },
@@ -47,7 +48,7 @@
           "selected_controller_uid": "Controller"
         },
         "data_description": {
-          "selected_controller_uid": "Select the controller to set up now. Controllers you skip stay available under Settings \u003e Devices \u0026 services."
+          "selected_controller_uid": "Select the controller to set up now. Controllers you skip stay available under Settings > Devices & services."
         },
         "description": "Multiple unconfigured iZone controllers were found:\n{controllers}\n\nChoose the controller you want to set up now. Any controller you do not select will remain available as a discovered device you can set up later under **Settings** > **Devices & services**."
       },

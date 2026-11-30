@@ -2082,6 +2082,1188 @@ async def test_user_manual_host_shelve_miss_stays_on_form(
     )
 
 
+@pytest.fixture(params=["controller_device", "zone_device", "climate_entity"])
+def disabled_legacy_registry(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    request: pytest.FixtureRequest,
+) -> tuple[MockConfigEntry, dr.DeviceEntry | None, er.RegistryEntry]:
+    """Register one independent source of a disabled legacy controller's identity."""
+    uid = "000000001"
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        title="Living Room AC",
+        data={"preserved_data": True, CONF_HOST: "192.0.2.99"},
+        options={"preserved_option": True},
+        version=1,
+        minor_version=0,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    device = None
+    if request.param != "climate_entity":
+        identifier = (
+            (DOMAIN, uid, 0) if request.param == "zone_device" else (DOMAIN, uid)
+        )
+        device = device_registry.async_get_or_create(
+            config_entry_id=legacy.entry_id, identifiers={identifier}
+        )
+        device_registry.async_update_device(device.id, name_by_user="Main AC")
+    climate_uid = uid if request.param == "climate_entity" else f"{uid}_z1"
+    climate = entity_registry.async_get_or_create(
+        "climate",
+        DOMAIN,
+        climate_uid,
+        config_entry=legacy,
+        device_id=device.id if device else None,
+        suggested_object_id="my_aircon",
+    )
+    entity_registry.async_update_entity(climate.entity_id, name="My AC")
+    return legacy, device, climate
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("context", "discovery_data"),
+    [
+        pytest.param(
+            {
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "unique_id": "000000001",
+            },
+            {CONF_HOST: "192.0.2.1"},
+            id="integration_discovery",
+        ),
+        pytest.param(
+            {"source": config_entries.SOURCE_HOMEKIT},
+            _make_homekit_info("iZone 000000001"),
+            id="homekit",
+        ),
+    ],
+)
+async def test_discovery_preserves_disabled_legacy_registry_identity(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    disabled_legacy_registry: tuple[
+        MockConfigEntry, dr.DeviceEntry | None, er.RegistryEntry
+    ],
+    context: dict,
+    discovery_data: dict | SimpleNamespace,
+    mock_discovery_service: Mock,
+) -> None:
+    """Passive discovery binds one registry identity without setting up or replacing it."""
+    legacy, _, climate = disabled_legacy_registry
+    devices_before = {
+        device.id: device.name_by_user
+        for device in dr.async_entries_for_config_entry(
+            device_registry, legacy.entry_id
+        )
+    }
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context=context, data=discovery_data
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == "000000001"
+    assert legacy.title == "Living Room AC"
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.data == {"preserved_data": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.state is ConfigEntryState.NOT_LOADED
+    assert DOMAIN not in hass.config.components
+    restored = entity_registry.async_get(climate.entity_id)
+    assert restored is not None
+    assert restored.config_entry_id == legacy.entry_id
+    assert restored.name == "My AC"
+    assert restored.device_id == climate.device_id
+    assert {
+        device.id: device.name_by_user
+        for device in dr.async_entries_for_config_entry(
+            device_registry, legacy.entry_id
+        )
+    } == devices_before
+    mock_discovery_service.create_controller.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_manual_host_preserves_disabled_legacy_registry_identity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    disabled_legacy_registry: tuple[
+        MockConfigEntry, dr.DeviceEntry | None, er.RegistryEntry
+    ],
+    mock_discovery_service: Mock,
+) -> None:
+    """An explicit host update retains the disabled legacy entry and its identities."""
+    legacy, _, climate = disabled_legacy_registry
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with patch_discovered_controllers(create_mock_controller("000000001", "192.0.2.1")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.1"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_update_host"
+    assert result["description_placeholders"]["old_host"] == ""
+    assert DOMAIN not in hass.config.components
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        await hass.async_block_till_done()
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == "000000001"
+    assert legacy.title == "Living Room AC"
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.data == {"preserved_data": True, CONF_HOST: "192.0.2.1"}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.state is ConfigEntryState.NOT_LOADED
+    assert DOMAIN not in hass.config.components
+    restored = entity_registry.async_get(climate.entity_id)
+    assert restored is not None
+    assert restored.config_entry_id == legacy.entry_id
+    assert restored.name == "My AC"
+    assert restored.device_id == climate.device_id
+    mock_discovery_service.create_controller.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("context", "discovery_data"),
+    [
+        pytest.param(
+            {
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "unique_id": "000000001",
+            },
+            {CONF_HOST: "192.0.2.1"},
+            id="integration_discovery",
+        ),
+        pytest.param(
+            {"source": config_entries.SOURCE_HOMEKIT},
+            _make_homekit_info("iZone 000000001"),
+            id="homekit",
+        ),
+    ],
+)
+async def test_discovery_preserves_ambiguous_disabled_legacy_entry(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    context: dict,
+    discovery_data: dict | SimpleNamespace,
+) -> None:
+    """A matching advertisement must leave ambiguous legacy history for setup."""
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    devices = [
+        device_registry.async_get_or_create(
+            config_entry_id=legacy.entry_id, identifiers={(DOMAIN, uid)}
+        )
+        for uid in ("000000001", "000000002")
+    ]
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context=context, data=discovery_data
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == DOMAIN
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert all(device_registry.async_get(device.id) for device in devices)
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_manual_host_preserves_ambiguous_disabled_legacy_entry(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A successful probe must not replace an ambiguous disabled legacy entry."""
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    for uid in ("000000001", "000000002"):
+        device_registry.async_get_or_create(
+            config_entry_id=legacy.entry_id, identifiers={(DOMAIN, uid)}
+        )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with (
+        patch_discovered_controllers(create_mock_controller("000000001", "192.0.2.1")),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.1"}
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == DOMAIN
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize("uid", ["000000001", "000000002"])
+async def test_homekit_leaves_unmatched_legacy_entry_untouched(
+    hass: HomeAssistant,
+    uid: str,
+) -> None:
+    """Empty legacy history survives a passive advertisement for either controller."""
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    with (
+        patch_discovered_controllers(create_mock_controller(uid, "192.0.2.1")),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_HOMEKIT},
+            data=_make_homekit_info(f"iZone {uid}"),
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm"
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
+    assert legacy.unique_id == DOMAIN
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.options == {"preserved_option": True}
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("context", "discovery_data"),
+    [
+        pytest.param(
+            {
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "unique_id": "000000001",
+            },
+            {CONF_HOST: "192.0.2.1"},
+            id="integration_discovery",
+        ),
+        pytest.param(
+            {"source": config_entries.SOURCE_HOMEKIT},
+            _make_homekit_info("iZone 000000001"),
+            id="homekit",
+        ),
+    ],
+)
+async def test_discovery_aborts_in_recovery_without_changing_legacy_entry(
+    hass: HomeAssistant,
+    context: dict,
+    discovery_data: dict | SimpleNamespace,
+    mock_discovery_service: Mock,
+) -> None:
+    """Recovery's empty registries must not permit matching or entry replacement."""
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    with (
+        patch.object(hass.config, "recovery_mode", True),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context=context, data=discovery_data
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "recovery_mode"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == DOMAIN
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert DOMAIN not in hass.config.components
+    mock_discovery_service.create_controller.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_manual_host_aborts_in_recovery_without_probe_or_mutation(
+    hass: HomeAssistant,
+    mock_discovery_service: Mock,
+) -> None:
+    """A manual flow must wait for normal-mode registries before probing."""
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with (
+        patch.object(hass.config, "recovery_mode", True),
+        patch.object(izone_discovery, "async_discover_by_host") as probe,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.1"}
+        )
+    probe.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "recovery_mode"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == DOMAIN
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    mock_discovery_service.create_controller.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_confirmation_aborts_if_recovery_starts_while_pending(
+    hass: HomeAssistant,
+) -> None:
+    """A pending confirmation must not create an entry in recovery mode."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000001",
+        },
+        data={CONF_HOST: "192.0.2.1"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    with patch.object(hass.config, "recovery_mode", True):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "recovery_mode"
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_concurrent_homekit_flows_preserve_legacy_and_ignore_without_removal(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Actual concurrent flows must not delete legacy history or its later ignore."""
+    uid = "000000001"
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    ignored = MockConfigEntry(
+        domain=DOMAIN, source=config_entries.SOURCE_IGNORE, unique_id=uid, data={}
+    )
+    ignored.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id, identifiers={(DOMAIN, uid)}
+    )
+
+    async def forbid_removal(entry_id: str) -> None:
+        await asyncio.sleep(0)
+        pytest.fail(f"Passive discovery tried to remove {entry_id}")
+
+    with patch.object(
+        hass.config_entries, "async_remove", side_effect=forbid_removal
+    ) as remove:
+        results = await asyncio.gather(
+            hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={"source": config_entries.SOURCE_HOMEKIT},
+                data=_make_homekit_info(f"iZone {uid}"),
+            ),
+            hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={"source": config_entries.SOURCE_HOMEKIT},
+                data=_make_homekit_info(f"iZone {uid}"),
+            ),
+        )
+    remove.assert_not_called()
+    assert [result["type"] for result in results] == [
+        FlowResultType.ABORT,
+        FlowResultType.ABORT,
+    ]
+    assert [result["reason"] for result in results] == [
+        "already_configured",
+        "already_configured",
+    ]
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
+    assert hass.config_entries.async_get_entry(ignored.entry_id) is ignored
+    assert legacy.unique_id == DOMAIN
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_homekit_preserves_multiple_legacy_claims_without_binding(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Do not choose an arbitrary owner when several legacy entries claim a UID."""
+    uid = "000000001"
+    entries = [
+        MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=DOMAIN,
+            data={},
+            options={"owner": owner},
+            version=2,
+            minor_version=1,
+            disabled_by=ConfigEntryDisabler.USER,
+        )
+        for owner in ("first", "second")
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, uid)}
+        )
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_HOMEKIT},
+            data=_make_homekit_info(f"iZone {uid}"),
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == entries
+    assert [entry.unique_id for entry in entries] == [DOMAIN, DOMAIN]
+    assert [entry.options for entry in entries] == [
+        {"owner": "first"},
+        {"owner": "second"},
+    ]
+    assert all(entry.disabled_by is ConfigEntryDisabler.USER for entry in entries)
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_legacy_added_during_confirmation_is_bound_without_removal(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A pending confirmation cannot replace newly restored disabled registry history."""
+    uid = "000000001"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": uid,
+        },
+        data={CONF_HOST: "192.0.2.1"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id, identifiers={(DOMAIN, uid)}
+    )
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == uid
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_legacy_added_during_manual_host_probe_is_bound_without_removal(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Bind registry history restored while a manual-host probe is in flight."""
+    uid = "000000001"
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+
+    async def probe_host(probe_hass: HomeAssistant, host: str) -> ControllerEndpoint:
+        assert probe_hass is hass
+        await asyncio.sleep(0)
+        legacy.add_to_hass(hass)
+        device_registry.async_get_or_create(
+            config_entry_id=legacy.entry_id, identifiers={(DOMAIN, uid)}
+        )
+        return ControllerEndpoint(uid=uid, host=host)
+
+    with patch.object(
+        izone_discovery, "async_discover_by_host", side_effect=probe_host
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.1"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_update_host"
+    assert legacy.unique_id == uid
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        await hass.async_block_till_done()
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.data == {CONF_HOST: "192.0.2.1"}
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert legacy.state is ConfigEntryState.NOT_LOADED
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.fixture(
+    params=[(None, 1), (ConfigEntryDisabler.USER, 0)], ids=["enabled", "disabled"]
+)
+def legacy_with_modern_owner(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    request: pytest.FixtureRequest,
+) -> tuple[MockConfigEntry, MockConfigEntry, er.RegistryEntry, int]:
+    """Register legacy A/B history alongside a modern owner of B."""
+    disabled_by, expected_reload = request.param
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        title="Legacy AC",
+        data={"retained": True},
+        options={"legacy_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    modern = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000002",
+        title="Modern B",
+        data={CONF_HOST: "192.0.2.2", "retained": True},
+        options={"modern_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=disabled_by,
+    )
+    legacy.add_to_hass(hass)
+    modern.add_to_hass(hass)
+    controller = device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id,
+        identifiers={(DOMAIN, "000000001")},
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id,
+        identifiers={(DOMAIN, "000000002")},
+    )
+    climate = entity_registry.async_get_or_create(
+        "climate",
+        DOMAIN,
+        "000000001_z1",
+        config_entry=legacy,
+        device_id=controller.id,
+        suggested_object_id="legacy_a_zone",
+    )
+    entity_registry.async_update_entity(climate.entity_id, name="Legacy A zone")
+    return legacy, modern, climate, expected_reload
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_homekit_filters_modern_uid_owners_before_binding_legacy_history(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    legacy_with_modern_owner: tuple[
+        MockConfigEntry, MockConfigEntry, er.RegistryEntry, int
+    ],
+) -> None:
+    """A modern B owner leaves A as the sole controller for its legacy entry."""
+    legacy, modern, climate, _ = legacy_with_modern_owner
+    modern_data = dict(modern.data)
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_HOMEKIT},
+            data=_make_homekit_info("iZone 000000001"),
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
+    assert hass.config_entries.async_get_entry(modern.entry_id) is modern
+    assert legacy.unique_id == "000000001"
+    assert legacy.data == {"retained": True}
+    assert legacy.options == {"legacy_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert modern.unique_id == "000000002"
+    assert modern.data == modern_data
+    assert modern.options == {"modern_option": True}
+    restored = entity_registry.async_get(climate.entity_id)
+    assert restored is not None
+    assert restored.config_entry_id == legacy.entry_id
+    assert restored.device_id == climate.device_id
+    assert restored.name == "Legacy A zone"
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_manual_host_update_uses_modern_owner_before_legacy_history(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    legacy_with_modern_owner: tuple[
+        MockConfigEntry, MockConfigEntry, er.RegistryEntry, int
+    ],
+) -> None:
+    """Overlapping legacy history must not block a known controller's host update."""
+    legacy, modern, climate, expected_reload = legacy_with_modern_owner
+    disabled_by = modern.disabled_by
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with patch_discovered_controllers(create_mock_controller("000000002", "192.0.2.3")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.3"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_update_host"
+    assert result["description_placeholders"]["old_host"] == "192.0.2.2"
+    assert legacy.unique_id == DOMAIN
+    with (
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        await hass.async_block_till_done()
+    remove.assert_not_called()
+    assert reload.call_count == expected_reload
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert hass.config_entries.async_get_entry(modern.entry_id) is modern
+    assert modern.unique_id == "000000002"
+    assert modern.disabled_by is disabled_by
+    assert modern.data == {CONF_HOST: "192.0.2.3", "retained": True}
+    assert modern.options == {"modern_option": True}
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
+    assert legacy.unique_id == DOMAIN
+    assert legacy.data == {"retained": True}
+    assert legacy.options == {"legacy_option": True}
+    assert (
+        entity_registry.async_get(climate.entity_id).config_entry_id == legacy.entry_id
+    )
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_bound_v1_legacy_entry_discovers_host_when_enabled(
+    hass: HomeAssistant,
+    disabled_legacy_registry: tuple[
+        MockConfigEntry, dr.DeviceEntry | None, er.RegistryEntry
+    ],
+    mock_discovery_service: Mock,
+) -> None:
+    """A stale v1 host must not bypass UID discovery after the bound entry is enabled."""
+    legacy, _, _ = disabled_legacy_registry
+    assert legacy.data[CONF_HOST] == "192.0.2.99"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000001",
+        },
+        data={CONF_HOST: "192.0.2.1"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert legacy.data == {"preserved_data": True}
+    assert await hass.config_entries.async_set_disabled_by(legacy.entry_id, None)
+    await hass.async_block_till_done()
+    assert legacy.state is ConfigEntryState.LOADED
+    assert legacy.unique_id == "000000001"
+    assert legacy.options == {"preserved_option": True}
+    assert legacy.data == {"preserved_data": True, CONF_HOST: "192.0.2.1"}
+    mock_discovery_service.discover_by_uid.assert_awaited_once_with("000000001")
+    assert mock_discovery_service.create_controller.call_args.args == (
+        "000000001",
+        "192.0.2.1",
+    )
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_homekit_rechecks_legacy_history_after_controller_lookup(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Registry history restored during the awaited lookup must abort a duplicate card."""
+    uid = "000000001"
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={"retained": True},
+        options={"legacy_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    saved_entities: list[er.RegistryEntry] = []
+
+    async def lookup(lookup_hass: HomeAssistant) -> dict[str, ControllerEndpoint]:
+        assert lookup_hass is hass
+        await asyncio.sleep(0)
+        legacy.add_to_hass(hass)
+        device = device_registry.async_get_or_create(
+            config_entry_id=legacy.entry_id,
+            identifiers={(DOMAIN, uid)},
+        )
+        climate = entity_registry.async_get_or_create(
+            "climate",
+            DOMAIN,
+            f"{uid}_z1",
+            config_entry=legacy,
+            device_id=device.id,
+            suggested_object_id="restored_zone",
+        )
+        entity_registry.async_update_entity(climate.entity_id, name="Restored zone")
+        saved_entities.append(climate)
+        return {uid: ControllerEndpoint(uid=uid, host="192.0.2.1")}
+
+    with (
+        patch.object(
+            izone_discovery, "async_discover_all_endpoints", side_effect=lookup
+        ),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_HOMEKIT},
+            data=_make_homekit_info(f"iZone {uid}"),
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.unique_id == uid
+    assert legacy.data == {"retained": True}
+    assert legacy.options == {"legacy_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert (
+        entity_registry.async_get(saved_entities[0].entity_id).name == "Restored zone"
+    )
+    assert (
+        entity_registry.async_get(saved_entities[0].entity_id).config_entry_id
+        == legacy.entry_id
+    )
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("restored_uid", "extra_uids", "expected_uid"),
+    [
+        pytest.param(DOMAIN, [], "000000001", id="legacy"),
+        pytest.param("000000001", [], "000000001", id="bound"),
+        pytest.param(DOMAIN, ["000000002"], DOMAIN, id="ambiguous"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("context", "discovery_data"),
+    [
+        pytest.param(
+            {
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "unique_id": "000000001",
+            },
+            {CONF_HOST: "192.0.2.1"},
+            id="integration_discovery",
+        ),
+        pytest.param(
+            {"source": config_entries.SOURCE_HOMEKIT},
+            _make_homekit_info("iZone 000000001"),
+            id="homekit",
+        ),
+    ],
+)
+async def test_ignore_stale_discovery_card_preserves_restored_entry(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    restored_uid: str,
+    extra_uids: list[str],
+    expected_uid: str,
+    context: dict,
+    discovery_data: dict | SimpleNamespace,
+) -> None:
+    """Dismiss old cards while preserving restored, bound or ambiguous entry history."""
+    uid = "000000001"
+    with patch_discovered_controllers(create_mock_controller(uid, "192.0.2.1")):
+        card = await hass.config_entries.flow.async_init(
+            DOMAIN, context=context, data=discovery_data
+        )
+    assert card["type"] is FlowResultType.FORM
+    restored = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=restored_uid,
+        title="Restored AC",
+        data={"retained": True},
+        options={"restored_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    restored.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=restored.entry_id,
+        identifiers={(DOMAIN, uid)},
+    )
+    for extra_uid in extra_uids:
+        device_registry.async_get_or_create(
+            config_entry_id=restored.entry_id,
+            identifiers={(DOMAIN, extra_uid)},
+        )
+    climate = entity_registry.async_get_or_create(
+        "climate",
+        DOMAIN,
+        f"{uid}_z1",
+        config_entry=restored,
+        device_id=device.id,
+        suggested_object_id="restored_zone",
+    )
+    entity_registry.async_update_entity(climate.entity_id, name="Restored zone")
+    with patch.object(hass.config_entries, "async_remove") as remove:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_IGNORE},
+            data={"unique_id": uid, "title": "Ignore old card"},
+        )
+        await hass.async_block_till_done()
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert card["flow_id"] not in {
+        flow["flow_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    }
+    assert hass.config_entries.async_entries(DOMAIN) == [restored]
+    assert restored.unique_id == expected_uid
+    assert restored.title == "Restored AC"
+    assert restored.data == {"retained": True}
+    assert restored.options == {"restored_option": True}
+    assert restored.disabled_by is ConfigEntryDisabler.USER
+    assert device_registry.async_get(device.id) is not None
+    entity = entity_registry.async_get(climate.entity_id)
+    assert entity is not None
+    assert entity.config_entry_id == restored.entry_id
+    assert entity.device_id == device.id
+    assert entity.name == "Restored zone"
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_manual_host_preserves_matching_ignore_and_legacy_without_removal(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """An explicit probe does not imply permission to reconcile an Ignore conflict."""
+    uid = "000000001"
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        title="Legacy AC",
+        data={"retained": True},
+        options={"legacy_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    ignored = MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_IGNORE,
+        unique_id=uid,
+        title="Ignored AC",
+        data={},
+    )
+    legacy.add_to_hass(hass)
+    ignored.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=legacy.entry_id,
+        identifiers={(DOMAIN, uid)},
+    )
+    climate = entity_registry.async_get_or_create(
+        "climate",
+        DOMAIN,
+        f"{uid}_z1",
+        config_entry=legacy,
+        device_id=device.id,
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await async_choose_manual_host(hass, result)
+    with (
+        patch_discovered_controllers(create_mock_controller(uid, "192.0.2.1")),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.1"}
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
+    assert hass.config_entries.async_get_entry(ignored.entry_id) is ignored
+    assert legacy.unique_id == DOMAIN
+    assert legacy.title == "Legacy AC"
+    assert legacy.data == {"retained": True}
+    assert legacy.options == {"legacy_option": True}
+    assert legacy.disabled_by is ConfigEntryDisabler.USER
+    assert ignored.unique_id == uid
+    assert ignored.title == "Ignored AC"
+    assert (
+        entity_registry.async_get(climate.entity_id).config_entry_id == legacy.entry_id
+    )
+    assert device_registry.async_get(device.id) is not None
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_search_aborts_in_recovery_before_starting_scan(
+    hass: HomeAssistant,
+) -> None:
+    """Search must explain recovery mode before spawning a scan task."""
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data={"retained": True},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    legacy.add_to_hass(hass)
+    before = legacy.as_dict()
+    menu = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with (
+        patch.object(hass.config, "recovery_mode", True),
+        patch.object(izone_discovery, "async_scan") as scan,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            menu["flow_id"], {"next_step_id": "discover"}
+        )
+    scan.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "recovery_mode"
+    assert hass.config_entries.async_entries(DOMAIN) == [legacy]
+    assert legacy.as_dict() == before
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.fixture(params=[False, True], ids=["new_ignore", "reignore"])
+def previous_ignore(request: pytest.FixtureRequest) -> list[MockConfigEntry]:
+    """Prepare a prior Ignore that can be restored after its discovery card opens."""
+    if request.param:
+        return [
+            MockConfigEntry(
+                domain=DOMAIN,
+                source=config_entries.SOURCE_IGNORE,
+                unique_id="000000001",
+                title="Old ignore",
+                data={},
+            )
+        ]
+    return []
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    ("context", "discovery_data"),
+    [
+        pytest.param(
+            {
+                "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                "unique_id": "000000001",
+            },
+            {CONF_HOST: "192.0.2.1"},
+            id="integration_discovery",
+        ),
+        pytest.param(
+            {"source": config_entries.SOURCE_HOMEKIT},
+            _make_homekit_info("iZone 000000001"),
+            id="homekit",
+        ),
+    ],
+)
+async def test_ignore_creation_and_reignore_use_core_entry_contract(
+    hass: HomeAssistant,
+    previous_ignore: list[MockConfigEntry],
+    context: dict,
+    discovery_data: dict | SimpleNamespace,
+) -> None:
+    """Ignore creates the requested record and dismisses only matching cards."""
+    with patch_discovered_controllers(create_mock_controller("000000001", "192.0.2.1")):
+        card = await hass.config_entries.flow.async_init(
+            DOMAIN, context=context, data=discovery_data
+        )
+    unrelated = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000002",
+        },
+        data={CONF_HOST: "192.0.2.2"},
+    )
+    assert card["type"] is FlowResultType.FORM
+    assert unrelated["type"] is FlowResultType.FORM
+    for entry in previous_ignore:
+        entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IGNORE},
+        data={"unique_id": "000000001", "title": "Ignored living room AC"},
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    ignored = result["result"]
+    assert ignored.source == config_entries.SOURCE_IGNORE
+    assert ignored.unique_id == "000000001"
+    assert ignored.title == "Ignored living room AC"
+    assert ignored.data == {}
+    assert hass.config_entries.async_entries(DOMAIN) == [ignored]
+    remaining = {
+        flow["flow_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    }
+    assert card["flow_id"] not in remaining
+    assert unrelated["flow_id"] in remaining
+    assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+async def test_ignore_in_recovery_preserves_entries_and_discovery_card(
+    hass: HomeAssistant,
+) -> None:
+    """The recovery guard must run before dismissing cards or changing entries."""
+    card = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            "unique_id": "000000001",
+        },
+        data={CONF_HOST: "192.0.2.1"},
+    )
+    assert card["type"] is FlowResultType.FORM
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        title="Legacy AC",
+        data={"retained": True},
+        options={"preserved_option": True},
+        version=2,
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    ignored = MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_IGNORE,
+        unique_id="000000002",
+        title="Other ignored AC",
+        data={},
+    )
+    legacy.add_to_hass(hass)
+    ignored.add_to_hass(hass)
+    before = {entry.entry_id: entry.as_dict() for entry in (legacy, ignored)}
+    with (
+        patch.object(hass.config, "recovery_mode", True),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_IGNORE},
+            data={"unique_id": "000000001", "title": "Ignore old card"},
+        )
+    remove.assert_not_called()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "recovery_mode"
+    assert {
+        entry.entry_id: entry.as_dict()
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    } == before
+    assert card["flow_id"] in {
+        flow["flow_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    }
+    assert DOMAIN not in hass.config.components
+
+
 @pytest.mark.parametrize(
     ("original_data", "old_host"),
     [
