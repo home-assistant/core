@@ -150,12 +150,17 @@ class TractiveCoordinator(DataUpdateCoordinator[TractiveStatus]):
         try:
             trackables = await self.client.async_fetch_trackables()
         except UnauthorizedError:
-            self.config_entry.async_start_reauth(self.hass)
+            if not self._shutdown_requested:
+                self.config_entry.async_start_reauth(self.hass)
             return
         except TractiveError as error:
-            _LOGGER.warning("Failed to fetch new Tractive trackables: %s", error)
+            if self._shutdown_requested:
+                return
+            _LOGGER.debug("Failed to fetch new Tractive trackables: %s", error)
             # Retry on a later push update, rate limited by the debouncer
             self._checked_tracker_ids = {t.tracker_id for t in self.trackables}
+            return
+        if self._shutdown_requested:
             return
         known_trackers = {t.pet_id: t.tracker_id for t in self.trackables}
         self.trackables = trackables
