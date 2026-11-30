@@ -18,6 +18,7 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
@@ -2079,3 +2080,62 @@ async def test_user_manual_host_shelve_miss_stays_on_form(
     await _async_submit_reachable_host(
         hass, result, create_mock_controller("000000001", "192.0.2.55")
     )
+
+
+@pytest.mark.parametrize(
+    ("original_data", "old_host"),
+    [
+        pytest.param({"preserved_data": "keep"}, "", id="missing-host"),
+        pytest.param(
+            {"preserved_data": "keep", CONF_HOST: "192.0.2.2"},
+            "192.0.2.2",
+            id="saved-host",
+        ),
+    ],
+)
+async def test_manual_host_confirmation_description_without_saved_host(
+    hass: HomeAssistant, original_data: dict[str, str], old_host: str
+) -> None:
+    """Render a complete translated host-update prompt with or without a saved host."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="000000001",
+        title="Living Room AC",
+        data=original_data,
+        options={"preserved_option": True},
+        version=2,
+        minor_version=2,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+
+    result = await _async_manual_host_for_configured(hass, "izone.example")
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_update_host"
+    assert result["description_placeholders"]["old_host"] == old_host
+    translations = await async_get_translations(hass, "en", "config", {DOMAIN})
+    description = translations[
+        "component.izone.config.step.confirm_update_host.description"
+    ].format(**result["description_placeholders"])
+    assert description == (
+        "Controller 000000001 (Living Room AC) is already set up. "
+        "Save izone.example as its address?"
+    )
+    assert "at ." not in description
+    assert entry.data == original_data
+    assert entry.options == {"preserved_option": True}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.unique_id == "000000001"
+    assert entry.title == "Living Room AC"
+    assert entry.data == {**original_data, CONF_HOST: "izone.example"}
+    assert entry.options == {"preserved_option": True}
+    assert entry.disabled_by is ConfigEntryDisabler.USER
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert DOMAIN not in hass.config.components
