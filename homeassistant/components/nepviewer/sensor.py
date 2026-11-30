@@ -113,14 +113,6 @@ MODULE_SENSOR_DESCRIPTIONS: tuple[NepViewerSensorEntityDescription[Module], ...]
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda data: data.today_power,
     ),
-    NepViewerSensorEntityDescription(
-        key="energy_total",
-        translation_key="energy_total",
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda data: data.total_power,
-    ),
 )
 
 
