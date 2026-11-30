@@ -48,11 +48,11 @@ rules:
   discovery-update-info:
     status: exempt
     comment: |
-      This integration does use a cloud service.
+      This integration does use a cloud service without a local discovery protocol.
   discovery:
     status: exempt
     comment: |
-      This integration does use a cloud service.
+      This integration does use a cloud service without a local discovery protocol.
   docs-data-update: done
   docs-examples: done
   docs-known-limitations:
@@ -69,7 +69,9 @@ rules:
     comment: |
       No known issues that could be resolved by the user.
   docs-use-cases: done
-  dynamic-devices: done
+  dynamic-devices:
+    status: exempt
+    comment: This integration has static devices only, tied to the config entry.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
@@ -81,7 +83,9 @@ rules:
     status: exempt
     comment: |
       This integration does not use issues.
-  stale-devices: done
+  stale-devices:
+    status: exempt
+    comment: This integration has static devices only, which can't become stale.
   # Platinum
   async-dependency: todo
   inject-websession: todo
