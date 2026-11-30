@@ -16,7 +16,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 from tenacity import RetryError
 
+from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.nextdns.const import DOMAIN
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
@@ -28,7 +30,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 from . import init_integration
 
@@ -243,3 +246,173 @@ async def test_switch_set_setting_failure(
     state = hass.states.get("switch.fake_profile_block_page")
     assert state
     assert state.state == STATE_OFF
+
+
+DEPRECATED_KEYS = [
+    "dga_protection",
+    "idn_homograph_attacks_protection",
+    "typosquatting_protection",
+]
+
+
+async def _setup_with_registry_entry(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    key: str,
+    disabled_by: er.RegistryEntryDisabler | None = None,
+) -> str:
+    """Pre-create a deprecated switch registry entry, set up and return its id."""
+    mock_config_entry.add_to_hass(hass)
+    entity_id = entity_registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        DOMAIN,
+        f"xyz12_{key}",
+        config_entry=mock_config_entry,
+        config_subentry_id=next(iter(mock_config_entry.subentries)),
+        suggested_object_id=f"fake_profile_{key}",
+        disabled_by=disabled_by,
+    ).entity_id
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    return entity_id
+
+
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+async def test_deprecated_switch_not_created(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nextdns_client: AsyncMock,
+    key: str,
+) -> None:
+    """Test the deprecated switch is not created without a registry entry."""
+    await init_integration(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, f"xyz12_{key}")
+        is None
+    )
+    assert hass.states.get(f"switch.fake_profile_{key}") is None
+    assert not issue_registry.issues
+
+
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+async def test_deprecated_switch_issue(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nextdns_client: AsyncMock,
+    key: str,
+) -> None:
+    """Test an existing deprecated switch is kept and an issue is created."""
+    entity_id = await _setup_with_registry_entry(
+        hass, entity_registry, mock_config_entry, key
+    )
+
+    assert hass.states.get(entity_id) is not None
+    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{entity_id}")
+    assert issue is not None
+    assert issue.translation_key == "deprecated_entity"
+    assert issue.translation_placeholders == {"entity_id": entity_id}
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+
+
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+async def test_deprecated_switch_issue_used(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nextdns_client: AsyncMock,
+    key: str,
+) -> None:
+    """Test the issue lists the automations and scripts using the switch."""
+    entity_id = f"switch.fake_profile_{key}"
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: {
+                "alias": "test_automation",
+                "triggers": {"trigger": "state", "entity_id": entity_id},
+                "actions": {"action": "notify.notify", "data": {}},
+            }
+        },
+    )
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {
+            SCRIPT_DOMAIN: {
+                "test_script": {
+                    "sequence": {
+                        "action": "switch.turn_off",
+                        "target": {"entity_id": entity_id},
+                    }
+                }
+            }
+        },
+    )
+
+    await _setup_with_registry_entry(hass, entity_registry, mock_config_entry, key)
+
+    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{entity_id}")
+    assert issue is not None
+    assert issue.translation_key == "deprecated_entity_used"
+    assert issue.translation_placeholders == {
+        "entity_id": entity_id,
+        "items": "- `automation.test_automation`\n- `script.test_script`",
+    }
+
+
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+async def test_deprecated_switch_disabled_removed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nextdns_client: AsyncMock,
+    key: str,
+) -> None:
+    """Test an unused deprecated switch disabled by the user is removed."""
+    entity_id = await _setup_with_registry_entry(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        key,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    assert entity_registry.async_get(entity_id) is None
+    assert hass.states.get(entity_id) is None
+    assert not issue_registry.issues
+
+
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+async def test_deprecated_switch_issue_lifecycle(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nextdns_client: AsyncMock,
+    key: str,
+) -> None:
+    """Test the issue survives a reload and is removed with the config entry."""
+    entity_id = await _setup_with_registry_entry(
+        hass, entity_registry, mock_config_entry, key
+    )
+    issue_id = f"deprecated_entity_{entity_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
