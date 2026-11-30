@@ -418,14 +418,12 @@ def _async_migrate_container_entity_registry(
                 orphaned_unique_id = (
                     f"{entry.entry_id}_legacy_{existing_entity.entity_id}"
                 )
-                suffix = 1
+                orphan_suffix = 1
                 while entity_registry.async_get_entity_id(
                     existing_entity.domain, DOMAIN, orphaned_unique_id
                 ):
-                    orphaned_unique_id = (
-                        f"{entry.entry_id}_legacy_{existing_entity.entity_id}_{suffix}"
-                    )
-                    suffix += 1
+                    orphaned_unique_id = f"{entry.entry_id}_legacy_{existing_entity.entity_id}_{orphan_suffix}"
+                    orphan_suffix += 1
                 _LOGGER.warning(
                     "Entity %s occupies a Portainer migration target on an unmigrated "
                     "device; preserving it with unique ID %s",
