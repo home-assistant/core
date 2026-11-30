@@ -159,24 +159,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         def note_endpoint(endpoint: pizone.ControllerEndpoint) -> None:
             if self.hass.config.recovery_mode:
                 return
-            matches = [
-                (entry, uids)
-                for entry in self.hass.config_entries.async_entries(
-                    DOMAIN, include_ignore=False
-                )
-                if entry.unique_id == DOMAIN
-                and endpoint.uid in (uids := _async_legacy_entry_uids(self.hass, entry))
-            ]
-            if not matches:
-                return
-            entry, uids = matches[0]
-            if (
-                len(matches) != 1
-                or uids != {endpoint.uid}
-                or self.hass.config_entries.async_entry_for_domain_unique_id(
-                    DOMAIN, endpoint.uid
-                )
-            ):
+            if entry := self._async_unresolved_legacy_entry(endpoint.uid):
                 conflicts[endpoint.uid] = entry.title
 
         unsubscribe = async_dispatcher_connect(
@@ -233,7 +216,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
 
         candidates = self._async_search_candidates()
         if not candidates:
-            if conflicts := self._user_discovery_conflicts:
+            if conflicts := self._async_current_discovery_conflicts():
                 if len(conflicts) > 1:
                     return self.async_abort(
                         reason="legacy_discovery_conflicts",
@@ -550,9 +533,40 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         return sorted(candidates, key=lambda candidate: (candidate.uid, candidate.host))
 
     @callback
+    def _async_unresolved_legacy_entry(self, uid: str) -> ConfigEntry | None:
+        """Read the current unresolved ownership claim for an observed UID."""
+        matches = [
+            (entry, uids)
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False
+            )
+            if entry.unique_id == DOMAIN
+            and uid in (uids := _async_legacy_entry_uids(self.hass, entry))
+        ]
+        if not matches:
+            return None
+        entry, uids = matches[0]
+        if (
+            len(matches) != 1
+            or uids != {uid}
+            or self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, uid)
+        ):
+            return entry
+        return None
+
+    @callback
+    def _async_current_discovery_conflicts(self) -> dict[str, str]:
+        """Refresh only observed conflict UIDs against current registry ownership."""
+        return {
+            uid: entry.title
+            for uid in self._user_discovery_conflicts or {}
+            if (entry := self._async_unresolved_legacy_entry(uid)) is not None
+        }
+
+    @callback
     def _async_search_candidates(self) -> list[_ShelfCandidate]:
         """Exclude stale cards that fresh conflicts or current ownership block."""
-        conflicts = self._user_discovery_conflicts or {}
+        conflicts = self._async_current_discovery_conflicts()
         legacy_uids = {
             uid
             for entry in self.hass.config_entries.async_entries(

@@ -1,7 +1,7 @@
 """Tests for iZone config flow."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, _Call, call, patch
@@ -3859,3 +3859,303 @@ async def test_user_search_excludes_stale_cards_after_ownership_restored(
     for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
         hass.config_entries.flow.async_abort(flow["flow_id"])
     await hass.async_block_till_done()
+
+
+@pytest.fixture
+def update_search_ownership(
+    request: pytest.FixtureRequest,
+) -> Callable[..., Awaitable[tuple[list[MockConfigEntry], list[str]]]]:
+    """Apply a real registry/config-entry change during an observed scan."""
+
+    async def update(
+        hass: HomeAssistant,
+        device_registry: dr.DeviceRegistry,
+        entries: list[MockConfigEntry],
+        ignored: MockConfigEntry,
+    ) -> tuple[list[MockConfigEntry], list[str]]:
+        entry = entries[0]
+        if request.param in ("remove", "ignore"):
+            await hass.config_entries.async_remove(entry.entry_id)
+            remaining = [*entries[1:], ignored]
+            if request.param == "ignore":
+                result = await hass.config_entries.flow.async_init(
+                    DOMAIN,
+                    context={"source": config_entries.SOURCE_IGNORE},
+                    data={"unique_id": "000000001", "title": "Explicit Ignore"},
+                )
+                assert result["type"] is FlowResultType.CREATE_ENTRY
+                remaining.append(result["result"])
+            return remaining, [entry.entry_id]
+        if request.param in ("unclaim", "single"):
+            uid = {"unclaim": "000000001", "single": "000000002"}[request.param]
+            device = next(
+                device
+                for device in dr.async_entries_for_config_entry(
+                    device_registry, entry.entry_id
+                )
+                if (DOMAIN, uid) in device.identifiers
+            )
+            device_registry.async_remove_device(device.id)
+        if request.param == "modern":
+            hass.config_entries.async_update_entry(entry, unique_id="000000001")
+        if request.param == "rename":
+            hass.config_entries.async_update_entry(entry, title="Renamed AC")
+        return [*entries, ignored], []
+
+    return update
+
+
+@pytest.mark.usefixtures("mock_controller")
+@pytest.mark.parametrize(
+    (
+        "update_search_ownership",
+        "initial_uids",
+        "later_uids",
+        "expected_type",
+        "expected_reason",
+        "expected_placeholders",
+        "expected_handoff",
+    ),
+    [
+        pytest.param(
+            "remove",
+            ["000000001"],
+            ["000000001"],
+            FlowResultType.ABORT,
+            "continue_setup",
+            None,
+            True,
+            id="removed-claim-later-reply-is-actionable",
+        ),
+        pytest.param(
+            "unclaim",
+            ["000000001"],
+            ["000000001"],
+            FlowResultType.ABORT,
+            "continue_setup",
+            None,
+            True,
+            id="released-uid-later-reply-is-actionable",
+        ),
+        pytest.param(
+            "remove",
+            ["000000001"],
+            [],
+            FlowResultType.FORM,
+            None,
+            None,
+            False,
+            id="removed-claim-without-later-reply-does-not-invent-card",
+        ),
+        pytest.param(
+            "modern",
+            ["000000001"],
+            [],
+            FlowResultType.FORM,
+            None,
+            None,
+            False,
+            id="current-modern-owner-has-no-stale-conflict",
+        ),
+        pytest.param(
+            "ignore",
+            ["000000001"],
+            ["000000001"],
+            FlowResultType.FORM,
+            None,
+            None,
+            False,
+            id="explicit-ignore-remains-saved",
+        ),
+        pytest.param(
+            "single",
+            ["000000001"],
+            [],
+            FlowResultType.FORM,
+            None,
+            None,
+            False,
+            id="now-unambiguous-history-is-not-a-conflict",
+        ),
+        pytest.param(
+            "rename",
+            ["000000001"],
+            [],
+            FlowResultType.ABORT,
+            "legacy_entry_conflict",
+            {"entry_title": "Renamed AC", "controller_uid": "000000001"},
+            False,
+            id="current-title-in-guidance",
+        ),
+        pytest.param(
+            "remove",
+            ["000000001", "000000003"],
+            [],
+            FlowResultType.ABORT,
+            "legacy_entry_conflict",
+            {"entry_title": "Legacy 3", "controller_uid": "000000003"},
+            False,
+            id="only-current-conflict-survives",
+        ),
+    ],
+    indirect=["update_search_ownership"],
+)
+async def test_user_search_refreshes_observed_conflicts_after_ownership_changes(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_create_discovery: AsyncMock,
+    mock_discovery_service: Mock,
+    search_conflict_registry: tuple[
+        list[MockConfigEntry], MockConfigEntry, dict[str, dr.DeviceEntry]
+    ],
+    update_search_ownership: Callable[
+        ..., Awaitable[tuple[list[MockConfigEntry], list[str]]]
+    ],
+    initial_uids: list[str],
+    later_uids: list[str],
+    expected_type: FlowResultType,
+    expected_reason: str | None,
+    expected_placeholders: dict | None,
+    expected_handoff: bool,
+) -> None:
+    """Current ownership and titles control only previously observed conflict UIDs."""
+    entries, ignored, _ = search_conflict_registry
+    await izone_discovery.async_ensure_discovery(hass)
+    report_endpoint = mock_create_discovery.call_args.kwargs["on_endpoint_discovered"]
+    scan_started = asyncio.Event()
+    release_scan = asyncio.Event()
+
+    async def pending_scan() -> None:
+        scan_started.set()
+        await release_scan.wait()
+
+    mock_discovery_service.scan.side_effect = pending_scan
+    try:
+        with patch.object(
+            hass.config_entries, "async_remove", wraps=hass.config_entries.async_remove
+        ) as remove:
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": config_entries.SOURCE_USER}
+            )
+            result = await async_start_user_discover(hass, result)
+            await asyncio.wait_for(scan_started.wait(), 1)
+            assert result["type"] is FlowResultType.SHOW_PROGRESS
+            for uid in initial_uids:
+                report_endpoint(
+                    endpoint_from_controller(create_mock_controller(uid, "192.0.2.1"))
+                )
+            await asyncio.sleep(0)
+            expected_entries, removed_ids = await update_search_ownership(
+                hass, device_registry, entries, ignored
+            )
+            for uid in later_uids:
+                report_endpoint(
+                    endpoint_from_controller(create_mock_controller(uid, "192.0.2.1"))
+                )
+            release_scan.set()
+            await hass.async_block_till_done(wait_background_tasks=True)
+            result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is expected_type
+        assert result.get("reason") == expected_reason
+        assert result.get("description_placeholders") == expected_placeholders
+        assert bool(result.get("next_flow")) is expected_handoff
+        handoffs = {
+            (config_entries.FlowType.CONFIG_FLOW, flow["flow_id"])
+            for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+            if flow["context"].get("unique_id") == "000000001"
+        }
+        assert result.get("next_flow") in {None, *handoffs}
+        assert {
+            entry.entry_id: entry for entry in hass.config_entries.async_entries(DOMAIN)
+        } == {entry.entry_id: entry for entry in expected_entries}
+        assert all(
+            hass.config_entries.async_get_entry(entry.entry_id) is entry
+            for entry in expected_entries
+        )
+        assert all(
+            entry.data == {"retained": True}
+            and entry.options == {"retained_option": True}
+            and entry.disabled_by is ConfigEntryDisabler.USER
+            for entry in expected_entries
+            if entry.source != config_entries.SOURCE_IGNORE
+        )
+        assert remove.await_args_list == [call(entry_id) for entry_id in removed_ids]
+        assert hass.config_entries.async_get_entry(ignored.entry_id) is ignored
+        assert ignored.source == config_entries.SOURCE_IGNORE
+        assert entries[1].unique_id == DOMAIN
+        assert entries[1].data == {"retained": True}
+        assert entries[1].options == {"retained_option": True}
+        assert entries[1].disabled_by is ConfigEntryDisabler.USER
+        assert DOMAIN not in hass.config.components
+    finally:
+        release_scan.set()
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+            hass.config_entries.flow.async_abort(flow["flow_id"])
+        await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_controller")
+async def test_user_search_recovery_transition_ignores_discovery_ownership(
+    hass: HomeAssistant,
+    mock_create_discovery: AsyncMock,
+    mock_discovery_service: Mock,
+    search_conflict_registry: tuple[
+        list[MockConfigEntry], MockConfigEntry, dict[str, dr.DeviceEntry]
+    ],
+) -> None:
+    """A recovery transition rejects an actual response and cancels its scan safely."""
+    entries, ignored, _ = search_conflict_registry
+    await izone_discovery.async_ensure_discovery(hass)
+    report_endpoint = mock_create_discovery.call_args.kwargs["on_endpoint_discovered"]
+    scan_started = asyncio.Event()
+    scan_stopped = asyncio.Event()
+    release_scan = asyncio.Event()
+
+    async def pending_scan() -> None:
+        scan_started.set()
+        try:
+            await release_scan.wait()
+        finally:
+            scan_stopped.set()
+
+    mock_discovery_service.scan.side_effect = pending_scan
+    try:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_start_user_discover(hass, result)
+        await asyncio.wait_for(scan_started.wait(), 1)
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+        with (
+            patch.object(hass.config, "recovery_mode", True),
+            patch.object(hass.config_entries, "async_remove") as remove,
+        ):
+            report_endpoint(
+                endpoint_from_controller(
+                    create_mock_controller("000000001", "192.0.2.1")
+                )
+            )
+            await asyncio.sleep(0)
+            assert [
+                flow["flow_id"]
+                for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+            ] == [result["flow_id"]]
+        release_scan.set()
+        await asyncio.wait_for(scan_stopped.wait(), 1)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "manual_host"
+        assert result.get("reason") is None
+        assert result.get("description_placeholders") is None
+        assert result.get("next_flow") is None
+        remove.assert_not_called()
+        assert hass.config_entries.async_entries(DOMAIN) == [*entries, ignored]
+        assert [entry.unique_id for entry in entries] == [DOMAIN, DOMAIN]
+        assert all(entry.disabled_by is ConfigEntryDisabler.USER for entry in entries)
+        assert DOMAIN not in hass.config.components
+    finally:
+        release_scan.set()
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+            hass.config_entries.flow.async_abort(flow["flow_id"])
+        await hass.async_block_till_done()
