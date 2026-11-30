@@ -190,7 +190,7 @@ aioairq==0.4.8
 aioairzone-cloud==0.7.4
 
 # homeassistant.components.airzone
-aioairzone==1.1.1
+aioairzone==1.1.2
 
 # homeassistant.components.alexa_devices
 aioamazondevices==18.0.0
@@ -368,7 +368,7 @@ aiolookin==1.0.0
 aiolyric==2.2.1
 
 # homeassistant.components.mealie
-aiomealie==2.1.4
+aiomealie==2.1.5
 
 # homeassistant.components.melcloud_home
 aiomelcloudhome==0.3.2
@@ -756,7 +756,7 @@ bluetooth-auto-recovery==1.6.4
 bluetooth-data-tools==1.29.24
 
 # homeassistant.components.bluetti_modbus
-bluetti-modbus==0.76.0
+bluetti-modbus==0.79.0
 
 # homeassistant.components.bond
 bond-async==0.2.1
@@ -1898,7 +1898,7 @@ open-meteo==1.0.1
 # homeassistant.components.open_router
 # homeassistant.components.openai_conversation
 # homeassistant.components.ovhcloud_ai_endpoints
-openai==3.26.0
+openai==3.60.0
 
 # homeassistant.components.openerz
 openerz-api==0.3.0
@@ -2596,7 +2596,7 @@ pyotp==2.10.0
 pyoverkiz[nexity]==2.3.2
 
 # homeassistant.components.palazzetti
-pypalazzetti==0.1.23
+pypalazzetti==0.2.0
 
 # homeassistant.components.paperless_ngx
 pypaperless==5.2.3
@@ -3431,7 +3431,7 @@ twentemilieu==3.0.0
 twilio==6.32.0
 
 # homeassistant.components.twitch
-twitchAPI==4.2.1
+twitchAPI==4.5.0
 
 # homeassistant.components.ukraine_alarm
 uasiren==0.0.1
