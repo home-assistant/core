@@ -11,6 +11,7 @@ from aiosolaredge.v2 import (
     Production,
     RateLimitError,
     Reading,
+    Site,
     SolarEdgeV2Error,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -42,6 +43,7 @@ from homeassistant.components.solaredge.coordinator import (
     SolarEdgeModulesCoordinator,
     SolarEdgeOverviewDataService,
     SolarEdgeSite,
+    seconds_until_month_reset,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
@@ -55,7 +57,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from . import setup_integration
-from .conftest import PASSWORD, SITE_ID, USERNAME, readings
+from .conftest import PASSWORD, SITE, SITE_ID, USERNAME, readings
 
 
 @pytest.fixture(autouse=True)
@@ -1012,3 +1014,32 @@ def test_lifetime_estimate_between_refreshes(
     assert service._estimate_lifetime(1_000, None, today, False) == 1_025
     # A new day adds the whole of the new day's production.
     assert service._estimate_lifetime(1_000, 10, tomorrow, False) == 1_035
+
+
+async def test_calendar_uses_site_timezone(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+) -> None:
+    """Today's window starts at the site's midnight, not Home Assistant's."""
+    solaredge_client.site.return_value = Site.from_api(
+        {**SITE, "location": {"timezone": "Europe/Amsterdam"}}
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    start = solaredge_client.overview.call_args.args[1]
+    assert start.tzinfo == dt_util.get_time_zone("Europe/Amsterdam")
+    assert (start.hour, start.minute) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("now", "seconds"),
+    [
+        (datetime(2026, 11, 30, 23, tzinfo=dt_util.UTC), 3600),
+        (datetime(2026, 12, 31, 12, tzinfo=dt_util.UTC), 12 * 3600),
+    ],
+)
+def test_seconds_until_month_reset(now: datetime, seconds: float) -> None:
+    """The monthly allowance resets when the next calendar month starts."""
+    assert seconds_until_month_reset(now) == seconds

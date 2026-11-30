@@ -146,7 +146,8 @@ SITE = {
     "activationStatus": "Active",
     "peakPower": 5.5,
     "installationDate": "2024-01-01T00:00:00Z",
-    "location": {"timezone": "UTC"},
+    # Same zone as Home Assistant's tests, so calendar days line up.
+    "location": {"timezone": "US/Pacific"},
 }
 DEVICES = [
     {

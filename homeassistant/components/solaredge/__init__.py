@@ -17,9 +17,15 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
 )
 from homeassistant.helpers import config_entry_oauth2_flow, device_registry as dr
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_SITE_ID, DATA_API_CLIENT, DATA_MODULES_COORDINATOR, DOMAIN
-from .coordinator import SolarEdgeAuth, SolarEdgeModulesCoordinator, SolarEdgeSite
+from .coordinator import (
+    SolarEdgeAuth,
+    SolarEdgeModulesCoordinator,
+    SolarEdgeSite,
+    seconds_until_month_reset,
+)
 from .types import SolarEdgeConfigEntry, SolarEdgeData
 
 PLATFORMS = [Platform.SENSOR]
@@ -51,7 +57,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolarEdgeConfigEntry) ->
                 translation_key=(
                     "monthly_credit_limit" if ex.monthly_exhausted else "rate_limit"
                 ),
-                retry_after=ex.retry_after,
+                # SolarEdge may not say when the monthly allowance resets.
+                retry_after=(
+                    seconds_until_month_reset(dt_util.now())
+                    if ex.monthly_exhausted and ex.retry_after is None
+                    else ex.retry_after
+                ),
             ) from ex
         except (SolarEdgeV2Error, ValueError) as ex:
             raise ConfigEntryNotReady(

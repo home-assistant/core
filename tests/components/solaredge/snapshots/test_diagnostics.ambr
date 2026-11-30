@@ -6,7 +6,7 @@
       'details': dict({
         'attributes': dict({
           'installation_date': '2024-01-01T00:00:00+00:00',
-          'peak_power': 5500.0,
+          'peak_power': 5.5,
         }),
         'data': dict({
           'status': 'Active',
