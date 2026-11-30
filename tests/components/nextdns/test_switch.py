@@ -453,6 +453,29 @@ async def test_deprecated_switch_issue_lifecycle(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
+@pytest.mark.parametrize("key", DEPRECATED_KEYS)
+@pytest.mark.usefixtures("mock_nextdns_client")
+async def test_deprecated_switch_issue_removed_with_subentry(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    key: str,
+) -> None:
+    """Test the issue is removed when the profile subentry is removed."""
+    entity_id = await _setup_with_registry_entry(
+        hass, entity_registry, mock_config_entry, key
+    )
+    issue_id = f"deprecated_entity_{entity_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    subentry_id = next(iter(mock_config_entry.subentries))
+    hass.config_entries.async_remove_subentry(mock_config_entry, subentry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
 @pytest.mark.usefixtures("mock_nextdns_client")
 @pytest.mark.parametrize("key", DEPRECATED_KEYS)
 async def test_deprecated_switch_issue_removed_when_disabled(

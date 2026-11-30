@@ -653,6 +653,7 @@ def _async_check_deprecated_switch(
         issue_id,
         breaks_in_ha_version="2027.7.0",
         config_entry_id=entity_entry.config_entry_id,
+        config_subentry_id=entity_entry.config_subentry_id,
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key="deprecated_entity_used" if items else "deprecated_entity",
