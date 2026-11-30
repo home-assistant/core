@@ -12,36 +12,52 @@ from daikin_onecta import (
     OnectaRateLimitError,
 )
 from daikin_onecta.rate_limit import RateLimit
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from yarl import URL
 
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.daikin_onecta.coordinator import (
     OnectaDataUpdateCoordinator,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import OAuth2TokenRequestReauthError
-from homeassistant.util import dt as dt_util
+from homeassistant.helpers.entity_component import async_update_entity
+from homeassistant.helpers.update_coordinator import (
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
+
+from .conftest import MockOnectaClient
+from .test_climate_snapshots import _async_setup_fixture, _load_gateway_devices
 
 
 async def test_get_device_details_propagates_connection_error(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    mock_onecta_client: MockOnectaClient,
 ) -> None:
-    """Propagate library connection errors to the coordinator."""
+    """Translate connection errors and retry config-entry setup."""
+    mock_onecta_client.get_gateway_devices.side_effect = OnectaConnectionError(
+        "network unavailable",
+        method="GET",
+        path="/v1/gateway-devices",
+    )
     with patch(
-        "homeassistant.components.daikin_onecta.coordinator.OnectaClient.get_gateway_devices",
-        new=AsyncMock(
-            side_effect=OnectaConnectionError(
-                "network unavailable",
-                method="GET",
-                path="/v1/gateway-devices",
-            )
-        ),
+        "homeassistant.helpers.config_entry_oauth2_flow."
+        "async_get_config_entry_implementation",
+        return_value=MagicMock(),
     ):
-        api = OnectaDataUpdateCoordinator(hass, config_entry, MagicMock())
-        with pytest.raises(OnectaConnectionError, match="network unavailable"):
-            await api._async_get_cloud_devices()
+        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+
+    coordinator = config_entry.runtime_data
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not coordinator.last_update_success
+    assert isinstance(coordinator.last_exception, UpdateFailedUnreachable)
+    assert coordinator.last_exception.translation_key == "connection_failed"
+    mock_onecta_client.get_gateway_devices.assert_awaited_once_with()
 
 
 async def test_access_token(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
@@ -60,49 +76,71 @@ async def test_access_token(hass: HomeAssistant, config_entry: MockConfigEntry) 
 async def test_get_device_details_rate_limit(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    mock_onecta_client: MockOnectaClient,
 ) -> None:
-    """Propagate a library rate-limit error to the coordinator."""
-    api = OnectaDataUpdateCoordinator(hass, config_entry, MagicMock())
-    api.client.get_gateway_devices = AsyncMock(
-        side_effect=OnectaRateLimitError(
-            RateLimit(retry_after=60),
-            method="GET",
-            path="/v1/gateway-devices",
-        )
+    """Translate rate limits and retry config-entry setup after the deadline."""
+    mock_onecta_client.get_gateway_devices.side_effect = OnectaRateLimitError(
+        RateLimit(retry_after=60),
+        method="GET",
+        path="/v1/gateway-devices",
     )
+    with patch(
+        "homeassistant.helpers.config_entry_oauth2_flow."
+        "async_get_config_entry_implementation",
+        return_value=MagicMock(),
+    ):
+        assert not await hass.config_entries.async_setup(config_entry.entry_id)
 
-    with pytest.raises(OnectaRateLimitError):
-        await api._async_get_cloud_devices()
+    coordinator = config_entry.runtime_data
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not coordinator.last_update_success
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_key == "rate_limit_exceeded"
+    assert coordinator.last_exception.retry_after == 60
+    mock_onecta_client.get_gateway_devices.assert_awaited_once_with()
 
 
 async def test_get_device_details_respects_cooldown(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    mock_onecta_client: MockOnectaClient,
 ) -> None:
-    """Do not fetch cloud data while a successful write is in its cooldown."""
-    api = OnectaDataUpdateCoordinator(hass, config_entry, MagicMock())
-    api._last_patch_call = dt_util.utcnow()
-    api.client.get_gateway_devices = AsyncMock()
+    """Keep cached data when refreshing during a successful write cooldown."""
+    await _async_setup_fixture(hass, config_entry, "minimal_data")
+    coordinator = config_entry.runtime_data
+    mock_onecta_client.get_gateway_devices.reset_mock()
+    command = AsyncMock()
+    entity_id = hass.states.async_entity_ids(CLIMATE_DOMAIN)[0]
 
-    assert await api._async_get_cloud_devices(cooldown=timedelta(seconds=30)) is None
-    api.client.get_gateway_devices.assert_not_awaited()
+    assert await coordinator.async_execute_command(command)
+    await async_update_entity(hass, entity_id)
+
+    assert coordinator.last_update_success
+    mock_onecta_client.get_gateway_devices.assert_not_awaited()
 
 
-@patch("homeassistant.components.daikin_onecta.coordinator.dt_util.utcnow")
 async def test_get_device_details_uses_utc_across_dst_rollback(
-    mock_utcnow: MagicMock,
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    mock_onecta_client: MockOnectaClient,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """End cooldown based on elapsed time, not the local DST clock."""
-    api = OnectaDataUpdateCoordinator(hass, config_entry, MagicMock())
-    # In Amsterdam, local time moves from 02:59 CEST back to 02:01 CET here.
-    api._last_patch_call = datetime(2026, 10, 25, 0, 59, tzinfo=UTC)
-    mock_utcnow.return_value = datetime(2026, 10, 25, 1, 1, tzinfo=UTC)
-    api.client.get_gateway_devices = AsyncMock(return_value=[])
+    freezer.move_to(datetime(2026, 10, 25, 0, 59, tzinfo=UTC))
+    await _async_setup_fixture(hass, config_entry, "minimal_data")
+    coordinator = config_entry.runtime_data
+    mock_onecta_client.get_gateway_devices.reset_mock()
+    mock_onecta_client.get_gateway_devices.return_value = _load_gateway_devices(
+        "minimal_data"
+    )
+    entity_id = hass.states.async_entity_ids(CLIMATE_DOMAIN)[0]
+    assert await coordinator.async_execute_command(AsyncMock())
 
-    assert await api._async_get_cloud_devices(cooldown=timedelta(seconds=30)) == []
-    api.client.get_gateway_devices.assert_awaited_once_with()
+    freezer.move_to(datetime(2026, 10, 25, 1, 1, tzinfo=UTC))
+    await async_update_entity(hass, entity_id)
+
+    assert coordinator.last_update_success
+    mock_onecta_client.get_gateway_devices.assert_awaited_once_with()
 
 
 async def test_write_success(
