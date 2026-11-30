@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -93,6 +93,22 @@ async def test_setup_retries_when_first_read_fails(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_gateway.close.assert_awaited_once()
+
+
+async def test_failed_platform_setup_closes_the_connection(
+    hass: HomeAssistant, mock_gateway: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """A platform that fails to set up stops the hub and closes the connection once."""
+    mock_config_entry.add_to_hass(hass)
+    with patch.object(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        side_effect=ImportError("light platform"),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     mock_gateway.close.assert_awaited_once()
 
 

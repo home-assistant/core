@@ -27,10 +27,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: TISConfigEntry) -> None:
             translation_placeholders={"host": entry.data[CONF_HOST]},
         ) from err
     hub = TISHub(hass, entry, gateway, entry.data[CONF_DEVICES])
+    # Registered before anything else can fail, so a failed or cancelled setup closes the
+    # connection the same way an unload does.
+    entry.async_on_unload(hub.async_stop)
     try:
         await hub.async_start()
     except TISConnectionError as err:
-        await hub.async_stop()
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="cannot_connect",
@@ -43,4 +45,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: TISConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: TISConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    await entry.runtime_data.async_stop()
