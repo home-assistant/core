@@ -53,6 +53,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         self.manager = manager
         self._held_until: dict[str, float] = {}
         self._polled_at: dict[str, float] = {}
+        self._failing: set[str] = set()
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
 
@@ -110,12 +111,18 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
                 *(device.update() for device in devices), return_exceptions=True
             )
             for device, result in zip(devices, results, strict=True):
+                key = _device_key(device)
                 if isinstance(result, VeSyncError):
-                    _LOGGER.error(
-                        "Error updating device %s: %s", device.device_name, result
-                    )
+                    if key not in self._failing:
+                        self._failing.add(key)
+                        _LOGGER.info(
+                            "Could not update device %s: %s", device.device_name, result
+                        )
                 elif isinstance(result, BaseException):
                     raise result
+                elif key in self._failing:
+                    self._failing.remove(key)
+                    _LOGGER.info("Device %s is updating again", device.device_name)
             errors = [r for r in results if isinstance(r, VeSyncError)]
             if errors and len(errors) == len(all_devices):
                 raise errors[0]

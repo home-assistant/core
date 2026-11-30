@@ -128,6 +128,51 @@ async def test_update_fails_only_when_every_device_fails(
         await coordinator._async_update_data()
 
 
+async def test_failing_device_logged_once(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failing device is logged when it fails and when it recovers."""
+    device = MagicMock(cid="device", sub_device_no=None, update=AsyncMock())
+    device.device_name = "Purifier"
+    other = MagicMock(cid="other", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([device, other])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+
+    device.update.side_effect = VeSyncError("offline")
+    await coordinator._async_update_data()
+    await coordinator._async_update_data()
+    assert caplog.text.count("Could not update device Purifier: offline") == 1
+
+    device.update.side_effect = None
+    await coordinator._async_update_data()
+    await coordinator._async_update_data()
+    assert caplog.text.count("Device Purifier is updating again") == 1
+
+
+async def test_unexpected_device_error_fails_update(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+) -> None:
+    """Test an error other than VeSyncError from one device is not swallowed."""
+    failing = MagicMock(
+        cid="failing",
+        sub_device_no=None,
+        update=AsyncMock(side_effect=RuntimeError("bug")),
+    )
+    other = MagicMock(cid="other", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([failing, other])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+
+    with pytest.raises(RuntimeError, match="bug"):
+        await coordinator._async_update_data()
+
+
 async def test_update_does_not_fail_while_a_device_is_held(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
