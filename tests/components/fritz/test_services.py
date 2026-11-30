@@ -39,7 +39,6 @@ async def test_service_set_guest_wifi_password(
     fh_class_mock,
 ) -> None:
     """Test service set_guest_wifi_password."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -67,7 +66,6 @@ async def test_service_set_guest_wifi_password_unknown_parameter(
     fs_class_mock,
 ) -> None:
     """Test service set_guest_wifi_password with unknown parameter."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -98,7 +96,6 @@ async def test_service_set_guest_wifi_password_service_not_supported(
     fs_class_mock,
 ) -> None:
     """Test service set_guest_wifi_password with connection error."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -151,7 +148,6 @@ async def test_service_dial(
     fs_class_mock,
 ) -> None:
     """Test service dial."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -183,7 +179,6 @@ async def test_service_dial_unknown_parameter(
     fs_class_mock,
 ) -> None:
     """Test service dial with unknown parameters."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -216,7 +211,6 @@ async def test_service_dial_wrong_parameter(
     fs_class_mock,
 ) -> None:
     """Test service dial with unknown parameters."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -266,7 +260,6 @@ async def test_service_dial_service_not_supported(
     fs_class_mock,
 ) -> None:
     """Test service dial with connection error."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -299,7 +292,6 @@ async def test_service_dial_failed(
     fs_class_mock,
 ) -> None:
     """Test dial service when the dial help is disabled."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)

@@ -705,6 +705,23 @@ async def test_get_state_intent(
         )
 
 
+async def test_get_state_intent_empty_domain_list(hass: HomeAssistant) -> None:
+    """Test that an empty domain list in HassGetState means no domain filter."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    hass.states.async_set("switch.bedroom", "off")
+
+    result = await intent.async_handle(
+        hass,
+        "test",
+        "HassGetState",
+        {"name": {"value": "bedroom"}, "domain": {"value": []}},
+    )
+
+    assert result.response_type is intent.IntentResponseType.QUERY_ANSWER
+    assert [s.entity_id for s in result.matched_states] == ["switch.bedroom"]
+
+
 async def test_set_position_intent_unsupported_domain(hass: HomeAssistant) -> None:
     """Test that HassSetPosition intent fails with unsupported domain."""
     assert await async_setup_component(hass, "homeassistant", {})

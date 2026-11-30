@@ -147,7 +147,7 @@ async def test_setup_component(
         )
         mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
         mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
 
     await hass.async_block_till_done()
 
@@ -195,9 +195,7 @@ async def test_setup_component_with_config(
         mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
         mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
 
-        assert await async_setup_component(
-            hass, DOMAIN, {"netatmo": {"client_id": "123", "client_secret": "abc"}}
-        )
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
 
         await hass.async_block_till_done()
 
@@ -330,9 +328,7 @@ async def test_setup_without_https(
         )
         mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
         mock_async_generate_url.return_value = "http://example.com"
-        assert await async_setup_component(
-            hass, DOMAIN, {"netatmo": {"client_id": "123", "client_secret": "abc"}}
-        )
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
 
         await hass.async_block_till_done()
         mock_auth.assert_called_once()
@@ -373,9 +369,7 @@ async def test_setup_with_cloud(
         mock_auth.return_value.async_post_api_request.side_effect = partial(
             fake_post_request, hass
         )
-        assert await async_setup_component(
-            hass, DOMAIN, {"netatmo": {"client_id": "123", "client_secret": "abc"}}
-        )
+        await hass.config_entries.async_setup(config_entry.entry_id)
         assert cloud.async_active_subscription(hass) is True
         assert cloud.async_is_connected(hass) is True
         fake_create_cloudhook.assert_called_once()
@@ -445,7 +439,7 @@ async def test_setup_with_cloudhook(hass: HomeAssistant) -> None:
         )
         mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
         mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
         assert cloud.async_active_subscription(hass) is True
 
         assert (
@@ -490,9 +484,7 @@ async def test_setup_component_with_delay(
         ) as mock_post_api_request,
         patch("homeassistant.components.netatmo.coordinator.PLATFORMS", ["light"]),
     ):
-        assert await async_setup_component(
-            hass, DOMAIN, {"netatmo": {"client_id": "123", "client_secret": "abc"}}
-        )
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
 
         await hass.async_block_till_done()
 
@@ -569,7 +561,7 @@ async def test_setup_component_string_token_scope_missing_some(
         )
         mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
         mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
 
     await hass.async_block_till_done()
 
@@ -621,7 +613,7 @@ async def test_setup_component_string_token_scope_no_overlap(
         ),
         patch("homeassistant.components.netatmo.webhook.webhook_generate_url"),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert not await hass.config_entries.async_setup(config_entry.entry_id)
 
     await hass.async_block_till_done()
 
@@ -756,7 +748,7 @@ async def test_setup_component_invalid_token(
         mock_session.return_value.async_ensure_token_valid.side_effect = (
             fake_ensure_valid_token
         )
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert not await hass.config_entries.async_setup(config_entry.entry_id)
 
     await hass.async_block_till_done()
 
