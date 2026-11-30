@@ -457,6 +457,17 @@ class WebRTCProvider(CameraWebRTCProvider):
                 case Orientation.ROTATE_RIGHT:
                     stream_source += "#rotate=90"
 
+        if (
+            camera.platform.platform_name == "unifiprotect"
+            and stream_source.startswith(("rtsp://", "rtsps://"))
+            and "#keyframe=" not in stream_source
+        ):
+            # UniFi Protect ignores RTCP PLI/FIR and can omit the initial video
+            # keyframe on multi-track (audio+video) RTSP sessions; go2rtc
+            # 1.10.0+ #keyframe=resetup forces a fresh IDR on PLI/FIR and when
+            # new consumers join an active stream.
+            stream_source += "#keyframe=resetup"
+
         streams = await self._rest_client.streams.list()
         identifier = get_camera_identifier(camera)
 
@@ -483,12 +494,18 @@ class WebRTCProvider(CameraWebRTCProvider):
         if producer_url == stream_source:
             return True
 
-        # A masked URL hides credential changes, so it only counts when it
-        # belongs to the source we added last
+        # Active RTSP producers report their URL without go2rtc #fragment
+        # options, and masked URLs hide credentials, so only match them when
+        # the source matches what we added last
         if self._added_stream_sources.get(identifier) != stream_source:
             return False
 
-        return producer_url == _USERINFO.sub("://***@", stream_source)
+        base_source = stream_source.partition("#")[0]
+        return producer_url in (
+            base_source,
+            _USERINFO.sub("://***@", stream_source),
+            _USERINFO.sub("://***@", base_source),
+        )
 
     async def _update_preload_stream(self, camera: Camera) -> None:
         identifier = get_camera_identifier(camera)

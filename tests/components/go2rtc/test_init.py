@@ -1195,6 +1195,120 @@ async def test_generic_workaround(
         )
 
 
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("source_url", "expected_source"),
+    [
+        (
+            "rtsps://192.168.0.1:7441/token",
+            "rtsps://192.168.0.1:7441/token#keyframe=resetup",
+        ),
+        (
+            "rtsp://192.168.0.1:7447/token",
+            "rtsp://192.168.0.1:7447/token#keyframe=resetup",
+        ),
+        (
+            "rtsps://192.168.0.1:7441/token#keyframe=replay",
+            "rtsps://192.168.0.1:7441/token#keyframe=replay",
+        ),
+    ],
+)
+async def test_unifiprotect_keyframe_resetup(
+    hass: HomeAssistant,
+    init_test_integration: MockCamera,
+    rest_client: AsyncMock,
+    source_url: str,
+    expected_source: str,
+) -> None:
+    """Test UniFi Protect RTSP streams append #keyframe=resetup."""
+    camera = init_test_integration
+    assert isinstance(camera.webrtc_provider, WebRTCProvider)
+
+    image_bytes = load_fixture_bytes("snapshot.jpg", DOMAIN)
+    rest_client.get_jpeg_snapshot.return_value = image_bytes
+    camera.set_stream_source(source_url)
+
+    with patch.object(camera.platform.platform_data, "platform_name", "unifiprotect"):
+        image = await async_get_image(hass, camera.entity_id)
+        assert image.content == image_bytes
+
+        identifier = get_camera_identifier(camera)
+        rest_client.streams.add.assert_called_once_with(
+            identifier,
+            [
+                expected_source,
+                f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
+            ],
+        )
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_unifiprotect_keyframe_resetup_skipped_with_orientation(
+    hass: HomeAssistant,
+    init_test_integration: MockCamera,
+    rest_client: AsyncMock,
+) -> None:
+    """Test #keyframe=resetup is not appended when wrapped in ffmpeg for orientation."""
+    camera = init_test_integration
+    assert isinstance(camera.webrtc_provider, WebRTCProvider)
+
+    rest_client.get_jpeg_snapshot.return_value = b"image_bytes"
+    camera.set_stream_source("rtsps://192.168.0.1:7441/token")
+    await _setup_camera_prefs(
+        hass,
+        camera.entity_id,
+        DynamicStreamSettings(
+            orientation=Orientation.ROTATE_RIGHT, preload_stream=False
+        ),
+    )
+
+    with patch.object(camera.platform.platform_data, "platform_name", "unifiprotect"):
+        await async_get_image(hass, camera.entity_id)
+
+        identifier = get_camera_identifier(camera)
+        rest_client.streams.add.assert_called_once_with(
+            identifier,
+            [
+                "ffmpeg:rtsps://192.168.0.1:7441/token#video=h264#audio=copy#rotate=90",
+                f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
+            ],
+        )
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_unifiprotect_active_producer_not_added_again(
+    init_test_integration: MockCamera,
+    rest_client: AsyncMock,
+) -> None:
+    """Test an active RTSP producer reporting its URL without #keyframe is not re-added."""
+    camera = init_test_integration
+    assert isinstance(camera.webrtc_provider, WebRTCProvider)
+    server_streams: dict[str, Stream] = {}
+
+    async def add_stream(name: str, sources: list[str]) -> None:
+        # Active go2rtc RTSP producers strip #fragment options from their API URL
+        server_streams[name] = Stream(
+            [Producer(source.partition("#")[0]) for source in sources]
+        )
+
+    rest_client.streams.add.side_effect = add_stream
+    rest_client.streams.list.side_effect = lambda: server_streams
+
+    with patch.object(camera.platform.platform_data, "platform_name", "unifiprotect"):
+        camera.set_stream_source("rtsps://192.168.0.1:7441/token1")
+        await camera.webrtc_provider.async_get_image(camera)
+        assert rest_client.streams.add.call_count == 1
+
+        # Second request while stream is active should not re-add it
+        await camera.webrtc_provider.async_get_image(camera)
+        assert rest_client.streams.add.call_count == 1
+
+        # Changing the stream token must re-add it
+        camera.set_stream_source("rtsps://192.168.0.1:7441/token2")
+        await camera.webrtc_provider.async_get_image(camera)
+        assert rest_client.streams.add.call_count == 2
+
+
 async def _test_camera_orientation(
     hass: HomeAssistant,
     camera: MockCamera,
