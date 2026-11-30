@@ -4,6 +4,9 @@
       "active_zone_minutes": {
         "default": "mdi:heart-flash"
       },
+      "average_heart_rate": {
+        "default": "mdi:heart-pulse"
+      },
       "body_mass_index": {
         "default": "mdi:scale-bathroom"
       },
@@ -13,6 +16,9 @@
       "fat_burn_active_zone_minutes": {
         "default": "mdi:heart-flash"
       },
+      "heart_rate": {
+        "default": "mdi:heart-pulse"
+      },
       "heart_rate_variability": {
         "default": "mdi:heart-flash"
       },
@@ -21,6 +27,12 @@
       },
       "last_sync_time": {
         "default": "mdi:sync"
+      },
+      "maximum_heart_rate": {
+        "default": "mdi:heart-pulse"
+      },
+      "minimum_heart_rate": {
+        "default": "mdi:heart-pulse"
       },
       "oxygen_saturation": {
         "default": "mdi:water-percent"

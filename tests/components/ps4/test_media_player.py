@@ -43,7 +43,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 MOCK_CREDS = "123412341234abcd12341234abcd12341234abcd12341234abcd12341234abcd"
 MOCK_NAME = "ha_ps4_name"
@@ -146,7 +145,7 @@ async def setup_mock_component(
 
     mock_entry.add_to_hass(hass)
 
-    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.config_entries.async_setup(mock_entry.entry_id)
 
     await hass.async_block_till_done()
 
