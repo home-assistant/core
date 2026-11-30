@@ -409,6 +409,12 @@
       "speed": {
         "name": "[%key:component::sensor::entity_component::speed::name%]"
       },
+      "standby_brightness": {
+        "name": "Standby brightness"
+      },
+      "standby_time": {
+        "name": "Standby time"
+      },
       "target_dis_closest": {
         "name": "Closest target distance"
       },

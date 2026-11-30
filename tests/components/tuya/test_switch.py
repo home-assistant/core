@@ -444,7 +444,7 @@ async def test_ggq_deprecated_switch_not_created(
 
 @pytest.mark.parametrize("mock_device_code", ["gyd_lgekqfxdabipm3tn"])
 @pytest.mark.usefixtures("no_quirk")
-async def test_gyd_without_pir_has_no_pir_entities(
+async def test_gyd_without_pir_datapoints_has_no_entities(
     hass: HomeAssistant,
     mock_manager: Manager,
     mock_config_entry: MockConfigEntry,
@@ -452,7 +452,14 @@ async def test_gyd_without_pir_has_no_pir_entities(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test no PIR entities are created when the device has no PIR datapoints."""
-    for dpcode in ("switch_pir", "pir_state", "pir_sensitivity", "pir_delay"):
+    for dpcode in (
+        "switch_pir",
+        "pir_state",
+        "pir_sensitivity",
+        "pir_delay",
+        "standby_time",
+        "standby_bright",
+    ):
         mock_device.status.pop(dpcode)
         mock_device.function.pop(dpcode, None)
         mock_device.status_range.pop(dpcode)

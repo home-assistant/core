@@ -165,6 +165,17 @@ NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
             device_class=NumberDeviceClass.DURATION,
             entity_category=EntityCategory.CONFIG,
         ),
+        TuyaNumberEntityDescription(
+            key=DPCode.STANDBY_TIME,
+            translation_key="standby_time",
+            device_class=NumberDeviceClass.DURATION,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.STANDBY_BRIGHT,
+            translation_key="standby_brightness",
+            entity_category=EntityCategory.CONFIG,
+        ),
     ),
     DeviceCategory.HPS: (
         TuyaNumberEntityDescription(
