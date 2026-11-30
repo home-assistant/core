@@ -1307,7 +1307,7 @@ habluetooth==7.2.1
 hanna-cloud==0.0.7
 
 # homeassistant.components.harbor
-harbor-python==1.5.0
+harbor-python==1.7.0
 
 # homeassistant.components.cloud
 hass-nabucasa==2.9.0
