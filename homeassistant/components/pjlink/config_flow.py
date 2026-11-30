@@ -52,9 +52,7 @@ class PJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                return self.async_create_entry(
-                    title=projector_name or user_input[CONF_HOST], data=user_input
-                )
+                return self.async_create_entry(title=projector_name, data=user_input)
             finally:
                 await client.close()
 
