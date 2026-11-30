@@ -1,5 +1,6 @@
 """Common fixtures for AnyList tests."""
 
+import asyncio
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -81,7 +82,16 @@ def mock_anylist_client_fixture() -> Generator[MagicMock]:
             user_locale=USER_LOCALE,
         )
     )
-    client.load = AsyncMock(return_value=client.state)
+    client.ready = asyncio.Event()
+    client.realtime.connected = asyncio.Event()
+
+    async def load(*, realtime: bool, load_tag_data: bool) -> AnyListState:
+        client.ready.set()
+        if realtime:
+            client.realtime.connected.set()
+        return client.state
+
+    client.load = AsyncMock(side_effect=load)
     client.refresh = AsyncMock(return_value=client.state)
     client.flush = AsyncMock()
     client.close = AsyncMock()
