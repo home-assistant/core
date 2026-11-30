@@ -1456,7 +1456,8 @@ async def test_options_climate_sections(hass: HomeAssistant) -> None:
         options={
             "name": "My template",
             "template_type": "climate",
-            "hvac_modes": "{{ ['off', 'heat'] }}",
+            "hvac_modes": "{{ ['off', 'heat', 'cool'] }}",
+            "hvac_mode": "{{ 'heat' }}",
             "set_hvac_mode": [],
             "target_temperature": "{{ 20 }}",
             "set_temperature": [],
@@ -1470,6 +1471,11 @@ async def test_options_climate_sections(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
+    state = hass.states.get("climate.my_template")
+    assert state.state == "heat"
+    assert state.attributes["temperature"] == 20
+    assert state.attributes["min_temp"] == 5.0
+
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     hvac_mode_section = result["data_schema"].schema["hvac_mode_options"]
@@ -1479,7 +1485,7 @@ async def test_options_climate_sections(hass: HomeAssistant) -> None:
     assert temperature_section.options == {"collapsed": True}
     assert (
         get_schema_suggested_value(hvac_mode_section.schema.schema, "hvac_modes")
-        == "{{ ['off', 'heat'] }}"
+        == "{{ ['off', 'heat', 'cool'] }}"
     )
     assert (
         get_schema_suggested_value(temperature_section.schema.schema, "min_temperature")
@@ -1491,6 +1497,7 @@ async def test_options_climate_sections(hass: HomeAssistant) -> None:
         user_input={
             "hvac_mode_options": {
                 "hvac_modes": "{{ ['off', 'cool'] }}",
+                "hvac_mode": "{{ 'cool' }}",
                 "set_hvac_mode": [],
             },
             "temperature_options": {
@@ -1504,10 +1511,19 @@ async def test_options_climate_sections(hass: HomeAssistant) -> None:
         "name": "My template",
         "template_type": "climate",
         "hvac_modes": "{{ ['off', 'cool'] }}",
+        "hvac_mode": "{{ 'cool' }}",
         "set_hvac_mode": [],
         "target_temperature": "{{ 21 }}",
         "set_temperature": [],
     }
+    await hass.async_block_till_done()
+
+    # The entry is reloaded with the edited options
+    state = hass.states.get("climate.my_template")
+    assert state.state == "cool"
+    assert state.attributes["temperature"] == 21
+    # The cleared min temperature falls back to the default
+    assert state.attributes["min_temp"] == 7.0
 
 
 LIGHT_OPTIONS = {
