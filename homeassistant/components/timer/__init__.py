@@ -14,7 +14,11 @@ from homeassistant.const import (
     SERVICE_RELOAD,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers import (
+    collection,
+    config_validation as cv,
+    device_registry as dr,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
@@ -146,10 +150,17 @@ class TimerStorageCollection(collection.DictStorageCollection):
 
     CREATE_UPDATE_SCHEMA = probatio.Schema(STORAGE_FIELDS)
 
+    def _validate_device_id(self, data: dict) -> None:
+        if (device_id := data.get(CONF_DEVICE_ID)) is not None and (
+            dr.async_get(self.hass).async_get(device_id) is None
+        ):
+            raise ValueError(f"Device {device_id} does not exist")
+
     @override
     async def _process_create_data(self, data: dict) -> dict:
         """Validate the config is valid."""
         data = self.CREATE_UPDATE_SCHEMA(data)
+        self._validate_device_id(data)
         # make duration JSON serializeable
         data[CONF_DURATION] = _format_timedelta(data[CONF_DURATION])
         return data
@@ -163,7 +174,9 @@ class TimerStorageCollection(collection.DictStorageCollection):
     @override
     async def _update_data(self, item: dict, update_data: dict) -> dict:
         """Return a new updated data object."""
-        data = {CONF_ID: item[CONF_ID]} | self.CREATE_UPDATE_SCHEMA(update_data)
+        validated_data = self.CREATE_UPDATE_SCHEMA(update_data)
+        self._validate_device_id(validated_data)
+        data = {CONF_ID: item[CONF_ID]} | validated_data
         if CONF_DEVICE_ID not in update_data and CONF_DEVICE_ID in item:
             data[CONF_DEVICE_ID] = item[CONF_DEVICE_ID]
         # make duration JSON serializeable

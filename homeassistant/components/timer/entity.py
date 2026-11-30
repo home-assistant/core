@@ -16,6 +16,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     collection,
     config_validation as cv,
+    device_registry as dr,
     entity_registry as er,
 )
 from homeassistant.helpers.event import async_track_point_in_utc_time
@@ -138,8 +139,14 @@ class Timer(collection.CollectionEntity, RestoreEntity):
         """Assign the entity to the configured device, if one is set."""
         if CONF_DEVICE_ID not in self._config or self.registry_entry is None:
             return
+        device_id = self._config[CONF_DEVICE_ID]
+        if (
+            device_id is not None
+            and dr.async_get(self.hass).async_get(device_id) is None
+        ):
+            return
         er.async_get(self.hass).async_update_entity(
-            self.registry_entry.entity_id, device_id=self._config[CONF_DEVICE_ID]
+            self.registry_entry.entity_id, device_id=device_id
         )
 
     @override

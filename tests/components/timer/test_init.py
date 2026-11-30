@@ -212,6 +212,65 @@ async def test_ws_create_with_device_id_links_entity_to_device(
     await restored_collection.async_load()
     assert restored_collection.data["new_timer"][CONF_DEVICE_ID] == device.id
 
+    await client.send_json(
+        {
+            "id": 3,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+            CONF_DEVICE_ID: "deleted-device",
+        }
+    )
+    resp = await client.receive_json()
+    assert not resp["success"]
+
+    await client.send_json(
+        {
+            "id": 4,
+            "type": f"{DOMAIN}/update",
+            f"{DOMAIN}_id": "new_timer",
+            CONF_NAME: "New Timer",
+            CONF_DEVICE_ID: None,
+        }
+    )
+    resp = await client.receive_json()
+    assert resp["success"]
+    assert resp["result"][CONF_DEVICE_ID] is None
+    entity_entry = entity_registry.async_get("timer.new_timer")
+    assert entity_entry is not None
+    assert entity_entry.device_id is None
+
+
+async def test_stale_device_id_does_not_prevent_startup(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a stale device ID in storage does not prevent timer setup."""
+    hass_storage[DOMAIN] = {
+        "key": DOMAIN,
+        "version": 1,
+        "data": {
+            "items": [
+                {
+                    CONF_ID: "stale_device",
+                    CONF_NAME: "Stale device timer",
+                    CONF_DURATION: "0:00:00",
+                    CONF_RESTORE: False,
+                    CONF_DEVICE_ID: "deleted-device",
+                }
+            ]
+        },
+    }
+
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done()
+
+    assert hass.states.get("timer.stale_device_timer") is not None
+    entity_entry = entity_registry.async_get("timer.stale_device_timer")
+    assert entity_entry is not None
+    assert entity_entry.device_id is None
+
 
 @pytest.mark.freeze_time("2023-06-05 17:47:50")
 async def test_methods_and_events(hass: HomeAssistant) -> None:
