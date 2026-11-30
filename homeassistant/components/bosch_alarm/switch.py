@@ -9,6 +9,7 @@ from bosch_alarm_mode2.connection import NackError
 from bosch_alarm_mode2.panel import Door
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -176,6 +177,7 @@ class PanelOutputEntity(BoschAlarmOutputEntity, SwitchEntity):
 class PanelPointBypassEntity(BoschAlarmPointEntity, SwitchEntity):
     """A switch entity to bypass a point on a bosch alarm panel."""
 
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "bypassed"
 
     def __init__(
