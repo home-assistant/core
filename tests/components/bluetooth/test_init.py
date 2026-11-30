@@ -62,7 +62,7 @@ from homeassistant.components.bluetooth.match import (
     SERVICE_UUID,
     BluetoothCallbackMatcher,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     CONF_SOURCE,
     EVENT_HOMEASSISTANT_STARTED,
@@ -3779,3 +3779,95 @@ async def test_fix_incorrect_mac_remote_scanner_config_entry(
     assert not hass.config_entries.async_entry_for_domain_unique_id(
         "bluetooth", scanner.source
     )
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_remote_scanner_enabled(hass: HomeAssistant) -> None:
+    """Test the Bluetooth entry of a remote scanner decides if it is enabled."""
+    source_entry = MockConfigEntry(domain="test")
+    source_entry.add_to_hass(hass)
+    # A missing entry counts as enabled
+    assert bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:FF", source_entry.entry_id
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_SOURCE: "AA:BB:CC:DD:EE:FF",
+            CONF_SOURCE_DOMAIN: "test",
+            CONF_SOURCE_MODEL: "test",
+            CONF_SOURCE_CONFIG_ENTRY_ID: source_entry.entry_id,
+        },
+        unique_id="AA:BB:CC:DD:EE:FF",
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    assert not bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:FF", source_entry.entry_id
+    )
+    # The source entry ID finds an entry with an outdated address
+    assert not bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:AA", source_entry.entry_id
+    )
+    assert bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:AA", "other_entry_id"
+    )
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    assert bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:FF", source_entry.entry_id
+    )
+
+
+@pytest.mark.parametrize(
+    "source_state",
+    [ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS],
+)
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_toggle_remote_scanner_entry_reloads_source(
+    hass: HomeAssistant, source_state: ConfigEntryState
+) -> None:
+    """Test toggling a remote scanner entry reloads the source entry."""
+    source_entry = MockConfigEntry(domain="test", state=source_state)
+    source_entry.add_to_hass(hass)
+    connector = HaBluetoothConnector(
+        MockBleakClient, "mock_bleak_client", lambda: False
+    )
+    scanner = FakeRemoteScanner("AA:BB:CC:DD:EE:FF", "esp32", connector, True)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_SOURCE: scanner.source,
+            CONF_SOURCE_DOMAIN: "test",
+            CONF_SOURCE_MODEL: "test",
+            CONF_SOURCE_CONFIG_ENTRY_ID: source_entry.entry_id,
+        },
+        unique_id=scanner.source,
+    )
+    entry.add_to_hass(hass)
+    unregister = bluetooth.async_register_scanner(hass, scanner)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload_mock:
+        # The source entry already runs the scanner
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        reload_mock.assert_not_called()
+
+        await hass.config_entries.async_set_disabled_by(
+            entry.entry_id, ConfigEntryDisabler.USER
+        )
+        reload_mock.assert_called_once_with(source_entry.entry_id)
+        reload_mock.reset_mock()
+
+        # The source entry skipped the scanner while the entry was disabled
+        unregister()
+        await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        reload_mock.assert_called_once_with(source_entry.entry_id)
+        reload_mock.reset_mock()
+
+        # A plain unload does not reload the source entry
+        await hass.config_entries.async_unload(entry.entry_id)
+        reload_mock.assert_not_called()
