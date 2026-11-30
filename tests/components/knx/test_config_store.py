@@ -260,13 +260,8 @@ def areas(
         ),
         pytest.param(
             {"area_from_space": "R-5"},
-            ("Living room", "ground_floor"),
-            id="existing_area_without_floor_on_existing_floor",
-        ),
-        pytest.param(
-            {"area_from_space": "R-6"},
-            ("Bedroom", None),
-            id="existing_area_without_floor_on_missing_floor",
+            ("Living room", None),
+            id="existing_area_without_floor_stays_without_floor",
         ),
         pytest.param(
             {"area_from_space": "R-4"}, ("Garden", None), id="new_area_without_floor"

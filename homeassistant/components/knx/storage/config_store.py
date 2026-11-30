@@ -98,19 +98,17 @@ class EntityRegistryOptions(TypedDict, total=False):
 def _async_get_or_create_area(hass: HomeAssistant, name: str, floor: str | None) -> str:
     """Return the id of the area of this name, creating it if missing.
 
-    Floors are never created - HA floors may be named differently than in ETS.
-    A new area, or an existing one without a floor, is put on the floor of this
-    name if it exists. An area with a floor keeps it.
+    An existing area is returned unchanged. A new area is put on the floor of
+    this name if it exists; floors are never created, as HA floors may be named
+    differently than in ETS.
     """
-    floor_entry = fr.async_get(hass).async_get_floor_by_name(floor) if floor else None
-    floor_id = floor_entry.floor_id if floor_entry else None
     area_registry = ar.async_get(hass)
-    if (area := area_registry.async_get_area_by_name(name)) is None:
-        return area_registry.async_create(name, floor_id=floor_id).id
-    if area.floor_id is None and floor_id is not None:
-        # areas from onboarding, eg. "Living room", have no floor
-        area_registry.async_update(area.id, floor_id=floor_id)
-    return area.id
+    if (area := area_registry.async_get_area_by_name(name)) is not None:
+        return area.id
+    floor_entry = fr.async_get(hass).async_get_floor_by_name(floor) if floor else None
+    return area_registry.async_create(
+        name, floor_id=floor_entry.floor_id if floor_entry else None
+    ).id
 
 
 def to_storage_dict(data: KnxEntityData[Any]) -> dict[str, Any]:
