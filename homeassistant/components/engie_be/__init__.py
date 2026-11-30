@@ -129,6 +129,11 @@ class EngieBeRuntimeData:
 type EngieBeConfigEntry = ConfigEntry[EngieBeRuntimeData]
 
 
+def _is_loaded(entry: EngieBeConfigEntry) -> bool:
+    """Return whether the entry is loaded."""
+    return entry.state is ConfigEntryState.LOADED
+
+
 def _needs_epex(households: Iterable[EngieBeHouseholdCoordinators]) -> bool:
     """Return whether any of the households has or might have a dynamic tariff."""
     return any(household.is_dynamic is not False for household in households)
@@ -317,15 +322,15 @@ async def _async_add_households(
     except ConfigEntryAuthFailed:
         entry.async_start_reauth(hass)
         return
-    if entry.state is not ConfigEntryState.LOADED:
+    if not _is_loaded(entry):
         return
     if _needs_epex(households.values()):
         epex = runtime_data.epex or EngieBeEpexCoordinator(
             hass, entry, runtime_data.client
         )
         await epex.async_refresh()
-        if entry.state is not ConfigEntryState.LOADED:
-            return  # type: ignore[unreachable]
+        if not _is_loaded(entry):
+            return
         runtime_data.epex = epex
     runtime_data.households.update(households)
     runtime_data.async_notify_households_changed()
@@ -367,7 +372,7 @@ def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) ->
                 _async_stop_tariff_retry(runtime_data)
                 entry.async_start_reauth(hass)
                 return
-            if entry.state is not ConfigEntryState.LOADED:
+            if not _is_loaded(entry):
                 return
             epex = runtime_data.epex
             if TYPE_CHECKING:
@@ -376,8 +381,8 @@ def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) ->
                 households[ban].is_dynamic = is_dynamic
             if any(results):
                 await epex.async_request_refresh()
-                if entry.state is not ConfigEntryState.LOADED:
-                    return  # type: ignore[unreachable]
+                if not _is_loaded(entry):
+                    return
                 runtime_data.async_notify_households_changed()
             if any(household.is_dynamic is None for household in households.values()):
                 return
@@ -400,7 +405,7 @@ def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) ->
 
 def _raise_if_not_loaded(entry: EngieBeConfigEntry) -> None:
     """Refuse a device removal while the entry is not loaded."""
-    if entry.state is not ConfigEntryState.LOADED:
+    if not _is_loaded(entry):
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="remove_device_not_loaded"
         )
