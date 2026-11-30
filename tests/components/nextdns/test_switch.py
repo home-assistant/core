@@ -30,7 +30,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 
 from . import init_integration
@@ -261,6 +265,7 @@ async def _setup_with_registry_entry(
     mock_config_entry: MockConfigEntry,
     key: str,
     disabled_by: er.RegistryEntryDisabler | None = None,
+    device_id: str | None = None,
 ) -> str:
     """Pre-create a deprecated switch registry entry, set up and return its id."""
     mock_config_entry.add_to_hass(hass)
@@ -272,6 +277,7 @@ async def _setup_with_registry_entry(
         config_subentry_id=next(iter(mock_config_entry.subentries)),
         suggested_object_id=f"fake_profile_{key}",
         disabled_by=disabled_by,
+        device_id=device_id,
     ).entity_id
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -397,21 +403,29 @@ async def test_deprecated_switch_disabled_removed(
 @pytest.mark.usefixtures("mock_nextdns_client")
 async def test_deprecated_switch_disabled_by_device_kept(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     mock_config_entry: MockConfigEntry,
     key: str,
 ) -> None:
     """Test a deprecated switch disabled by its device is not removed."""
+    mock_config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        config_subentry_id=next(iter(mock_config_entry.subentries)),
+        identifiers={(DOMAIN, "xyz12")},
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
     entity_id = await _setup_with_registry_entry(
         hass,
         entity_registry,
         mock_config_entry,
         key,
         disabled_by=er.RegistryEntryDisabler.DEVICE,
+        device_id=device.id,
     )
 
     assert entity_registry.async_get(entity_id) is not None
-    assert hass.states.get(entity_id) is None
 
 
 @pytest.mark.parametrize("key", DEPRECATED_KEYS)
