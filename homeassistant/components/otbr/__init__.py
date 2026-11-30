@@ -4,12 +4,17 @@ import logging
 
 import aiohttp
 import python_otbr_api
+from python_otbr_api.tlv_parser import MeshcopTLVType
 
 from homeassistant.components.homeassistant_hardware.helpers import (
     async_notify_firmware_info,
     async_register_firmware_info_provider,
 )
-from homeassistant.components.thread import async_add_dataset, async_get_dataset_lock
+from homeassistant.components.thread import (
+    async_add_dataset,
+    async_get_dataset_lock,
+    async_get_propagation_windows,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryError,
@@ -26,6 +31,8 @@ from .types import OTBRConfigEntry
 from .util import (
     GetBorderAgentIdNotSupported,
     OTBRData,
+    async_read_back_later,
+    parse_dataset,
     update_issues,
     update_unique_id,
 )
@@ -100,6 +107,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
                 preferred_border_agent_id=border_agent_id.hex(),
                 preferred_extended_address=extended_address.hex(),
             )
+
+    # A change of the network, one written before a restart too, may still
+    # be spreading: the router runs it once the window closes.
+    if dataset_tlvs and (
+        xpan := parse_dataset(dataset_tlvs).get(MeshcopTLVType.EXTPANID)
+    ):
+        extended_pan_id = str(xpan).lower()
+        windows = await async_get_propagation_windows(hass)
+        if remaining := windows.seconds_left(extended_pan_id):
+            entry.async_on_unload(async_read_back_later(hass, otbrdata, remaining))
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     entry.runtime_data = otbrdata
