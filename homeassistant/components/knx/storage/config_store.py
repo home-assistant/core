@@ -16,12 +16,16 @@ from typing import (
     override,
 )
 
-from probatio import Key
+from probatio import Invalid, Key
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PLATFORM, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    entity_registry as er,
+    floor_registry as fr,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util.ulid import ulid_now
 
@@ -36,8 +40,11 @@ from .const import CONF_DATA, CONF_ENTITY
 from .entity_store_schema import KnxEntityData
 from .entity_store_validation import (
     EntityStoreValidationException,
+    validate_config_store_data,
     validate_entity_data,
 )
+from .entity_suggestions import async_get_suggested_areas
+from .entity_suggestions.const import SuggestedArea
 from .expose_controller import (
     ExposeConfig,
     KNXExposeStoreConfigModel,
@@ -75,6 +82,33 @@ class KNXConfigStoreModel(TypedDict):
     entities: KNXEntityStoreModel
     expose: KNXExposeStoreModel
     time_server: KNXTimeServerStoreModel
+
+
+class EntityRegistryOptions(TypedDict, total=False):
+    """Applied once to the registry entry of a new entity, not kept in the store."""
+
+    area_id: str
+    # identifier of a space of the project; its area is created if missing
+    area_from_space: str
+
+
+@callback
+def _async_get_or_create_area(hass: HomeAssistant, name: str, floor: str | None) -> str:
+    """Return the id of the area of this name, creating it on its floor if missing.
+
+    The floor of an existing area is kept.
+    """
+    area_registry = ar.async_get(hass)
+    if area := area_registry.async_get_area_by_name(name):
+        return area.id
+    floor_id: str | None = None
+    if floor is not None:
+        floor_registry = fr.async_get(hass)
+        floor_entry = floor_registry.async_get_floor_by_name(
+            floor
+        ) or floor_registry.async_create(floor)
+        floor_id = floor_entry.floor_id
+    return area_registry.async_create(name, floor_id=floor_id).id
 
 
 def to_storage_dict(data: KnxEntityData[Any]) -> dict[str, Any]:
@@ -293,10 +327,61 @@ class KNXConfigStore:
             )
         return validated
 
+    async def validate_registry_options(
+        self, options: EntityRegistryOptions, data: KnxEntityData[Any]
+    ) -> str | SuggestedArea | None:
+        """Return the area id, or the suggested area to get or create, for a new entity.
+
+        Raise EntityStoreValidationException if the options can't be applied.
+        """
+        suggested_areas: dict[str, SuggestedArea] = {}
+        if "area_from_space" in options:
+            suggested_areas = await async_get_suggested_areas(
+                self.hass, self.hass.data[KNX_MODULE_KEY]
+            )
+        return validate_config_store_data(
+            partial(self._registry_area, data, suggested_areas), dict(options)
+        )
+
+    def _registry_area(
+        self,
+        data: KnxEntityData[Any],
+        suggested_areas: dict[str, SuggestedArea],
+        options: dict[str, Any],
+    ) -> str | SuggestedArea | None:
+        """Return the area of the registry options or raise probatio.Invalid."""
+        area: str | SuggestedArea | None = None
+        if (area_id := options.get("area_id")) is not None:
+            if ar.async_get(self.hass).async_get_area(area_id) is None:
+                raise Invalid(f"Area {area_id} not found", path=["registry", "area_id"])
+            area = area_id
+        elif (space_id := options.get("area_from_space")) is not None:
+            if (area := suggested_areas.get(space_id)) is None:
+                raise Invalid(
+                    f"Space {space_id} has no area",
+                    path=["registry", "area_from_space"],
+                )
+        entity = data.entity
+        if area is not None and entity.device_info is not None and not entity.name:
+            # the entity registry refuses an own area for the main entity of a device
+            raise Invalid(
+                "An entity without a name of its own takes the area of its device",
+                path=["registry"],
+            )
+        return area
+
     async def create_entity(
-        self, platform: Platform, data: KnxEntityData[Any]
+        self,
+        platform: Platform,
+        data: KnxEntityData[Any],
+        registry_options: EntityRegistryOptions | None = None,
     ) -> str | None:
-        """Create a new entity."""
+        """Create a new entity.
+
+        Raise EntityStoreValidationException before anything is created if the
+        registry options can't be applied.
+        """
+        area = await self.validate_registry_options(registry_options or {}, data)
         platform_controller = self._platform_controllers[platform]
         unique_id = f"knx_es_{ulid_now()}"
         await platform_controller.create_entity(unique_id, data)
@@ -307,7 +392,17 @@ class KNXConfigStore:
         await self._store.async_save(self.data)
 
         entity_registry = er.async_get(self.hass)
-        return entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
+        entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
+        if entity_id is not None and area is not None:
+            area_id = (
+                area
+                if isinstance(area, str)
+                else _async_get_or_create_area(self.hass, area["name"], area["floor"])
+            )
+            # an area deleted meanwhile is left out, as deleting it clears it anyway
+            if ar.async_get(self.hass).async_get_area(area_id):
+                entity_registry.async_update_entity(entity_id, area_id=area_id)
+        return entity_id
 
     @callback
     def get_entity_config(self, entity_id: str) -> dict[str, Any]:

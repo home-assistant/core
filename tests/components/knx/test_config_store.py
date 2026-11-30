@@ -17,6 +17,7 @@ from homeassistant.components.knx.const import (
     REPAIR_ISSUE_EXPOSE_VALIDATION_ERROR,
     REPAIR_ISSUE_TIME_SERVER_VALIDATION_ERROR,
 )
+from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
 from homeassistant.components.knx.storage.config_store import (
     STORAGE_KEY as KNX_CONFIG_STORAGE_KEY,
     KNXConfigStore,
@@ -167,38 +168,79 @@ SWITCH_ENTITY_DATA = {
 }
 
 
+def _space(type_: str, identifier: str, name: str, *spaces: dict) -> dict[str, Any]:
+    return {
+        "type": type_,
+        "identifier": identifier,
+        "name": name,
+        "spaces": {space["identifier"]: space for space in spaces},
+    }
+
+
 @pytest.fixture
-def areas(area_registry: ar.AreaRegistry, floor_registry: fr.FloorRegistry) -> None:
-    """Create the area "Kitchen" on the first floor, and an empty ground floor."""
+def areas(
+    area_registry: ar.AreaRegistry,
+    floor_registry: fr.FloorRegistry,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Create the area "Kitchen" on the first floor, an empty ground floor and a project."""
     first_floor = floor_registry.async_create("First floor")
     floor_registry.async_create("Ground floor")
     area_registry.async_create("Kitchen", floor_id=first_floor.floor_id)
+    hass_storage[KNX_PROJECT_STORAGE_KEY] = {
+        "version": 1,
+        "data": {
+            "info": {
+                "xknxproject_version": "3.11.1",
+                "group_address_style": "ThreeLevel",
+            },
+            "group_addresses": {},
+            "devices": {},
+            "communication_objects": {},
+            "locations": {
+                "B-1": _space(
+                    "Building",
+                    "B-1",
+                    "House",
+                    _space(
+                        "Floor",
+                        "F-0",
+                        "Ground floor",
+                        _space("Room", "R-1", "kitchen"),
+                        _space("Room", "R-2", "Bath"),
+                    ),
+                    _space(
+                        "Floor", "F-2", "Second floor", _space("Room", "R-3", "Attic")
+                    ),
+                    _space("Room", "R-4", "Garden"),
+                )
+            },
+        },
+    }
 
 
 @pytest.mark.usefixtures("areas")
 @pytest.mark.parametrize(
-    ("area", "expected"),
+    ("registry", "expected"),
     [
         pytest.param({"area_id": "kitchen"}, ("Kitchen", "first_floor"), id="area_id"),
         pytest.param(
-            {"suggested_area": {"name": "kitchen", "floor": "Ground floor"}},
+            {"area_from_space": "R-1"},
             ("Kitchen", "first_floor"),
             id="existing_area_keeps_its_floor",
         ),
         pytest.param(
-            {"suggested_area": {"name": "Bath", "floor": "ground floor"}},
+            {"area_from_space": "R-2"},
             ("Bath", "ground_floor"),
             id="new_area_on_existing_floor",
         ),
         pytest.param(
-            {"suggested_area": {"name": "Attic", "floor": "Second floor"}},
+            {"area_from_space": "R-3"},
             ("Attic", "second_floor"),
             id="new_area_on_new_floor",
         ),
         pytest.param(
-            {"suggested_area": {"name": "Garden", "floor": None}},
-            ("Garden", None),
-            id="new_area_without_floor",
+            {"area_from_space": "R-4"}, ("Garden", None), id="new_area_without_floor"
         ),
     ],
 )
@@ -208,7 +250,7 @@ async def test_create_entity_area(
     hass_ws_client: WebSocketGenerator,
     area_registry: ar.AreaRegistry,
     entity_registry: er.EntityRegistry,
-    area: dict[str, Any],
+    registry: dict[str, str],
     expected: tuple[str, str | None],
 ) -> None:
     """Test an entity is created in an existing or a new area."""
@@ -220,7 +262,7 @@ async def test_create_entity_area(
             "type": "knx/create_entity",
             "platform": Platform.SWITCH,
             "data": SWITCH_ENTITY_DATA,
-            **area,
+            "registry": registry,
         }
     )
     res = await client.receive_json()
@@ -231,34 +273,95 @@ async def test_create_entity_area(
 
 
 @pytest.mark.usefixtures("areas")
+@pytest.mark.parametrize("command", ["knx/validate_entity", "knx/create_entity"])
 @pytest.mark.parametrize(
-    ("area", "error_code"),
+    ("registry", "path"),
     [
-        pytest.param({"area_id": "unknown"}, "not_found", id="unknown_area_id"),
         pytest.param(
-            {"area_id": "kitchen", "suggested_area": {"name": "Bath"}},
-            "invalid_format",
-            id="area_id_and_suggested_area",
+            {"area_id": "unknown"}, ["registry", "area_id"], id="unknown_area_id"
         ),
         pytest.param(
-            {"suggested_area": {"name": " "}}, "invalid_format", id="empty_name"
+            {"area_from_space": "unknown"},
+            ["registry", "area_from_space"],
+            id="unknown_space",
         ),
         pytest.param(
-            {"suggested_area": {"name": "Bath", "floor": ""}},
-            "invalid_format",
-            id="empty_floor",
+            {"area_from_space": "F-0"},
+            ["registry", "area_from_space"],
+            id="space_without_area",
         ),
     ],
 )
-async def test_create_entity_area_error(
+async def test_entity_area_invalid(
     hass: HomeAssistant,
     knx: KNXTestKit,
     hass_ws_client: WebSocketGenerator,
     hass_storage: dict[str, Any],
-    area: dict[str, Any],
-    error_code: str,
+    command: str,
+    registry: dict[str, str],
+    path: list[str],
 ) -> None:
-    """Test no entity is created for an invalid area."""
+    """Test an area that can't be set is a validation error, and nothing is created."""
+    await knx.setup_integration()
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": command,
+            "platform": Platform.SWITCH,
+            "data": SWITCH_ENTITY_DATA,
+            "registry": registry,
+        }
+    )
+    res = await client.receive_json()
+    assert res["success"], res
+    assert not res["result"]["success"]
+    assert res["result"]["errors"][0]["path"] == path
+    assert KNX_CONFIG_STORAGE_KEY not in hass_storage
+
+
+@pytest.mark.usefixtures("areas")
+async def test_validate_entity_area(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """Test validating an entity with an area creates nothing."""
+    await knx.setup_integration()
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "knx/validate_entity",
+            "platform": Platform.SWITCH,
+            "data": SWITCH_ENTITY_DATA,
+            "registry": {"area_from_space": "R-2"},
+        }
+    )
+    res = await client.receive_json()
+    assert res["success"], res
+    assert res["result"] == {"success": True, "entity_id": None}
+    assert area_registry.async_get_area_by_name("Bath") is None
+
+
+@pytest.mark.parametrize(
+    "registry",
+    [
+        pytest.param(
+            {"area_id": "kitchen", "area_from_space": "R-2"},
+            id="area_id_and_area_from_space",
+        ),
+        pytest.param({"name": "Bath"}, id="unknown_key"),
+    ],
+)
+async def test_create_entity_registry_invalid_format(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_ws_client: WebSocketGenerator,
+    registry: dict[str, str],
+) -> None:
+    """Test registry options knx/create_entity doesn't accept."""
     await knx.setup_integration()
     client = await hass_ws_client(hass)
 
@@ -267,24 +370,47 @@ async def test_create_entity_area_error(
             "type": "knx/create_entity",
             "platform": Platform.SWITCH,
             "data": SWITCH_ENTITY_DATA,
-            **area,
+            "registry": registry,
         }
     )
     res = await client.receive_json()
     assert not res["success"]
-    assert res["error"]["code"] == error_code
-    assert KNX_CONFIG_STORAGE_KEY not in hass_storage
+    assert res["error"]["code"] == "invalid_format"
+
+
+async def test_update_entity_has_no_registry(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_ws_client: WebSocketGenerator,
+    create_ui_entity: KnxEntityGenerator,
+) -> None:
+    """Test knx/update_entity doesn't accept registry options."""
+    await knx.setup_integration()
+    entity = await create_ui_entity(
+        Platform.SWITCH, SWITCH_ENTITY_DATA["knx"], SWITCH_ENTITY_DATA["entity"]
+    )
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "knx/update_entity",
+            "entity_id": entity.entity_id,
+            "platform": Platform.SWITCH,
+            "data": SWITCH_ENTITY_DATA,
+            "registry": {"area_id": "kitchen"},
+        }
+    )
+    res = await client.receive_json()
+    assert not res["success"]
+    assert res["error"]["code"] == "invalid_format"
 
 
 @pytest.mark.usefixtures("areas")
 @pytest.mark.parametrize(
-    "area",
+    "registry",
     [
         pytest.param({"area_id": "kitchen"}, id="area_id"),
-        pytest.param(
-            {"suggested_area": {"name": "Bath", "floor": "Second floor"}},
-            id="suggested_area",
-        ),
+        pytest.param({"area_from_space": "R-3"}, id="area_from_space"),
     ],
 )
 async def test_create_entity_area_of_device_entity(
@@ -294,7 +420,7 @@ async def test_create_entity_area_of_device_entity(
     hass_storage: dict[str, Any],
     area_registry: ar.AreaRegistry,
     floor_registry: fr.FloorRegistry,
-    area: dict[str, Any],
+    registry: dict[str, str],
 ) -> None:
     """Test an entity named after its device can't get an area of its own."""
     await knx.setup_integration()
@@ -311,15 +437,16 @@ async def test_create_entity_area_of_device_entity(
                 "entity": {"device_info": device_info},
                 "knx": {"ga_switch": {"write": "1/2/3"}},
             },
-            **area,
+            "registry": registry,
         }
     )
     res = await client.receive_json()
-    assert not res["success"]
-    assert res["error"]["code"] == "invalid_format"
+    assert res["success"], res
+    assert not res["result"]["success"]
+    assert res["result"]["errors"][0]["path"] == ["registry"]
     # the request leaves nothing behind
     assert KNX_CONFIG_STORAGE_KEY not in hass_storage
-    assert area_registry.async_get_area_by_name("Bath") is None
+    assert area_registry.async_get_area_by_name("Attic") is None
     assert floor_registry.async_get_floor_by_name("Second floor") is None
 
 
@@ -334,19 +461,24 @@ async def test_create_entity_area_deleted_meanwhile(
     kitchen = area_registry.async_create("Kitchen")
     await knx.setup_integration()
     client = await hass_ws_client(hass)
-    create_entity = KNXConfigStore.create_entity
+    validate_registry_options = KNXConfigStore.validate_registry_options
 
-    async def _delete_area_first(self: KNXConfigStore, *args: Any) -> str | None:
+    async def _delete_area_after_validation(
+        self: KNXConfigStore, *args: Any
+    ) -> str | None:
+        result = await validate_registry_options(self, *args)
         area_registry.async_delete(kitchen.id)
-        return await create_entity(self, *args)
+        return result
 
-    with patch.object(KNXConfigStore, "create_entity", _delete_area_first):
+    with patch.object(
+        KNXConfigStore, "validate_registry_options", _delete_area_after_validation
+    ):
         await client.send_json_auto_id(
             {
                 "type": "knx/create_entity",
                 "platform": Platform.SWITCH,
                 "data": SWITCH_ENTITY_DATA,
-                "area_id": kitchen.id,
+                "registry": {"area_id": kitchen.id},
             }
         )
         res = await client.receive_json()
@@ -355,13 +487,14 @@ async def test_create_entity_area_deleted_meanwhile(
     assert entity_registry.async_get(res["result"]["entity_id"]).area_id is None
 
 
+@pytest.mark.usefixtures("areas")
 async def test_create_entity_invalid_data_creates_no_area(
     hass: HomeAssistant,
     knx: KNXTestKit,
     hass_ws_client: WebSocketGenerator,
     area_registry: ar.AreaRegistry,
 ) -> None:
-    """Test a suggested area is not created when the entity data is invalid."""
+    """Test an area is not created when the entity data is invalid."""
     await knx.setup_integration()
     client = await hass_ws_client(hass)
 
@@ -370,13 +503,49 @@ async def test_create_entity_invalid_data_creates_no_area(
             "type": "knx/create_entity",
             "platform": Platform.SWITCH,
             "data": {"entity": {"name": "Test"}, "knx": {}},
-            "suggested_area": {"name": "Bath", "floor": "Ground floor"},
+            "registry": {"area_from_space": "R-2"},
         }
     )
     res = await client.receive_json()
     assert res["success"], res
     assert not res["result"]["success"]
     assert area_registry.async_get_area_by_name("Bath") is None
+
+
+@pytest.mark.usefixtures("areas")
+async def test_ws_get_suggested_areas(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test the suggested areas of the project are listed by space."""
+    await knx.setup_integration()
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "knx/get_suggested_areas"})
+    res = await client.receive_json()
+    assert res["success"], res
+    assert res["result"] == {
+        "R-1": {"name": "kitchen", "floor": "Ground floor", "area_id": "kitchen"},
+        "R-2": {"name": "Bath", "floor": "Ground floor", "area_id": None},
+        "R-3": {"name": "Attic", "floor": "Second floor", "area_id": None},
+        "R-4": {"name": "Garden", "floor": None, "area_id": None},
+    }
+
+
+async def test_ws_get_suggested_areas_without_project(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test there are no suggested areas without a project."""
+    await knx.setup_integration()
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "knx/get_suggested_areas"})
+    res = await client.receive_json()
+    assert res["success"], res
+    assert res["result"] == {}
 
 
 @pytest.mark.parametrize(

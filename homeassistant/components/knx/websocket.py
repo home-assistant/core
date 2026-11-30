@@ -23,12 +23,7 @@ from homeassistant.components.frontend import async_panel_exists
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import CONF_ENTITY_ID, CONF_PLATFORM, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import (
-    area_registry as ar,
-    config_validation as cv,
-    entity_registry as er,
-    floor_registry as fr,
-)
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
@@ -54,7 +49,10 @@ from .storage.entity_store_validation import (
     EntityStoreValidationSuccess,
     validate_entity_data,
 )
-from .storage.entity_suggestions import async_get_entity_suggestions
+from .storage.entity_suggestions import (
+    async_get_entity_suggestions,
+    async_get_suggested_areas,
+)
 from .storage.entity_suggestions.const import SuggestionFilter
 from .storage.expose_controller import validate_expose_data
 from .storage.serialize import get_serialized_schema
@@ -82,6 +80,7 @@ async def register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_knx_project)
     websocket_api.async_register_command(hass, ws_set_knx_project)
     websocket_api.async_register_command(hass, ws_get_entity_suggestions)
+    websocket_api.async_register_command(hass, ws_get_suggested_areas)
     websocket_api.async_register_command(hass, ws_validate_entity)
     websocket_api.async_register_command(hass, ws_create_entity)
     websocket_api.async_register_command(hass, ws_update_entity)
@@ -316,6 +315,20 @@ async def ws_get_entity_suggestions(
         ),
     )
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "knx/get_suggested_areas"})
+@websocket_api.async_response
+@provide_knx
+async def ws_get_suggested_areas(
+    hass: HomeAssistant,
+    knx: KNXModule,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    """Send the suggested area of each space of the project, by its identifier."""
+    connection.send_result(msg["id"], await async_get_suggested_areas(hass, knx))
 
 
 @websocket_api.require_admin
@@ -580,22 +593,37 @@ def ws_subscribe_telegram(
     connection.send_result(msg["id"])
 
 
+# applied once to the entity registry when an entity is created, never stored
+_REGISTRY_OPTIONS_SCHEMA: Final = {
+    probatio.Optional("registry"): {
+        probatio.Exclusive("area_id", "area"): str,
+        probatio.Exclusive("area_from_space", "area"): str,
+    }
+}
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "knx/validate_entity",
         **CREATE_ENTITY_BASE_SCHEMA,
+        **_REGISTRY_OPTIONS_SCHEMA,
     }
 )
-@callback
-def ws_validate_entity(
+@websocket_api.async_response
+@provide_knx
+async def ws_validate_entity(
     hass: HomeAssistant,
+    knx: KNXModule,
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Validate entity data."""
+    """Validate entity data and the registry options of a new entity."""
     try:
-        validate_entity_data(msg)
+        validated_data = validate_entity_data(msg)
+        await knx.config_store.validate_registry_options(
+            msg.get("registry", {}), validated_data[CONF_DATA]
+        )
     except EntityStoreValidationException as exc:
         connection.send_result(msg["id"], exc.validation_error)
         return
@@ -626,20 +654,12 @@ async def ws_get_schema(
     )
 
 
-_NON_EMPTY_NAME: Final = probatio.All(str, probatio.Strip, probatio.Length(min=1))
-
-
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "knx/create_entity",
         **CREATE_ENTITY_BASE_SCHEMA,
-        probatio.Exclusive("area_id", "area"): str,
-        # an area of the building structure to get or create, eg. from a suggestion
-        probatio.Exclusive("suggested_area", "area"): {
-            probatio.Required("name"): _NON_EMPTY_NAME,
-            probatio.Optional("floor"): probatio.Any(_NON_EMPTY_NAME, None),
-        },
+        **_REGISTRY_OPTIONS_SCHEMA,
     }
 )
 @websocket_api.async_response
@@ -651,71 +671,29 @@ async def ws_create_entity(
     msg: dict,
 ) -> None:
     """Create entity in entity store and load it."""
-    area_id: str | None = msg.get("area_id")
-    if area_id is not None and ar.async_get(hass).async_get_area(area_id) is None:
-        connection.send_error(
-            msg["id"], websocket_api.ERR_NOT_FOUND, f"Area {area_id} not found"
-        )
-        return
     try:
         validated_data = validate_entity_data(msg)
     except EntityStoreValidationException as exc:
         connection.send_result(msg["id"], exc.validation_error)
-        return
-    entity = validated_data[CONF_DATA].entity
-    if (
-        (area_id is not None or "suggested_area" in msg)
-        and entity.device_info is not None
-        and not entity.name
-    ):
-        # the entity registry refuses an own area for the main entity of a device
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_INVALID_FORMAT,
-            "An entity without a name of its own takes the area of its device",
-        )
         return
     try:
         entity_id = await knx.config_store.create_entity(
             # use validation result so defaults are applied
             validated_data[CONF_PLATFORM],
             validated_data[CONF_DATA],
+            msg.get("registry"),
         )
+    except EntityStoreValidationException as exc:
+        connection.send_result(msg["id"], exc.validation_error)
+        return
     except ConfigStoreException as err:
         connection.send_error(
             msg["id"], websocket_api.const.ERR_HOME_ASSISTANT_ERROR, str(err)
         )
         return
-    if entity_id is not None:
-        if suggested_area := msg.get("suggested_area"):
-            area_id = _async_get_or_create_area(
-                hass, suggested_area["name"], suggested_area.get("floor")
-            )
-        # an area deleted meanwhile is left out, as deleting it clears it anyway
-        if area_id is not None and ar.async_get(hass).async_get_area(area_id):
-            er.async_get(hass).async_update_entity(entity_id, area_id=area_id)
     connection.send_result(
         msg["id"], EntityStoreValidationSuccess(success=True, entity_id=entity_id)
     )
-
-
-@callback
-def _async_get_or_create_area(hass: HomeAssistant, name: str, floor: str | None) -> str:
-    """Return the id of the area of this name, creating it on its floor if missing.
-
-    The floor of an existing area is kept.
-    """
-    area_registry = ar.async_get(hass)
-    if area := area_registry.async_get_area_by_name(name):
-        return area.id
-    floor_id: str | None = None
-    if floor is not None:
-        floor_registry = fr.async_get(hass)
-        floor_entry = floor_registry.async_get_floor_by_name(
-            floor
-        ) or floor_registry.async_create(floor)
-        floor_id = floor_entry.floor_id
-    return area_registry.async_create(name, floor_id=floor_id).id
 
 
 @websocket_api.require_admin

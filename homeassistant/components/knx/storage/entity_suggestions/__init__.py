@@ -12,6 +12,7 @@ from .const import (
     EntitySuggestion,
     EntitySuggestionsResult,
     ProviderSuggestion,
+    SuggestedArea,
     SuggestionFilter,
 )
 from .existing_config import ExistingConfigSuggestionProvider
@@ -81,6 +82,16 @@ def _matches(suggestion: EntitySuggestion, suggestion_filter: SuggestionFilter) 
     return suggestion_filter.include_configured or not suggestion["existing_entity_ids"]
 
 
+async def async_get_suggested_areas(
+    hass: HomeAssistant, knx: KNXModule
+) -> dict[str, SuggestedArea]:
+    """The suggested area of each space of the project, by its identifier."""
+    project = await knx.project.get_knxproject()
+    if project is None:
+        return {}
+    return async_suggested_areas(hass, project.get("locations") or {})
+
+
 async def async_get_entity_suggestions(
     hass: HomeAssistant,
     knx: KNXModule,
@@ -95,10 +106,7 @@ async def async_get_entity_suggestions(
     """
     suggestion_filter = suggestion_filter or SuggestionFilter()
     entity_ids_by_group_address = _entity_ids_by_group_address(hass, knx)
-    project = await knx.project.get_knxproject()
-    suggested_areas = (
-        async_suggested_areas(hass, project.get("locations") or {}) if project else {}
-    )
+    suggested_areas = await async_get_suggested_areas(hass, knx)
     result = EntitySuggestionsResult(suggestions=[], providers={})
     for provider in SUGGESTION_PROVIDERS:
         provider_result = await provider.async_get_suggestions(hass, knx)
