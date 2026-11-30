@@ -33,11 +33,11 @@
       }
     },
     "switch": {
-      "notifications": {
-        "name": "Notifications"
-      },
       "motion_detection": {
         "name": "Motion detection"
+      },
+      "notifications": {
+        "name": "Notifications"
       },
       "privacy_mode": {
         "name": "Privacy mode"
@@ -59,11 +59,11 @@
     "light_failed": {
       "message": "Unable to switch the camera light."
     },
-    "notifications_failed": {
-      "message": "Unable to change the notifications at Bosch."
-    },
     "motion_detection_failed": {
       "message": "Unable to change the motion detection at Bosch."
+    },
+    "notifications_failed": {
+      "message": "Unable to change the notifications at Bosch."
     },
     "privacy_mode_failed": {
       "message": "Unable to change the privacy mode at Bosch."

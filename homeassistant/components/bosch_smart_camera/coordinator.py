@@ -370,6 +370,7 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             state,
             notifications_status="FOLLOW_CAMERA_SCHEDULE" if enabled else "ALWAYS_OFF",
         )
+        self.async_update_listeners()
 
     async def async_set_motion_detection(self, camera_id: str, enabled: bool) -> None:
         """Switch the motion detection of a camera and update the cached state."""
