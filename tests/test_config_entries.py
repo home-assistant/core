@@ -69,6 +69,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.discovery_flow import DiscoveryKey
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.json import json_dumps
+from homeassistant.helpers.registry import BaseRegistry
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -11357,6 +11358,7 @@ async def test_load_unique_id_collisions(
 
     manager = config_entries.ConfigEntries(hass, {})
     await manager.async_initialize()
+    await hass.async_block_till_done()
 
     loaded_entry_ids = ["a1", "b1", "b2", "c1", "d3", "f2", "g2", "e1"]
     assert manager.async_entry_ids() == loaded_entry_ids
@@ -11377,7 +11379,8 @@ async def test_load_unique_id_collisions(
     removed = [
         ("a2", "a1", "test", "uid"),
         ("a3", "a1", "test", "uid"),
-        ("d2", "d1", "test3", "uid"),
+        # The entry finally kept is named
+        ("d2", "d3", "test3", "uid"),
         ("d1", "d3", "test3", "uid"),
         ("d4", "d3", "test3", "uid"),
         ("f1", "f2", "test4", "uid"),
@@ -11444,6 +11447,7 @@ async def test_load_unique_id_collisions_backup_fails(
 
     manager = config_entries.ConfigEntries(hass, {})
     await manager.async_initialize()
+    await hass.async_block_till_done()
 
     assert manager.async_entry_ids() == ["a1"]
     assert "Saving file failed" in caplog.text
@@ -11467,12 +11471,13 @@ async def test_load_unique_id_collisions_backup_fails(
 async def test_load_unique_id_collisions_finish_at_start(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     issue_registry: ir.IssueRegistry,
     tmp_path: Path,
 ) -> None:
-    """Test registries are cleaned up and the issue is created at start."""
+    """Test colliding entries are backed up and removed at start."""
     hass.config.config_dir = str(tmp_path)
     (tmp_path / ".storage").mkdir()
     # Registry entries are created through config entries known to hass
@@ -11508,40 +11513,84 @@ async def test_load_unique_id_collisions_finish_at_start(
     }
     issue_id = "config_entry_unique_id_collisions_removed_20261103123456"
 
+    backup_path = (
+        tmp_path / ".storage" / "core.config_entries.unique_id_collisions."
+        "20261103123456.json"
+    )
+
     hass.set_state(CoreState.not_running)
     manager = config_entries.ConfigEntries(hass, {})
     await manager.async_initialize()
+    await hass.async_block_till_done()
 
-    # The registries may not be loaded yet, nothing is cleaned up or saved
+    # Loading without starting, like the check_config script, changes nothing
     assert manager.async_entry_ids() == ["a1"]
+    assert not backup_path.exists()
+    assert "has the same unique id" not in caplog.text
     assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id) is None
     for device_id, *entity_ids in registry_entries.values():
         assert device_registry.async_get(device_id) is not None
         for entity_id in entity_ids:
             assert entity_registry.async_get(entity_id) is not None
+
+    # A save before start keeps the removed entry in the store
+    manager.async_update_entry(manager.async_get_entry("a1"), title="New title")
     await flush_store(manager._store)
-    assert [
-        entry["entry_id"]
-        for entry in hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
-    ] == ["a1", "a2"]
+    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a1", "a2"]
+    assert saved_entries[1] == _stored_entry("a2", "test", "uid")
 
-    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
-    await hass.async_block_till_done()
+    # Registry saves are no-ops in tests, record what each save would write
+    registry_saves = []
 
+    async def _async_save(registry: BaseRegistry) -> None:
+        stored = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+        registry_saves.append(
+            (
+                registry._store.key,
+                [entry["entry_id"] for entry in stored],
+                issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id)
+                is not None,
+                device_registry.async_get(registry_entries["a2"][0]) is None,
+                [
+                    entity_id
+                    for entity_id in registry_entries["a2"][1:]
+                    if entity_registry.async_get(entity_id)
+                ],
+            )
+        )
+
+    hass.set_state(CoreState.starting)
+    with patch.object(
+        BaseRegistry, "async_save", autospec=True, side_effect=_async_save
+    ):
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+        await hass.async_block_till_done()
+
+    assert json_loads(backup_path.read_text()) == {
+        "entries": [_stored_entry("a2", "test", "uid")]
+    }
+    assert "Config entry 'Title a2' (a2) of integration test was removed" in (
+        caplog.text
+    )
     assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id)
     device_id, *entity_ids = registry_entries["a1"]
     assert device_registry.async_get(device_id) is not None
     for entity_id in entity_ids:
         assert entity_registry.async_get(entity_id) is not None
-    device_id, *entity_ids = registry_entries["a2"]
-    assert device_registry.async_get(device_id) is None
-    for entity_id in entity_ids:
-        assert entity_registry.async_get(entity_id) is None
+
+    # While starting, registries delay saving by minutes, so the cleanup and the
+    # issue are saved right away, before the entry leaves the config entry store
+    assert sorted(registry_saves) == [
+        (key, ["a1", "a2"], True, True, [])
+        for key in sorted((dr.STORAGE_KEY, er.STORAGE_KEY, ir.STORAGE_KEY))
+    ]
+    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a1", "a2"]
+
     await flush_store(manager._store)
-    assert [
-        entry["entry_id"]
-        for entry in hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
-    ] == ["a1"]
+    saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a1"]
 
     hass.set_state(CoreState.running)
 

@@ -2276,7 +2276,8 @@ class ConfigEntries:
         self._hass_config = hass_config
         self._entries = ConfigEntryItems(hass)
         self._store = ConfigEntryStore(hass)
-        # Colliding entries which were not loaded and could not be backed up
+        # Colliding entries which were not loaded, kept in the store until they
+        # are backed up and cleaned up after
         self._unloaded_colliding_entries: list[dict[str, Any]] = []
         self._initialized = asyncio.Event()
         EntityRegistryDisabledHandler(hass).async_setup()
@@ -2532,7 +2533,28 @@ class ConfigEntries:
         self._entries = entries
 
         if removed_entries:
-            await self._async_remove_unique_id_collisions(removed_entries)
+            # Name the entry finally kept, the one an entry collided with may
+            # itself have been replaced by a higher ranked entry
+            removed_entries = [
+                (
+                    entry,
+                    cast(
+                        ConfigEntry,
+                        entries.get_entry_by_domain_and_unique_id(
+                            kept_entry.domain, entry["unique_id"]
+                        ),
+                    ),
+                )
+                for entry, kept_entry in removed_entries
+            ]
+            self._unloaded_colliding_entries = [entry for entry, _ in removed_entries]
+
+            # Only Home Assistant itself removes the entries, not scripts which load
+            # the config entries, and only once the registries are loaded
+            async def _async_remove_collisions(hass: HomeAssistant) -> None:
+                await self._async_remove_unique_id_collisions(removed_entries)
+
+            async_at_start(self.hass, _async_remove_collisions)
 
         if migrated_domains:
             _LOGGER.info(
@@ -3143,10 +3165,11 @@ class ConfigEntries:
     async def _async_remove_unique_id_collisions(
         self, removed_entries: list[tuple[dict[str, Any], ConfigEntry]]
     ) -> None:
-        """Back up stored entries which were not loaded because of a collision.
+        """Back up and remove stored entries which were not loaded.
 
         The entries have the same domain and unique id as an entry which was
-        loaded. They are saved as they were stored and removed from the store.
+        loaded. They stay in the store until they are backed up and their
+        devices, entities and issues are removed and saved.
         """
         timestamp = f"{utcnow():%Y%m%d%H%M%S}"
         path = self.hass.config.path(
@@ -3164,8 +3187,7 @@ class ConfigEntries:
                 )
             )
         except HomeAssistantError:
-            # Keep the entries in the store, the backup is retried on next start
-            self._unloaded_colliding_entries = [entry for entry, _ in removed_entries]
+            # The backup is retried on next start
             for entry, kept_entry in removed_entries:
                 _LOGGER.error(
                     (
@@ -3185,6 +3207,31 @@ class ConfigEntries:
             return
 
         for entry, kept_entry in removed_entries:
+            self._async_clear_registries(entry["entry_id"], kept_entry.domain)
+        ir.async_create_issue(
+            self.hass,
+            HOMEASSISTANT_DOMAIN,
+            f"{ISSUE_UNIQUE_ID_COLLISIONS_REMOVED}_{timestamp}",
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_UNIQUE_ID_COLLISIONS_REMOVED,
+            translation_placeholders={
+                "backup_path": path,
+                "entries": "\n".join(
+                    f"- '{entry['title']}' ({kept_entry.domain})"
+                    for entry, kept_entry in removed_entries
+                ),
+            },
+        )
+        # Registries delay saving while starting, save them before the entries
+        # leave the store so a hard stop can't lose the cleanup or the issue
+        await asyncio.gather(
+            dr.async_get(self.hass).async_save(),
+            er.async_get(self.hass).async_save(),
+            ir.async_get(self.hass).async_save(),
+        )
+        for entry, kept_entry in removed_entries:
             _LOGGER.warning(
                 (
                     "Config entry '%s' (%s) of integration %s was removed because"
@@ -3199,31 +3246,8 @@ class ConfigEntries:
                 kept_entry.unique_id,
                 path,
             )
-
-        @callback
-        def _async_finish_removal(hass: HomeAssistant) -> None:
-            """Clean up after the removed entries and create a repair issue."""
-            for entry, kept_entry in removed_entries:
-                self._async_clear_registries(entry["entry_id"], kept_entry.domain)
-            ir.async_create_issue(
-                hass,
-                HOMEASSISTANT_DOMAIN,
-                f"{ISSUE_UNIQUE_ID_COLLISIONS_REMOVED}_{timestamp}",
-                is_fixable=True,
-                is_persistent=True,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key=ISSUE_UNIQUE_ID_COLLISIONS_REMOVED,
-                translation_placeholders={
-                    "backup_path": path,
-                    "entries": "\n".join(
-                        f"- '{entry['title']}' ({kept_entry.domain})"
-                        for entry, kept_entry in removed_entries
-                    ),
-                },
-            )
-            self._async_schedule_save()
-
-        async_at_start(self.hass, _async_finish_removal)
+        self._unloaded_colliding_entries = []
+        self._async_schedule_save()
 
     @callback
     def _async_schedule_save(self) -> None:

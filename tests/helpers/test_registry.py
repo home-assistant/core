@@ -71,3 +71,23 @@ async def test_async_schedule_save(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert registry.save_calls == 2
+
+
+async def test_async_save(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test saving the registry now replaces a delayed save."""
+    registry = SampleRegistry(hass)
+    hass.set_state(CoreState.starting)
+    registry.async_schedule_save()
+
+    await registry.async_save()
+    assert registry.save_calls == 1
+    assert hass_storage["test"]["data"] == {}
+
+    freezer.tick(SAVE_DELAY_LONG)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert registry.save_calls == 1
