@@ -22,9 +22,27 @@
     }
   },
   "entity": {
+    "light": {
+      "camera_light": {
+        "name": "Camera light"
+      }
+    },
+    "sensor": {
+      "wifi_signal_strength": {
+        "name": "Wi-Fi signal strength"
+      }
+    },
     "switch": {
+      "notifications": {
+        "name": "Notifications"
+      },
       "privacy_mode": {
         "name": "Privacy mode"
+      }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
       }
     }
   },
@@ -35,8 +53,17 @@
     "cannot_connect": {
       "message": "Unable to fetch the cameras from Bosch."
     },
+    "light_failed": {
+      "message": "Unable to switch the camera light."
+    },
+    "notifications_failed": {
+      "message": "Unable to change the notifications at Bosch."
+    },
     "privacy_mode_failed": {
       "message": "Unable to change the privacy mode at Bosch."
+    },
+    "restart_failed": {
+      "message": "Unable to restart the camera through Bosch."
     },
     "snapshot_failed": {
       "message": "Unable to fetch the camera image from Bosch."

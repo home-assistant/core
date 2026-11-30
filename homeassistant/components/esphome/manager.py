@@ -807,7 +807,15 @@ class ESPHomeManager:
         entry_data.device_wizard = device_wizard
         _setup_services(hass, entry_data, services)
 
-        if device_info.bluetooth_proxy_feature_flags_compat(api_version):
+        bluetooth_source = device_info.bluetooth_mac_address or device_info.mac_address
+        if not device_info.bluetooth_proxy_feature_flags_compat(api_version):
+            bluetooth.async_remove_scanner(hass, bluetooth_source)
+        # Connecting subscribes to the Bluetooth API of the device. The
+        # device allows only one subscriber, so skip it when the user
+        # disabled the Bluetooth entry of the scanner.
+        elif bluetooth.async_remote_scanner_enabled(
+            hass, bluetooth_source, entry_data.entry_id
+        ):
             if TYPE_CHECKING:
                 assert entry_data.main_device_entry_id is not None
             entry_data.disconnect_callbacks.add(
@@ -819,10 +827,6 @@ class ESPHomeManager:
                     device_info,
                     entry_data.main_device_entry_id,
                 )
-            )
-        else:
-            bluetooth.async_remove_scanner(
-                hass, device_info.bluetooth_mac_address or device_info.mac_address
             )
 
         voice_assistant_flags = device_info.voice_assistant_feature_flags_compat(
