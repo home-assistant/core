@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import BluesoundConfigEntry
 
-TO_REDACT = {"mac", "unique_id"}
+TO_REDACT = {"mac", "stream_url", "unique_id", "url"}
 
 
 async def async_get_config_entry_diagnostics(
