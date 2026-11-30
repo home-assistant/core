@@ -6,7 +6,13 @@ from typing import Any, override
 
 import probatio
 
-from homeassistant.const import CONF_ICON, CONF_ID, CONF_NAME, SERVICE_RELOAD
+from homeassistant.const import (
+    CONF_DEVICE_ID,
+    CONF_ICON,
+    CONF_ID,
+    CONF_NAME,
+    SERVICE_RELOAD,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import collection, config_validation as cv
 from homeassistant.helpers.entity_component import EntityComponent
@@ -43,6 +49,7 @@ STORAGE_FIELDS: VolDictType = {
     probatio.Optional(CONF_ICON): cv.icon,
     probatio.Optional(CONF_DURATION, default=DEFAULT_DURATION): cv.time_period,
     probatio.Optional(CONF_RESTORE, default=DEFAULT_RESTORE): cv.boolean,
+    probatio.Optional(CONF_DEVICE_ID): cv.string,
 }
 
 __all__ = [

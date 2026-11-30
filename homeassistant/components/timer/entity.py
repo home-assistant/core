@@ -4,10 +4,20 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, Self, override
 
-from homeassistant.const import ATTR_ENTITY_ID, CONF_ICON, CONF_ID, CONF_NAME
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONF_DEVICE_ID,
+    CONF_ICON,
+    CONF_ID,
+    CONF_NAME,
+)
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers import (
+    collection,
+    config_validation as cv,
+    entity_registry as er,
+)
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import ConfigType
@@ -123,9 +133,20 @@ class Timer(collection.CollectionEntity, RestoreEntity):
         """Return unique id for the entity."""
         return self._config[CONF_ID]  # type: ignore[no-any-return]
 
+    @callback
+    def _async_link_device(self) -> None:
+        """Assign the entity to the configured device, if one is set."""
+        if CONF_DEVICE_ID not in self._config or self.registry_entry is None:
+            return
+        er.async_get(self.hass).async_update_entity(
+            self.registry_entry.entity_id, device_id=self._config[CONF_DEVICE_ID]
+        )
+
     @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is about to be added to Home Assistant."""
+        self._async_link_device()
+
         # If we don't need to restore a previous state or no previous state exists,
         # start at idle
         if not self._restore or (state := await self.async_get_last_state()) is None:
@@ -302,6 +323,7 @@ class Timer(collection.CollectionEntity, RestoreEntity):
         if self._state == STATUS_IDLE:
             self._running_duration = self._configured_duration
         self._restore = config.get(CONF_RESTORE, DEFAULT_RESTORE)
+        self._async_link_device()
         self.async_write_ha_state()
 
     def _fire_event_and_write_state(
