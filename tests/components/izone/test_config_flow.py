@@ -3411,75 +3411,12 @@ async def test_discovery_updates_default_legacy_title_without_replacing_identity
     mock_discovery_service.create_controller.assert_not_called()
 
 
-@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
-@pytest.mark.parametrize(
-    (
-        "reported_uids",
-        "expected_type",
-        "expected_reason",
-        "expected_placeholders",
-        "expected_errors",
-        "expected_card_uids",
-    ),
-    [
-        pytest.param(
-            ["000000001"],
-            FlowResultType.ABORT,
-            "legacy_entry_conflict",
-            {"entry_title": "Legacy 1", "controller_uid": "000000001"},
-            None,
-            [],
-            id="fresh-conflict-offline-history",
-        ),
-        pytest.param(
-            ["000000003", "000000001"],
-            FlowResultType.ABORT,
-            "legacy_discovery_conflicts",
-            {"controllers": "- 000000001 (Legacy 1)\n- 000000003 (Legacy 3)"},
-            None,
-            [],
-            id="multiple-conflicts-sorted",
-        ),
-        pytest.param(
-            [],
-            FlowResultType.FORM,
-            None,
-            None,
-            {"base": "no_devices_found"},
-            [],
-            id="offline-history-not-discovered",
-        ),
-        pytest.param(
-            ["000000007"],
-            FlowResultType.FORM,
-            None,
-            None,
-            {"base": "no_devices_found"},
-            [],
-            id="ignore-only-kept",
-        ),
-        pytest.param(
-            ["000000001", "000000005"],
-            FlowResultType.ABORT,
-            "continue_setup",
-            None,
-            None,
-            ["000000005"],
-            id="healthy-handoff-priority",
-        ),
-    ],
-)
-async def test_user_search_reports_only_fresh_discovery_conflicts(
+@pytest.fixture
+def search_conflict_registry(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
-    reported_uids: list[str],
-    expected_type: FlowResultType,
-    expected_reason: str | None,
-    expected_placeholders: dict | None,
-    expected_errors: dict | None,
-    expected_card_uids: list[str],
-) -> None:
-    """Search surfaces actual scan conflicts without inferring offline discoveries."""
+) -> tuple[list[MockConfigEntry], MockConfigEntry, dict[str, dr.DeviceEntry]]:
+    """Register ambiguous disabled histories and an explicit ignored controller."""
     entries = []
     for title, uids in (
         ("Legacy 1", ("000000001", "000000002")),
@@ -3509,6 +3446,54 @@ async def test_user_search_reports_only_fresh_discovery_conflicts(
     )
     ignored.add_to_hass(hass)
     devices_before = {device.id: device for device in device_registry.devices}
+    return entries, ignored, devices_before
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    (
+        "reported_uids",
+        "expected_reason",
+        "expected_placeholders",
+        "expected_card_uids",
+    ),
+    [
+        pytest.param(
+            ["000000001"],
+            "legacy_entry_conflict",
+            {"entry_title": "Legacy 1", "controller_uid": "000000001"},
+            [],
+            id="fresh-conflict-offline-history",
+        ),
+        pytest.param(
+            ["000000003", "000000001"],
+            "legacy_discovery_conflicts",
+            {"controllers": "- 000000001 (Legacy 1)\n- 000000003 (Legacy 3)"},
+            [],
+            id="multiple-conflicts-sorted",
+        ),
+        pytest.param(
+            ["000000001", "000000005"],
+            "continue_setup",
+            None,
+            ["000000005"],
+            id="healthy-handoff-priority",
+        ),
+    ],
+)
+async def test_user_search_reports_only_fresh_discovery_conflicts(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    search_conflict_registry: tuple[
+        list[MockConfigEntry], MockConfigEntry, dict[str, dr.DeviceEntry]
+    ],
+    reported_uids: list[str],
+    expected_reason: str | None,
+    expected_placeholders: dict | None,
+    expected_card_uids: list[str],
+) -> None:
+    """Search surfaces actual scan conflicts without inferring offline discoveries."""
+    entries, ignored, devices_before = search_conflict_registry
     controllers = [
         create_mock_controller(uid, f"192.0.2.{index + 1}")
         for index, uid in enumerate(reported_uids)
@@ -3522,10 +3507,9 @@ async def test_user_search_reports_only_fresh_discovery_conflicts(
         )
         result = await async_finish_user_discover(hass, result)
     remove.assert_not_called()
-    assert result["type"] is expected_type
+    assert result["type"] is FlowResultType.ABORT
     assert result.get("reason") == expected_reason
     assert result.get("description_placeholders") == expected_placeholders
-    assert result.get("errors") == expected_errors
     assert (
         sorted(
             flow["context"].get("unique_id")
@@ -3545,6 +3529,67 @@ async def test_user_search_reports_only_fresh_discovery_conflicts(
     assert all(entry.disabled_by is ConfigEntryDisabler.USER for entry in entries)
     assert {device.id: device for device in device_registry.devices} == devices_before
     assert DOMAIN not in hass.config.components
+
+
+@pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
+@pytest.mark.parametrize(
+    "reported_uids",
+    [
+        pytest.param([], id="offline-history-not-discovered"),
+        pytest.param(["000000007"], id="ignore-only-kept"),
+    ],
+)
+async def test_user_search_empty_result_can_finish_manual_setup(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    search_conflict_registry: tuple[
+        list[MockConfigEntry], MockConfigEntry, dict[str, dr.DeviceEntry]
+    ],
+    reported_uids: list[str],
+) -> None:
+    """Correct an empty Search result through manual entry without changing histories."""
+    entries, ignored, devices_before = search_conflict_registry
+    controllers = [
+        create_mock_controller(uid, f"192.0.2.{index + 1}")
+        for index, uid in enumerate(reported_uids)
+    ]
+    with (
+        patch_discovered_controllers(controllers),
+        patch.object(hass.config_entries, "async_remove") as remove,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_finish_user_discover(hass, result)
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "manual_host"
+        assert result["errors"] == {"base": "no_devices_found"}
+        assert DOMAIN not in hass.config.components
+        # Finish flow APIs while isolating component startup and entry setup.
+        with (
+            patch("homeassistant.components.izone.async_setup", return_value=True),
+            patch(
+                "homeassistant.config_entries.ConfigEntry.async_setup",
+                return_value=True,
+            ),
+        ):
+            await _async_submit_reachable_host(
+                hass, result, create_mock_controller("000000005", "192.0.2.55")
+            )
+            await hass.async_block_till_done()
+    remove.assert_not_called()
+    created = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, "000000005")
+    assert created is not None
+    assert created.data == {CONF_HOST: "192.0.2.55"}
+    assert hass.config_entries.async_entries(DOMAIN) == [*entries, ignored, created]
+    assert [entry.unique_id for entry in entries] == [DOMAIN, DOMAIN]
+    assert [entry.data for entry in entries] == [{"retained": True}, {"retained": True}]
+    assert [entry.options for entry in entries] == [
+        {"retained_option": True},
+        {"retained_option": True},
+    ]
+    assert all(entry.disabled_by is ConfigEntryDisabler.USER for entry in entries)
+    assert {device.id: device for device in device_registry.devices} == devices_before
 
 
 @pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
