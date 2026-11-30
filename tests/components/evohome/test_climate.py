@@ -4,6 +4,7 @@ All evohome systems have controllers and at least one zone.
 """
 
 from datetime import timedelta
+import logging
 from unittest.mock import patch
 
 from evohomeasync2 import exceptions as evo_exc
@@ -12,15 +13,18 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
+from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 
 from .conftest import setup_evohome
 from .const import TEST_INSTALLS
@@ -103,9 +107,9 @@ async def test_ctl_set_hvac_mode(
         )
 
         try:
-            mock_fcn.assert_awaited_once_with("heating_off", until=None)
+            mock_fcn.assert_awaited_once_with("heating_off")
         except AssertionError:
-            mock_fcn.assert_awaited_once_with("off", until=None)
+            mock_fcn.assert_awaited_once_with("off")
 
         results.append(mock_fcn.await_args.args)  # type: ignore[union-attr]
 
@@ -122,9 +126,9 @@ async def test_ctl_set_hvac_mode(
         )
 
         try:
-            mock_fcn.assert_awaited_once_with("auto", until=None)
+            mock_fcn.assert_awaited_once_with("auto")
         except AssertionError:
-            mock_fcn.assert_awaited_once_with("heat", until=None)
+            mock_fcn.assert_awaited_once_with("heat")
 
         results.append(mock_fcn.await_args.args)  # type: ignore[union-attr]
 
@@ -173,13 +177,64 @@ async def test_ctl_turn_off(
         )
 
         try:
-            mock_fcn.assert_awaited_once_with("heating_off", until=None)
+            mock_fcn.assert_awaited_once_with("heating_off")
         except AssertionError:
-            mock_fcn.assert_awaited_once_with("off", until=None)
+            mock_fcn.assert_awaited_once_with("off")
 
         results.append(mock_fcn.await_args.args)  # type: ignore[union-attr]
 
     assert results == snapshot
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("preset_mode", "expected_mode"),
+    [
+        pytest.param("away", "away", id="away"),
+        pytest.param("eco", "auto_with_eco", id="eco"),
+    ],
+)
+async def test_ctl_set_preset_mode(
+    hass: HomeAssistant,
+    ctl_id: str,
+    preset_mode: str,
+    expected_mode: str,
+) -> None:
+    """Test setting the preset mode of an evohome controller."""
+
+    with patch("evohomeasync2.control_system.ControlSystem.set_mode") as mock_fcn:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: ctl_id,
+                ClimateServiceArgument.PRESET_MODE: preset_mode,
+            },
+            blocking=True,
+        )
+
+    mock_fcn.assert_awaited_once_with(expected_mode)
+
+
+@pytest.mark.parametrize("install", ["sys_006"])
+async def test_ctl_turn_off_unsupported(
+    hass: HomeAssistant,
+    ctl_id: str,
+) -> None:
+    """Test turning off a controller that has neither the HeatingOff nor Off mode."""
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_OFF,
+            {
+                TargetKey.ENTITY_ID: ctl_id,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "mode_not_supported"
+    assert exc_info.value.translation_placeholders == {"mode": "HeatingOff"}
 
 
 @pytest.mark.parametrize("install", ["default"])
@@ -230,9 +285,9 @@ async def test_ctl_turn_on(
         )
 
         try:
-            mock_fcn.assert_awaited_once_with("auto", until=None)
+            mock_fcn.assert_awaited_once_with("auto")
         except AssertionError:
-            mock_fcn.assert_awaited_once_with("heat", until=None)
+            mock_fcn.assert_awaited_once_with("heat")
 
         results.append(mock_fcn.await_args.args)  # type: ignore[union-attr]
 
@@ -440,3 +495,38 @@ async def test_zone_turn_on(
         )
 
         mock_fcn.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.usefixtures("evohome")
+async def test_ctl_translation_key(
+    entity_registry: er.EntityRegistry,
+    ctl_id: str,
+) -> None:
+    """Test the controller has the translation_key that its icon is keyed by."""
+
+    entry = entity_registry.async_get(ctl_id)
+    assert entry is not None
+    assert entry.translation_key == "controller"
+
+
+@pytest.mark.parametrize("install", ["botched"])
+@pytest.mark.usefixtures("evohome")
+async def test_invalid_zone_ignored(
+    caplog: pytest.LogCaptureFixture,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a zone of an unsupported type is logged, and has no entities."""
+
+    assert (
+        "homeassistant.components.evohome.climate",
+        logging.WARNING,
+        "Ignoring: zone_valves (sydney), id=3450734, name=Garage, location_id=2738909: "
+        "unknown/invalid zone type, report as an issue if you feel this zone type "
+        "should be supported",
+    ) in [(r.name, r.levelno, r.getMessage()) for r in caplog.get_records("setup")]
+
+    assert not entity_registry.async_get_entity_id(CLIMATE_DOMAIN, DOMAIN, "3450734")
+    assert not entity_registry.async_get_entity_id(
+        BUTTON_DOMAIN, DOMAIN, "3450734_reset"
+    )

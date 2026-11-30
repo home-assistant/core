@@ -44,6 +44,7 @@ from homeassistant.components.homekit.const import (
     CHAR_MOTION_DETECTED,
     CHAR_PROGRAMMABLE_SWITCH_EVENT,
     CONF_AUDIO_CODEC,
+    CONF_AUDIO_PACKET_SIZE,
     CONF_CAMERA_MODE,
     CONF_LINKED_DOORBELL_SENSOR,
     CONF_LINKED_MOTION_SENSOR,
@@ -88,6 +89,13 @@ MOCK_START_STREAM_TLV = (
     "AFAgLQAgMBHgQXAQFjAgQ768/RAwIrAQQEAAAAPwUCYgUDLAEBAwIMAQEBAg"
     "EAAwECBAEUAxYBAW4CBCzq28sDAhgABAQAAKBABgENBAEA"
 )
+# Same as MOCK_START_STREAM_TLV, but requesting 16 kHz audio in 60 ms packets
+# as a home hub does for remote viewing
+MOCK_START_STREAM_60MS_AUDIO_TLV = (
+    "ARUCAQEBEDMD1QMXzEaatnKSQ2pxovYCNAEBAAIJAQECAgECAwEAAwsBAg"
+    "AFAgLQAgMBHgQXAQFjAgQ768/RAwIrAQQEAAAAPwUCYgUDLAEBAwIMAQEBAg"
+    "EAAwEBBAE8AxYBAW4CBCzq28sDAhgABAQAAKBABgENBAEA"
+)
 MOCK_END_POINTS_TLV = (
     "ARAzA9UDF8xGmrZykkNqcaL2AgEAAxoBAQACDTE5Mi4xNjguMjA4LjUDAi7"
     "IBAKkxwQlAQEAAhDN0+Y0tZ4jzoO0ske9UsjpAw6D76oVXnoi7DbawIG4Cw"
@@ -120,9 +128,11 @@ def mock_audio_proxy():
         yield mock_proxy
 
 
-async def _async_start_streaming(hass: HomeAssistant, acc: Camera) -> None:
+async def _async_start_streaming(
+    hass: HomeAssistant, acc: Camera, stream_tlv: str = MOCK_START_STREAM_TLV
+) -> None:
     """Start streaming a camera."""
-    acc.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+    acc.set_selected_stream_configuration(stream_tlv)
     await hass.async_block_till_done()
     acc.run()
     await hass.async_block_till_done()
@@ -662,6 +672,88 @@ async def test_camera_stream_source_configured_and_copy_codec(
         "-b:a 24k -bufsize 96k "
         f"-payload_type 110 -ssrc {{a_ssrc}} -f rtp "
         f"rtp://127.0.0.1:{MOCK_AUDIO_PROXY_PORT}?pkt_size=188"
+    )
+
+    working_ffmpeg.open.assert_called_with(
+        cmd=[],
+        input_source="-i /dev/null",
+        output=expected_output.format(**session_info),
+        stdout_pipe=False,
+        extra_cmd="-hide_banner -nostats",
+        stderr_pipe=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_audio_packet_size"),
+    [
+        pytest.param({}, 372, id="default"),
+        pytest.param({CONF_AUDIO_PACKET_SIZE: 500}, 500, id="configured_larger"),
+    ],
+)
+async def test_camera_stream_opus_packet_size_follows_packet_time(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    config: dict[str, Any],
+    expected_audio_packet_size: int,
+) -> None:
+    """Test the Opus RTP packet size fits the negotiated packet time."""
+    await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
+    await async_setup_component(
+        hass, camera.DOMAIN, {camera.DOMAIN: {"platform": "demo"}}
+    )
+    await hass.async_block_till_done()
+
+    entity_id = "camera.demo_camera"
+
+    hass.states.async_set(entity_id, None)
+    await hass.async_block_till_done()
+    acc = Camera(
+        hass,
+        run_driver,
+        "Camera",
+        entity_id,
+        2,
+        {
+            CONF_STREAM_SOURCE: "/dev/null",
+            CONF_SUPPORT_AUDIO: True,
+            CONF_VIDEO_CODEC: VIDEO_CODEC_COPY,
+            **config,
+        },
+    )
+    bridge = HomeBridge("hass", run_driver, "Test Bridge")
+    bridge.add_accessory(acc)
+
+    acc.run()
+
+    await _async_setup_endpoints(hass, acc)
+    session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
+
+    working_ffmpeg = _get_working_mock_ffmpeg()
+
+    with patch(
+        "homeassistant.components.homekit.type_cameras.HAFFmpeg",
+        return_value=working_ffmpeg,
+    ):
+        await _async_start_streaming(hass, acc, MOCK_START_STREAM_60MS_AUDIO_TLV)
+        await _async_stop_all_streams(hass, acc)
+
+    # 24 kbit/s * 60 ms is 180 bytes per Opus packet on average
+    expected_output = (
+        "-map 0:v:0 -an -c:v copy -tune zerolatency "
+        "-pix_fmt yuv420p -r 30 -b:v 299k -bufsize 1196k "
+        "-maxrate 299k -payload_type 99 -ssrc {v_ssrc} -f "
+        "rtp -srtp_out_suite AES_CM_128_HMAC_SHA1_80 "
+        "-srtp_out_params "
+        "zdPmNLWeI86DtLJHvVLI6YPvqhVeeiLsNtrAgbgL "
+        "srtp://192.168.208.5:51246"
+        "?rtcpport=51246&localrtpport=51246&pkt_size=1316 "
+        "-map 0:a:0 -vn -c:a libopus -application lowdelay "
+        "-ac 1 -ar 16k -b:a 24k -bufsize 96k "
+        "-frame_duration 60 -payload_type 110 "
+        "-ssrc {a_ssrc} -f rtp "
+        f"rtp://127.0.0.1:{MOCK_AUDIO_PROXY_PORT}"
+        f"?pkt_size={expected_audio_packet_size}"
     )
 
     working_ffmpeg.open.assert_called_with(
@@ -2072,24 +2164,23 @@ async def test_camera_secure_video_recording_problem_logged_once(
         )
 
     recording_ffmpeg.open.return_value = False
-    with caplog.at_level(logging.DEBUG):
-        await _collect(acc)
-        await _collect(acc)
-        assert warnings("Failed to start recording ffmpeg") == 1
+    await _collect(acc)
+    await _collect(acc)
+    assert warnings("Failed to start recording ffmpeg") == 1
 
-        acc.config[CONF_STREAM_SOURCE] = None
-        with patch(
-            "homeassistant.components.camera.async_get_stream_source",
-            return_value=None,
-        ):
-            await _collect(acc)
-        assert warnings("Camera has no stream source") == 1
+    acc.config[CONF_STREAM_SOURCE] = None
+    with patch(
+        "homeassistant.components.camera.async_get_stream_source",
+        return_value=None,
+    ):
+        await _collect(acc)
+    assert warnings("Camera has no stream source") == 1
 
-        acc.config[CONF_STREAM_SOURCE] = "rtsp://cam"
-        recording_ffmpeg.open.return_value = True
-        await _collect(acc)
-        recording_ffmpeg.open.return_value = False
-        await _collect(acc)
+    acc.config[CONF_STREAM_SOURCE] = "rtsp://cam"
+    recording_ffmpeg.open.return_value = True
+    await _collect(acc)
+    recording_ffmpeg.open.return_value = False
+    await _collect(acc)
     assert warnings("Failed to start recording ffmpeg") == 2
 
 
@@ -2339,14 +2430,13 @@ async def test_camera_secure_video_recording_long_stderr_line(
     _ffmpeg_output(recording_ffmpeg, _closed_pipe(INIT_SEGMENT + FRAGMENT), stderr)
     acc = await _recording_camera(hass, run_driver)
 
-    with caplog.at_level(logging.DEBUG):
-        recording = acc.handle_recording_stream(1)
-        assert (await anext(recording)).data == INIT_SEGMENT
-        stderr.feed_data(rest)
-        stderr.feed_eof()
-        # Let the stderr reader catch up before the recording ends.
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        assert [packet.data async for packet in recording] == [FRAGMENT, b""]
+    recording = acc.handle_recording_stream(1)
+    assert (await anext(recording)).data == INIT_SEGMENT
+    stderr.feed_data(rest)
+    stderr.feed_eof()
+    # Let the stderr reader catch up before the recording ends.
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert [packet.data async for packet in recording] == [FRAGMENT, b""]
     assert "Recording ffmpeg: more output" in caplog.text
     assert "token" not in caplog.text

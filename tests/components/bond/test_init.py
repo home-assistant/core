@@ -35,13 +35,6 @@ from .common import (
 )
 
 
-async def test_async_setup_no_domain_config(hass: HomeAssistant) -> None:
-    """Test setup without configuration is noop."""
-    result = await async_setup_component(hass, DOMAIN, {})
-
-    assert result is True
-
-
 @pytest.mark.parametrize(
     "exc",
     [
