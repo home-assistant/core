@@ -455,7 +455,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) ->
             translation_placeholders={"address": address},
         )
 
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(
         entry, PLATFORMS_BY_TYPE[sensor_type]
     )
@@ -550,13 +549,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) 
             minor_version=1,
         )
         _LOGGER.debug("Migration to version 2.1 successful")
-
-
-async def _async_update_listener(
-    hass: HomeAssistant, entry: SwitchbotConfigEntry
-) -> None:
-    """Handle options update."""
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) -> None:
