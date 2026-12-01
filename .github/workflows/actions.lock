@@ -50,17 +50,18 @@ workflows:
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
         - 'github/codeql-action@v4.39.4'
-    '.github/workflows/detect-duplicate-issues.yml':
-        - 'actions/ai-inference@v2.1.1'
-        - 'actions/github-script@v9.0.0'
-    '.github/workflows/detect-non-english-issues.yml':
-        - 'actions/ai-inference@v2.1.1'
-        - 'actions/github-script@v9.0.0'
     '.github/workflows/e2e-tests.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'pnpm/action-setup@v6.1.1'
+    '.github/workflows/issue-triage.lock.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
+        - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
+        - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+        - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        - 'github/gh-aw-actions@b907753c079ddd7d6829a0d8c24e02e818b4b45f'
     '.github/workflows/lock.yml':
         - 'dessant/lock-threads@v6.0.2'
     '.github/workflows/pr-reviewer.lock.yml':
@@ -102,11 +103,6 @@ workflows:
         - 'github/codeql-action@v4.39.4'
         - 'j178/prek-action@v3.1.1'
 dependencies:
-    'actions/ai-inference@v2.1.1':
-        ref: 'v2.1.1'
-        commit: 'sha1-a7805884c80886efc241e94a5351df715968a0ad'
-        owner_id: 44036562
-        repo_id: 960077787
     'actions/attest@v4.2.2':
         ref: 'v4.2.2'
         commit: 'sha1-1e69f48acb82d1966a394da916b4c1698aa569d6'
