@@ -68,7 +68,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: BringConfigEntry) -> No
     )
     try:
         await bring.login()
-        await bring.unregister_push_installation(installation_id)
+        await bring.unregister_push_client(installation_id)
     except BringException:
         _LOGGER.warning("Could not unregister from Bring! push", exc_info=True)
 

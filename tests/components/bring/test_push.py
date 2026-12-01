@@ -97,7 +97,7 @@ async def test_push_disconnected_polls(
     mock_push_listener: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test losing push falls back to polling every 5 minutes without a refresh."""
+    """Test losing push falls back to polling at the polling interval without a refresh."""
     _, on_state_change = await setup_push(
         hass, bring_config_entry, mock_bring_client, mock_push_listener
     )
@@ -132,7 +132,7 @@ async def test_reconnect_after_short_outage(
     await tick(hass, freezer, timedelta(minutes=10))
 
     on_state_change(BringPushState.DISCONNECTED)
-    await tick(hass, freezer, timedelta(minutes=2))
+    await tick(hass, freezer, timedelta(minutes=1))
     on_state_change(BringPushState.CONNECTED)
     await tick(hass, freezer, timedelta(minutes=10))
 
@@ -162,6 +162,9 @@ async def test_reconnect_after_long_outage(
     ) as uniform:
         on_state_change(BringPushState.CONNECTED)
     uniform.assert_called_once_with(0, 300)
+    # the outage itself was covered by polling
+    assert mock_bring_client.load_lists.await_count == 1
+    mock_bring_client.reset_mock()
 
     await tick(hass, freezer, timedelta(seconds=199))
     mock_bring_client.load_lists.assert_not_awaited()
@@ -268,7 +271,7 @@ async def test_failed_safety_poll_retries_soon(
     mock_push_listener: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a failed safety poll is retried after 5 minutes, not after an hour."""
+    """Test a failed safety poll is retried at the polling interval, not after an hour."""
     _, on_state_change = await setup_push(
         hass, bring_config_entry, mock_bring_client, mock_push_listener
     )
@@ -351,9 +354,7 @@ async def test_remove_entry_unregisters(
     await hass.config_entries.async_remove(bring_config_entry.entry_id)
 
     mock_bring_client.login.assert_awaited_once()
-    mock_bring_client.unregister_push_installation.assert_awaited_once_with(
-        INSTALLATION_ID
-    )
+    mock_bring_client.unregister_push_client.assert_awaited_once_with(INSTALLATION_ID)
 
 
 async def test_remove_entry_unregister_fails(
@@ -364,7 +365,7 @@ async def test_remove_entry_unregister_fails(
 ) -> None:
     """Test removing the config entry succeeds even if unregistering fails."""
     await setup_push(hass, bring_config_entry, mock_bring_client, mock_push_listener)
-    mock_bring_client.unregister_push_installation.side_effect = BringRequestException
+    mock_bring_client.unregister_push_client.side_effect = BringRequestException
 
     await hass.config_entries.async_remove(bring_config_entry.entry_id)
 
@@ -440,4 +441,4 @@ async def test_remove_entry_without_installation_id(
 
     await hass.config_entries.async_remove(entry.entry_id)
 
-    mock_bring_client.unregister_push_installation.assert_not_awaited()
+    mock_bring_client.unregister_push_client.assert_not_awaited()

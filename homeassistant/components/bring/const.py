@@ -10,7 +10,7 @@ DOMAIN = "bring"
 
 CONF_INSTALLATION_ID = "installation_id"
 
-POLLING_INTERVAL = timedelta(minutes=5)
+POLLING_INTERVAL = timedelta(seconds=90)
 ACTIVITY_POLLING_INTERVAL = timedelta(minutes=10)
 PUSH_SAFETY_POLLING_INTERVAL = timedelta(minutes=60)
 
