@@ -8,6 +8,7 @@ import here_routing
 from here_routing import (
     HERERoutingApi,
     HERERoutingTooManyRequestsError,
+    HERERoutingUnauthorizedError,
     Return,
     RoutingMode,
     Spans,
@@ -21,12 +22,14 @@ from here_transit import (
     HERETransitDepartureArrivalTooCloseError,
     HERETransitNoRouteFoundError,
     HERETransitTooManyRequestsError,
+    HERETransitUnauthorizedError,
 )
 import probatio
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_MODE, UnitOfLength
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.location import find_coordinates
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -115,6 +118,10 @@ class HERERoutingDataUpdateCoordinator(DataUpdateCoordinator[HERETravelTimeData]
                 return_values=[Return.POLYINE, Return.SUMMARY],
                 spans=[Spans.NAMES],
             )
+        except HERERoutingUnauthorizedError as error:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from error
         except HERERoutingTooManyRequestsError as error:
             assert self.update_interval is not None
             _LOGGER.debug(
@@ -235,6 +242,10 @@ class HERETransitDataUpdateCoordinator(
                     here_transit.Return.TRAVEL_SUMMARY,
                 ],
             )
+        except HERETransitUnauthorizedError as error:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from error
         except HERETransitTooManyRequestsError as error:
             assert self.update_interval is not None
             _LOGGER.debug(
