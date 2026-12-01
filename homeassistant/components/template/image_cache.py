@@ -53,7 +53,10 @@ async def async_prune_image_cache(hass: HomeAssistant) -> None:
         if entry.domain == Platform.IMAGE and entry.platform == DOMAIN:
             # The entity_id file is migrated when a newly added unique_id restores it.
             keep.update((entry.id, entry.entity_id))
-    keep.update(restore_state.async_get(hass).last_states_by_entity_id)
+    restore_state_data = restore_state.async_get(hass)
+    keep.update(restore_state_data.last_states_by_entity_id)
+    # A re-created registry entry keeps its id and restores the state stored by it.
+    keep.update(restore_state_data.last_states_by_entity_registry_id)
     await hass.async_add_executor_job(_prune_image_cache, image_cache_dir(hass), keep)
 
 
