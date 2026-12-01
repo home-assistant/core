@@ -425,7 +425,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await mqtt_data.client.async_connect(client_available)
 
     # setup platforms and discovery, this re-creates the issues of manually
-    # configured items which are still invalid, also those stored before a restart
+    # configured items which still apply, also those stored before a restart
     with async_refresh_mqtt_issues(hass):
         await async_forward_entry_setup_and_setup_discovery(hass, entry, platforms_used)
 
