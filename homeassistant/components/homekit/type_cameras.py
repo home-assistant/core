@@ -119,6 +119,10 @@ AUDIO_OUTPUT = (
     "rtp://127.0.0.1:{a_proxy_port}?pkt_size={a_pkt_size}"
 )
 
+RTP_HEADER_SIZE = 12
+# Opus is VBR, so a packet can be larger than bitrate * packet time
+OPUS_PACKET_HEADROOM = 2
+
 RECORDING_LEVELS = ("3.1", "3.2", "4.0")
 
 RECORDING_SAMPLE_RATES = {
@@ -554,10 +558,17 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
             )
         audio_application = ""
         audio_frame_duration = ""
+        audio_packet_size = self.config[CONF_AUDIO_PACKET_SIZE]
         if self.config[CONF_AUDIO_CODEC] == "libopus":
+            audio_packet_time = stream_config.get("a_packet_time", 20)
             audio_application = "-application lowdelay "
-            audio_frame_duration = (
-                f"-frame_duration {stream_config.get('a_packet_time', 20)} "
+            audio_frame_duration = f"-frame_duration {audio_packet_time} "
+            # FFmpeg cannot split an Opus packet across RTP packets
+            audio_packet_size = max(
+                audio_packet_size,
+                RTP_HEADER_SIZE
+                + OPUS_PACKET_HEADROOM
+                * math.ceil(stream_config["a_max_bitrate"] * audio_packet_time / 8),
             )
         # Start audio proxy to convert Opus RTP timestamps from 48kHz
         # (FFmpeg's hardcoded Opus RTP clock rate per RFC 7587) to the
@@ -590,7 +601,7 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
                 "v_codec": self.config[CONF_VIDEO_CODEC],
                 "a_bufsize": stream_config["a_max_bitrate"] * 4,
                 "a_map": self.config[CONF_AUDIO_MAP],
-                "a_pkt_size": self.config[CONF_AUDIO_PACKET_SIZE],
+                "a_pkt_size": audio_packet_size,
                 "a_encoder": self.config[CONF_AUDIO_CODEC],
                 "a_application": audio_application,
                 "a_frame_duration": audio_frame_duration,

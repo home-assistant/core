@@ -16,15 +16,12 @@ import probatio
 from propcache.api import cached_property
 
 from homeassistant import exceptions
-from homeassistant.components import scene
 from homeassistant.components.device_automation import action as device_action
 from homeassistant.components.logger import LOGSEVERITY
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
 from homeassistant.const import (
-    ATTR_AREA_ID,
     ATTR_DEVICE_ID,
     ATTR_ENTITY_ID,
-    ATTR_FLOOR_ID,
-    ATTR_LABEL_ID,
     CONF_ALIAS,
     CONF_CHOOSE,
     CONF_CONDITION,
@@ -38,6 +35,7 @@ from homeassistant.const import (
     CONF_DOMAIN,
     CONF_ELSE,
     CONF_ENABLED,
+    CONF_ENTITY_ID,
     CONF_ERROR,
     CONF_EVENT,
     CONF_EVENT_DATA,
@@ -66,7 +64,6 @@ from homeassistant.const import (
     CONF_WAIT_TEMPLATE,
     CONF_WHILE,
     EVENT_HOMEASSISTANT_STOP,
-    SERVICE_TURN_ON,
     TargetKey,
 )
 from homeassistant.core import (
@@ -1376,8 +1373,8 @@ class _ScriptRun:
         self._step_log("activate scene")
         trace_set_result(scene=self._action[CONF_SCENE])
         await self._hass.services.async_call(
-            scene.DOMAIN,
-            SERVICE_TURN_ON,
+            SCENE_DOMAIN,
+            SceneService.TURN_ON,
             {TargetKey.ENTITY_ID: self._action[CONF_SCENE]},
             blocking=True,
             context=self._context,
@@ -1904,26 +1901,32 @@ class Script:
     def referenced_labels(self) -> set[str]:
         """Return a set of referenced labels."""
         referenced_labels: set[str] = set()
-        Script._find_referenced_target(ATTR_LABEL_ID, referenced_labels, self.sequence)
+        Script._find_referenced_target(
+            TargetKey.LABEL_ID, referenced_labels, self.sequence
+        )
         return referenced_labels
 
     @cached_property
     def referenced_floors(self) -> set[str]:
         """Return a set of referenced fooors."""
         referenced_floors: set[str] = set()
-        Script._find_referenced_target(ATTR_FLOOR_ID, referenced_floors, self.sequence)
+        Script._find_referenced_target(
+            TargetKey.FLOOR_ID, referenced_floors, self.sequence
+        )
         return referenced_floors
 
     @cached_property
     def referenced_areas(self) -> set[str]:
         """Return a set of referenced areas."""
         referenced_areas: set[str] = set()
-        Script._find_referenced_target(ATTR_AREA_ID, referenced_areas, self.sequence)
+        Script._find_referenced_target(
+            TargetKey.AREA_ID, referenced_areas, self.sequence
+        )
         return referenced_areas
 
     @staticmethod
     def _find_referenced_target(
-        target: Literal["area_id", "floor_id", "label_id"],
+        target: Literal[TargetKey.AREA_ID, TargetKey.FLOOR_ID, TargetKey.LABEL_ID],
         referenced: set[str],
         sequence: Sequence[dict[str, Any]],
     ) -> None:
@@ -2089,7 +2092,7 @@ class Script:
                 # id during validation; unvalidated configs hold an entity
                 # registry id.
                 if isinstance(
-                    entity_id := step.get(ATTR_ENTITY_ID), str
+                    entity_id := step.get(CONF_ENTITY_ID), str
                 ) and valid_entity_id(entity_id):
                     referenced.add(entity_id)
 
