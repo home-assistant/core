@@ -2,7 +2,8 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from datetime import timedelta
+from typing import Any, override
 
 import switchbot
 from switchbot import AirQualityLevel, HumidifierWaterLevel, SwitchbotModel
@@ -27,15 +28,17 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import AIRPURIFIER_PM25_MODELS, DOMAIN
 from .coordinator import SwitchbotConfigEntry, SwitchbotDataUpdateCoordinator
-from .entity import SwitchbotEntity
+from .entity import SwitchbotEntity, SwitchbotQuickKeyEntity
 
 PARALLEL_UPDATES = 0
+# Only connection-polled entities poll; all others are push updated.
+SCAN_INTERVAL = timedelta(days=7)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -222,6 +225,8 @@ async def async_setup_entry(
             SwitchBotSensor(coordinator, sensor) for sensor in sensors
         )
     sensor_entities.append(SwitchbotRSSISensor(coordinator, "rssi"))
+    if coordinator.model is SwitchbotModel.LOCK_ULTRA:
+        sensor_entities.append(SwitchBotLockQuickKeyConfigSensor(coordinator))
     async_add_entities(sensor_entities)
 
 
@@ -278,3 +283,24 @@ class SwitchbotRSSISensor(SwitchBotSensor):
         ):
             return service_info.rssi
         return None
+
+
+class SwitchBotLockQuickKeyConfigSensor(SwitchbotQuickKeyEntity, SensorEntity):
+    """Diagnostic sensor with the raw Lock Ultra Quick Key config byte.
+
+    The byte also carries bits the library does not decode.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "quick_key_config_byte"
+
+    def __init__(self, coordinator: SwitchbotDataUpdateCoordinator) -> None:
+        """Initialize the sensor entity."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}_quick_key_config_byte"
+
+    @callback
+    @override
+    def _async_apply_quick_key_settings(self, settings: dict[str, Any]) -> None:
+        """Update the raw Quick Key config byte from the shared read."""
+        self._attr_native_value = f"0x{settings['raw']:02x}"

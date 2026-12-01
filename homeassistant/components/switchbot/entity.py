@@ -152,6 +152,39 @@ class SwitchbotConnectionPolledEntity(SwitchbotEntity):
             return
 
 
+class SwitchbotQuickKeyEntity(SwitchbotConnectionPolledEntity):
+    """Base class for Lock Ultra Quick Key entities."""
+
+    _device: switchbot.SwitchbotLockUltra
+
+    def __init__(self, coordinator: SwitchbotDataUpdateCoordinator) -> None:
+        """Initialize the Quick Key entity."""
+        super().__init__(coordinator)
+        self._last_quick_key_settings: dict[str, Any] | None = None
+        self._async_update_attrs()
+
+    @override
+    async def _async_read_value(self) -> None:
+        """Fetch the Quick Key settings from the lock and share them."""
+        if (settings := await self._device.get_quick_key()) is not None:
+            self.coordinator.async_set_quick_key_settings(settings)
+
+    @callback
+    @override
+    def _async_update_attrs(self) -> None:
+        """Apply the latest shared Quick Key read when it changes."""
+        settings = self.coordinator.quick_key_settings
+        if settings is None or settings is self._last_quick_key_settings:
+            return
+        self._last_quick_key_settings = settings
+        self._async_apply_quick_key_settings(settings)
+
+    @callback
+    def _async_apply_quick_key_settings(self, settings: dict[str, Any]) -> None:
+        """Update entity attributes from a Quick Key settings dict."""
+        raise NotImplementedError
+
+
 def exception_handler[_EntityT: SwitchbotEntity, **_P](
     func: Callable[Concatenate[_EntityT, _P], Coroutine[Any, Any, Any]],
 ) -> Callable[Concatenate[_EntityT, _P], Coroutine[Any, Any, None]]:

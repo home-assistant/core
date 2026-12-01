@@ -2,18 +2,25 @@
 
 from datetime import timedelta
 import logging
-from typing import override
+from typing import Any, override
 
 import switchbot
-from switchbot import NightLightState
+from switchbot import NightLightState, QuickKeyFunction, SwitchbotModel
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import SwitchbotConfigEntry, SwitchbotDataUpdateCoordinator
-from .entity import SwitchbotConnectionPolledEntity, SwitchbotEntity, exception_handler
+from .entity import (
+    SwitchbotConnectionPolledEntity,
+    SwitchbotEntity,
+    SwitchbotQuickKeyEntity,
+    exception_handler,
+)
 
 _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 0
@@ -36,6 +43,13 @@ async def async_setup_entry(
         async_add_entities([SwitchBotMeterProCO2TimeFormatSelect(coordinator)])
     elif isinstance(coordinator.device, switchbot.SwitchbotStandingFan):
         async_add_entities([SwitchBotStandingFanNightLightSelect(coordinator)])
+    elif coordinator.model is SwitchbotModel.LOCK_ULTRA:
+        async_add_entities(
+            [
+                SwitchBotLockQuickKeyFunctionSelect(coordinator),
+                SwitchBotLockQuickKeyTriggerSelect(coordinator),
+            ]
+        )
 
 
 class SwitchBotMeterProCO2TimeFormatSelect(
@@ -114,3 +128,88 @@ class SwitchBotStandingFanNightLightSelect(SwitchbotEntity, SelectEntity):
         """Set night light state."""
         await self._device.set_night_light(NIGHT_LIGHT_TO_STATE[option])
         self.async_write_ha_state()
+
+
+QUICK_KEY_FUNCTION_OPTIONS: dict[str, QuickKeyFunction] = {
+    "lock_and_unlock": QuickKeyFunction.LOCK_AND_UNLOCK,
+    "lock_only": QuickKeyFunction.LOCK_ONLY,
+    "unlock_only": QuickKeyFunction.UNLOCK_ONLY,
+}
+QUICK_KEY_TRIGGER_SINGLE = "single_press"
+QUICK_KEY_TRIGGER_DOUBLE = "double_press"
+
+
+class SwitchBotLockQuickKeyFunctionSelect(SwitchbotQuickKeyEntity, SelectEntity):
+    """Select entity for what the Lock Ultra Quick Key does."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "quick_key_function"
+    _attr_options = list(QUICK_KEY_FUNCTION_OPTIONS)
+
+    def __init__(self, coordinator: SwitchbotDataUpdateCoordinator) -> None:
+        """Initialize the select entity."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}_quick_key_function"
+
+    @exception_handler
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Set the Quick Key function."""
+        if not await self._device.set_quick_key(
+            function=QUICK_KEY_FUNCTION_OPTIONS[option]
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="quick_key_not_applied"
+            )
+        self._attr_current_option = option
+        self.async_write_ha_state()
+
+    @callback
+    @override
+    def _async_apply_quick_key_settings(self, settings: dict[str, Any]) -> None:
+        """Update the selected function from the shared Quick Key read."""
+        # No option when the lock reports the one undefined value of the field.
+        self._attr_current_option = next(
+            (
+                option
+                for option, function in QUICK_KEY_FUNCTION_OPTIONS.items()
+                if function is settings["function"]
+            ),
+            None,
+        )
+
+
+class SwitchBotLockQuickKeyTriggerSelect(SwitchbotQuickKeyEntity, SelectEntity):
+    """Select entity for how many presses trigger the Lock Ultra Quick Key."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "quick_key_trigger"
+    _attr_options = [QUICK_KEY_TRIGGER_SINGLE, QUICK_KEY_TRIGGER_DOUBLE]
+
+    def __init__(self, coordinator: SwitchbotDataUpdateCoordinator) -> None:
+        """Initialize the select entity."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}_quick_key_trigger"
+
+    @exception_handler
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Set the Quick Key trigger."""
+        if not await self._device.set_quick_key(
+            double_press=option == QUICK_KEY_TRIGGER_DOUBLE
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="quick_key_not_applied"
+            )
+        self._attr_current_option = option
+        self.async_write_ha_state()
+
+    @callback
+    @override
+    def _async_apply_quick_key_settings(self, settings: dict[str, Any]) -> None:
+        """Update the selected trigger from the shared Quick Key read."""
+        self._attr_current_option = (
+            QUICK_KEY_TRIGGER_DOUBLE
+            if settings["double_press"]
+            else QUICK_KEY_TRIGGER_SINGLE
+        )
