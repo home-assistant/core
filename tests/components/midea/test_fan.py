@@ -186,7 +186,7 @@ async def test_fa_fan_services(
         hass,
         entity_entry.entity_id,
         FanService.OSCILLATE,
-        {"oscillating": False},
+        {FanServiceArgument.OSCILLATING: False},
         [("set_attribute", "oscillate", False)],
         device,
     )
@@ -240,7 +240,7 @@ async def test_ce_fan_turn_on_applies_percentage_and_preset(
         hass,
         entity_entry.entity_id,
         FanService.TURN_ON,
-        {FanServiceArgument.PERCENTAGE: 100, "preset_mode": "eco"},
+        {FanServiceArgument.PERCENTAGE: 100, FanServiceArgument.PRESET_MODE: "eco"},
         [
             ("set_attribute", "power", True),
             ("set_attribute", "fan_speed", 7),

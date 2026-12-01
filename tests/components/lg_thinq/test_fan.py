@@ -11,7 +11,7 @@ from homeassistant.components.fan import (
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -65,7 +65,7 @@ async def test_fan_service_calls(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: HOOD_FAN_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: HOOD_FAN_ENTITY_ID, **service_data},
         blocking=True,
     )
 
