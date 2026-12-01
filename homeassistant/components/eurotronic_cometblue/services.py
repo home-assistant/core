@@ -8,7 +8,6 @@ from typing import Final, TypedDict, cast
 import probatio
 
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -278,9 +277,7 @@ async def set_holiday(
             "values": {
                 ATTR_START: service_call.data[CometBlueServiceArgument.FROM],
                 ATTR_END: service_call.data[CometBlueServiceArgument.TO],
-                ATTR_TEMPERATURE: service_call.data[
-                    CometBlueServiceArgument.TEMPERATURE
-                ],
+                "temperature": service_call.data[CometBlueServiceArgument.TEMPERATURE],
             },
         },
     )
