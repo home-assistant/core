@@ -1003,6 +1003,80 @@ async def test_reconfigure_zeroconf_uuid_matching_device_serial(
     assert mock_config_entry.data[CONF_HOST] == "192.168.1.32"
 
 
+async def test_reconfigure_flow_enables_legacy_tls(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_ipp_config_flow: MagicMock,
+    mock_printer: Printer,
+) -> None:
+    """Test reconfiguring a printer that needs older cipher suites stores the flag."""
+    mock_config_entry.add_to_hass(hass)
+    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=RECONFIGURE_INPUT
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_LEGACY_TLS] is True
+
+
+async def test_reconfigure_flow_clears_legacy_tls(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_ipp_config_flow: MagicMock,
+) -> None:
+    """Test reconfiguring a printer that accepts the default context clears the flag."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_LEGACY_TLS: True}
+    )
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=RECONFIGURE_INPUT
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_LEGACY_TLS] is False
+    assert mock_ipp_config_flow.printer.call_count == 1
+
+
+async def test_reconfigure_flow_no_legacy_tls_fallback_when_verifying(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_ipp_config_flow: MagicMock,
+    mock_printer: Printer,
+) -> None:
+    """Test reconfiguring with verification on does not try older cipher suites."""
+    mock_config_entry.add_to_hass(hass)
+    mock_ipp_config_flow.printer.side_effect = HANDSHAKE_FAILURE
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**RECONFIGURE_INPUT, CONF_VERIFY_SSL: True},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "tls_unsupported_verify_ssl"}
+    assert mock_ipp_config_flow.printer.call_count == 1
+
+    # Following the advice and turning verification off reconfigures the printer
+    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=RECONFIGURE_INPUT
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_LEGACY_TLS] is True
+
+
 async def test_reconfigure_flow_tls_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
