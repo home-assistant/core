@@ -27,7 +27,7 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
     }
 )
 
-STEP_REAUTH_DATA_SCHEMA = probatio.Schema({probatio.Required(CONF_PASSWORD): str})
+STEP_PASSWORD_DATA_SCHEMA = probatio.Schema({probatio.Required(CONF_PASSWORD): str})
 
 
 async def validate_input(hass: HomeAssistant, data: Mapping[str, Any]) -> None:
@@ -126,10 +126,7 @@ class TqEnergyManagerConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            config_data = {
-                **user_input,
-                CONF_SERIALNUMBER: self._ssdp_info[CONF_SERIALNUMBER],
-            }
+            config_data = {**self._ssdp_info, **user_input}
             if error := await self._async_validate(config_data):
                 errors["base"] = error
             else:
@@ -139,14 +136,7 @@ class TqEnergyManagerConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="ssdp_user",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(
-                        CONF_HOST, default=self._ssdp_info[CONF_HOST]
-                    ): str,
-                    probatio.Required(CONF_PASSWORD): str,
-                }
-            ),
+            data_schema=STEP_PASSWORD_DATA_SCHEMA,
             errors=errors,
         )
 
@@ -172,7 +162,7 @@ class TqEnergyManagerConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=STEP_REAUTH_DATA_SCHEMA,
+            data_schema=STEP_PASSWORD_DATA_SCHEMA,
             errors=errors,
         )
 

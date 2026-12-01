@@ -106,7 +106,7 @@ async def test_ssdp_flow(hass: HomeAssistant, mock_client: MagicMock) -> None:
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_HOST: "192.168.1.20", CONF_PASSWORD: "secret"},
+        {CONF_PASSWORD: "secret"},
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -128,7 +128,7 @@ async def test_ssdp_flow_error_and_recovery(
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_HOST: "192.168.1.20", CONF_PASSWORD: "wrong"},
+        {CONF_PASSWORD: "wrong"},
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_auth"}
@@ -136,7 +136,7 @@ async def test_ssdp_flow_error_and_recovery(
     mock_client.login.return_value = True
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_HOST: "192.168.1.20", CONF_PASSWORD: "secret"},
+        {CONF_PASSWORD: "secret"},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
