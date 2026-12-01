@@ -92,6 +92,7 @@ from homeassistant.helpers.trigger import (
     TriggerActionRunner,
     TriggerActionType,
     TriggerConfig,
+    TriggerData,
     TriggerInfo,
     TriggerNotTriggeredReporter,
     _async_get_trigger_platform,
@@ -6718,3 +6719,83 @@ def test_entity_state_trigger_schema_behavior_invalid(behavior: str) -> None:
     }
     with pytest.raises(probatio.Invalid):
         ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
+
+
+async def test_target_mismatch(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test triggers report directly targeted entities they ignore."""
+
+    class MockTrigger(Trigger):
+        """Mock trigger which doesn't filter its targets."""
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return config
+
+        async def async_attach_runner(
+            self,
+            run_action: TriggerActionRunner,
+            did_not_trigger: TriggerNotTriggeredReporter | None = None,
+        ) -> CALLBACK_TYPE:
+            """Attach a trigger."""
+            return lambda: None
+
+    async def async_get_triggers(hass: HomeAssistant) -> dict[str, type[Trigger]]:
+        return {
+            "detected": make_entity_target_state_trigger(
+                {"binary_sensor": DomainSpec(device_class="moisture")}, STATE_ON
+            ),
+            "mock": MockTrigger,
+        }
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(hass, "test.trigger", Mock(async_get_triggers=async_get_triggers))
+
+    for object_id in ("leak", "other"):
+        entity_registry.async_get_or_create(
+            "binary_sensor",
+            "test",
+            object_id,
+            suggested_object_id=object_id,
+            original_device_class="moisture",
+        )
+    target = {TargetKey.ENTITY_ID: ["binary_sensor.leak", "binary_sensor.other"]}
+    trigger_config = await async_validate_trigger_config(
+        hass,
+        [
+            {CONF_PLATFORM: "test.mock", CONF_TARGET: target},
+            {CONF_PLATFORM: "event", "event_type": "test_event"},
+            {CONF_PLATFORM: "test.detected", CONF_TARGET: target},
+        ],
+    )
+    reports: list[tuple[str, set[str]]] = []
+
+    @callback
+    def target_mismatch(trigger_data: TriggerData, entity_ids: set[str]) -> None:
+        reports.append((trigger_data["idx"], entity_ids))
+
+    unsub = await async_initialize_triggers(
+        hass,
+        trigger_config,
+        AsyncMock(),
+        "test",
+        "test",
+        MagicMock(),
+        target_mismatch=target_mismatch,
+    )
+    assert unsub is not None
+    # Only the trigger which filters its targets reports
+    assert reports == [("2", set())]
+
+    entity_registry.async_update_entity("binary_sensor.leak", device_class="problem")
+    await hass.async_block_till_done()
+    assert reports[1:] == [("2", {"binary_sensor.leak"})]
+
+    unsub()
+    entity_registry.async_update_entity("binary_sensor.leak", device_class=None)
+    await hass.async_block_till_done()
+    assert len(reports) == 2

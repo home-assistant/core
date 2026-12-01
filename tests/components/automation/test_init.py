@@ -41,6 +41,8 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_NAME,
     CONF_ID,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -63,6 +65,7 @@ from homeassistant.exceptions import (
     Unauthorized,
 )
 from homeassistant.helpers import (
+    area_registry as ar,
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
@@ -5505,3 +5508,702 @@ async def test_not_triggered_trace_isolated_from_chained_run(
     child_trace = await _get_only_trace("child")
     assert child_trace["not_triggered"] is True
     assert set(child_trace["trace"]) == {"trigger/0"}
+
+
+LEAK_SENSOR = "binary_sensor.leak"
+OTHER_LEAK_SENSOR = "binary_sensor.other_leak"
+TARGET_MISMATCH_ISSUE_ID = "automation.leak_target_mismatch"
+LEAK_AUTOMATION_CONFIG = {
+    "id": "leak",
+    "alias": "Leak",
+    "triggers": [
+        {"trigger": "moisture.detected", "target": {"entity_id": LEAK_SENSOR}},
+        {"trigger": "event", "event_type": "test_event"},
+    ],
+    "conditions": [
+        {"condition": "template", "value_template": "{{ true }}"},
+        {
+            "condition": "moisture.is_detected",
+            "target": {"entity_id": [LEAK_SENSOR, OTHER_LEAK_SENSOR]},
+        },
+    ],
+    "actions": [],
+}
+
+
+@pytest.fixture
+def leak_sensors(entity_registry: er.EntityRegistry) -> None:
+    """Register moisture binary sensors."""
+    for object_id in ("leak", "other_leak"):
+        entity_registry.async_get_or_create(
+            "binary_sensor",
+            "test",
+            object_id,
+            suggested_object_id=object_id,
+            original_device_class="moisture",
+        )
+
+
+def _target_mismatch_placeholders(entities: str) -> dict[str, str]:
+    """Return the placeholders of the target mismatch issue."""
+    return {
+        "edit": "/config/automation/edit/leak",
+        "entities": entities,
+        "entity_id": "automation.leak",
+        "name": "Leak",
+    }
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an issue lists the directly targeted entities the automation ignores."""
+    assert await async_setup_component(
+        hass, automation.DOMAIN, {automation.DOMAIN: LEAK_AUTOMATION_CONFIG}
+    )
+    await hass.async_block_till_done()
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+    # Targeted by a trigger and a condition
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class="problem")
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+    assert not issue.is_persistent
+    assert issue.translation_key == "target_mismatch"
+    assert issue.translation_placeholders == _target_mismatch_placeholders(
+        f"- `{LEAK_SENSOR}`"
+    )
+
+    # Only targeted by a condition
+    entity_registry.async_update_entity(OTHER_LEAK_SENSOR, device_class="problem")
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+    assert issue.translation_placeholders == _target_mismatch_placeholders(
+        f"- `{LEAK_SENSOR}`\n- `{OTHER_LEAK_SENSOR}`"
+    )
+
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class=None)
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+    assert issue.translation_placeholders == _target_mismatch_placeholders(
+        f"- `{OTHER_LEAK_SENSOR}`"
+    )
+
+    entity_registry.async_update_entity(OTHER_LEAK_SENSOR, device_class=None)
+    await hass.async_block_till_done()
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+
+async def test_target_mismatch_issue_ignores_indirect_and_unknown_entities(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test no issue is created for entities targeted by area or which don't exist."""
+    area = area_registry.async_create("Kitchen")
+    entity_registry.async_get_or_create(
+        "binary_sensor",
+        "test",
+        "door",
+        suggested_object_id="door",
+        original_device_class="door",
+    )
+    entity_registry.async_update_entity("binary_sensor.door", area_id=area.id)
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "id": "leak",
+                "alias": "Leak",
+                "triggers": {
+                    "trigger": "moisture.detected",
+                    "target": {"area_id": area.id, "entity_id": LEAK_SENSOR},
+                },
+                "actions": [],
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_created_after_start(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is not created before Home Assistant has started."""
+    hass.set_state(CoreState.not_running)
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class="problem")
+    assert await async_setup_component(
+        hass, automation.DOMAIN, {automation.DOMAIN: LEAK_AUTOMATION_CONFIG}
+    )
+    await hass.async_block_till_done()
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_not_created_when_turned_off_before_start(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test no issue is created for an automation turned off before start."""
+    hass.set_state(CoreState.not_running)
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class="problem")
+    assert await async_setup_component(
+        hass, automation.DOMAIN, {automation.DOMAIN: LEAK_AUTOMATION_CONFIG}
+    )
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        automation.DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: "automation.leak"},
+        blocking=True,
+    )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+
+async def _setup_ignored_leak_issue_and_turn_off(hass: HomeAssistant) -> None:
+    """Set up the leak automation with an ignored issue and turn it off."""
+    er.async_get(hass).async_update_entity(LEAK_SENSOR, device_class="problem")
+    assert await async_setup_component(
+        hass, automation.DOMAIN, {automation.DOMAIN: LEAK_AUTOMATION_CONFIG}
+    )
+    await hass.async_block_till_done()
+    ir.async_ignore_issue(hass, automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID, True)
+    issue_registry = ir.async_get(hass)
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+
+    await hass.services.async_call(
+        automation.DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: "automation.leak"},
+        blocking=True,
+    )
+    assert (
+        issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+        == issue
+    )
+
+
+async def _turn_on_leak_automation(hass: HomeAssistant) -> None:
+    """Turn on the leak automation."""
+    await hass.services.async_call(
+        automation.DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: "automation.leak"},
+        blocking=True,
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_kept_while_turned_off(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is kept while turned off and updated when turned on."""
+    await _setup_ignored_leak_issue_and_turn_off(hass)
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+
+    # Changes while turned off are not reported
+    entity_registry.async_update_entity(OTHER_LEAK_SENSOR, device_class="problem")
+    await hass.async_block_till_done()
+    assert (
+        issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+        == issue
+    )
+
+    await _turn_on_leak_automation(hass)
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+    assert issue.dismissed_version is not None
+    assert issue.translation_placeholders == _target_mismatch_placeholders(
+        f"- `{LEAK_SENSOR}`\n- `{OTHER_LEAK_SENSOR}`"
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_fixed_while_turned_off(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is deleted on turn on when fixed while turned off."""
+    await _setup_ignored_leak_issue_and_turn_off(hass)
+
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class=None)
+    await hass.async_block_till_done()
+    await _turn_on_leak_automation(hass)
+
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+@pytest.mark.parametrize(
+    "reload_data",
+    [pytest.param({}, id="all"), pytest.param({CONF_ID: "leak"}, id="single")],
+)
+@pytest.mark.parametrize(
+    ("new_config", "issue_kept"),
+    [
+        pytest.param(
+            {**LEAK_AUTOMATION_CONFIG, "description": "Changed"}, True, id="changed"
+        ),
+        pytest.param(
+            {
+                **LEAK_AUTOMATION_CONFIG,
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+                "conditions": [],
+            },
+            False,
+            id="fixed",
+        ),
+        pytest.param([], False, id="removed"),
+    ],
+)
+async def test_target_mismatch_issue_reload(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    reload_data: dict[str, Any],
+    new_config: dict[str, Any] | list[Any],
+    issue_kept: bool,
+) -> None:
+    """Test a reload keeps the ignored issue only while the mismatch remains."""
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class="problem")
+    assert await async_setup_component(
+        hass, automation.DOMAIN, {automation.DOMAIN: LEAK_AUTOMATION_CONFIG}
+    )
+    await hass.async_block_till_done()
+    ir.async_ignore_issue(hass, automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID, True)
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+    assert issue.dismissed_version is not None
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={automation.DOMAIN: new_config},
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, reload_data, blocking=True
+        )
+    await hass.async_block_till_done()
+
+    assert (
+        issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+        == issue
+    ) is issue_kept
+    assert (
+        issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+        is not None
+    ) is issue_kept
+
+
+@pytest.mark.usefixtures("leak_sensors")
+@pytest.mark.parametrize("ignored", [False, True])
+async def test_target_mismatch_issue_moved_on_entity_id_change(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    ignored: bool,
+) -> None:
+    """Test the issue follows an entity_id change of the automation."""
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class="problem")
+    assert await async_setup_component(
+        hass, automation.DOMAIN, {automation.DOMAIN: LEAK_AUTOMATION_CONFIG}
+    )
+    await hass.async_block_till_done()
+    ir.async_ignore_issue(hass, automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID, ignored)
+
+    entity_registry.async_update_entity(
+        "automation.leak", new_entity_id="automation.renamed"
+    )
+    await hass.async_block_till_done()
+
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+    issue = issue_registry.async_get_issue(
+        automation.DOMAIN, "automation.renamed_target_mismatch"
+    )
+    assert issue
+    assert (issue.dismissed_version is not None) is ignored
+    assert issue.translation_placeholders == {
+        **_target_mismatch_placeholders(f"- `{LEAK_SENSOR}`"),
+        "entity_id": "automation.renamed",
+    }
+
+    # The reattached triggers and conditions still report to the moved issue
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class=None)
+    await hass.async_block_till_done()
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, "automation.renamed_target_mismatch"
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_end_to_end(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an integration changing the device class of an entity creates the issue."""
+    hass.states.async_set(LEAK_SENSOR, STATE_OFF, {"device_class": "moisture"})
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "id": "leak",
+                "alias": "Leak",
+                "triggers": {
+                    "trigger": "moisture.detected",
+                    "target": {"entity_id": LEAK_SENSOR},
+                },
+                "actions": [],
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+    # The registry is updated before the entity writes its state
+    entity_registry.async_update_entity(LEAK_SENSOR, original_device_class="problem")
+    await hass.async_block_till_done()
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+    hass.states.async_set(LEAK_SENSOR, STATE_OFF, {"device_class": "problem"})
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+    assert issue.translation_placeholders == _target_mismatch_placeholders(
+        f"- `{LEAK_SENSOR}`"
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_not_created_when_turned_off_while_attaching(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test reports of triggers attaching while turned off are ignored."""
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class="problem")
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                **LEAK_AUTOMATION_CONFIG,
+                "conditions": [],
+                "initial_state": False,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    attach_started = asyncio.Event()
+    finish_attach = asyncio.Event()
+    async_initialize_triggers = trigger_helper.async_initialize_triggers
+
+    async def slow_initialize_triggers(*args: Any, **kwargs: Any) -> Any:
+        attach_started.set()
+        await finish_attach.wait()
+        return await async_initialize_triggers(*args, **kwargs)
+
+    with patch.object(
+        trigger_helper, "async_initialize_triggers", slow_initialize_triggers
+    ):
+        turn_on = hass.async_create_task(
+            hass.services.async_call(
+                automation.DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: "automation.leak"},
+                blocking=True,
+            )
+        )
+        await attach_started.wait()
+        await hass.services.async_call(
+            automation.DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: "automation.leak"},
+            blocking=True,
+        )
+        finish_attach.set()
+        await turn_on
+
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_moved_while_turned_off(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue kept while turned off follows an entity_id change."""
+    await _setup_ignored_leak_issue_and_turn_off(hass)
+
+    entity_registry.async_update_entity(
+        "automation.leak", new_entity_id="automation.renamed"
+    )
+    await hass.async_block_till_done()
+
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+    issue = issue_registry.async_get_issue(
+        automation.DOMAIN, "automation.renamed_target_mismatch"
+    )
+    assert issue
+    assert issue.dismissed_version is not None
+    assert issue.translation_placeholders == {
+        **_target_mismatch_placeholders(f"- `{LEAK_SENSOR}`"),
+        "entity_id": "automation.renamed",
+    }
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_kept_on_reload_while_turned_off(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a reload keeps the issue of an automation which stays off."""
+    await _setup_ignored_leak_issue_and_turn_off(hass)
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={
+            automation.DOMAIN: {**LEAK_AUTOMATION_CONFIG, "description": "Changed"}
+        },
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+    await hass.async_block_till_done()
+
+    assert not automation.is_on(hass, "automation.leak")
+    assert (
+        issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+        == issue
+    )
+
+    await _turn_on_leak_automation(hass)
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+    assert issue.dismissed_version is not None
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_moved_after_reload_while_turned_off(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an issue kept through a reload while off follows an entity_id change."""
+    await _setup_ignored_leak_issue_and_turn_off(hass)
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={
+            automation.DOMAIN: {**LEAK_AUTOMATION_CONFIG, "description": "Changed"}
+        },
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+    await hass.async_block_till_done()
+
+    entity_registry.async_update_entity(
+        "automation.leak", new_entity_id="automation.renamed"
+    )
+    await hass.async_block_till_done()
+
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+    issue = issue_registry.async_get_issue(
+        automation.DOMAIN, "automation.renamed_target_mismatch"
+    )
+    assert issue
+    assert issue.dismissed_version is not None
+    assert issue.translation_placeholders == {
+        **_target_mismatch_placeholders(f"- `{LEAK_SENSOR}`"),
+        "entity_id": "automation.renamed",
+    }
+
+
+async def test_target_mismatch_issue_restored_not_moved(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an issue restored from storage, but not created again, is not moved."""
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {automation.DOMAIN: {**LEAK_AUTOMATION_CONFIG, "initial_state": False}},
+    )
+    await hass.async_block_till_done()
+    # How a non-persistent issue is loaded from storage after a restart
+    issue_registry.issues[(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)] = (
+        ir.IssueEntry(
+            active=False,
+            breaks_in_ha_version=None,
+            config_entry_id=None,
+            config_subentry_id=None,
+            created=dt_util.utcnow(),
+            data=None,
+            dismissed_version="2026.12.0",
+            domain=automation.DOMAIN,
+            is_fixable=None,
+            is_persistent=False,
+            issue_domain=None,
+            issue_id=TARGET_MISMATCH_ISSUE_ID,
+            learn_more_url=None,
+            severity=None,
+            translation_key=None,
+            translation_placeholders=None,
+        )
+    )
+
+    entity_registry.async_update_entity(
+        "automation.leak", new_entity_id="automation.renamed"
+    )
+    await hass.async_block_till_done()
+
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, "automation.renamed_target_mismatch"
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_deleted_when_removed_while_turning_on(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is deleted when the automation is removed while turning on."""
+    await _setup_ignored_leak_issue_and_turn_off(hass)
+    attach_started = asyncio.Event()
+    finish_attach = asyncio.Event()
+    async_initialize_triggers = trigger_helper.async_initialize_triggers
+
+    async def slow_initialize_triggers(*args: Any, **kwargs: Any) -> Any:
+        attach_started.set()
+        await finish_attach.wait()
+        return await async_initialize_triggers(*args, **kwargs)
+
+    with patch.object(
+        trigger_helper, "async_initialize_triggers", slow_initialize_triggers
+    ):
+        turn_on = hass.async_create_task(_turn_on_leak_automation(hass))
+        await attach_started.wait()
+        entity_registry.async_update_entity(
+            "automation.leak", disabled_by=er.RegistryEntryDisabler.USER
+        )
+        # Not async_block_till_done, it would wait for the held back turn on
+        async with asyncio.timeout(1):
+            while hass.states.get("automation.leak") is not None:
+                await asyncio.sleep(0)
+        finish_attach.set()
+        await turn_on
+
+    assert hass.states.get("automation.leak") is None
+    assert not issue_registry.async_get_issue(
+        automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID
+    )
+
+
+@pytest.mark.usefixtures("leak_sensors")
+async def test_target_mismatch_issue_turned_on_before_start_keeps_ignore(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test turning on before start keeps the ignore of a restored issue."""
+    hass.set_state(CoreState.not_running)
+    entity_registry.async_update_entity(LEAK_SENSOR, device_class="problem")
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {automation.DOMAIN: {**LEAK_AUTOMATION_CONFIG, "initial_state": False}},
+    )
+    await hass.async_block_till_done()
+    # How a non-persistent issue is loaded from storage after a restart
+    issue_registry.issues[(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)] = (
+        ir.IssueEntry(
+            active=False,
+            breaks_in_ha_version=None,
+            config_entry_id=None,
+            config_subentry_id=None,
+            created=dt_util.utcnow(),
+            data=None,
+            dismissed_version="2026.12.0",
+            domain=automation.DOMAIN,
+            is_fixable=None,
+            is_persistent=False,
+            issue_domain=None,
+            issue_id=TARGET_MISMATCH_ISSUE_ID,
+            learn_more_url=None,
+            severity=None,
+            translation_key=None,
+            translation_placeholders=None,
+        )
+    )
+
+    await _turn_on_leak_automation(hass)
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(automation.DOMAIN, TARGET_MISMATCH_ISSUE_ID)
+    assert issue
+    assert issue.active
+    assert issue.dismissed_version == "2026.12.0"

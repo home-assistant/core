@@ -265,15 +265,10 @@ async def _async_replace_automations(
     Repair issues of removed automations are kept if they are re-created by the new
     automations, which preserves the user's ignore flag.
     """
-    broken_automations = [
-        automation
-        for automation in old_automations
-        if isinstance(automation, UnavailableAutomationEntity)
-    ]
     with ir.async_refresh_issues(
         hass,
         DOMAIN,
-        issue_ids=[automation.repair_issue_id for automation in broken_automations],
+        issue_ids=[automation.repair_issue_id for automation in old_automations],
     ):
         await asyncio.gather(
             *(automation.async_remove() for automation in old_automations)

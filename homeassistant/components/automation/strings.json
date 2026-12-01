@@ -47,6 +47,10 @@
       },
       "title": "{name} uses an unknown action"
     },
+    "target_mismatch": {
+      "description": "The automation \"{name}\" (`{entity_id}`) targets entities that its triggers or conditions don't apply to:\n\n{entities}\n\nThe automation ignores these entities. This can happen when the device class of an entity changes, either by its integration or in the entity settings, or when an entity loses a feature the triggers or conditions need.\n\nTo fix this, [edit the automation]({edit}) to use other triggers or conditions, or to target other entities.",
+      "title": "{name} targets entities its triggers or conditions don't apply to"
+    },
     "validation_failed_actions": {
       "description": "The automation \"{name}\" (`{entity_id}`) is not active because its actions could not be set up.\n\nError:`{error}`.\n\nTo fix this error, [edit the automation]({edit}) to correct it, then save and reload the automation configuration.",
       "short_title": "[%key:component::automation::common::validation_failed_short_title%]",

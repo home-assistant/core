@@ -7762,3 +7762,60 @@ async def test_track_changes_isolates_context(hass: HomeAssistant) -> None:
     assert trace.trace_get(clear=False) is caller_trace
 
     unsub()
+
+
+async def test_conditions_target_mismatch(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test conditions report directly targeted entities they ignore."""
+    condition_cls = make_entity_state_condition(
+        {"binary_sensor": DomainSpec(device_class="moisture")}, STATE_ON
+    )
+
+    async def async_get_conditions(
+        hass: HomeAssistant,
+    ) -> dict[str, type[Condition]]:
+        return {"_": condition_cls}
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass, "test.condition", Mock(async_get_conditions=async_get_conditions)
+    )
+    for object_id in ("leak", "other"):
+        entity_registry.async_get_or_create(
+            "binary_sensor",
+            "test",
+            object_id,
+            suggested_object_id=object_id,
+            original_device_class="moisture",
+        )
+
+    target = {TargetKey.ENTITY_ID: ["binary_sensor.leak", "binary_sensor.other"]}
+    config = await condition.async_validate_conditions_config(
+        hass,
+        [
+            {CONF_CONDITION: "template", "value_template": "{{ true }}"},
+            {CONF_CONDITION: "test", CONF_TARGET: target},
+            {CONF_CONDITION: "test", CONF_TARGET: target, "enabled": False},
+        ],
+    )
+    checker = await condition.async_conditions_from_config(
+        hass, config, logging.getLogger(__name__), "test"
+    )
+    reports: list[tuple[int, set[str]]] = []
+
+    unsub = checker.async_track_target_mismatch(
+        lambda index, entity_ids: reports.append((index, entity_ids))
+    )
+    # Only the enabled condition which filters its targets reports
+    assert reports == [(1, set())]
+
+    entity_registry.async_update_entity("binary_sensor.leak", device_class="problem")
+    await hass.async_block_till_done()
+    assert reports[1:] == [(1, {"binary_sensor.leak"})]
+
+    unsub()
+    entity_registry.async_update_entity("binary_sensor.leak", device_class=None)
+    await hass.async_block_till_done()
+    assert len(reports) == 2
+    checker.async_unload()

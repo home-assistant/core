@@ -46,6 +46,7 @@ from homeassistant.helpers.target import (
     TargetSelection,
     TargetStateChangedData,
     async_extract_referenced_entity_ids,
+    async_track_target_mismatch,
     async_track_target_selector_state_change_event,
 )
 from homeassistant.helpers.typing import ConfigType, Undefined
@@ -144,6 +145,16 @@ class EntityConditionBase(Condition):
     def entity_filter(self, entities: set[str]) -> set[str]:
         """Filter entities matching any of the domain specs."""
         return filter_by_domain_specs(self._hass, self._domain_specs, entities)
+
+    @callback
+    @override
+    def async_track_target_mismatch(
+        self, action: Callable[[set[str]], None]
+    ) -> CALLBACK_TYPE:
+        """Track directly targeted entities which exist but the condition ignores."""
+        return async_track_target_mismatch(
+            self._hass, self._target_selection, self.entity_filter, action
+        )
 
     @property
     def _needs_duration_tracking(self) -> bool:

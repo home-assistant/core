@@ -141,6 +141,7 @@ __all__ = [
     "TriggerNotTriggeredAction",
     "TriggerNotTriggeredReporter",
     "TriggerProtocol",
+    "TriggerTargetMismatchAction",
     "async_extract_devices",
     "async_extract_entities",
     "async_extract_targets",
@@ -327,6 +328,18 @@ class TriggerNotTriggeredAction(Protocol):
         context: Context | None = None,
     ) -> None:
         """Define did_not_trigger consumer callback type."""
+
+
+class TriggerTargetMismatchAction(Protocol):
+    """Protocol type for the target_mismatch consumer callback.
+
+    Called with the directly targeted entities which exist but the trigger
+    ignores, when the trigger is attached and whenever they change.
+    """
+
+    @callback
+    def __call__(self, trigger_data: TriggerData, entity_ids: set[str]) -> None:
+        """Define target_mismatch consumer callback type."""
 
 
 class TriggerActionType(Protocol):
@@ -595,6 +608,7 @@ async def _async_attach_trigger_cls(
     action: Callable,
     trigger_info: TriggerInfo,
     did_not_trigger: TriggerNotTriggeredAction | None = None,
+    target_mismatch: TriggerTargetMismatchAction | None = None,
 ) -> CALLBACK_TYPE:
     """Initialize a new Trigger class and attach it."""
 
@@ -673,9 +687,23 @@ async def _async_attach_trigger_cls(
             options=conf.get(CONF_OPTIONS),
         ),
     )
-    return await trigger.async_attach_action(
+    remove = await trigger.async_attach_action(
         action, action_payload_builder, did_not_trigger=report_not_triggered
     )
+    if target_mismatch is None:
+        return remove
+
+    remove_target_mismatch = trigger.async_track_target_mismatch(
+        functools.partial(target_mismatch, trigger_info["trigger_data"])
+    )
+
+    @callback
+    def remove_trigger() -> None:
+        """Detach the trigger and stop tracking target mismatches."""
+        remove_target_mismatch()
+        remove()
+
+    return remove_trigger
 
 
 async def async_initialize_triggers(
@@ -689,12 +717,18 @@ async def async_initialize_triggers(
     variables: TemplateVarsType = None,
     *,
     did_not_trigger: TriggerNotTriggeredAction | None = None,
+    target_mismatch: TriggerTargetMismatchAction | None = None,
 ) -> CALLBACK_TYPE | None:
     """Initialize triggers.
 
     The optional ``did_not_trigger`` consumer is the sibling of ``action``,
     invoked - for new-style triggers that support it - when a trigger evaluates
     a relevant change but reports it did not fire. Old-style triggers ignore it.
+
+    The optional ``target_mismatch`` consumer is called - for new-style triggers
+    that support it - with the directly targeted entities which exist but the
+    trigger ignores, e.g. because of their device class. Old-style triggers
+    ignore it.
     """
     if home_assistant_start is not Undefined:
         report_usage(
@@ -738,7 +772,14 @@ async def async_initialize_triggers(
             )
             trigger_cls = trigger_descriptors[relative_trigger_key]
             coro = _async_attach_trigger_cls(
-                hass, trigger_cls, trigger_key, conf, action, info, did_not_trigger
+                hass,
+                trigger_cls,
+                trigger_key,
+                conf,
+                action,
+                info,
+                did_not_trigger,
+                target_mismatch,
             )
         else:
             action_wrapper = _trigger_action_wrapper(hass, action, conf)

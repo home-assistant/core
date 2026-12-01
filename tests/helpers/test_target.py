@@ -1,7 +1,7 @@
 """Test service helpers."""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import pytest
@@ -18,6 +18,7 @@ from pytest_homeassistant.common import (
 from homeassistant.components.group import Group
 from homeassistant.const import (
     CONF_EXCLUDE,
+    ENTITY_MATCH_ALL,
     ENTITY_MATCH_NONE,
     STATE_OFF,
     STATE_ON,
@@ -34,6 +35,8 @@ from homeassistant.helpers import (
     label_registry as lr,
     target,
 )
+from homeassistant.helpers.automation import DomainSpec, filter_by_domain_specs
+from homeassistant.helpers.entity import get_supported_features
 from homeassistant.helpers.group import GenericGroup
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
@@ -1757,3 +1760,205 @@ async def test_extract_label_with_child_devices(
     )
     assert selected.referenced_devices == {ids["outlet_2"]}
     assert selected.indirectly_referenced == {ids["outlet_2_switch"]}
+
+
+MOISTURE_SENSOR = "binary_sensor.moisture"
+PROBLEM_SENSOR = "binary_sensor.problem"
+AREA_SENSOR = "binary_sensor.area"
+SWITCH = "switch.switch"
+UNKNOWN_SENSOR = "binary_sensor.unknown"
+
+
+def _moisture_filter(hass: HomeAssistant) -> Callable[[set[str]], set[str]]:
+    """Return an entity filter which keeps moisture binary sensors."""
+
+    def entity_filter(entities: set[str]) -> set[str]:
+        return filter_by_domain_specs(
+            hass, {"binary_sensor": DomainSpec(device_class="moisture")}, entities
+        )
+
+    return entity_filter
+
+
+@pytest.fixture
+def mismatch_entities(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> None:
+    """Register the entities used by the target mismatch tests."""
+    area = ar.async_get(hass).async_create("Kitchen")
+    for entity_id, device_class in (
+        (MOISTURE_SENSOR, "moisture"),
+        (PROBLEM_SENSOR, "problem"),
+        (AREA_SENSOR, "problem"),
+        (SWITCH, None),
+    ):
+        domain, object_id = entity_id.split(".")
+        entity_registry.async_get_or_create(
+            domain,
+            "test",
+            object_id,
+            suggested_object_id=object_id,
+            original_device_class=device_class,
+        )
+    entity_registry.async_update_entity(AREA_SENSOR, area_id=area.id)
+
+
+@pytest.mark.usefixtures("mismatch_entities")
+@pytest.mark.parametrize(
+    ("target_config", "expected"),
+    [
+        pytest.param({TargetKey.ENTITY_ID: [MOISTURE_SENSOR]}, set(), id="matching"),
+        pytest.param(
+            {TargetKey.ENTITY_ID: [MOISTURE_SENSOR, PROBLEM_SENSOR]},
+            {PROBLEM_SENSOR},
+            id="other_device_class",
+        ),
+        pytest.param({TargetKey.ENTITY_ID: [SWITCH]}, {SWITCH}, id="other_domain"),
+        pytest.param({TargetKey.ENTITY_ID: [UNKNOWN_SENSOR]}, set(), id="unknown"),
+        pytest.param({TargetKey.AREA_ID: ["kitchen"]}, set(), id="area"),
+        pytest.param(
+            {
+                TargetKey.ENTITY_ID: [PROBLEM_SENSOR, SWITCH],
+                CONF_EXCLUDE: {TargetKey.ENTITY_ID: [SWITCH]},
+            },
+            {PROBLEM_SENSOR},
+            id="excluded",
+        ),
+        pytest.param(
+            {
+                TargetKey.ENTITY_ID: [PROBLEM_SENSOR, AREA_SENSOR],
+                CONF_EXCLUDE: {TargetKey.AREA_ID: ["kitchen"]},
+            },
+            {PROBLEM_SENSOR},
+            id="excluded_by_area",
+        ),
+        pytest.param({TargetKey.ENTITY_ID: ENTITY_MATCH_ALL}, set(), id="all"),
+    ],
+)
+async def test_async_track_target_mismatch_initial(
+    hass: HomeAssistant, target_config: ConfigType, expected: set[str]
+) -> None:
+    """Test the mismatched entities reported when tracking starts."""
+    reports: list[set[str]] = []
+
+    unsub = target.async_track_target_mismatch(
+        hass,
+        target.TargetSelection(target_config),
+        _moisture_filter(hass),
+        reports.append,
+    )
+
+    assert reports == [expected]
+    unsub()
+
+
+@pytest.mark.usefixtures("mismatch_entities")
+async def test_async_track_target_mismatch_registry_changes(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test mismatches are reported again when the registry changes."""
+    reports: list[set[str]] = []
+
+    unsub = target.async_track_target_mismatch(
+        hass,
+        target.TargetSelection(
+            {TargetKey.ENTITY_ID: [MOISTURE_SENSOR, UNKNOWN_SENSOR, AREA_SENSOR]}
+        ),
+        _moisture_filter(hass),
+        reports.append,
+    )
+    assert reports == [{AREA_SENSOR}]
+
+    entity_registry.async_update_entity(MOISTURE_SENSOR, device_class="problem")
+    await hass.async_block_till_done()
+    assert reports[1:] == [{AREA_SENSOR, MOISTURE_SENSOR}]
+
+    # Changes which don't change the mismatch are not reported
+    entity_registry.async_update_entity(MOISTURE_SENSOR, name="Leak")
+    await hass.async_block_till_done()
+    assert len(reports) == 2
+
+    entity_registry.async_update_entity(MOISTURE_SENSOR, device_class=None)
+    await hass.async_block_till_done()
+    assert reports[2:] == [{AREA_SENSOR}]
+
+    entity_registry.async_get_or_create(
+        "binary_sensor",
+        "test",
+        "unknown",
+        suggested_object_id="unknown",
+        original_device_class="problem",
+    )
+    await hass.async_block_till_done()
+    assert reports[3:] == [{AREA_SENSOR, UNKNOWN_SENSOR}]
+
+    entity_registry.async_remove(AREA_SENSOR)
+    await hass.async_block_till_done()
+    assert reports[4:] == [{UNKNOWN_SENSOR}]
+
+    unsub()
+    entity_registry.async_remove(UNKNOWN_SENSOR)
+    await hass.async_block_till_done()
+    assert len(reports) == 5
+
+
+async def test_async_track_target_mismatch_state_changes(hass: HomeAssistant) -> None:
+    """Test mismatches of entities without a registry entry follow their state."""
+    reports: list[set[str]] = []
+
+    unsub = target.async_track_target_mismatch(
+        hass,
+        target.TargetSelection({TargetKey.ENTITY_ID: [UNKNOWN_SENSOR]}),
+        _moisture_filter(hass),
+        reports.append,
+    )
+    assert reports == [set()]
+
+    hass.states.async_set(UNKNOWN_SENSOR, STATE_OFF, {"device_class": "moisture"})
+    await hass.async_block_till_done()
+    assert len(reports) == 1
+
+    hass.states.async_set(UNKNOWN_SENSOR, STATE_OFF, {"device_class": "problem"})
+    await hass.async_block_till_done()
+    assert reports[1:] == [{UNKNOWN_SENSOR}]
+
+    # A state change which keeps the device class is not rechecked
+    hass.states.async_set(UNKNOWN_SENSOR, STATE_ON, {"device_class": "problem"})
+    await hass.async_block_till_done()
+    assert len(reports) == 2
+
+    hass.states.async_remove(UNKNOWN_SENSOR)
+    await hass.async_block_till_done()
+    assert reports[2:] == [set()]
+
+    unsub()
+    hass.states.async_set(UNKNOWN_SENSOR, STATE_OFF, {"device_class": "problem"})
+    await hass.async_block_till_done()
+    assert len(reports) == 3
+
+
+async def test_async_track_target_mismatch_supported_features(
+    hass: HomeAssistant,
+) -> None:
+    """Test mismatches are rechecked when the supported features change."""
+    reports: list[set[str]] = []
+
+    def entity_filter(entities: set[str]) -> set[str]:
+        return {
+            entity_id
+            for entity_id in entities
+            if get_supported_features(hass, entity_id) & 1
+        }
+
+    hass.states.async_set(UNKNOWN_SENSOR, STATE_OFF, {"supported_features": 1})
+    unsub = target.async_track_target_mismatch(
+        hass,
+        target.TargetSelection({TargetKey.ENTITY_ID: [UNKNOWN_SENSOR]}),
+        entity_filter,
+        reports.append,
+    )
+    assert reports == [set()]
+
+    hass.states.async_set(UNKNOWN_SENSOR, STATE_OFF, {"supported_features": 2})
+    await hass.async_block_till_done()
+    assert reports[1:] == [{UNKNOWN_SENSOR}]
+
+    unsub()

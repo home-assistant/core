@@ -2,14 +2,20 @@
 
 import abc
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 import probatio
 
 from homeassistant.const import CONF_OPTIONS, CONF_TARGET
-from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Context,
+    HomeAssistant,
+    async_noop,
+    callback,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
@@ -174,6 +180,17 @@ class Trigger(abc.ABC):
             return self._hass.async_create_task(action(payload, context))
 
         return await self.async_attach_runner(run_action, did_not_trigger)
+
+    @callback
+    def async_track_target_mismatch(
+        self, action: Callable[[set[str]], None]
+    ) -> CALLBACK_TYPE:
+        """Track directly targeted entities which exist but the trigger ignores.
+
+        `action` is called with the entity ids when tracking starts and whenever
+        they change. Triggers which don't filter their targets don't report.
+        """
+        return async_noop
 
     @abc.abstractmethod
     async def async_attach_runner(
