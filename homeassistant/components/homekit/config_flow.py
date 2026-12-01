@@ -65,6 +65,7 @@ from .const import (
     TYPE_HEATER_COOLER,
     TYPE_MULTI_LIGHT,
     TYPE_MULTI_OUTLET,
+    TYPE_MULTI_SWITCH,
     TYPE_THERMOSTAT,
     VIDEO_CODEC_COPY,
 )
@@ -76,8 +77,11 @@ CONF_CAMERA_COPY = "camera_copy"
 CONF_INCLUDE_EXCLUDE_MODE = "include_exclude_mode"
 
 TYPE_AUTOMATIC = "automatic"
-# The accessory type that shows each member of a group as its own service
-GROUP_TYPES = {LIGHT_DOMAIN: TYPE_MULTI_LIGHT, SWITCH_DOMAIN: TYPE_MULTI_OUTLET}
+# The accessory types that show each member of a group as its own service
+GROUP_TYPES = {
+    LIGHT_DOMAIN: [TYPE_MULTI_LIGHT],
+    SWITCH_DOMAIN: [TYPE_MULTI_OUTLET, TYPE_MULTI_SWITCH],
+}
 # Display names for the accessory classes a climate entity can use
 CLIMATE_ACCESSORY_NAMES = {
     "Thermostat": "Thermostat",
@@ -529,7 +533,7 @@ class OptionsFlowHandler(OptionsFlow):
                     selector.SelectSelectorConfig(
                         options=[
                             TYPE_AUTOMATIC,
-                            GROUP_TYPES[split_entity_id(entity_id)[0]],
+                            *GROUP_TYPES[split_entity_id(entity_id)[0]],
                         ],
                         translation_key="group_accessory_type",
                     )

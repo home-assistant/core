@@ -13,6 +13,7 @@ from homeassistant.components.homekit.const import (
     CHAR_CONFIGURED_NAME,
     CHAR_NAME,
     SERV_OUTLET,
+    SERV_SWITCH,
     TYPE_FAUCET,
     TYPE_SHOWER,
     TYPE_SPRINKLER,
@@ -21,6 +22,7 @@ from homeassistant.components.homekit.const import (
 from homeassistant.components.homekit.type_switches import (
     LawnMower,
     MultiOutlet,
+    MultiSwitch,
     Outlet,
     SelectSwitch,
     Switch,
@@ -113,10 +115,19 @@ async def test_outlet_set_state(
     assert events[-1].data[ATTR_VALUE] is None
 
 
+@pytest.mark.parametrize(
+    ("accessory_type", "category", "service"),
+    [(MultiOutlet, 7, SERV_OUTLET), (MultiSwitch, 8, SERV_SWITCH)],
+)
 async def test_multi_outlet(
-    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    accessory_type: type[MultiOutlet],
+    category: int,
+    service: str,
 ) -> None:
-    """Test a switch group shows one outlet per member and no outlet for itself."""
+    """Test a switch group shows one service per member and none for itself."""
     entity_id = "switch.strip"
     members = ["switch.outlet_1", "switch.outlet_2", "switch.usb_1"]
 
@@ -126,12 +137,12 @@ async def test_multi_outlet(
         entity_id, STATE_ON, {GroupEntityStateAttribute.ENTITY_ID: members}
     )
     await hass.async_block_till_done()
-    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", entity_id, 2, None)
+    acc = accessory_type(hass, hk_driver, "MultiOutlet", entity_id, 2, None)
     acc.run()
     await hass.async_block_till_done()
 
-    assert acc.category == 7  # Outlet
-    outlets = [serv for serv in acc.services if serv.display_name == SERV_OUTLET]
+    assert acc.category == category
+    outlets = [serv for serv in acc.services if serv.display_name == service]
     assert [serv.get_characteristic(CHAR_NAME).value for serv in outlets] == [
         "Outlet 1",
         "Outlet 2",

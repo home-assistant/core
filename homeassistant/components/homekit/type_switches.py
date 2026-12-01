@@ -167,9 +167,11 @@ class Outlet(HomeAccessory):
 class MultiOutlet(HomeAccessory):
     """Generate an Outlet accessory with one outlet per switch group member."""
 
-    def __init__(self, *args: Any) -> None:
+    def __init__(
+        self, *args: Any, category: int = CATEGORY_OUTLET, service: str = SERV_OUTLET
+    ) -> None:
         """Initialize a MultiOutlet accessory object."""
-        super().__init__(*args, category=CATEGORY_OUTLET)
+        super().__init__(*args, category=category)
         state = self.hass.states.get(self.entity_id)
         assert state
         self._reload_on_change_attrs.append(GroupEntityStateAttribute.ENTITY_ID)
@@ -177,16 +179,17 @@ class MultiOutlet(HomeAccessory):
         self.member_chars: dict[str, Characteristic] = {}
         for member_id in state.attributes[GroupEntityStateAttribute.ENTITY_ID]:
             member_state = self.hass.states.get(member_id)
-            serv_outlet = self.add_preload_service(
-                SERV_OUTLET, [CHAR_NAME, CHAR_CONFIGURED_NAME], unique_id=member_id
+            serv_member = self.add_preload_service(
+                service, [CHAR_NAME, CHAR_CONFIGURED_NAME], unique_id=member_id
             )
             name = cleanup_name_for_homekit(
                 member_state.name if member_state else member_id
             )
-            serv_outlet.configure_char(CHAR_NAME, value=name)
-            serv_outlet.configure_char(CHAR_CONFIGURED_NAME, value=name)
-            serv_outlet.configure_char(CHAR_OUTLET_IN_USE, value=True)
-            self.member_chars[member_id] = serv_outlet.configure_char(
+            serv_member.configure_char(CHAR_NAME, value=name)
+            serv_member.configure_char(CHAR_CONFIGURED_NAME, value=name)
+            if service == SERV_OUTLET:
+                serv_member.configure_char(CHAR_OUTLET_IN_USE, value=True)
+            self.member_chars[member_id] = serv_member.configure_char(
                 CHAR_ON,
                 value=member_state is not None and member_state.state == STATE_ON,
                 setter_callback=lambda value, member_id=member_id: self.set_state(
@@ -231,6 +234,15 @@ class MultiOutlet(HomeAccessory):
     @override
     def async_update_state(self, new_state: State) -> None:
         """Members are tracked separately, so the group state is not used."""
+
+
+@TYPES.register("MultiSwitch")
+class MultiSwitch(MultiOutlet):
+    """Generate a Switch accessory with one switch per switch group member."""
+
+    def __init__(self, *args: Any) -> None:
+        """Initialize a MultiSwitch accessory object."""
+        super().__init__(*args, category=CATEGORY_SWITCH, service=SERV_SWITCH)
 
 
 @TYPES.register("Switch")

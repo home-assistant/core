@@ -122,6 +122,7 @@ from .const import (
     TYPE_HEATER_COOLER,
     TYPE_MULTI_LIGHT,
     TYPE_MULTI_OUTLET,
+    TYPE_MULTI_SWITCH,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
@@ -331,6 +332,7 @@ SWITCH_TYPE_SCHEMA = BASIC_INFO_SCHEMA.extend(
                 (
                     TYPE_FAUCET,
                     TYPE_MULTI_OUTLET,
+                    TYPE_MULTI_SWITCH,
                     TYPE_OUTLET,
                     TYPE_SHOWER,
                     TYPE_SPRINKLER,

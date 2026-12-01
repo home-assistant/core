@@ -132,6 +132,7 @@ from .const import (
     TYPE_HEATER_COOLER,
     TYPE_MULTI_LIGHT,
     TYPE_MULTI_OUTLET,
+    TYPE_MULTI_SWITCH,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
@@ -157,6 +158,7 @@ _LOGGER = logging.getLogger(__name__)
 SWITCH_TYPES = {
     TYPE_FAUCET: "ValveSwitch",
     TYPE_MULTI_OUTLET: "MultiOutlet",
+    TYPE_MULTI_SWITCH: "MultiSwitch",
     TYPE_OUTLET: "Outlet",
     TYPE_SHOWER: "ValveSwitch",
     TYPE_SPRINKLER: "ValveSwitch",
@@ -426,11 +428,11 @@ def get_accessory(  # noqa: C901
     elif state.domain == SWITCH_DOMAIN:
         if switch_type := config.get(CONF_TYPE):
             a_type = SWITCH_TYPES[switch_type]
-            # Only a switch group has members to show as outlets
-            if a_type == "MultiOutlet" and not state.attributes.get(
+            # Only a switch group has members to show as outlets or switches
+            if a_type in ("MultiOutlet", "MultiSwitch") and not state.attributes.get(
                 GroupEntityStateAttribute.ENTITY_ID
             ):
-                a_type = "Outlet"
+                a_type = a_type.removeprefix("Multi")
         elif (
             state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
             == SwitchDeviceClass.OUTLET

@@ -22,6 +22,7 @@ from homeassistant.components.homekit.const import (
     TYPE_HEATER_COOLER,
     TYPE_MULTI_LIGHT,
     TYPE_MULTI_OUTLET,
+    TYPE_MULTI_SWITCH,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
@@ -446,6 +447,14 @@ def test_type_sensors(type_name, entity_id, state, attrs) -> None:
             {CONF_TYPE: TYPE_MULTI_OUTLET},
         ),
         ("Outlet", "switch.test", "on", {}, {CONF_TYPE: TYPE_MULTI_OUTLET}),
+        (
+            "MultiSwitch",
+            "switch.test",
+            "on",
+            {GroupEntityStateAttribute.ENTITY_ID: ["switch.a", "switch.b"]},
+            {CONF_TYPE: TYPE_MULTI_SWITCH},
+        ),
+        ("Switch", "switch.test", "on", {}, {CONF_TYPE: TYPE_MULTI_SWITCH}),
         (
             "Outlet",
             "switch.test",

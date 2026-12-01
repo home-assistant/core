@@ -64,7 +64,7 @@
         "title": "Select the entities to be excluded"
       },
       "groups": {
-        "description": "Choose which accessory each switch and light group uses in HomeKit. Multi outlet and Multi light show each member of the group as its own outlet or lightbulb inside one accessory, like a power strip. Automatic shows the group as one switch or light that controls all members together. Changing the accessory type keeps the room and name, but HomeKit scenes or automations that used the old controls may need to be recreated.",
+        "description": "Choose which accessory each switch and light group uses in HomeKit. Multi outlet, Multi switch and Multi light show each member of the group as its own outlet, switch or lightbulb inside one accessory, like a power strip or a wall switch with several buttons. Automatic shows the group as one switch or light that controls all members together. Changing the accessory type keeps the room and name, but HomeKit scenes or automations that used the old controls may need to be recreated.",
         "title": "Group accessory configuration"
       },
       "include": {
@@ -107,7 +107,8 @@
       "options": {
         "automatic": "[%key:component::homekit::selector::climate_accessory_type::options::automatic%]",
         "multi_light": "Multi light",
-        "multi_outlet": "Multi outlet"
+        "multi_outlet": "Multi outlet",
+        "multi_switch": "Multi switch"
       }
     }
   },
