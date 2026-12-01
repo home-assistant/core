@@ -650,6 +650,25 @@ async def test_update_recreated_container_check_fails(
     assert state is not None
     assert state.state == STATE_UNKNOWN
 
+    # Next scan interval to check if the cached failure is still in effect
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_portainer_client.container_image_status.assert_called_once()
+
+    # A new watcher run invalidates the cached failure
+    mock_portainer_watcher.last_check = dt_util.utcnow().timestamp()
+
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_portainer_client.container_image_status.call_count == 2
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
 
 async def test_server_update_up_to_date(
     hass: HomeAssistant,
@@ -721,49 +740,3 @@ async def test_update_registry_digest_matches_other_repo_digest(
     assert state.state == STATE_OFF
     assert state.attributes[ATTR_INSTALLED_VERSION] == "sha256:b69959407d21"
     assert state.attributes[ATTR_LATEST_VERSION] == "sha256:b69959407d21"
-
-
-async def test_update_recreated_container_check_fails_cached(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    mock_portainer_client: AsyncMock,
-    mock_portainer_watcher: MagicMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test a failed image check is not retried until the watcher runs again."""
-    await _watch_all_containers(hass, mock_portainer_watcher)
-
-    with patch(
-        "homeassistant.components.portainer._PLATFORMS",
-        [Platform.UPDATE],
-    ):
-        await setup_integration(hass, mock_config_entry)
-
-    await _recreate_container(hass, mock_portainer_client)
-    mock_portainer_client.container_image_status.side_effect = (
-        PortainerAuthenticationError("auth")
-    )
-
-    freezer.tick(DEFAULT_SCAN_INTERVAL)
-    async_fire_time_changed(hass, dt_util.utcnow())
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    mock_portainer_client.container_image_status.assert_called_once()
-
-    freezer.tick(DEFAULT_SCAN_INTERVAL)
-    async_fire_time_changed(hass, dt_util.utcnow())
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    mock_portainer_client.container_image_status.assert_called_once()
-
-    # A new watcher run invalidates the cached failure
-    mock_portainer_watcher.last_check = dt_util.utcnow().timestamp()
-
-    freezer.tick(DEFAULT_SCAN_INTERVAL)
-    async_fire_time_changed(hass, dt_util.utcnow())
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert mock_portainer_client.container_image_status.call_count == 2
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None
-    assert state.state == STATE_UNKNOWN
