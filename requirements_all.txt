@@ -145,13 +145,16 @@ adguardhome==1.0.0
 advantage-air==0.4.4
 
 # homeassistant.components.aerosmart
-aerosmart-modbus==0.3.8
+aerosmart-modbus==0.3.10
 
 # homeassistant.components.frontier_silicon
 afsapi==1.0.2
 
 # homeassistant.components.agent_dvr
 agent-py==0.0.25
+
+# homeassistant.components.dvla
+aio-dvla-vehicle-enquiry==0.1.4
 
 # homeassistant.components.geo_json_events
 aio-geojson-generic-client==0.5
@@ -406,6 +409,9 @@ aiooui==0.1.11
 # homeassistant.components.pegel_online
 aiopegelonline==0.1.1
 
+# homeassistant.components.pjlink
+aiopjlink2==2.0.0
+
 # homeassistant.components.opnsense
 aiopnsense==1.0.10
 
@@ -473,7 +479,7 @@ aioslimproto==3.3.0
 aiosmtplib==5.1.3
 
 # homeassistant.components.solaredge
-aiosolaredge==1.0.2
+aiosolaredge==1.1.0
 
 # homeassistant.components.steamist
 aiosteamist==1.0.1
@@ -503,7 +509,7 @@ aiotractive==2.1.1
 aiotrimlight==0.4.0
 
 # homeassistant.components.unifi
-aiounifi==102
+aiounifi==103
 
 # homeassistant.components.usb
 aiousbwatcher==1.1.2
@@ -551,7 +557,7 @@ airpatrol==0.1.0
 airthings-ble==1.3.1
 
 # homeassistant.components.airthings
-airthings-cloud==0.3.1
+airthings-cloud==0.4.0
 
 # homeassistant.components.airtouch4
 airtouch4pyapi==1.0.5
@@ -714,7 +720,7 @@ besen==0.6.1
 bitvis-protobuf==2.0.5
 
 # homeassistant.components.bizkaibus
-bizkaibus==0.1.1
+bizkaibus==1.1.2
 
 # homeassistant.components.esphome
 bleak-esphome==4.0.0
@@ -1317,7 +1323,7 @@ hass-splunk==0.2.0
 
 # homeassistant.components.assist_satellite
 # homeassistant.components.conversation
-hassil==3.13.0
+hassil==3.13.1
 
 # homeassistant.components.haven_iaq
 haveniaq==0.1.0
@@ -1694,7 +1700,7 @@ micloud==0.5
 microBeesPy==0.3.5
 
 # homeassistant.components.midea
-midea-local==15.3.0
+midea-local==15.4.0
 
 # homeassistant.components.mill
 mill-local==0.5.0
@@ -2534,7 +2540,7 @@ pynetgear==0.10.10
 pynetio==0.1.9.1
 
 # homeassistant.components.nina
-pynina==1.0.4
+pynina==1.0.5
 
 # homeassistant.components.nintendo_parental_controls
 pynintendoauth==1.0.3
@@ -2609,9 +2615,6 @@ pypck==0.9.13
 
 # homeassistant.components.pglab
 pypglab==0.0.5
-
-# homeassistant.components.pjlink
-pypjlink2==1.2.1
 
 # homeassistant.components.plaato
 pyplaato==0.0.19
@@ -2827,7 +2830,7 @@ python-google-weather-api==0.0.11
 python-homeassistant-analytics==0.9.0
 
 # homeassistant.components.homewizard
-python-homewizard-energy==10.4.0
+python-homewizard-energy==10.4.1
 
 # homeassistant.components.hotspring
 python-hotspring==5.0.1
@@ -2882,7 +2885,7 @@ python-overseerr==0.10.1
 python-picnic-api2==2.0.1
 
 # homeassistant.components.pooldose
-python-pooldose==0.9.10
+python-pooldose==0.9.15
 
 # homeassistant.components.hr_energy_qube
 python-qube-heatpump==1.19.0
@@ -3338,7 +3341,7 @@ temperusb==1.6.1
 # homeassistant.components.tesla_fleet
 # homeassistant.components.teslemetry
 # homeassistant.components.tessie
-tesla-fleet-api==1.24.0
+tesla-fleet-api==1.25.0
 
 # homeassistant.components.powerwall
 tesla-powerwall==0.5.3

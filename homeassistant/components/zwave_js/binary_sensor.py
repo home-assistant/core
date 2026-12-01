@@ -266,41 +266,6 @@ PROPERTY_SENSOR_MAPPINGS: dict[str, PropertyZWaveJSEntityDescription] = {
 }
 
 
-# Mappings for boolean sensors
-BOOLEAN_SENSOR_MAPPINGS: dict[tuple[int, int | str], BinarySensorEntityDescription] = {
-    (CommandClass.BATTERY, "backup"): BinarySensorEntityDescription(
-        key="battery_backup",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    (CommandClass.BATTERY, "disconnected"): BinarySensorEntityDescription(
-        key="battery_disconnected",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    (CommandClass.BATTERY, "isLow"): BinarySensorEntityDescription(
-        key="battery_is_low",
-        device_class=BinarySensorDeviceClass.BATTERY,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    (CommandClass.BATTERY, "lowFluid"): BinarySensorEntityDescription(
-        key="battery_low_fluid",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    (CommandClass.BATTERY, "overheating"): BinarySensorEntityDescription(
-        key="battery_overheating",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    (CommandClass.BATTERY, "rechargeable"): BinarySensorEntityDescription(
-        key="battery_rechargeable",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-}
-
-
 # This can likely be removed once the legacy notification binary sensor
 # discovery path is gone and Opening state is handled only by the dedicated
 # discovery schemas below.
@@ -622,17 +587,11 @@ class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         """Initialize a ZWaveBooleanBinarySensor entity."""
         super().__init__(config_entry, driver, info)
 
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            # Entity name and description are set from the discovery schema.
-            return
-
-        # Entity class attributes for old-style discovery.
-        self._attr_name = self.generate_name(include_value_name=True)
-        primary_value = self.info.primary_value
-        if description := BOOLEAN_SENSOR_MAPPINGS.get(
-            (primary_value.command_class, primary_value.property_)
+        if (
+            not isinstance(info, NewZwaveDiscoveryInfo)
+            or info.entity_description.name is Undefined
         ):
-            self.entity_description = description
+            self._attr_name = self.generate_name(include_value_name=True)
 
     @property
     @override
@@ -1347,8 +1306,105 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_description=BinarySensorEntityDescription(
             key="motion",
+            name=None,
             device_class=BinarySensorDeviceClass.MOTION,
         ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"backup"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_backup",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"disconnected"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_disconnected",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"isLow"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_is_low",
+            device_class=BinarySensorDeviceClass.BATTERY,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"lowFluid"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_low_fluid",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"overheating"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_overheating",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"rechargeable"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_rechargeable",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={
+                CommandClass.BATTERY,
+                CommandClass.SENSOR_ALARM,
+            },
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(key="boolean"),
         entity_class=ZWaveBooleanBinarySensor,
     ),
     NewZWaveDiscoverySchema(
