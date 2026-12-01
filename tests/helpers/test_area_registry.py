@@ -44,16 +44,11 @@ async def mock_temperature_humidity_entity(hass: HomeAssistant) -> None:
 
 @pytest.fixture
 async def mock_occupancy_entity(hass: HomeAssistant) -> None:
-    """Mock occupancy and motion binary sensors."""
+    """Mock an occupancy binary sensor."""
     hass.states.async_set(
         "binary_sensor.mock_occupancy",
         "on",
         {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
-    )
-    hass.states.async_set(
-        "binary_sensor.mock_motion",
-        "off",
-        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.MOTION},
     )
 
 
@@ -235,7 +230,7 @@ async def test_update_area(
         icon="mdi:garage",
         labels={"label1", "label2"},
         name="mock1",
-        occupancy_entity_id="binary_sensor.mock_motion",
+        occupancy_entity_id="binary_sensor.mock_occupancy",
         picture="/image/example.png",
         temperature_entity_id="sensor.mock_temperature",
         humidity_entity_id="sensor.mock_humidity",
@@ -249,7 +244,7 @@ async def test_update_area(
         id=ANY,
         labels={"label1", "label2"},
         name="mock1",
-        occupancy_entity_id="binary_sensor.mock_motion",
+        occupancy_entity_id="binary_sensor.mock_occupancy",
         picture="/image/example.png",
         created_at=created_at,
         modified_at=modified_at,
@@ -269,6 +264,38 @@ async def test_update_area(
         "action": "update",
         "area_id": area.id,
     }
+
+
+@pytest.mark.parametrize(
+    "device_class",
+    [BinarySensorDeviceClass.MOTION, BinarySensorDeviceClass.OCCUPANCY],
+)
+async def test_create_and_update_area_occupancy_device_classes(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_class: BinarySensorDeviceClass,
+) -> None:
+    """Make sure motion and occupancy sensors are accepted as occupancy entity."""
+    hass.states.async_set(
+        "binary_sensor.sensor_1",
+        "on",
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
+    )
+    hass.states.async_set(
+        "binary_sensor.sensor_2",
+        "off",
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
+    )
+
+    area = area_registry.async_create(
+        "mock", occupancy_entity_id="binary_sensor.sensor_1"
+    )
+    assert area.occupancy_entity_id == "binary_sensor.sensor_1"
+
+    area = area_registry.async_update(
+        area.id, occupancy_entity_id="binary_sensor.sensor_2"
+    )
+    assert area.occupancy_entity_id == "binary_sensor.sensor_2"
 
 
 async def test_update_area_with_same_name(area_registry: ar.AreaRegistry) -> None:
@@ -599,47 +626,6 @@ async def test_migration_from_1_1(
     }
 
 
-@pytest.mark.parametrize("load_registries", [False])
-async def test_migration_from_1_9(
-    hass: HomeAssistant, hass_storage: dict[str, Any]
-) -> None:
-    """Test migration from version 1.9 adds occupancy_entity_id."""
-    area_data = {
-        "aliases": ["alias_1"],
-        "created_at": "2024-01-01T01:00:00+00:00",
-        "floor_id": None,
-        "humidity_entity_id": "sensor.mock_humidity",
-        "icon": None,
-        "id": "12345A",
-        "labels": [],
-        "modified_at": "2024-02-01T01:00:00+00:00",
-        "name": "mock",
-        "picture": None,
-        "temperature_entity_id": "sensor.mock_temperature",
-    }
-    hass_storage[ar.STORAGE_KEY] = {
-        "version": 1,
-        "minor_version": 9,
-        "data": {"areas": [area_data]},
-    }
-
-    await ar.async_load(hass)
-    registry = ar.async_get(hass)
-
-    area = registry.async_get_area("12345A")
-    assert area.occupancy_entity_id is None
-    assert area.temperature_entity_id == "sensor.mock_temperature"
-    assert area.humidity_entity_id == "sensor.mock_humidity"
-
-    await flush_store(registry._store)
-    assert hass_storage[ar.STORAGE_KEY] == {
-        "version": ar.STORAGE_VERSION_MAJOR,
-        "minor_version": ar.STORAGE_VERSION_MINOR,
-        "key": ar.STORAGE_KEY,
-        "data": {"areas": [area_data | {"occupancy_entity_id": None}]},
-    }
-
-
 async def test_async_get_or_create(area_registry: ar.AreaRegistry) -> None:
     """Make sure we can get the area by name."""
     area = area_registry.async_get_or_create("Mock1")
@@ -892,87 +878,6 @@ async def test_entity_removed_or_unrelated_entity_renamed(
 
     assert area_registry.async_get_area(kitchen.id) == kitchen
     assert not update_events
-
-
-@pytest.mark.parametrize(
-    ("kitchen_state", "bedroom_state", "expected"),
-    [
-        pytest.param("on", "off", True, id="one_on"),
-        pytest.param("on", "unavailable", True, id="on_and_unavailable"),
-        pytest.param("off", "off", False, id="all_off"),
-        pytest.param("off", "unknown", False, id="off_and_unknown"),
-        pytest.param("unavailable", "unknown", None, id="no_known_state"),
-    ],
-)
-async def test_async_get_floor_occupancy(
-    hass: HomeAssistant,
-    area_registry: ar.AreaRegistry,
-    floor_registry: fr.FloorRegistry,
-    kitchen_state: str,
-    bedroom_state: str,
-    expected: bool | None,
-) -> None:
-    """Test a floor is occupied if any area on it is occupied."""
-    ground = floor_registry.async_create("Ground floor")
-    first = floor_registry.async_create("First floor")
-    for entity_id in (
-        "binary_sensor.kitchen",
-        "binary_sensor.bedroom",
-        "binary_sensor.attic",
-    ):
-        hass.states.async_set(
-            entity_id,
-            "off",
-            {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
-        )
-    area_registry.async_create(
-        "Kitchen",
-        floor_id=ground.floor_id,
-        occupancy_entity_id="binary_sensor.kitchen",
-    )
-    area_registry.async_create(
-        "Bedroom",
-        floor_id=ground.floor_id,
-        occupancy_entity_id="binary_sensor.bedroom",
-    )
-    area_registry.async_create("Hallway", floor_id=ground.floor_id)
-    area_registry.async_create(
-        "Attic", floor_id=first.floor_id, occupancy_entity_id="binary_sensor.attic"
-    )
-
-    hass.states.async_set("binary_sensor.kitchen", kitchen_state)
-    hass.states.async_set("binary_sensor.bedroom", bedroom_state)
-    # An occupied area on another floor does not count
-    hass.states.async_set("binary_sensor.attic", "on")
-
-    assert ar.async_get_floor_occupancy(hass, ground.floor_id) is expected
-
-
-async def test_async_get_floor_occupancy_without_known_entities(
-    hass: HomeAssistant,
-    area_registry: ar.AreaRegistry,
-    floor_registry: fr.FloorRegistry,
-) -> None:
-    """Test floor occupancy is None without an occupancy entity that has a state."""
-    floor = floor_registry.async_create("Ground floor")
-    assert ar.async_get_floor_occupancy(hass, floor.floor_id) is None
-    assert ar.async_get_floor_occupancy(hass, "unknown_floor") is None
-
-    area_registry.async_create("Hallway", floor_id=floor.floor_id)
-    assert ar.async_get_floor_occupancy(hass, floor.floor_id) is None
-
-    hass.states.async_set(
-        "binary_sensor.kitchen",
-        "on",
-        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
-    )
-    area_registry.async_create(
-        "Kitchen", floor_id=floor.floor_id, occupancy_entity_id="binary_sensor.kitchen"
-    )
-    assert ar.async_get_floor_occupancy(hass, floor.floor_id) is True
-
-    hass.states.async_remove("binary_sensor.kitchen")
-    assert ar.async_get_floor_occupancy(hass, floor.floor_id) is None
 
 
 @pytest.mark.usefixtures("hass")

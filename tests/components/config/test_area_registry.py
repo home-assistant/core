@@ -34,7 +34,7 @@ async def client_fixture(
 
 @pytest.fixture
 async def mock_temperature_humidity_entity(hass: HomeAssistant) -> None:
-    """Mock temperature, humidity and occupancy sensors."""
+    """Mock temperature and humidity sensors."""
     hass.states.async_set(
         "sensor.mock_temperature",
         "20",
@@ -51,6 +51,11 @@ async def mock_temperature_humidity_entity(hass: HomeAssistant) -> None:
             ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
         },
     )
+
+
+@pytest.fixture
+async def mock_occupancy_entity(hass: HomeAssistant) -> None:
+    """Mock an occupancy binary sensor."""
     hass.states.async_set(
         "binary_sensor.mock_occupancy",
         "on",
@@ -58,6 +63,7 @@ async def mock_temperature_humidity_entity(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.usefixtures("mock_occupancy_entity")
 async def test_list_areas(
     client: MockHAClientWebSocket,
     area_registry: ar.AreaRegistry,
@@ -118,6 +124,7 @@ async def test_list_areas(
     ]
 
 
+@pytest.mark.usefixtures("mock_occupancy_entity")
 async def test_create_area(
     client: MockHAClientWebSocket,
     area_registry: ar.AreaRegistry,
@@ -317,6 +324,7 @@ async def test_delete_non_existing_area(
     assert len(area_registry.areas) == 1
 
 
+@pytest.mark.usefixtures("mock_occupancy_entity")
 async def test_update_area(
     client: MockHAClientWebSocket,
     area_registry: ar.AreaRegistry,

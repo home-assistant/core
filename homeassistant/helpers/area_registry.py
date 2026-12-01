@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, override
 
-from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import Event, HomeAssistant, callback, verify_event_loop_thread
 from homeassistant.util.dt import utc_from_timestamp, utcnow
 from homeassistant.util.event_type import EventType
@@ -643,25 +643,6 @@ def async_entries_for_floor(registry: AreaRegistry, floor_id: str) -> list[AreaE
 
 
 @callback
-def async_get_floor_occupancy(hass: HomeAssistant, floor_id: str) -> bool | None:
-    """Return if any area on a floor is occupied.
-
-    Returns None if no area on the floor has an occupancy entity that is on or off.
-    """
-    occupied: bool | None = None
-    for area in async_get(hass).areas.get_areas_for_floor(floor_id):
-        if area.occupancy_entity_id is None or not (
-            state := hass.states.get(area.occupancy_entity_id)
-        ):
-            continue
-        if state.state == STATE_ON:
-            return True
-        if state.state == STATE_OFF:
-            occupied = False
-    return occupied
-
-
-@callback
 def async_entries_for_label(registry: AreaRegistry, label_id: str) -> list[AreaEntry]:
     """Return entries that match a label."""
     return registry.areas.get_areas_for_label(label_id)
@@ -701,7 +682,7 @@ def _validate_occupancy_entity(hass: HomeAssistant, entity_id: str) -> None:
     """Validate occupancy entity."""
     from homeassistant.components.binary_sensor import BinarySensorDeviceClass  # noqa: PLC0415
 
-    if not (state := hass.states.get(entity_id)):
+    if (state := hass.states.get(entity_id)) is None:
         raise ValueError(f"Entity {entity_id} does not exist")
 
     if state.domain != "binary_sensor" or state.attributes.get(
