@@ -1,6 +1,6 @@
 """Test cleaning up the Assist pipeline debug recordings."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import AbstractContextManager
 from datetime import timedelta
 import os
@@ -19,19 +19,24 @@ from pytest_homeassistant.components.repairs import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
+from homeassistant.components import assist_pipeline, stt
 from homeassistant.components.assist_pipeline.const import (
     CONF_DEBUG_RECORDING_DIR,
     DOMAIN,
+    MS_PER_CHUNK,
 )
 from homeassistant.components.assist_pipeline.debug_recording import (
     ISSUE_LEFT_OVER,
     ISSUE_STILL_ENABLED,
     STORAGE_KEY,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+
+from .conftest import make_10ms_chunk
 
 WAKE = Path("satellite", "Home Assistant", "1", "00_wake-wake_word.test.wav")
 STT = Path("satellite", "Home Assistant", "1", "01_stt-stt.test.wav")
@@ -55,6 +60,11 @@ KEPT_FILES = [
     OTHER_WAV.parent,
     OTHER_WAV,
 ]
+
+
+async def _audio_stream(*chunks: bytes) -> AsyncGenerator[bytes]:
+    for chunk in chunks:
+        yield chunk
 
 
 def _write_recordings(recording_dir: Path, days_old: int) -> None:
@@ -582,3 +592,56 @@ async def test_never_configured(
     await _async_setup(hass, None)
 
     assert STORAGE_KEY not in hass_storage
+
+
+@pytest.mark.usefixtures("init_supporting_components")
+async def test_pipeline_recordings_deleted(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    freezer: FrozenDateTimeFactory,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the recordings of a pipeline run, with satellite wake word audio, are deleted."""
+    started = dt_util.utcnow()
+    await _async_setup(hass, tmp_path)
+    await assist_pipeline.async_pipeline_from_audio_stream(
+        hass,
+        context=Context(),
+        event_callback=lambda event: None,
+        stt_metadata=stt.SpeechMetadata(
+            language="",
+            format=stt.AudioFormats.WAV,
+            codec=stt.AudioCodecs.PCM,
+            bit_rate=stt.AudioBitRates.BITRATE_16,
+            sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+            channel=stt.AudioChannels.CHANNEL_MONO,
+        ),
+        stt_stream=_audio_stream(make_10ms_chunk(b"wake"), make_10ms_chunk(b"command")),
+        wake_word_phrase="okay nabu",
+        wake_word_audio_ms=MS_PER_CHUNK,
+        audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
+        start_stage=assist_pipeline.PipelineStage.STT,
+        end_stage=assist_pipeline.PipelineStage.STT,
+    )
+    await hass.async_block_till_done()
+    recordings = await hass.async_add_executor_job(
+        lambda: sorted(path.name for path in tmp_path.rglob("*.wav"))
+    )
+    assert recordings == ["00_wake-okay_nabu.wav", "01_stt-stt.mock_stt.wav"]
+
+    freezer.tick(timedelta(days=8))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED)
+    assert issue is not None
+    assert issue.translation_placeholders["count"] == "2"
+
+    # Back to just after the run, so the access token for the fix flow is valid
+    freezer.move_to(started + timedelta(minutes=2))
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_STILL_ENABLED)
+    result = await process_repair_fix_flow(client, flow["flow_id"])
+    assert result["type"] == "create_entry"
+    assert await hass.async_add_executor_job(_list_files, tmp_path) == []
