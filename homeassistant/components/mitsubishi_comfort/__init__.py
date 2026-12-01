@@ -24,6 +24,7 @@ from .const import (
     CONF_CREDENTIALS,
     DEFAULT_CONNECT_TIMEOUT,
     DEFAULT_RESPONSE_TIMEOUT,
+    DISCOVERED_DEVICES,
     DOMAIN,
     PLATFORMS,
 )
@@ -63,11 +64,6 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: MitsubishiComfortConfigEntry
 ) -> None:
     """Set up Mitsubishi Comfort from a config entry."""
-    session = async_get_clientsession(hass)
-    account = MitsubishiCloudAccount(
-        entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD], session=session
-    )
-
     # Replay cached per-device credentials so discover_devices() can skip the
     # slow, rate-limited Socket.IO password fetch. The config flow seeds
     # these; without them a second Socket.IO call right after the flow's own
@@ -80,13 +76,30 @@ async def async_setup_entry(
     # further down.
     async_reconcile_missing_address_issue(hass, entry)
 
-    try:
-        await account.login()
-        devices = await account.discover_devices(cached_credentials=cached_credentials)
-    except AuthenticationError as err:
-        raise ConfigEntryError("Mitsubishi cloud authentication failed") from err
-    except DeviceConnectionError as err:
-        raise ConfigEntryNotReady("Cannot reach Mitsubishi cloud") from err
+    # The first setup after the config flow reuses the flow's discovery, so
+    # finishing the flow never waits on another Socket.IO password fetch.
+    discovered = (
+        hass.data.get(DISCOVERED_DEVICES, {}).pop(entry.unique_id, None)
+        if entry.unique_id
+        else None
+    )
+    if discovered is not None:
+        devices = discovered
+    else:
+        account = MitsubishiCloudAccount(
+            entry.data[CONF_USERNAME],
+            entry.data[CONF_PASSWORD],
+            session=async_get_clientsession(hass),
+        )
+        try:
+            await account.login()
+            devices = await account.discover_devices(
+                cached_credentials=cached_credentials
+            )
+        except AuthenticationError as err:
+            raise ConfigEntryError("Mitsubishi cloud authentication failed") from err
+        except DeviceConnectionError as err:
+            raise ConfigEntryNotReady("Cannot reach Mitsubishi cloud") from err
 
     if not devices:
         raise ConfigEntryError(

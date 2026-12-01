@@ -15,7 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .const import CONF_ADDRESSES, CONF_CREDENTIALS, DOMAIN
+from .const import CONF_ADDRESSES, CONF_CREDENTIALS, DISCOVERED_DEVICES, DOMAIN
 from .helpers import build_credentials, is_fully_credentialed
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,6 +155,10 @@ class MitsubishiComfortConfigFlow(ConfigFlow, domain=DOMAIN):
                     {"base": "missing_credentials"}, {"devices": ", ".join(missing)}
                 )
             return self._async_show_user_form({"base": "no_usable_devices"})
+
+        # The request finishing this flow waits for the entry's first setup;
+        # hand it this discovery so it does not fetch missing passwords again.
+        self.hass.data.setdefault(DISCOVERED_DEVICES, {})[account.user_id] = devices
 
         title = f"Mitsubishi Comfort ({self._user_input[CONF_USERNAME]})"
         data = {
