@@ -151,13 +151,8 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
     @override
     async def mqtt_async_added_to_hass(self) -> None:
         """Report the use of the deprecated state topic options."""
-        deprecated_options = [
-            option
-            for option in DEPRECATED_STATE_TOPIC_OPTIONS
-            if option in self._config
-        ]
         if (discovery_data := self._discovery_data) is not None:
-            if deprecated_options:
+            if deprecated_options := self._deprecated_state_topic_options():
                 _LOGGER.warning(
                     "The MQTT device tracker %s, discovered on topic %s, uses the"
                     " deprecated option(s) %s, which will stop working in Home"
@@ -171,10 +166,35 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
                     DOCS_URL_IN_ZONES,
                 )
             return
-        issue_id = (
-            f"{DEPRECATED_DEVICE_TRACKER_STATE_TOPIC_ISSUE_PREFIX}{self.entity_id}"
+        self._async_update_deprecated_state_topic_issue()
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Update the entity ID in the deprecated state topic repair issue."""
+        super().async_entity_id_changed(old_entity_id)
+        if self._discovery_data is None:
+            self._async_update_deprecated_state_topic_issue()
+
+    def _deprecated_state_topic_options(self) -> list[str]:
+        """Return the deprecated state topic options in the config."""
+        return [
+            option
+            for option in DEPRECATED_STATE_TOPIC_OPTIONS
+            if option in self._config
+        ]
+
+    @callback
+    def _async_update_deprecated_state_topic_issue(self) -> None:
+        """Create or delete the repair issue for a manually configured tracker."""
+        # Keyed on the registry entry so a rename keeps the ignored state
+        issue_key = (
+            self.registry_entry.id
+            if self.registry_entry is not None
+            else self.entity_id
         )
-        if not deprecated_options:
+        issue_id = f"{DEPRECATED_DEVICE_TRACKER_STATE_TOPIC_ISSUE_PREFIX}{issue_key}"
+        if not (deprecated_options := self._deprecated_state_topic_options()):
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             return
         ir.async_create_issue(

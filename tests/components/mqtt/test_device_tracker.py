@@ -553,6 +553,52 @@ async def test_ignored_deprecated_state_topic_yaml_issue_kept_on_reload(
     assert issue.dismissed_version is not None
 
 
+DEPRECATED_YAML_CONFIG_UNIQUE_ID = {
+    DOMAIN: {
+        device_tracker.DOMAIN: {
+            **DEPRECATED_YAML_CONFIG[DOMAIN][device_tracker.DOMAIN],
+            "unique_id": "veryunique",
+        }
+    }
+}
+
+
+@pytest.mark.parametrize("hass_config", [DEPRECATED_YAML_CONFIG_UNIQUE_ID])
+async def test_deprecated_state_topic_yaml_issue_follows_entity_id_change(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the repair issue of a registered tracker survives an entity ID change."""
+    await mqtt_mock_entry()
+    entry = entity_registry.async_get("device_tracker.test")
+    assert entry is not None
+    issue_id = f"deprecated_device_tracker_state_topic_{entry.id}"
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+
+    entity_registry.async_update_entity(
+        "device_tracker.test", new_entity_id="device_tracker.renamed"
+    )
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_placeholders["entity_id"] == "device_tracker.renamed"
+    assert issue.dismissed_version is not None
+
+    # The registry keeps the new entity ID for the unique ID on a reload
+    await _reload_yaml(hass, DEPRECATED_YAML_CONFIG_UNIQUE_ID)
+
+    assert hass.states.get("device_tracker.renamed") is not None
+    assert {
+        issue_id for domain, issue_id in issue_registry.issues if domain == DOMAIN
+    } == {issue_id}
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.dismissed_version is not None
+
+
 async def test_discovery_update_from_state_topic_to_in_zones(
     hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
 ) -> None:
