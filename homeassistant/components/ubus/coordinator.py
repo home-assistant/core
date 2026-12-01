@@ -765,7 +765,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                             outcome.exception,
                         )
                     if isinstance(outcome.exception, InvalidCredentialsError):
-                        self._async_create_credentials_issue(outcome.host.subentry_id)
+                        self._async_create_credentials_issue(outcome.host)
                 elif isinstance(outcome, _UbusHostLame):
                     if not isinstance(old_outcome, _UbusHostLame):
                         _LOGGER.error(
@@ -913,7 +913,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         self.async_schedule_expiry_signal()
 
     @callback
-    def _async_create_credentials_issue(self, subentry_id: str) -> None:
+    def _async_create_credentials_issue(self, host: _UbusHost) -> None:
         """Keep a repair issue open while the credentials keep failing.
 
         There is no subentry reauth, so persistent invalid credentials are
@@ -922,16 +922,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         ir.async_create_issue(
             self.hass,
             DOMAIN,
-            f"invalid_credentials_{subentry_id}",
+            f"invalid_credentials_{host.subentry_id}",
             config_entry_id=self.config_entry.entry_id,
-            config_subentry_id=subentry_id,
+            config_subentry_id=host.subentry_id,
             is_fixable=False,
             issue_domain=DOMAIN,
             severity=ir.IssueSeverity.ERROR,
             translation_key="persistent_invalid_credentials",
-            translation_placeholders={
-                "host": self._outcome_by_subentry[subentry_id].host.host
-            },
+            translation_placeholders={"host": host.host},
         )
 
     @callback
