@@ -22,7 +22,8 @@ if TYPE_CHECKING:
     from .coordinator import ImouDataUpdateCoordinator
 
 _TICK = timedelta(minutes=1)
-# A poll that was already in flight must not replace a countdown just written.
+# Brief guard so a poll that returns right after a write cannot jump the UI
+# before the cloud has the new value. Longer in-flight polls use write revisions.
 _WRITE_GUARD_SECONDS = 15
 
 
@@ -42,9 +43,14 @@ class CountdownTracker:
         """Initialize empty tracking state."""
         self._ends: dict[str, datetime] = {}
         self._local_expired: set[str] = set()
+        self._write_rev: dict[str, int] = {}
         self._written_at: dict[str, float] = {}
         self._expire_unsub: dict[str, Callable[[], None]] = {}
         self._tick_unsub: Callable[[], None] | None = None
+
+    def write_revisions(self) -> dict[str, int]:
+        """Return a snapshot of write revisions for in-flight poll guards."""
+        return dict(self._write_rev)
 
     def tracks(self, device_key: str) -> bool:
         """Return True when the local clock, not the device cache, owns the value."""
@@ -71,6 +77,7 @@ class CountdownTracker:
     ) -> None:
         """Start, replace, or cancel the local clock for one device."""
         self._cancel_expire(device_key)
+        self._write_rev[device_key] = self._write_rev.get(device_key, 0) + 1
         self._written_at[device_key] = monotonic()
         if minutes <= 0:
             self._ends.pop(device_key, None)
@@ -105,27 +112,46 @@ class CountdownTracker:
         coordinator: ImouDataUpdateCoordinator,
         device: ImouHaDevice,
     ) -> None:
-        """Align the local clock when the cloud disagrees by more than a minute."""
+        """Align the local clock when the cloud disagrees meaningfully.
+
+        Cloud values are whole minutes. Tolerate a one-minute gap only while
+        both sides agree on active vs inactive, so a start or cancel outside
+        Home Assistant is not ignored.
+        """
         device_key = imou_device_identifier(device)
         written = self._written_at.get(device_key)
         if written is not None and monotonic() - written < _WRITE_GUARD_SECONDS:
             return
         cloud = parse_countdown_minutes(device)
-        if (
-            self.tracks(device_key)
-            and abs(cloud - self.remaining_minutes(device_key)) <= 1
-        ):
-            return
+        if self.tracks(device_key):
+            local = self.remaining_minutes(device_key)
+            if (cloud > 0) == (local > 0) and abs(cloud - local) <= 1:
+                return
         self._written_at.pop(device_key, None)
         self.start_minutes(hass, coordinator, device_key, cloud)
 
     def sync_all(
-        self, hass: HomeAssistant, coordinator: ImouDataUpdateCoordinator
+        self,
+        hass: HomeAssistant,
+        coordinator: ImouDataUpdateCoordinator,
+        *,
+        poll_revs: dict[str, int] | None = None,
     ) -> None:
-        """Resync every plug that exposes a countdown after a status poll."""
+        """Resync every plug that exposes a countdown after a status poll.
+
+        When ``poll_revs`` is set, skip devices whose write revision changed
+        while the poll was in flight so a stale cloud reading cannot undo a
+        successful set_value.
+        """
         for device in coordinator.devices:
-            if PARAM_COUNT_DOWN_SWITCH in device.texts:
-                self.sync_from_device(hass, coordinator, device)
+            if PARAM_COUNT_DOWN_SWITCH not in device.texts:
+                continue
+            device_key = imou_device_identifier(device)
+            if poll_revs is not None and self._write_rev.get(
+                device_key, 0
+            ) != poll_revs.get(device_key, 0):
+                continue
+            self.sync_from_device(hass, coordinator, device)
 
     def async_unload(self) -> None:
         """Drop every timer when the config entry unloads."""
@@ -134,6 +160,7 @@ class CountdownTracker:
         self._expire_unsub.clear()
         self._ends.clear()
         self._local_expired.clear()
+        self._write_rev.clear()
         self._written_at.clear()
         self._maybe_stop_tick()
 
