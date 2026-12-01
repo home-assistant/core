@@ -9,13 +9,12 @@ from jsonrpc_base.jsonrpc import ProtocolError, TransportError
 from pykodi import CannotConnectError, Kodi
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     DOMAIN as NOTIFY_DOMAIN,
     BaseNotificationService,
     NotifyEntity,
     NotifyEntityFeature,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
     CONF_HOST,
@@ -145,11 +144,11 @@ class KodiNotificationService(BaseNotificationService):
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to Kodi."""
         try:
-            data = kwargs.get(ATTR_DATA) or {}
+            data = kwargs.get(NotifyServiceArgument.DATA) or {}
 
             displaytime = int(data.get(ATTR_DISPLAYTIME, 10000))
             icon = data.get(ATTR_ICON, "info")
-            title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+            title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
             await self._server.GUI.ShowNotification(title, message, icon, displaytime)
 
         except jsonrpc_async.TransportError as err:
