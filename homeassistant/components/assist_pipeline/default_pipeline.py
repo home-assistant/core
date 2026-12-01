@@ -78,19 +78,6 @@ RUN_COMMAND_TIMEOUT_MS = 15_000
 """The segmenter's cap, kept while a run says where the command ends."""
 
 
-async def _skip_audio(
-    audio_stream: AsyncIterable[bytes], num_bytes: int
-) -> AsyncGenerator[bytes]:
-    """Yield the audio after the first num_bytes."""
-    async for chunk in audio_stream:
-        if num_bytes > 0:
-            skipped = min(num_bytes, len(chunk))
-            chunk = chunk[skipped:]
-            num_bytes -= skipped
-        if chunk:
-            yield chunk
-
-
 async def _take_audio(
     audio_stream: AsyncIterable[bytes], num_bytes: int
 ) -> tuple[bytes, AsyncIterable[bytes]]:
@@ -1291,14 +1278,9 @@ class _DefaultPipelineProcessor:
         self,
         stt_stream: AsyncIterable[bytes],
         num_bytes: int,
-        verdict: voice_support.WakeWordAccepted | voice_support.WakeWordRejected | None,
         wake_word_phrase: str | None,
     ) -> AsyncIterable[bytes]:
         """Take the wake word audio off the start of the stream; return the rest."""
-        if isinstance(verdict, voice_support.WakeWordRejected):
-            # A refused run reads no audio, so don't wait for it
-            return _skip_audio(stt_stream, num_bytes)
-
         # Read the wake word audio now, so it is captured (and saved to its own
         # debug recording) as when the pipeline detects the wake word itself
         try:
@@ -1352,12 +1334,22 @@ class _DefaultPipelineProcessor:
                     wake_word_audio_ms = wake_word_verdict.wake_word_audio_ms
 
             if wake_word_audio_ms is not None:
+                # Settle the wake word before reading its audio, so a refused or
+                # duplicate detection never waits on the stream
+                if (request.wake_word_phrase is not None) and (
+                    not self._accept_wake_word_audio(
+                        request.wake_word_phrase,
+                        wake_word_audio_ms,
+                        wake_word_verdict,
+                    )
+                ):
+                    self.cleanup()
+                    return
                 # Whole chunks only, since the partial chunk at the end is dropped
                 skipped_ms = (wake_word_audio_ms // MS_PER_CHUNK) * MS_PER_CHUNK
                 stt_stream = await self._async_split_wake_word_audio(
                     stt_stream,
                     skipped_ms * BYTES_PER_CHUNK // MS_PER_CHUNK,
-                    wake_word_verdict,
                     request.wake_word_phrase,
                 )
 
@@ -1395,15 +1387,8 @@ class _DefaultPipelineProcessor:
             if (self.host.start_stage == PipelineStage.STT) and (
                 request.wake_word_phrase is not None
             ):
-                if wake_word_audio_ms is not None:
-                    if not self._accept_wake_word_audio(
-                        request.wake_word_phrase,
-                        wake_word_audio_ms,
-                        wake_word_verdict,
-                    ):
-                        self.cleanup()
-                        return
-                else:
+                if wake_word_audio_ms is None:
+                    # Satellites that send the wake word audio were accepted above
                     self.host.accept_wake_word(request.wake_word_phrase)
 
             stt_input_stream = stt_processed_stream

@@ -1,5 +1,6 @@
 """Test wake word audio from satellites in Assist pipelines."""
 
+import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
 from pathlib import Path
 from unittest.mock import patch
@@ -250,3 +251,33 @@ async def test_wake_word_audio_read_error(
     assert events[-2].data["code"] == "stt-stream-failed"
     assert events[-1].type is PipelineEventType.RUN_END
     assert not mock_stt_provider_entity.received
+
+
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_wake_word_audio_duplicate_does_not_wait(hass: HomeAssistant) -> None:
+    """Test a duplicate wake word is refused even if its audio stops early.
+
+    The second satellite said the wake word was two chunks but sent only one
+    before going quiet; the duplicate check shouldn't wait for the second.
+    """
+    first_events = await _async_run_pipeline(
+        hass, _audio_stream(WAKE, COMMAND), MS_PER_CHUNK
+    )
+    stalled = asyncio.Event()
+
+    async def _stalling_stream() -> AsyncGenerator[bytes]:
+        yield WAKE
+        await stalled.wait()
+
+    async with asyncio.timeout(5):
+        second_events = await _async_run_pipeline(
+            hass, _stalling_stream(), 2 * MS_PER_CHUNK
+        )
+
+    assert first_events[1].type is PipelineEventType.WAKE_WORD_END
+    assert [event.type for event in second_events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.ERROR,
+        PipelineEventType.RUN_END,
+    ]
+    assert second_events[1].data["code"] == "duplicate_wake_up_detected"
