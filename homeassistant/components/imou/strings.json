@@ -72,6 +72,11 @@
         "name": "Live view SD"
       }
     },
+    "number": {
+      "count_down_switch": {
+        "name": "Countdown timer"
+      }
+    },
     "select": {
       "collection_point": {
         "name": "Go to collection point",
@@ -204,6 +209,9 @@
     },
     "select_option_failed": {
       "message": "Imou rejected the new option"
+    },
+    "set_text_value_failed": {
+      "message": "Imou rejected the new value"
     },
     "siren_operation_failed": {
       "message": "Imou rejected the siren change"
