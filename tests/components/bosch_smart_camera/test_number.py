@@ -20,12 +20,12 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.bosch_smart_camera.coordinator import SCAN_INTERVAL
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, EntityCategory
+from homeassistant.const import STATE_UNAVAILABLE, EntityCategory, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -43,8 +43,8 @@ OTHER_ENTITY_ID = "number.patio_speaker_level"
 async def _set(hass: HomeAssistant, value: float) -> None:
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_VALUE: value},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, NumberServiceArgument.VALUE: value},
         blocking=True,
     )
 
@@ -377,8 +377,8 @@ async def test_removed_camera_is_logged_again_when_it_returns(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: OTHER_ENTITY_ID, ATTR_VALUE: 5},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: OTHER_ENTITY_ID, NumberServiceArgument.VALUE: 5},
         blocking=True,
     )
 
