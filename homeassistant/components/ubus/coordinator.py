@@ -769,6 +769,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
                 outcomes[outcome.host.subentry_id] = outcome
         else:
+            # No budget for running more polls, so all routers that would have
+            # been polled (due to not being lame) become unpolled.
+            for subentry_id, outcome in outcomes.items():
+                if not isinstance(outcome, _UbusHostLame):
+                    outcomes[subentry_id] = _UbusHostUnpolled(outcome)
             _LOGGER.error(
                 "%d routers did not finish updating last round, so this update round is skipped",
                 lame_count,
