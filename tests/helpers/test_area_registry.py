@@ -404,7 +404,6 @@ async def test_update_area_with_normalized_name_already_in_use(
         ),
     ],
 )
-@pytest.mark.usefixtures("mock_occupancy_entity")
 async def test_update_area_entity_validation(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
