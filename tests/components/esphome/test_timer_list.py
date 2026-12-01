@@ -338,10 +338,11 @@ async def test_timers_resent_on_reconnect(
     await hass.async_block_till_done()
 
     assert mock_client.send_voice_assistant_timer_event.mock_calls == [
-        # Ended while disconnected: cancelled, so the device does not ring late
+        # Ended while disconnected: the ones that ran out ring late, the
+        # others are dropped without a ring
         call(CANCELLED, cancelled["timer_id"], "cancelled", 0, 0, False),
-        call(CANCELLED, finished["timer_id"], "finished", 0, 0, False),
-        call(CANCELLED, ran_out["timer_id"], "ran out", 0, 0, False),
+        call(FINISHED, finished["timer_id"], "finished", 60, 0, False),
+        call(FINISHED, ran_out["timer_id"], "ran out", 20, 0, False),
         call(CANCELLED, removed["timer_id"], "removed", 0, 0, False),
         call(UPDATED, paused["timer_id"], "paused", 120, 120, False),
         call(UPDATED, kept["timer_id"], "kept", 300, 275, True),
@@ -359,6 +360,43 @@ async def test_timers_resent_on_reconnect(
         call(UPDATED, paused["timer_id"], "paused", 120, 120, False),
         call(UPDATED, kept["timer_id"], "kept", 300, 275, True),
         call(UPDATED, new["timer_id"], "new", 30, 5, True),
+    ]
+
+
+async def test_finished_long_ago_dropped_on_reconnect(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: APIClient,
+    mock_device: MockESPHomeDevice,
+) -> None:
+    """Test a timer that ran out long before the device is back does not ring."""
+    entity_id = _timer_list_entity_id(hass, mock_device)
+    assert entity_id is not None
+    late = await _call(
+        hass, entity_id, "create_timer", name="late", duration={"seconds": 20}
+    )
+    too_late = await _call(
+        hass, entity_id, "create_timer", name="too late", duration={"seconds": 10}
+    )
+    await mock_device.mock_disconnect(expected_disconnect=False)
+    await hass.async_block_till_done()
+
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    mock_client.send_voice_assistant_timer_event.reset_mock()
+
+    await mock_device.mock_connect()
+    await hass.async_block_till_done()
+
+    assert mock_client.send_voice_assistant_timer_event.mock_calls == [
+        # Ran out within the limit: still rings
+        call(FINISHED, late["timer_id"], "late", 20, 0, False),
+        # Ran out longer ago: no longer rings
+        call(CANCELLED, too_late["timer_id"], "too late", 0, 0, False),
     ]
 
 
@@ -589,8 +627,8 @@ async def test_timers_restored_after_restart(
     assert _timer_list_entity_id(hass, device) == "timer_list.test_timers"
     assert hass.states.get("timer_list.test_timers").state == "1"
     assert mock_client.send_voice_assistant_timer_event.mock_calls == [
-        # Ran out while Home Assistant was stopped: dropped without ringing
-        call(CANCELLED, "overdue", "overdue", 0, 0, False),
+        # Ran out while Home Assistant was stopped, a little while ago: rings late
+        call(FINISHED, "overdue", "overdue", 900, 0, False),
         call(UPDATED, "running", "running", 900, 300, True),
         call(UPDATED, "paused", "paused", 900, 120, False),
     ]
