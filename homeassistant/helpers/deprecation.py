@@ -362,13 +362,14 @@ class DeferredDeprecatedAlias[T]:
 
 
 _PREFIX_DEPRECATED = "_DEPRECATED_"
+_REPORTED_DEPRECATED_CONSTANTS: set[tuple[str | None, str, str, int]] = set()
 
 
 def check_if_deprecated_constant(name: str, module_globals: dict[str, Any]) -> Any:
     """Check if the not found name is a deprecated constant.
 
-    If it is, print a deprecation warning and return the value of the constant.
-    Otherwise raise AttributeError.
+    If it is, print a deprecation warning once per caller and return the value
+    of the constant. Otherwise raise AttributeError.
     """
     module_name = module_globals.get("__name__")
     value = replacement = None
@@ -405,6 +406,12 @@ def check_if_deprecated_constant(name: str, module_globals: dict[str, Any]) -> A
         # found.
         # https://peps.python.org/pep-0562/#specification
         raise AttributeError(msg)
+
+    caller = sys._getframe(1)  # noqa: SLF001
+    key = (module_name, name, caller.f_code.co_filename, caller.f_lineno)
+    if key in _REPORTED_DEPRECATED_CONSTANTS:
+        return value
+    _REPORTED_DEPRECATED_CONSTANTS.add(key)
 
     _print_deprecation_warning_internal(
         name,
