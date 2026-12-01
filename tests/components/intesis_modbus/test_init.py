@@ -13,7 +13,12 @@ from homeassistant.const import CONF_TYPE, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from . import MOCK_ENTRY_DATA, MOCK_ENTRY_OPTIONS, MOCK_TCP_ENTRY_DATA
+from . import (
+    INITIALISING_REGISTERS,
+    MOCK_ENTRY_DATA,
+    MOCK_ENTRY_OPTIONS,
+    MOCK_TCP_ENTRY_DATA,
+)
 
 
 async def test_setup_and_unload(
@@ -48,7 +53,13 @@ async def test_setup_and_unload(
     assert init_integration.state is ConfigEntryState.NOT_LOADED
 
 
-@pytest.mark.parametrize("registers", [{11: 65535}])
+@pytest.mark.parametrize(
+    "registers",
+    [
+        pytest.param({11: 65535}, id="unreachable"),
+        pytest.param(INITIALISING_REGISTERS, id="gateway_initialising"),
+    ],
+)
 async def test_setup_with_unreachable_unit(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,

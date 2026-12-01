@@ -11,6 +11,7 @@ import time
 from typing import Any
 from unittest.mock import ANY, MagicMock, Mock, call, patch
 
+from influxdb.exceptions import InfluxDBClientError, InfluxDBServerError
 from influxdb_client.client.write_api import SYNCHRONOUS
 import probatio
 import pytest
@@ -21,6 +22,7 @@ from homeassistant.components.influxdb.const import DEFAULT_BUCKET, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_PATH,
+    EVENT_HOMEASSISTANT_STOP,
     PERCENTAGE,
     STATE_OFF,
     STATE_ON,
@@ -28,13 +30,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, split_entity_id
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.setup import async_setup_component
 
 from . import (
     BASE_OPTIONS,
     BASE_V1_CONFIG,
     BASE_V2_CONFIG,
     INFLUX_CLIENT_PATH,
+    INFLUX_CLIENT_V2_PATH,
     INFLUX_PATH,
     _get_write_api_mock_v1,
     _get_write_api_mock_v2,
@@ -75,7 +77,7 @@ def mock_client_fixture(
 ) -> Generator[MagicMock]:
     """Patch the InfluxDBClient object with mock for version under test."""
     if request.param == influxdb.API_VERSION_2:
-        client_target = f"{INFLUX_CLIENT_PATH}V2"
+        client_target = INFLUX_CLIENT_V2_PATH
     else:
         client_target = INFLUX_CLIENT_PATH
 
@@ -329,7 +331,7 @@ async def test_removed_connection_keys(
     mock_entry = MockConfigEntry(domain=DOMAIN, data=config_base)
     mock_entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, hass_config)
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_entry.state is ConfigEntryState.LOADED
@@ -354,6 +356,42 @@ async def _setup(
     # A call is made to the write API during setup to test the connection.
     # Therefore we reset the write API mock here before the test begins.
     get_write_api(mock_influx_client).reset_mock()
+
+
+@pytest.mark.parametrize(
+    ("hass_config", "mock_client", "config_ext", "get_write_api"),
+    [
+        (
+            {"influxdb": BASE_OPTIONS},
+            influxdb.DEFAULT_API_VERSION,
+            BASE_V1_CONFIG,
+            _get_write_api_mock_v1,
+        ),
+        (
+            {"influxdb": BASE_OPTIONS},
+            influxdb.API_VERSION_2,
+            BASE_V2_CONFIG,
+            _get_write_api_mock_v2,
+        ),
+    ],
+    indirect=["mock_client"],
+)
+async def test_writer_stopped_on_homeassistant_stop(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    config_ext: dict[str, Any],
+    get_write_api: Callable[[MagicMock], MagicMock],
+) -> None:
+    """Test the writer thread is stopped when Home Assistant stops."""
+    await _setup(hass, mock_client, config_ext, get_write_api)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    influx_thread = entry.runtime_data
+    assert influx_thread.is_alive()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    assert not influx_thread.is_alive()
 
 
 @pytest.mark.parametrize(
@@ -1845,7 +1883,7 @@ async def test_event_listener_attribute_name_conflict(
             BASE_V1_CONFIG,
             _get_write_api_mock_v1,
             influxdb.DEFAULT_API_VERSION,
-            influxdb.exceptions.InfluxDBClientError("fail"),
+            InfluxDBClientError("fail"),
         ),
         (
             {"influxdb": {}},
@@ -1853,7 +1891,7 @@ async def test_event_listener_attribute_name_conflict(
             BASE_V1_CONFIG,
             _get_write_api_mock_v1,
             influxdb.DEFAULT_API_VERSION,
-            influxdb.exceptions.InfluxDBServerError("fail"),
+            InfluxDBServerError("fail"),
         ),
         (
             {"influxdb": {}},
@@ -1916,9 +1954,7 @@ async def test_connection_failure_on_startup(
             BASE_V1_CONFIG,
             _get_write_api_mock_v1,
             influxdb.DEFAULT_API_VERSION,
-            influxdb.exceptions.InfluxDBClientError(
-                "fail", code=HTTPStatus.BAD_REQUEST
-            ),
+            InfluxDBClientError("fail", code=HTTPStatus.BAD_REQUEST),
         ),
         (
             {"influxdb": {}},

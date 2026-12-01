@@ -132,12 +132,43 @@ async def test_entity_unavailable_when_lock_offline(
     assert state.state != STATE_UNAVAILABLE
 
 
-async def test_lock_offline_at_setup_is_unavailable(
+async def test_webhook_logs_lock_availability_once(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    integration: MockConfigEntry,
+    lock: loqed.Lock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test going offline and coming back online are each logged once."""
+    await async_setup_component(hass, "http", {"http": {}})
+    client = await hass_client_no_auth()
+    message = await async_load_fixture(hass, "battery_update.json", DOMAIN)
+    online_states = iter([False, False, True, True])
+
+    async def receive_webhook(*args: Any) -> dict[str, Any]:
+        lock.online = next(online_states)
+        return {}
+
+    lock.receiveWebhook = AsyncMock(side_effect=receive_webhook)
+
+    for _ in range(4):
+        await client.post(
+            f"/api/webhook/{integration.data[CONF_WEBHOOK_ID]}",
+            data=message,
+            headers={"timestamp": "1653304609", "hash": "hash"},
+        )
+
+    assert caplog.text.count("LOQED lock Home is unavailable") == 1
+    assert caplog.text.count("LOQED lock Home is back online") == 1
+
+
+async def test_lock_offline_at_setup_is_logged(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     lock: loqed.Lock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a lock that is already offline at setup is unavailable."""
+    """Test a lock that is already offline at setup is logged and unavailable."""
     config_entry.add_to_hass(hass)
     lock.online = False
     lock_status = await async_load_json_object_fixture(hass, "status_ok.json", DOMAIN)
@@ -151,6 +182,7 @@ async def test_lock_offline_at_setup_is_unavailable(
         await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
+    assert caplog.text.count("LOQED lock Home is unavailable") == 1
     state = hass.states.get("lock.home")
     assert state
     assert state.state == STATE_UNAVAILABLE
@@ -164,6 +196,7 @@ async def test_refresh_updates_lock_availability(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     status_has_lock_online: bool,
 ) -> None:
     """Test a status refresh updates availability after a missed webhook."""
@@ -209,6 +242,7 @@ async def test_refresh_updates_lock_availability(
         state = hass.states.get("lock.home")
         assert state
         assert state.state == LockState.UNLOCKED
+        assert caplog.text.count("LOQED lock Home is back online") == 1
 
         mock_get_lock_details.return_value = offline_status
         await hass.services.async_call(
@@ -225,13 +259,13 @@ async def test_refresh_updates_lock_availability(
     state = hass.states.get("lock.home")
     assert state
     assert state.state == STATE_UNAVAILABLE
+    assert caplog.text.count("LOQED lock Home is unavailable") == 2
 
 
 async def test_setup_webhook_in_bridge(
     hass: HomeAssistant, config_entry: MockConfigEntry, lock: loqed.Lock
 ) -> None:
     """Test webhook setup in loqed bridge."""
-    config: dict[str, Any] = {DOMAIN: {}}
     config_entry.add_to_hass(hass)
 
     lock_status = await async_load_json_object_fixture(hass, "status_ok.json", DOMAIN)
@@ -246,7 +280,7 @@ async def test_setup_webhook_in_bridge(
             "loqedAPI.loqed.LoqedAPI.async_get_lock_details", return_value=lock_status
         ),
     ):
-        await async_setup_component(hass, DOMAIN, config)
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     lock.registerWebhook.assert_called_with(f"{get_url(hass)}/api/webhook/Webhook_id")
@@ -385,11 +419,10 @@ async def test_cannot_connect_to_bridge_will_retry(
     error: type[Exception],
 ) -> None:
     """Test setup retries when the bridge cannot be reached to fetch the lock."""
-    config: dict[str, Any] = {DOMAIN: {}}
     config_entry.add_to_hass(hass)
 
     with patch("loqedAPI.loqed.LoqedAPI.async_get_lock", side_effect=error):
-        await async_setup_component(hass, DOMAIN, config)
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -408,7 +441,6 @@ async def test_setup_retries_when_bridge_webhook_setup_fails(
     error: type[Exception],
 ) -> None:
     """Test bridge errors while registering the webhook are converted to a retry."""
-    config: dict[str, Any] = {DOMAIN: {}}
     config_entry.add_to_hass(hass)
 
     lock_status = await async_load_json_object_fixture(hass, "status_ok.json", DOMAIN)
@@ -422,7 +454,7 @@ async def test_setup_retries_when_bridge_webhook_setup_fails(
             "loqedAPI.loqed.LoqedAPI.async_get_lock_details", return_value=lock_status
         ),
     ):
-        await async_setup_component(hass, DOMAIN, config)
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -475,7 +507,6 @@ async def test_setup_cloudhook_in_bridge(
     hass: HomeAssistant, config_entry: MockConfigEntry, lock: loqed.Lock
 ) -> None:
     """Test webhook setup in loqed bridge."""
-    config: dict[str, Any] = {DOMAIN: {}}
     config_entry.add_to_hass(hass)
 
     lock_status = await async_load_json_object_fixture(hass, "status_ok.json", DOMAIN)
@@ -498,7 +529,7 @@ async def test_setup_cloudhook_in_bridge(
             return_value=webhooks_fixture[0]["url"],
         ),
     ):
-        await async_setup_component(hass, DOMAIN, config)
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     lock.registerWebhook.assert_called_with(f"{get_url(hass)}/api/webhook/Webhook_id")
@@ -508,7 +539,6 @@ async def test_setup_retries_when_cloudhook_unavailable(
     hass: HomeAssistant, config_entry: MockConfigEntry, lock: loqed.Lock
 ) -> None:
     """Test setup retries when Nabu Casa reports a subscription but is disconnected."""
-    config: dict[str, Any] = {DOMAIN: {}}
     config_entry.add_to_hass(hass)
 
     lock_status = await async_load_json_object_fixture(hass, "status_ok.json", DOMAIN)
@@ -527,7 +557,7 @@ async def test_setup_retries_when_cloudhook_unavailable(
             side_effect=CloudNotConnected,
         ),
     ):
-        await async_setup_component(hass, DOMAIN, config)
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -542,7 +572,6 @@ async def test_setup_cloudhook_from_entry_in_bridge(
         hass, "get_all_webhooks.json", DOMAIN
     )
 
-    config: dict[str, Any] = {DOMAIN: {}}
     cloud_config_entry.add_to_hass(hass)
 
     lock_status = await async_load_json_object_fixture(hass, "status_ok.json", DOMAIN)
@@ -563,7 +592,7 @@ async def test_setup_cloudhook_from_entry_in_bridge(
             return_value=webhooks_fixture[0]["url"],
         ),
     ):
-        await async_setup_component(hass, DOMAIN, config)
+        await hass.config_entries.async_setup(cloud_config_entry.entry_id)
         await hass.async_block_till_done()
 
     lock.registerWebhook.assert_called_with(f"{get_url(hass)}/api/webhook/Webhook_id")
@@ -599,7 +628,7 @@ async def test_unload_entry_removes_cloudhook_from_bridge(
             return_value=True,
         ),
     ):
-        await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.config_entries.async_setup(cloud_config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert cloud_config_entry.state is ConfigEntryState.LOADED
