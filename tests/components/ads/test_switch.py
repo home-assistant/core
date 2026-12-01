@@ -1,5 +1,6 @@
 """Test the ADS switch platform."""
 
+import threading
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
@@ -15,7 +16,7 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKe
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import MockAdsDevice, async_run_past_first_update, setup_ads_platform
+from . import MockAdsDevice, async_run_past_first_update, get_hub, setup_ads_platform
 from .const import SWITCH_COMPONENT_ID, SWITCH_SUBENTRY_ID, SWITCH_VAR
 
 ADS_VAR = "GVL.pump"
@@ -374,3 +375,35 @@ async def test_yaml_switch_reads_a_lost_first_value(
     )
 
     assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+
+async def test_first_value_read_before_the_connection_closed(
+    hass: HomeAssistant,
+    mock_pyads_connection: MagicMock,
+    mock_ads_device: MockAdsDevice,
+) -> None:
+    """Test a value read just before the connection closes is not shown after it."""
+
+    shutting_down = threading.Event()
+
+    def _shutdown() -> None:
+        shutting_down.set()
+        # Waits for the read to let go of the connection.
+        get_hub(hass).shutdown()
+
+    def _read(*args: Any) -> bool:
+        # The event loop is busy shutting down by the time the read returns,
+        # so the entity only gets its result afterwards.
+        hass.loop.call_soon_threadsafe(_shutdown)
+        assert shutting_down.wait(5)
+        return True
+
+    mock_pyads_connection.return_value.read_by_name.side_effect = _read
+
+    assert await async_run_past_first_update(
+        hass,
+        mock_ads_device,
+        setup_ads_platform(hass, mock_ads_device, SWITCH_DOMAIN, PLATFORM_CONFIG),
+    )
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE

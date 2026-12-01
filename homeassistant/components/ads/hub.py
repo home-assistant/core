@@ -96,6 +96,11 @@ class AdsHub:
             device.mark_unavailable()
 
     @property
+    def closed(self) -> bool:
+        """Return True once the hub is shut down."""
+        return self._closed
+
+    @property
     def devices(self) -> list[AdsEntity]:
         """Return the entities registered with this hub."""
         with self._devices_lock:

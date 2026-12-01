@@ -134,10 +134,14 @@ class AdsEntity(Entity):
         # once instead of staying unavailable until the variable changes.
         if self._removed:
             return
+        hub = self._ads_hub
         value = await self.hass.async_add_executor_job(
-            self._ads_hub.read_by_name, ads_var, plctype
+            hub.read_by_name, ads_var, plctype
         )
         if value is None or self._removed or self._state_dict[state_key] is not None:
+            return
+        if hub.closed:
+            # Marked unavailable while this was reading.
             return
         self._state_dict[state_key] = value if factor is None else value / factor
         self.async_write_ha_state()
