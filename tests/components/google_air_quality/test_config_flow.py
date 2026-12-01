@@ -550,6 +550,64 @@ async def test_subentry_flow_entry_not_loaded(
     assert len(entry.runtime_data.subentries_runtime_data) == 2
 
 
+@pytest.mark.parametrize(
+    ("api_exception", "expected_error"),
+    [
+        (InvalidCustomLAQIConfigurationError(), "mismatch_country_and_laqi"),
+        (GoogleAirQualityApiError(), "cannot_connect"),
+        (ValueError(), "unknown"),
+    ],
+)
+async def test_subentry_flow_entry_not_loaded_exceptions(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api: AsyncMock,
+    api_exception: Exception,
+    expected_error: str,
+) -> None:
+    """Test the subentry flow recovers from API errors when the entry is not loaded."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+
+    mock_api.async_get_current_conditions.side_effect = api_exception
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": expected_error}
+
+    # Clear the error and verify the flow can complete.
+    mock_api.async_get_current_conditions.side_effect = None
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_subentry_flow_location_in_other_entry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
