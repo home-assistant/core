@@ -9,7 +9,6 @@ import probatio
 from PyTado.exceptions import TadoException
 from PyTado.http import DeviceActivationStatus
 from PyTado.interface import Tado
-from requests import RequestException
 from yarl import URL
 
 from homeassistant.config_entries import (
@@ -28,7 +27,7 @@ from .const import (
     CONST_OVERLAY_TADO_OPTIONS,
     DOMAIN,
 )
-from .coordinator import TadoConfigEntry, is_tado_x
+from .coordinator import TadoConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,14 +140,7 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_homes")
 
         home = tado_me["homes"][0]
-        try:
-            zones = await self.hass.async_add_executor_job(self.tado.get_zones)
-        except RequestException:
-            _LOGGER.debug("Error while fetching Tado zones", exc_info=True)
-            if self.tado.rate_limit_info().get("remaining") == "0":
-                return self.async_abort(reason="api_rate_limit_reached")
-            return self.async_abort(reason="cannot_connect")
-        if is_tado_x(zones):
+        if home.get("generation", "").lower() == "line_x":
             return self.async_abort(reason="tado_x_unsupported")
         unique_id = str(home["id"])
         name = home["name"]
