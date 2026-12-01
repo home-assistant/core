@@ -114,7 +114,7 @@ async def test_setup_with_signing_key(hass: HomeAssistant) -> None:
             "homeassistant.components.wiz.wizlight", return_value=bulb
         ) as mock_wizlight,
     ):
-        await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
