@@ -1148,18 +1148,32 @@ async def test_node_status_sensor_not_ready(
 
 
 @pytest.mark.parametrize(
-    "entity_id",
+    ("entity_id", "node_id", "endpoint"),
     [
-        "sensor.smart_switch_6_electric_consumed_kwh",
-        "sensor.smart_switch_6_electric_consumed_a",
+        pytest.param(
+            "sensor.smart_switch_6_electric_consumed_kwh", 102, 0, id="energy_kwh"
+        ),
+        pytest.param(
+            "sensor.smart_switch_6_electric_consumed_a", 102, 0, id="current_ampere"
+        ),
+        # kVAh still uses the legacy meter sensor class.
+        pytest.param(
+            "sensor.home_energy_meter_8_clamp_2_electric_consumption_kvah",
+            39,
+            3,
+            id="legacy_kvah",
+        ),
     ],
 )
 async def test_reset_meter(
     hass: HomeAssistant,
-    client,
-    aeon_smart_switch_6,
-    integration,
+    client: MagicMock,
+    aeon_smart_switch_6: Node,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
     entity_id: str,
+    node_id: int,
+    endpoint: int,
 ) -> None:
     """Test reset_meter service."""
     client.async_send_command.return_value = {}
@@ -1178,8 +1192,8 @@ async def test_reset_meter(
     assert len(client.async_send_command_no_wait.call_args_list) == 1
     args = client.async_send_command_no_wait.call_args[0][0]
     assert args["command"] == "endpoint.invoke_cc_api"
-    assert args["nodeId"] == aeon_smart_switch_6.node_id
-    assert args["endpoint"] == 0
+    assert args["nodeId"] == node_id
+    assert args["endpoint"] == endpoint
     assert args["args"] == []
 
     client.async_send_command_no_wait.reset_mock()
@@ -1199,8 +1213,8 @@ async def test_reset_meter(
     assert len(client.async_send_command_no_wait.call_args_list) == 1
     args = client.async_send_command_no_wait.call_args[0][0]
     assert args["command"] == "endpoint.invoke_cc_api"
-    assert args["nodeId"] == aeon_smart_switch_6.node_id
-    assert args["endpoint"] == 0
+    assert args["nodeId"] == node_id
+    assert args["endpoint"] == endpoint
     assert args["args"] == [{"type": 1, "targetValue": 2}]
 
     client.async_send_command_no_wait.reset_mock()
@@ -1218,46 +1232,90 @@ async def test_reset_meter(
         )
 
     assert str(err.value) == (
-        "Failed to reset meters on node Node(node_id=102) endpoint 0: "
+        f"Failed to reset meters on node Node(node_id={node_id}) endpoint {endpoint}: "
         "zwave_error: Z-Wave error 1 - test"
     )
 
 
 @pytest.mark.parametrize(
-    ("entity_id", "device_class", "state_class", "unit_of_measurement"),
+    ("entity_id", "expected_state", "device_class", "state_class", "unit"),
     [
-        (
+        pytest.param(
             "sensor.smart_switch_6_electric_consumed_kwh",
+            "659.813",
             SensorDeviceClass.ENERGY,
             SensorStateClass.TOTAL_INCREASING,
             UnitOfEnergy.KILO_WATT_HOUR,
+            id="smart_switch_6_energy_kwh",
         ),
-        (
+        pytest.param(
             "sensor.smart_switch_6_electric_consumed_a",
+            "9.699",
             SensorDeviceClass.CURRENT,
             SensorStateClass.MEASUREMENT,
             UnitOfElectricCurrent.AMPERE,
+            id="smart_switch_6_current_ampere",
+        ),
+        pytest.param(
+            "sensor.home_energy_meter_8_clamp_2_electric_consumption_kwh",
+            "2974.697",
+            SensorDeviceClass.ENERGY,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            id="home_energy_meter_8_energy_kwh",
+        ),
+        pytest.param(
+            "sensor.home_energy_meter_8_clamp_2_electric_consumption_w",
+            "6.877",
+            SensorDeviceClass.POWER,
+            SensorStateClass.MEASUREMENT,
+            UnitOfPower.WATT,
+            id="home_energy_meter_8_power_watt",
+        ),
+        pytest.param(
+            "sensor.home_energy_meter_8_clamp_2_electric_consumption_v",
+            "231.749",
+            SensorDeviceClass.VOLTAGE,
+            SensorStateClass.MEASUREMENT,
+            UnitOfElectricPotential.VOLT,
+            id="home_energy_meter_8_voltage_volt",
+        ),
+        pytest.param(
+            "sensor.home_energy_meter_8_clamp_2_electric_consumption_power_factor",
+            "0.04",
+            None,
+            SensorStateClass.MEASUREMENT,
+            None,
+            id="home_energy_meter_8_power_factor",
         ),
     ],
 )
 async def test_meter_attributes(
     hass: HomeAssistant,
-    client,
-    aeon_smart_switch_6,
-    integration,
+    entity_registry: er.EntityRegistry,
+    aeon_smart_switch_6: Node,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
     entity_id: str,
-    device_class: SensorDeviceClass,
+    expected_state: str,
+    device_class: SensorDeviceClass | None,
     state_class: SensorStateClass,
-    unit_of_measurement: str,
+    unit: str | None,
 ) -> None:
     """Test meter entity attributes."""
     state = hass.states.get(entity_id)
     assert state
+    assert state.state == expected_state
+    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes[ATTR_STATE_CLASS] is state_class
+    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit
     assert state.attributes[ATTR_METER_TYPE] == MeterType.ELECTRIC.value
     assert state.attributes[ATTR_METER_TYPE_NAME] == MeterType.ELECTRIC.name
-    assert state.attributes[ATTR_DEVICE_CLASS] == device_class
-    assert state.attributes[ATTR_STATE_CLASS] is state_class
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == unit_of_measurement
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
 
 
 @pytest.mark.parametrize(
