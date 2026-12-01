@@ -395,7 +395,16 @@ class _UbusHostOutcome:
         return _UbusHostUnpolled(cls(host, None))
 
     def replace_host(self, host: _UbusHost):
-        self.host = host
+        """Replace the host in-place.
+
+        If the host name differs between old and new, clear sightings.
+        It is not reasonable to hold onto old sightings if the CONF_HOST
+        has changed; a new CONF_HOST strongly hints towards the chance
+        that the outcome will see an entirely different view.
+        """
+        old, self.host = self.host, host
+        if self.host.host != old.host:
+            self.result = None
 
 
 class _UbusHostUnpolled(_UbusHostOutcome):
@@ -792,8 +801,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
         Drops the state of gone routers, releasing their credential
         issues, adds an unpolled outcome for each new router, and
-        rebuilds the host of a router whose data changed, so its session
-        and lease state start clean with the new configuration; a
+        replaces the host of a router whose data changed, potentially
+        clearing the router's sightings (if the CONF_HOST changed); a
         still-running poll keeps its future, and a poll which has since
         settled goes failed, deprioritizing the host's next poll.
         """
@@ -819,13 +828,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             elif subentry_signature(subentry) != outcome.host.signature:
                 # New router config!  Let's replace it in-place.
                 new_host = _UbusHost(subentry)
-                # We replace the host while keeping any outcome state
-                # or router sightings, so that upon credentials change
-                # the router can begin functioning immediately, without
-                # losing previous sightings.
                 # This used to say "the old host's view must not stand
                 # for the new one", but Copilot raised a good argument as
-                # to why we should in fact preserve the state.
+                # to why we should in fact preserve the state in some
+                # cases — that decision is best made in replace_host.
                 outcome.replace_host(new_host)
                 self._async_delete_credentials_issue(subentry_id)
 
