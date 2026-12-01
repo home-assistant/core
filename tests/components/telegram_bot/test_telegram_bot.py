@@ -2142,6 +2142,44 @@ async def test_url_verify_ssl_no_unverified_retry(
 
 
 @pytest.mark.usefixtures("mock_external_calls")
+async def test_url_verify_ssl_left_out_caller_cert_error(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a certificate error the caller is handling is not taken as the cause."""
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.get_async_client",
+            wraps=get_async_client,
+        ) as mock_client,
+        patch(
+            "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+            return_value=AsyncMock(status_code=404, content=b""),
+        ),
+        patch("homeassistant.components.telegram_bot.bot._RETRY_DELAY", 0),
+    ):
+        try:
+            raise _cert_verify_error()
+        except httpx2.ConnectError:
+            with pytest.raises(HomeAssistantError) as err:
+                await hass.services.async_call(
+                    DOMAIN,
+                    TelegramBotService.SEND_PHOTO,
+                    {TelegramBotServiceArgument.URL: CERT_URL},
+                    blocking=True,
+                )
+
+    assert err.value.translation_key == "failed_to_load_url_status"
+    assert [call.args[1] for call in mock_client.call_args_list] == [True]
+    assert not issue_registry.issues
+
+
+@pytest.mark.usefixtures("mock_external_calls")
 async def test_url_verify_ssl_left_out_cert_error_restored_issue(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],

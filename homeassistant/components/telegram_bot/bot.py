@@ -8,6 +8,7 @@ import logging
 import os
 from pathlib import Path
 import ssl
+import sys
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -1183,11 +1184,16 @@ def _url_origin(url: str) -> str:
         return "URL"
 
 
-def _is_cert_verification_error(err: BaseException) -> bool:
-    """Return whether the exception chain has an SSL certificate verification error."""
+def _is_cert_verification_error(
+    err: BaseException, caller_exc: BaseException | None
+) -> bool:
+    """Return whether the exception chain has an SSL certificate verification error.
+
+    The chain stops at caller_exc, the exception the caller was handling, if any.
+    """
     # httpcore sets __context__ but not __cause__ on the error it wraps
     exc: BaseException | None = err
-    while exc is not None:
+    while exc is not None and exc is not caller_exc:
         if isinstance(exc, ssl.SSLCertVerificationError):
             return True
         exc = exc.__cause__ or exc.__context__
@@ -1285,10 +1291,11 @@ async def load_data(
                 hass, url, headers, params, verify_ssl, num_retries
             )
         # Deprecated fallback to an unverified download when verify_ssl is not set
+        caller_exc = sys.exception()
         try:
             return await _load_url_data(hass, url, headers, params, True, num_retries)
         except HomeAssistantError as err:
-            if not _is_cert_verification_error(err):
+            if not _is_cert_verification_error(err, caller_exc):
                 raise
         origin = _url_origin(url)
         issue_id = f"deprecated_verify_ssl_default_{origin}"
