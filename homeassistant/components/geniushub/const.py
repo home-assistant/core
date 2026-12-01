@@ -9,6 +9,8 @@ DOMAIN = "geniushub"
 
 SCAN_INTERVAL = timedelta(seconds=60)
 
+DEFAULT_OVERRIDE_DURATION = timedelta(hours=1)
+
 SENSOR_PREFIX = "Genius"
 
 PLATFORMS = (

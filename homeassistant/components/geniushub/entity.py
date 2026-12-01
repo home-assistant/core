@@ -1,6 +1,6 @@
 """Base entity for Geniushub."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, override
 
 from homeassistant.const import UnitOfTemperature
@@ -8,7 +8,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, GeniusHubService, GeniusHubServiceArgument
+from .const import (
+    DEFAULT_OVERRIDE_DURATION,
+    DOMAIN,
+    GeniusHubService,
+    GeniusHubServiceArgument,
+)
 
 # temperature is repeated here, as it gives access to high-precision temps
 GH_ZONE_ATTRS = ["mode", "temperature", "type", "occupied", "override"]
@@ -111,7 +116,7 @@ class GeniusZone(GeniusEntity):
                 round(payload["data"][GeniusHubServiceArgument.TEMPERATURE] * 10) / 10
             )
             duration = payload["data"].get(
-                GeniusHubServiceArgument.DURATION, timedelta(hours=1)
+                GeniusHubServiceArgument.DURATION, DEFAULT_OVERRIDE_DURATION
             )
 
             await self._zone.set_override(temperature, int(duration.total_seconds()))
@@ -172,5 +177,7 @@ class GeniusHeatingZone(GeniusZone):
         return UnitOfTemperature.CELSIUS
 
     async def _async_set_override(self, temperature: float) -> None:
-        """Override the target temperature of this zone for an hour."""
-        await self._zone.set_override(temperature, 3600)
+        """Override the target temperature of this zone for the default duration."""
+        await self._zone.set_override(
+            temperature, int(DEFAULT_OVERRIDE_DURATION.total_seconds())
+        )
