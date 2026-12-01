@@ -44,6 +44,31 @@ class AirzoneEntity(CoordinatorEntity[AirzoneUpdateCoordinator]):
         raise NotImplementedError
 
 
+class AirzoneApiEntity(AirzoneEntity):
+    """Define an Airzone API entity."""
+
+    def __init__(
+        self,
+        coordinator: AirzoneUpdateCoordinator,
+        entry: AirzoneConfigEntry,
+    ) -> None:
+        """Initialize."""
+        super().__init__(coordinator)
+
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{entry.entry_id}_local_api")},
+            manufacturer=MANUFACTURER,
+            model="Local API",
+            name="Local API",
+        )
+        self._attr_unique_id = entry.unique_id or entry.entry_id
+
+    @override
+    def get_airzone_value(self, key: str) -> Any:
+        """Return API value by key."""
+        return self.coordinator.data.get(key)
+
+
 class AirzoneSystemEntity(AirzoneEntity):
     """Define an Airzone System entity."""
 

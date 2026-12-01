@@ -14,6 +14,7 @@ from aioairzone.const import (
     AZD_TEMP_UNIT,
     AZD_THERMOSTAT_BATTERY,
     AZD_THERMOSTAT_SIGNAL,
+    AZD_VERSION,
     AZD_WEBSERVER,
     AZD_WIFI_RSSI,
     AZD_ZONES,
@@ -37,6 +38,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import TEMP_UNIT_LIB_TO_HASS
 from .coordinator import AirzoneConfigEntry, AirzoneUpdateCoordinator
 from .entity import (
+    AirzoneApiEntity,
     AirzoneEntity,
     AirzoneHotWaterEntity,
     AirzoneWebServerEntity,
@@ -49,6 +51,14 @@ HOT_WATER_SENSOR_TYPES: Final[tuple[SensorEntityDescription, ...]] = (
         key=AZD_TEMP,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+)
+
+VERSION_SENSOR_TYPES: Final[tuple[SensorEntityDescription, ...]] = (
+    SensorEntityDescription(
+        entity_category=EntityCategory.DIAGNOSTIC,
+        key=AZD_VERSION,
+        translation_key="local_api_version",
     ),
 )
 
@@ -165,6 +175,16 @@ async def async_setup_entry(
 
     entities: list[AirzoneSensor] = []
 
+    entities.extend(
+        AirzoneApiSensor(
+            coordinator,
+            description,
+            entry,
+        )
+        for description in VERSION_SENSOR_TYPES
+        if description.key in coordinator.data
+    )
+
     if AZD_HOT_WATER in coordinator.data:
         entities.extend(
             AirzoneHotWaterSensor(
@@ -207,6 +227,24 @@ class AirzoneSensor(AirzoneEntity, SensorEntity):
     def _async_update_attrs(self) -> None:
         """Update sensor attributes."""
         self._attr_native_value = self.get_airzone_value(self.entity_description.key)
+
+
+class AirzoneApiSensor(AirzoneApiEntity, AirzoneSensor):
+    """Define an Airzone API sensor."""
+
+    def __init__(
+        self,
+        coordinator: AirzoneUpdateCoordinator,
+        description: SensorEntityDescription,
+        entry: AirzoneConfigEntry,
+    ) -> None:
+        """Initialize."""
+        super().__init__(coordinator, entry)
+
+        self._attr_unique_id = f"{self._attr_unique_id}_api_{description.key}"
+        self.entity_description = description
+
+        self._async_update_attrs()
 
 
 class AirzoneHotWaterSensor(AirzoneHotWaterEntity, AirzoneSensor):
