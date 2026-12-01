@@ -22,6 +22,8 @@ DATA_ALTERNATE_CALENDARS: HassKey[AlternateCalendarRegistry] = HassKey(
 
 EVENT_LISTENER_DEBOUNCE_COOLDOWN = 1.0  # seconds
 
+ALTERNATE_DATES_MAX_DAYS: Final = 92
+
 
 class CalendarEntityStateAttribute(StrEnum):
     """State attributes for calendar entities."""

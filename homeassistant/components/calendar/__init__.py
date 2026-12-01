@@ -33,9 +33,12 @@ from homeassistant.util.json import JsonValueType
 from .alternate_calendar import (
     AlternateCalendarProvider,
     AlternateDate,
+    async_get_alternate_calendars,
+    async_listen_alternate_calendars,
     async_register_alternate_calendar,
 )
 from .const import (
+    ALTERNATE_DATES_MAX_DAYS,
     CREATE_EVENT_SERVICE,
     DATA_COMPONENT,
     DOMAIN,
@@ -167,6 +170,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, handle_calendar_event_delete)
     websocket_api.async_register_command(hass, handle_calendar_event_update)
     websocket_api.async_register_command(hass, handle_calendar_event_subscribe)
+    websocket_api.async_register_command(hass, handle_alternate_calendars_subscribe)
+    websocket_api.async_register_command(hass, handle_alternate_dates)
 
     async_setup_services(hass)
     await component.async_setup(config)
@@ -505,3 +510,94 @@ async def handle_calendar_event_subscribe(
 
     # Push initial events only to the new subscriber
     entity.async_update_single_event_listener(start_date, end_date, event_listener)
+
+
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "calendar/alternate_calendars/subscribe"}
+)
+@callback
+def handle_alternate_calendars_subscribe(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Subscribe to the registered alternate calendars."""
+    subscription_id = msg["id"]
+
+    @callback
+    def send_calendars() -> None:
+        providers = async_get_alternate_calendars(hass)
+        connection.send_message(
+            websocket_api.event_message(
+                subscription_id,
+                {
+                    "calendars": [
+                        {
+                            "calendar_id": calendar_id,
+                            "name": providers[calendar_id].name,
+                        }
+                        for calendar_id in sorted(providers)
+                    ]
+                },
+            )
+        )
+
+    connection.subscriptions[subscription_id] = async_listen_alternate_calendars(
+        hass, send_calendars
+    )
+    connection.send_result(subscription_id)
+    send_calendars()
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "calendar/alternate_dates",
+        probatio.Required("start"): cv.date,
+        probatio.Required("end"): cv.date,
+        probatio.Optional("calendar_ids"): probatio.All([cv.string], probatio.Unique()),
+    }
+)
+@websocket_api.async_response
+async def handle_alternate_dates(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return the alternate calendar dates of every day in a range."""
+    start: dt.date = msg["start"]
+    end: dt.date = msg["end"]
+    if not 0 <= (end - start).days < ALTERNATE_DATES_MAX_DAYS:
+        connection.send_error(
+            msg["id"],
+            ERR_INVALID_FORMAT,
+            f"End must not be before start and the range must not exceed "
+            f"{ALTERNATE_DATES_MAX_DAYS} days",
+            translation_domain=DOMAIN,
+            translation_key="invalid_alternate_date_range",
+            translation_placeholders={"max_days": str(ALTERNATE_DATES_MAX_DAYS)},
+        )
+        return
+
+    registered = async_get_alternate_calendars(hass)
+    calendar_ids = sorted(msg.get("calendar_ids", registered))
+    for calendar_id in calendar_ids:
+        if calendar_id not in registered:
+            connection.send_error(
+                msg["id"],
+                ERR_NOT_FOUND,
+                f"Unknown alternate calendar: {calendar_id}",
+                translation_domain=DOMAIN,
+                translation_key="unknown_alternate_calendar",
+                translation_placeholders={"calendar_id": calendar_id},
+            )
+            return
+    providers = [registered[calendar_id] for calendar_id in calendar_ids]
+
+    def convert() -> dict[str, list[dict[str, Any]]]:
+        result: dict[str, list[dict[str, Any]]] = {}
+        for offset in range((end - start).days + 1):
+            day = start + dt.timedelta(days=offset)
+            result[day.isoformat()] = [
+                {"calendar_id": provider.calendar_id, **dataclasses.asdict(date)}
+                for provider in providers
+                if (date := provider.convert_date(day)) is not None
+            ]
+        return result
+
+    connection.send_result(msg["id"], await hass.async_add_executor_job(convert))
