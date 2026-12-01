@@ -58,8 +58,9 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    EVENT_HOMEASSISTANT_STOP,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import (
     device_registry as dr,
@@ -118,6 +119,11 @@ class HubLifecycleManager:
         self._hass = hass
         self._hub_entry_id: str | None = None
         self._merging: set[str] = set()
+        self._retry_tasks: set[asyncio.Task[None]] = set()
+        # A pending consolidation retry must not hold up the stop.
+        hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._async_cancel_consolidation_retries
+        )
 
     @property
     def hub(self) -> ConfigEntry | None:
@@ -368,7 +374,8 @@ class HubLifecycleManager:
             # must be skipped: each settles on its own. A candidate in a
             # transient state would hold its setup lock, and waiting on
             # it from a setup could wait on the hub in turn, so it is
-            # skipped too, with a re-run scheduled for when it settles.
+            # skipped too, and a candidate whose unload is in progress
+            # gets a re-run scheduled for when it settles.
             if (
                 other.disabled_by is None
                 or other.entry_id in self._merging
@@ -376,20 +383,43 @@ class HubLifecycleManager:
             ):
                 continue
             if other.state is not ConfigEntryState.NOT_LOADED:
-                retry = True
+                # An entry with an operation in flight settles on its
+                # own, so only those schedule the re-run; a stable error
+                # state stays put until it is acted on.
+                if other.state in (
+                    ConfigEntryState.LOADED,
+                    ConfigEntryState.SETUP_IN_PROGRESS,
+                    ConfigEntryState.SETUP_RETRY,
+                    ConfigEntryState.UNLOAD_IN_PROGRESS,
+                ):
+                    retry = True
                 continue
             await self._async_consolidate_other(hub, other)
         if retry:
-            hass.async_create_task(self._async_consolidation_retry(hub))
+            task = hass.async_create_task(self._async_consolidation_retry(hub))
+            self._retry_tasks.add(task)
+            task.add_done_callback(self._retry_tasks.discard)
+
+    @callback
+    def _async_cancel_consolidation_retries(self, _event: Event) -> None:
+        """Cancel the pending consolidation retries at the stop.
+
+        The stop waits on every task, so a retry which reschedules
+        itself would hold it up forever.
+        """
+        for task in self._retry_tasks:
+            task.cancel()
 
     async def _async_consolidation_retry(self, hub: ConfigEntry) -> None:
-        """Re-run the disabled consolidation once a transient entry settles.
+        """Re-run the disabled consolidation once a skipped unload settles.
 
         A pass which skipped a candidate mid-unload schedules this, as
         the entry's unload notifies no one and a stable install gets no
         other pass; without it the entry would keep its routers and
         tracker ids until a reload or restart. The re-run is the same
-        pass, so a still-transient candidate schedules its own retry.
+        pass, so an unload which has not settled reschedules itself.
+        The task is tracked and cancelled at the stop, as a pending
+        retry must not hold up the shutdown.
         """
         await asyncio.sleep(_CONSOLIDATION_RETRY_DELAY)
         if (
