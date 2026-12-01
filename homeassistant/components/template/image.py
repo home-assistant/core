@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 import pathlib
-from typing import Any, override
+from typing import Any, Self, override
 
 import probatio
 
@@ -25,14 +25,14 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
 from homeassistant.helpers.json import json_bytes
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError, write_utf8_file
@@ -114,6 +114,56 @@ async def async_setup_entry(
     )
 
 
+@dataclass(kw_only=True)
+class ImageExtraStoredData(ExtraStoredData):
+    """Holds extra stored data for template image entities.
+
+    The URL is not stored, it can contain credentials and restore state is
+    included in backups.
+    """
+
+    image_last_updated: datetime | None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the image data."""
+        image_last_updated: datetime | dict[str, str] | None = self.image_last_updated
+        if isinstance(image_last_updated, datetime):
+            image_last_updated = {
+                "__type": str(type(image_last_updated)),
+                "isoformat": image_last_updated.isoformat(),
+            }
+
+        return {"image_last_updated": image_last_updated}
+
+    @classmethod
+    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
+        """Initialize a stored image state from a dict."""
+        try:
+            stored_last_updated = restored["image_last_updated"]
+        except KeyError:
+            return None
+
+        image_last_updated: datetime | None = None
+        if stored_last_updated is not None:
+            if (
+                not isinstance(stored_last_updated, dict)
+                or stored_last_updated.get("__type") != str(datetime)
+                or not isinstance(
+                    isoformat := stored_last_updated.get("isoformat"), str
+                )
+            ):
+                return None
+            try:
+                image_last_updated = dt_util.parse_datetime(isoformat)
+            except ValueError:
+                return None
+            if image_last_updated is None:
+                return None
+
+        return cls(image_last_updated=image_last_updated)
+
+
 @dataclass(frozen=True, slots=True)
 class CachedImage:
     """The state of a template image saved in its cache file."""
@@ -181,6 +231,7 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
     _entity_id_format = ENTITY_ID_FORMAT
     _attr_image_url: str | None = None
     _blocked_attributes = _BLOCKED_ATTRIBUTES
+    _restore_state_extra_data = ImageExtraStoredData
     _restore_state_properties = ("_attr_image_last_updated",)
 
     # The super init is not called because TemplateEntity
@@ -233,17 +284,16 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
         self._attr_content_type = image.content_type
         return image.content
 
+    @property
     @override
-    def restore_last_state_state(self, last_state: State) -> bool:
+    def extra_restore_state_data(self) -> ImageExtraStoredData:
+        """Return image specific state data to be restored."""
+        return ImageExtraStoredData(image_last_updated=self._attr_image_last_updated)
+
+    @override
+    def restore_extra_data(self, extra_data: ImageExtraStoredData) -> None:
         """Hold the restored timestamp until its cache file is read."""
-        try:
-            last_updated = dt_util.parse_datetime(last_state.state)
-        except ValueError:
-            return False
-        if last_updated is None:
-            return False
-        self._restored_last_updated = last_updated
-        return True
+        self._restored_last_updated = extra_data.image_last_updated
 
     @override
     async def async_restore_last_state(self) -> None:

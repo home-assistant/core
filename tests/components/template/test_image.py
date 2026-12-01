@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Generator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from io import BytesIO
 import os
@@ -21,6 +21,7 @@ from pytest_homeassistant.common import (
     assert_setup_component,
     async_mock_restore_state_shutdown_restart,
     mock_restore_cache,
+    mock_restore_cache_with_extra_data,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 import respx
@@ -36,7 +37,7 @@ from homeassistant.components.input_text import (
 )
 from homeassistant.components.template import DOMAIN, image as template_image
 from homeassistant.components.template.const import TemplateService
-from homeassistant.components.template.image import DEFAULT_NAME
+from homeassistant.components.template.image import DEFAULT_NAME, ImageExtraStoredData
 from homeassistant.const import (
     ATTR_ENTITY_PICTURE,
     CONF_ENTITY_ID,
@@ -79,6 +80,12 @@ TEST_IMAGE = TemplatePlatformSetup(
 )
 
 _RESTORED_STATE = State(TEST_IMAGE.entity_id, "2021-07-13T00:00:00+00:00")
+_SAVED_EXTRA_DATA = {
+    "image_last_updated": {
+        "__type": "<class 'datetime.datetime'>",
+        "isoformat": "2021-07-13T00:00:00+00:00",
+    },
+}
 
 
 @pytest.fixture(autouse=True)
@@ -814,7 +821,7 @@ async def test_restore_state(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
 
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
     await setup_entity(
         hass,
@@ -856,8 +863,6 @@ async def test_restore_state(
     [
         STATE_UNAVAILABLE,
         STATE_UNKNOWN,
-        pytest.param("not a datetime", id="unparsable"),
-        pytest.param("2021-13-45T00:00:00+00:00", id="invalid_date"),
     ],
 )
 @respx.mock
@@ -877,7 +882,9 @@ async def test_restore_bad_state_does_not_restore(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
 
-    mock_restore_cache(hass, (State(TEST_IMAGE.entity_id, saved_state),))
+    mock_restore_cache_with_extra_data(
+        hass, ((State(TEST_IMAGE.entity_id, saved_state), _SAVED_EXTRA_DATA),)
+    )
 
     await setup_entity(
         hass,
@@ -951,8 +958,7 @@ async def test_saving_state(
     assert state["entity_id"] == TEST_IMAGE.entity_id
 
     extra_data = hass_storage[RESTORE_STATE_KEY]["data"][0]["extra_data"]
-    # The state is the timestamp, it needs no extra data.
-    assert extra_data is None
+    assert extra_data == _SAVED_EXTRA_DATA
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
@@ -967,6 +973,144 @@ async def test_saving_state(
     assert content == imgbytes_jpg
     # The URL can contain credentials.
     assert stat.S_IMODE(cache_file.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    ("saved_extra_data"),
+    [
+        pytest.param(
+            {
+                "image_last_update": {
+                    "__type": "<class 'datetime.datetime'>",
+                    "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
+                },
+            },
+            id="missing_image_last_updated",
+        ),
+        pytest.param(
+            {
+                "image_last_updated": {
+                    "__ty": "<class 'datetime.datetime'>",
+                    "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
+                },
+            },
+            id="missing_type",
+        ),
+        pytest.param(
+            {
+                "image_last_updated": "2021-07-13T00:00:00+00:00",
+            },
+            id="image_last_updated_not_dict",
+        ),
+        pytest.param(
+            {
+                "image_last_updated": {
+                    "__type": "<class 'str'>",
+                    "isoformat": "2021-07-13T00:00:00+00:00",
+                },
+            },
+            id="unknown_type",
+        ),
+        pytest.param(
+            {
+                "image_last_updated": {
+                    "__type": "<class 'datetime.datetime'>",
+                    "isoformat": 123,
+                },
+            },
+            id="isoformat_not_str",
+        ),
+        pytest.param(
+            {
+                "image_last_updated": {
+                    "__type": "<class 'datetime.datetime'>",
+                    "isoformat": "not a datetime",
+                },
+            },
+            id="isoformat_unparsable",
+        ),
+        pytest.param(
+            {
+                "image_last_updated": {
+                    "__type": "<class 'datetime.datetime'>",
+                    "isoformat": "2021-13-45T00:00:00+00:00",
+                },
+            },
+            id="isoformat_invalid_date",
+        ),
+    ],
+)
+@respx.mock
+@pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
+async def test_restore_bad_extra_data_does_not_restore(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    style: ConfigurationStyle,
+    images_cache_dir: Path,
+    saved_extra_data: dict,
+    imgbytes_jpg: bytes,
+) -> None:
+    """Test restore state does not restore with bad extra data."""
+    _write_cache(images_cache_dir, _CACHED_JPEG)
+    respx.get("http://example.com").respond(
+        stream=imgbytes_jpg, content_type="image/jpeg"
+    )
+
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, saved_extra_data),))
+
+    await setup_entity(
+        hass,
+        TEST_IMAGE,
+        style,
+        1,
+        config={
+            "default_entity_id": TEST_IMAGE.entity_id,
+            "url": _URL_TEMPLATE,
+        },
+    )
+
+    assert_state_and_attributes(
+        hass,
+        TEST_IMAGE,
+        STATE_UNKNOWN,
+    )
+
+    await async_trigger(hass, "sensor.test_state", "http://example.com")
+
+    await _assert_state(
+        hass,
+        hass_client,
+        "2026-07-13T00:00:00+00:00",
+        imgbytes_jpg,
+        entity_id=TEST_IMAGE.entity_id,
+    )
+    assert respx.get("http://example.com").call_count == 1
+
+
+@pytest.mark.parametrize(
+    "extra_data",
+    [
+        pytest.param(
+            ImageExtraStoredData(image_last_updated=datetime(2021, 7, 13, tzinfo=UTC)),
+            id="populated",
+        ),
+        pytest.param(
+            ImageExtraStoredData(image_last_updated=None),
+            id="empty",
+        ),
+    ],
+)
+def test_extra_stored_data_round_trip(extra_data: ImageExtraStoredData) -> None:
+    """Test extra stored data survives serialization to restore state."""
+    assert (
+        ImageExtraStoredData.from_dict(
+            json_loads_object(json_dumps(extra_data.as_dict()))
+        )
+        == extra_data
+    )
 
 
 @pytest.mark.parametrize(
@@ -1066,7 +1210,7 @@ async def test_restore_mismatched_cache_not_restored(
     images_cache_dir.mkdir(parents=True)
     (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").write_bytes(cache_file_content)
 
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
     await setup_entity(
         hass,
@@ -1219,7 +1363,7 @@ async def test_cache_read_error_does_not_block_setup(
     # Opening a directory raises IsADirectoryError, an OSError.
     (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").mkdir(parents=True)
 
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
     await setup_entity(
         hass,
@@ -1749,7 +1893,7 @@ async def test_restore_cache_after_unique_id_added(
 ) -> None:
     """Test the cache saved under the entity_id is restored once a unique_id is set."""
     _write_cache(images_cache_dir, imgbytes2_jpg)
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
     await setup_entity(
         hass,
@@ -1795,7 +1939,7 @@ async def test_render_at_start_refreshes_restored_image(
     respx.get("http://example.com").respond(
         stream=_DOWNLOADED_PNG, content_type="image/png"
     )
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
     hass.set_state(CoreState.not_running)
     # Starts hass, which renders the template after the restore.
@@ -1835,7 +1979,7 @@ async def test_mismatched_legacy_cache_not_migrated(
         image_last_updated="2021-07-12T00:00:00+00:00",
     )
     legacy_cache_file = images_cache_dir / f"{TEST_IMAGE.entity_id}.bin"
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
     await setup_entity(
         hass,
@@ -1877,7 +2021,7 @@ async def test_restore_unviewed_image(
     respx.get("http://example.com").respond(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
     await setup_entity(
         hass,
@@ -1914,7 +2058,7 @@ async def test_unchanged_cache_not_rewritten(
     respx.get("http://example.com").respond(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
     await setup_entity(
         hass,
         TEST_IMAGE,
@@ -1979,7 +2123,7 @@ async def test_trigger_during_cache_read_wins(
 ) -> None:
     """Test a trigger while the cache is read is not overwritten by the restore."""
     _write_cache(images_cache_dir, _CACHED_JPEG)
-    mock_restore_cache(hass, (_RESTORED_STATE,))
+    mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
     read_cache_file = template_image._read_cache_file
     read_started = threading.Event()
