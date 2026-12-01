@@ -1700,7 +1700,7 @@ micloud==0.5
 microBeesPy==0.3.5
 
 # homeassistant.components.midea
-midea-local==15.3.0
+midea-local==15.4.0
 
 # homeassistant.components.mill
 mill-local==0.5.0
@@ -3625,7 +3625,7 @@ yeelight==0.7.16
 yeelightsunflower==0.0.10
 
 # homeassistant.components.yolink
-yolink-api==0.6.6
+yolink-api==0.6.7
 
 # homeassistant.components.yoto
 yoto-api==4.6.0

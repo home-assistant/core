@@ -1527,6 +1527,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=NewZWaveMeterSensor,
         entity_description=SensorEntityDescription(
             key="meter_power_factor",
+            device_class=SensorDeviceClass.POWER_FACTOR,
             state_class=SensorStateClass.MEASUREMENT,
         ),
     ),
