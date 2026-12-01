@@ -1984,12 +1984,11 @@ class MqttEntity(
         await self._async_finish_update_config()
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
         await self._subscribe_topics()
         await self.mqtt_async_added_to_hass()
         self._added_to_hass = True
