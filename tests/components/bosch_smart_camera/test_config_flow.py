@@ -324,4 +324,5 @@ async def test_camera_list_failure_is_logged(
 
     assert result["reason"] == "cannot_connect"
     assert "Camera list returned HTTP 503" in caplog.text
-    assert "maintenance" in caplog.text
+    assert "HTTP status: 503" in caplog.text
+    assert "body: maintenance" in caplog.text
