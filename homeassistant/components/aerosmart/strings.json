@@ -217,6 +217,9 @@
       }
     },
     "sensor": {
+      "active_fan_level": {
+        "name": "Active fan level"
+      },
       "air_condenser_solenoid_valve_operating_hours": {
         "name": "Air condenser solenoid valve operating hours"
       },
@@ -235,6 +238,12 @@
       "compressor_motor_operating_hours": {
         "name": "Compressor motor operating hours"
       },
+      "controller_date": {
+        "name": "Controller date"
+      },
+      "controller_time": {
+        "name": "Controller time"
+      },
       "conveyed_air_volume_since_filter_change": {
         "name": "Conveyed air volume since filter change"
       },
@@ -252,6 +261,9 @@
       },
       "extract_air_fan_operating_hours": {
         "name": "Extract air fan operating hours"
+      },
+      "extract_air_fan_output": {
+        "name": "Extract air fan output"
       },
       "fan_level_operating_hours": {
         "name": "Fan level {level} operating hours"
@@ -285,6 +297,9 @@
           "restart_lockout": "Restart lockout",
           "starting_compressor": "Starting compressor"
         }
+      },
+      "heat_pump_status_remaining_time": {
+        "name": "Heat pump status remaining time"
       },
       "heating_stage_operating_hours": {
         "name": "Heating stage {stage} operating hours"
@@ -357,6 +372,9 @@
       },
       "supply_air_fan_operating_hours": {
         "name": "Supply air fan operating hours"
+      },
+      "supply_air_fan_output": {
+        "name": "Supply air fan output"
       },
       "supply_and_extract_airflow_balance": {
         "name": "Supply and extract airflow balance"
