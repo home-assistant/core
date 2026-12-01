@@ -23,13 +23,28 @@ DAY_2 = dt.date(2026, 2, 19)
 DAY_3 = dt.date(2026, 2, 20)
 
 HIJRI_1 = AlternateDate(
-    year=1447, month=9, day=1, month_name="Ramadan", text="1 Ramadan 1447 AH"
+    year=1447,
+    month=9,
+    day=1,
+    month_code="M09",
+    month_name="Ramadan",
+    text="1 Ramadan 1447 AH",
 )
 HIJRI_2 = AlternateDate(
-    year=1447, month=9, day=2, month_name="Ramadan", text="2 Ramadan 1447 AH"
+    year=1447,
+    month=9,
+    day=2,
+    month_code="M09",
+    month_name="Ramadan",
+    text="2 Ramadan 1447 AH",
 )
 HEBREW_1 = AlternateDate(
-    year=5786, month=6, day=1, month_name="Adar", text="1 Adar 5786"
+    year=5786,
+    month=6,
+    day=1,
+    month_code="M06",
+    month_name="Adar",
+    text="1 Adar 5786",
 )
 
 
@@ -234,6 +249,7 @@ async def test_alternate_dates_range(ws_client: MockHAClientWebSocket) -> None:
                 "year": 5786,
                 "month": 6,
                 "day": 1,
+                "month_code": "M06",
                 "month_name": "Adar",
                 "text": "1 Adar 5786",
             },
@@ -242,6 +258,7 @@ async def test_alternate_dates_range(ws_client: MockHAClientWebSocket) -> None:
                 "year": 1447,
                 "month": 9,
                 "day": 1,
+                "month_code": "M09",
                 "month_name": "Ramadan",
                 "text": "1 Ramadan 1447 AH",
             },
@@ -252,6 +269,7 @@ async def test_alternate_dates_range(ws_client: MockHAClientWebSocket) -> None:
                 "year": 1447,
                 "month": 9,
                 "day": 2,
+                "month_code": "M09",
                 "month_name": "Ramadan",
                 "text": "2 Ramadan 1447 AH",
             }

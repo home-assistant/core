@@ -17,7 +17,13 @@ class AlternateDate:
 
     year: int
     month: int
+    """1-based position in the alternate year, like ECMAScript Temporal `month`."""
     day: int
+    month_code: str
+    """Stable month identity, like ECMAScript Temporal `monthCode`.
+
+    `M01` to `M13`, with an `L` suffix for a leap month, such as `M05L` for Adar I.
+    """
     month_name: str
     text: str
 
