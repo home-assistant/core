@@ -124,6 +124,7 @@ async def _async_import_yaml(hass: HomeAssistant, data: ConfigType) -> None:
 
     if result["type"] is FlowResultType.ABORT and result["reason"] not in (
         "already_configured",
+        "already_in_progress",  # a UI flow for the account is creating its entry
         "single_instance_allowed",
     ):
         ir.async_create_issue(
