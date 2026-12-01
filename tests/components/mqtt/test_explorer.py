@@ -10,14 +10,10 @@ from pytest_homeassistant.components.mqtt.common import MOCK_SENSOR_SUBENTRY_DAT
 from pytest_homeassistant.typing import MqttMockHAClientGenerator, WebSocketGenerator
 
 from homeassistant.components import automation, button, light, mqtt, sensor
+from homeassistant.components.light import LightService
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    EntityStateAttribute,
-)
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -150,8 +146,8 @@ async def _async_setup(
     async_fire_mqtt_message(hass, "kitchen/light/state", "ON")
     await hass.services.async_call(
         light.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.yaml_device_kitchen"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.yaml_device_kitchen"},
         blocking=True,
     )
     await hass.async_block_till_done()
