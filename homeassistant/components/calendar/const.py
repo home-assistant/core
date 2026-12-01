@@ -8,6 +8,7 @@ from homeassistant.util.hass_dict import HassKey
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_component import EntityComponent
 
+    from .alternate_calendar import AlternateCalendarRegistry
     from .entity import CalendarEntity
 
 DOMAIN: Final = "calendar"
@@ -15,6 +16,9 @@ DOMAIN: Final = "calendar"
 CREATE_EVENT_SERVICE: Final = "create_event"
 SERVICE_GET_EVENTS: Final = "get_events"
 DATA_COMPONENT: HassKey[EntityComponent[CalendarEntity]] = HassKey(DOMAIN)
+DATA_ALTERNATE_CALENDARS: HassKey[AlternateCalendarRegistry] = HassKey(
+    f"{DOMAIN}_alternate_calendars"
+)
 
 EVENT_LISTENER_DEBOUNCE_COOLDOWN = 1.0  # seconds
 

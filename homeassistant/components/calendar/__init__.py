@@ -30,6 +30,11 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonValueType
 
+from .alternate_calendar import (
+    AlternateCalendarProvider,
+    AlternateDate,
+    async_register_alternate_calendar,
+)
 from .const import (
     CREATE_EVENT_SERVICE,
     DATA_COMPONENT,
@@ -131,6 +136,8 @@ __all__ = [
     "PLATFORM_SCHEMA_BASE",
     "SERVICE_GET_EVENTS",
     "WEBSOCKET_EVENT_SCHEMA",
+    "AlternateCalendarProvider",
+    "AlternateDate",
     "CalendarEntity",
     "CalendarEntityDescription",
     "CalendarEntityFeature",
@@ -139,6 +146,7 @@ __all__ = [
     "CalendarEventStatus",
     "CalendarService",
     "CalendarServiceArgument",
+    "async_register_alternate_calendar",
     "extract_offset",
     "is_offset_reached",
 ]
