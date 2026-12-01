@@ -15,7 +15,7 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelServiceArgument,
     AlarmControlPanelState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -141,7 +141,7 @@ async def test_alarm_control_panel(
             ALARM_CONTROL_PANEL_DOMAIN,
             service,
             {
-                ATTR_ENTITY_ID: "alarm_control_panel.keypad",
+                TargetKey.ENTITY_ID: "alarm_control_panel.keypad",
                 AlarmControlPanelServiceArgument.CODE: code,
             },
             blocking=True,
