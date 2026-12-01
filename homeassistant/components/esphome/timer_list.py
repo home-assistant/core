@@ -1,5 +1,6 @@
 """Timer lists for ESPHome voice satellites."""
 
+from datetime import timedelta
 import logging
 import math
 from typing import TYPE_CHECKING, override
@@ -24,6 +25,10 @@ from .entry_data import ESPHomeConfigEntry, RuntimeEntryData
 _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
+
+# How long after it ran out a timer the device missed still rings once the
+# device is back; one that ran out longer ago is dropped without a ring.
+LATE_FINISH = timedelta(minutes=15)
 
 # The firmware has a single event for every change to a running timer.
 _TIMER_EVENT_TYPES: dict[TimerListEventType, VoiceAssistantTimerEventType] = {
@@ -61,8 +66,9 @@ class EsphomeTimerList(InMemoryTimerListEntity):
     """Timers of an ESPHome voice satellite, which the device shows and rings.
 
     Timers are kept in Home Assistant, so they keep running while the device is
-    disconnected. Once it listens again, it is sent every running timer and
-    told to drop the ones that ended in the meantime. It listens once the
+    disconnected. Once it listens again, it is sent every running timer, told
+    to ring the ones that ran out in the meantime, if only a little while ago,
+    and to drop the ones that were cancelled. It listens once the
     satellite has subscribed to its voice assistant: the firmware drops timer
     events from a connection that has not.
     """
@@ -95,25 +101,48 @@ class EsphomeTimerList(InMemoryTimerListEntity):
 
     @callback
     def _async_sync_device(self) -> None:
-        """Send the device every running timer and cancel the ones that ended."""
-        running = {
-            timer.timer_id: timer
-            for timer in self.timers
-            if timer.status in (TimerStatus.ACTIVE, TimerStatus.PAUSED)
-        }
+        """Bring the device up to date with the timers."""
+        now = dt_util.utcnow()
+        timers = {timer.timer_id: timer for timer in self.timers}
         for timer_id, name in list(self._device_timers.items()):
-            if timer_id not in running:
-                # Ended while the device was away: drop it there without a
-                # late ring
+            timer = timers.get(timer_id)
+            if timer is not None and timer.status in (
+                TimerStatus.ACTIVE,
+                TimerStatus.PAUSED,
+            ):
+                continue
+            if (
+                timer is not None
+                and timer.status == TimerStatus.FINISHED
+                and timer.ended_at is not None
+                and now - timer.ended_at <= LATE_FINISH
+            ):
+                # Ran out while the device was away: it rings late, which the
+                # firmware does only for a finished timer
                 self._async_send(
-                    VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_CANCELLED,
+                    VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_FINISHED,
                     timer_id,
                     name,
-                    0,
+                    math.ceil(timer.total_duration.total_seconds()),
                     0,
                     False,
                 )
-        now = dt_util.utcnow()
+                continue
+            # Cancelled, removed, or ran out too long ago to ring now: dropped
+            # there without a ring
+            self._async_send(
+                VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_CANCELLED,
+                timer_id,
+                name,
+                0,
+                0,
+                False,
+            )
+        running = {
+            timer_id: timer
+            for timer_id, timer in timers.items()
+            if timer.status in (TimerStatus.ACTIVE, TimerStatus.PAUSED)
+        }
         for item in running.values():
             # The device may have missed changes or restarted and lost the
             # timer; an update adds a timer it does not know.
