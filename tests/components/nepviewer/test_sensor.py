@@ -33,7 +33,7 @@ pytestmark = pytest.mark.freeze_time(LAST_REPORTED)
 SITE_ENTITY_ID = "sensor.test_site_current_power"
 DEVICE_ENTITY_ID = "sensor.test_device_current_power"
 LAST_REPORTED_ENTITY_ID = "sensor.test_device_last_reported"
-PANEL_ENTITY_ID = "sensor.panel_1_current_power"
+PANEL_ENTITY_ID = "sensor.test_device_panel_1_current_power"
 
 
 @pytest.mark.usefixtures("mock_nepviewer")
@@ -297,6 +297,6 @@ async def test_reported_units(
         ("sensor.test_device_energy_today", "5.0"),
         ("sensor.test_device_lifetime_energy", "100.0"),
         (PANEL_ENTITY_ID, "750.0"),
-        ("sensor.panel_1_energy_today", "2.5"),
+        ("sensor.test_device_panel_1_energy_today", "2.5"),
     ):
         assert hass.states.get(entity_id).state == state, entity_id

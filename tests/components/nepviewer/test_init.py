@@ -85,12 +85,11 @@ async def test_devices(
         name: device_registry.async_get_device_by_identifier(
             (DOMAIN, identifier), mock_config_entry.entry_id
         )
-        for name, identifier in (
-            ("site", "test_sid"),
-            ("gateway", "TEST_SN"),
-            ("panel", "TEST_SN_1"),
-        )
+        for name, identifier in (("site", "test_sid"), ("gateway", "TEST_SN"))
     }
+    devices["panel"] = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, "TEST_SN_1"), mock_config_entry.entry_id
+    )
     assert devices == snapshot
 
 

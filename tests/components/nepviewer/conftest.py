@@ -109,9 +109,6 @@ def mock_nepviewer() -> Generator[MagicMock]:
     mock_site_detail = SiteDetail(
         {
             "sid": "test_sid",
-            "companyName": "NEP",
-            "pvRemark": "Test Panel Brand",
-            "model": "Test Panel Model",
             "timezone": "America/Sao_Paulo",
         }
     )

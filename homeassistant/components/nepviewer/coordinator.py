@@ -16,7 +16,6 @@ from aionepviewer import (
     NepConnectionError,
     NepViewer,
     Site,
-    SiteDetail,
     SiteOverview,
 )
 
@@ -95,7 +94,6 @@ class NepViewerCoordinator(DataUpdateCoordinator[NepViewerData]):
         self._client = client
         self.sites: list[Site] = []
         self.devices: list[Device] = []
-        self.site_details: dict[str, SiteDetail] = {}
         self._time_zones: dict[str, tzinfo | None] = {}
 
     @override
@@ -110,14 +108,13 @@ class NepViewerCoordinator(DataUpdateCoordinator[NepViewerData]):
         """Fetch current overview data for all sites and devices."""
         with _translate_errors():
             for site in self.sites:
-                if site.sid in self.site_details:
+                if site.sid in self._time_zones:
                     continue
                 try:
                     detail = await self._client.get_site_detail(site.sid)
                 except NepConnectionError, NepApiError:
                     _LOGGER.debug("Could not fetch site detail for %s", site.sid)
                 else:
-                    self.site_details[site.sid] = detail
                     self._time_zones[site.sid] = await dt_util.async_get_time_zone(
                         detail.timezone
                     )

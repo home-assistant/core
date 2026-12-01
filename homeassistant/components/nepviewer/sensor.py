@@ -16,7 +16,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
@@ -161,14 +161,10 @@ async def async_setup_entry(
         )
         for device in coordinator.devices
     )
-    panels = [
-        (device, plc_sn)
-        for device in sorted(coordinator.devices, key=lambda device: device.sn)
-        for plc_sn in sorted(coordinator.data.device_modules.get(device.sn, {}))
-    ]
     entities.extend(
-        NepViewerModuleSensorEntity(coordinator, device, plc_sn, description, number)
-        for number, (device, plc_sn) in enumerate(panels, start=1)
+        NepViewerModuleSensorEntity(coordinator, device, module, description)
+        for device in coordinator.devices
+        for module in coordinator.data.device_modules.get(device.sn, {}).values()
         for description in MODULE_SENSOR_DESCRIPTIONS
     )
     async_add_entities(entities)
@@ -255,26 +251,21 @@ class NepViewerModuleSensorEntity(NepViewerEntity, SensorEntity):
         self,
         coordinator: NepViewerCoordinator,
         device: Device,
-        plc_sn: str,
+        module: Module,
         description: NepViewerSensorEntityDescription[Module],
-        number: int,
     ) -> None:
         """Initialize the sensor."""
-        super().__init__(coordinator, plc_sn, description)
+        super().__init__(coordinator, module.plc_sn, description)
         self._device = device
-        site_detail = coordinator.site_details.get(device.sid)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, plc_sn)},
-            translation_key="panel",
-            translation_placeholders={"number": str(number)},
-            manufacturer=(site_detail and site_detail.pv_remark) or None,
-            model=(site_detail and site_detail.panel_model) or None,
-            serial_number=plc_sn,
-            via_device_id=dr.async_get_device_id_by_identifier(
+        self._attr_device_info = ChildDeviceInfo(
+            identifiers={(DOMAIN, module.plc_sn)},
+            parent_device_id=dr.async_get_device_id_by_identifier(
                 coordinator.hass,
                 (DOMAIN, device.sn),
                 config_entry_id=coordinator.config_entry.entry_id,
             ),
+            translation_key="panel",
+            translation_placeholders={"number": str(module.addr)},
         )
 
     @property

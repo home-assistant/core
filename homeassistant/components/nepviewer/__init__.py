@@ -28,14 +28,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: NepViewerConfigEntry) ->
     device_registry = dr.async_get(hass)
     site_device_ids: dict[str, str] = {}
     for site in coordinator.sites:
-        site_detail = coordinator.site_details.get(site.sid)
         site_device = device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, site.sid)},
             name=site.site_name,
             entry_type=dr.DeviceEntryType.SERVICE,
-            manufacturer=(site_detail and site_detail.company_name) or "NEP",
-            serial_number=(site_detail and site_detail.project_reference_id) or None,
+            manufacturer="NEP",
         )
         site_device_ids[site.sid] = site_device.id
     for device in coordinator.devices:
