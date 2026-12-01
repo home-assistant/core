@@ -34,6 +34,14 @@
       'external_spools': list([
       ]),
       'extruders': list([
+        dict({
+          'active': True,
+          'filament_source': None,
+          'nozzle': None,
+          'position': 'right',
+          'target_temperature': 220,
+          'temperature': 220,
+        }),
       ]),
       'heatbreak_fan_speed': None,
       'job_name': '**REDACTED**',

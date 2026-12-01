@@ -39,7 +39,7 @@ go2rtc-client==0.4.0
 ha-ffmpeg==3.2.2
 habluetooth==7.2.1
 hass-nabucasa==2.9.1
-hassil==3.13.0
+hassil==3.13.1
 home-assistant-bluetooth==2.0.0
 home-assistant-frontend==20261125.2
 home-assistant-intents==2026.11.25

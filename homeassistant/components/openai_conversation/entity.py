@@ -568,6 +568,17 @@ class OpenAIBaseLLMEntity(Entity):
             if options.get(CONF_PRO_MODE, RECOMMENDED_PRO_MODE):
                 reasoning["mode"] = "pro"
 
+            model_args["reasoning"] = reasoning
+
+        if (
+            not model_args["model"].startswith(("gpt-5", "gpt-6"))
+            or reasoning.get("effort") == "none"
+        ):
+            model_args["top_p"] = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
+            model_args["temperature"] = options.get(
+                CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE
+            )
+
         if model_args["model"].startswith(("gpt-5", "gpt-6")):
             model_args["text"] = {
                 "verbosity": options.get(CONF_VERBOSITY, RECOMMENDED_VERBOSITY)
@@ -651,10 +662,6 @@ class OpenAIBaseLLMEntity(Entity):
                         image_tool["complexity"] = "low"
                     case "xhigh" | "max":
                         image_tool["complexity"] = "high"
-            else:
-                # Older image models reject inherited complexity.
-                # More details: https://community.openai.com/t/responses-api-with-gpt-image-2-gives-complexity-low-is-not-supported-after-gpt-image-2-6-launch-with-temporary-hack/1412952/8
-                reasoning.pop("effort", None)
             if image_model in ("gpt-image-1", "gpt-image-1.5"):
                 image_tool["input_fidelity"] = "high"
             tools.append(image_tool)
@@ -662,18 +669,6 @@ class OpenAIBaseLLMEntity(Entity):
             # conversation ID without resending the generated image data.
             model_args["store"] = True
             model_args["tool_choice"] = ToolChoiceTypesParam(type="image_generation")
-
-        if reasoning:
-            model_args["reasoning"] = reasoning
-
-        if (
-            not model_args["model"].startswith(("gpt-5", "gpt-6"))
-            or reasoning.get("effort") == "none"
-        ):
-            model_args["top_p"] = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
-            model_args["temperature"] = options.get(
-                CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE
-            )
 
         if tools:
             model_args["tools"] = tools
