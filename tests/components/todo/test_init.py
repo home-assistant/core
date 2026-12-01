@@ -1,10 +1,13 @@
 """Tests for the todo integration."""
 
 import asyncio
+import contextlib
+import copy
 import dataclasses
 import datetime as dt
 from datetime import timedelta
 from typing import Any
+from unittest.mock import AsyncMock, PropertyMock, patch
 import zoneinfo
 
 from freezegun.api import FrozenDateTimeFactory
@@ -810,16 +813,17 @@ async def test_update_todo_item_extended_fields_overwrite_existing_values(
     ("parent", "expected_parent_uid"),
     [
         ("3", "3"),
+        (3, "3"),
         ("Item #3", "3"),
         ("", None),
         (None, None),
     ],
-    ids=["by_uid", "by_summary", "empty", "none"],
+    ids=["by_uid", "by_uid_as_number", "by_summary", "empty", "none"],
 )
 async def test_add_item_service_parent(
     hass: HomeAssistant,
     subtask_entity: TodoListEntity,
-    parent: str | None,
+    parent: str | int | None,
     expected_parent_uid: str | None,
 ) -> None:
     """Test adding an item with a parent to a To-do list."""
@@ -829,7 +833,7 @@ async def test_add_item_service_parent(
     await hass.services.async_call(
         DOMAIN,
         TodoServices.ADD_ITEM,
-        {TodoServiceArgument.ITEM: "New item", TodoServiceArgument.PARENT: parent},
+        {"item": "New item", "parent": parent},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -890,9 +894,22 @@ async def test_update_todo_item_service_parent(
     assert updated_item.parent_uid == expected_parent_uid
 
 
+@pytest.mark.parametrize(
+    ("update_data", "expected_changes"),
+    [
+        (
+            {TodoServiceArgument.STATUS: TodoItemStatus.COMPLETED},
+            {"status": TodoItemStatus.COMPLETED},
+        ),
+        ({TodoServiceArgument.RENAME: "Renamed"}, {"summary": "Renamed"}),
+    ],
+    ids=["status", "rename"],
+)
 async def test_update_todo_item_service_keeps_parent(
     hass: HomeAssistant,
     subtask_entity: TodoListEntity,
+    update_data: dict[str, Any],
+    expected_changes: dict[str, Any],
 ) -> None:
     """Test updating a subtask without the parent field keeps its parent."""
 
@@ -901,22 +918,48 @@ async def test_update_todo_item_service_keeps_parent(
     await hass.services.async_call(
         DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {
-            TodoServiceArgument.ITEM: "2",
-            TodoServiceArgument.STATUS: TodoItemStatus.COMPLETED,
-        },
+        {TodoServiceArgument.ITEM: "2", **update_data},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
 
     args = subtask_entity.async_update_todo_item.call_args
     assert args
-    assert args.kwargs.get("item") == TodoItem(
-        summary="Item #2",
-        uid="2",
-        status=TodoItemStatus.COMPLETED,
-        parent_uid="1",
+    assert args.kwargs.get("item") == dataclasses.replace(
+        subtask_entity.todo_items[1], **expected_changes
     )
+
+
+async def test_parent_not_supported(
+    hass: HomeAssistant,
+    subtask_entity: TodoListEntity,
+) -> None:
+    """Test a list with all other features rejects a parent."""
+    subtask_entity._attr_supported_features = TodoListEntityFeature(127)
+    await create_mock_platform(hass, [subtask_entity])
+
+    with pytest.raises(
+        ServiceValidationError, match="does not support setting field: parent"
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TodoServices.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "3", TodoServiceArgument.PARENT: "1"},
+            target={TargetKey.ENTITY_ID: "todo.entity1"},
+            blocking=True,
+        )
+
+
+async def test_supported_features_of_list_with_subtasks(
+    hass: HomeAssistant,
+    subtask_entity: TodoListEntity,
+) -> None:
+    """Test the supported features of a list with subtasks."""
+    await create_mock_platform(hass, [subtask_entity])
+
+    state = hass.states.get("todo.entity1")
+    assert state
+    assert state.attributes == {EntityStateAttribute.SUPPORTED_FEATURES: 15 | 128}
 
 
 @pytest.mark.parametrize(
@@ -933,6 +976,18 @@ async def test_update_todo_item_service_keeps_parent(
             {TodoServiceArgument.ITEM: "3", TodoServiceArgument.PARENT: "Item #4"},
             "parent_not_found",
             {"parent": "Item #4"},
+        ),
+        (
+            TodoServices.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "3", TodoServiceArgument.PARENT: "item #1"},
+            "parent_not_found",
+            {"parent": "item #1"},
+        ),
+        (
+            TodoServices.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "3", TodoServiceArgument.PARENT: " Item #1"},
+            "parent_not_found",
+            {"parent": " Item #1"},
         ),
         (
             TodoServices.UPDATE_ITEM,
@@ -980,6 +1035,8 @@ async def test_update_todo_item_service_keeps_parent(
     ids=[
         "add_parent_not_found",
         "update_parent_not_found",
+        "parent_in_other_case",
+        "parent_with_space",
         "parent_is_self",
         "parent_is_self_with_subtasks",
         "add_parent_is_subtask",
@@ -1020,6 +1077,28 @@ async def test_parent_invalid(
 @pytest.mark.parametrize(
     ("items", "service", "service_data", "translation_key", "translation_placeholders"),
     [
+        (
+            None,
+            TodoServices.ADD_ITEM,
+            {
+                TodoServiceArgument.ITEM: "New item",
+                TodoServiceArgument.PARENT: "Item #1",
+            },
+            "parent_not_found",
+            {"parent": "Item #1"},
+        ),
+        (
+            [
+                TodoItem(summary="Item #1", uid="", status=TodoItemStatus.NEEDS_ACTION),
+            ],
+            TodoServices.ADD_ITEM,
+            {
+                TodoServiceArgument.ITEM: "New item",
+                TodoServiceArgument.PARENT: "Item #1",
+            },
+            "parent_not_found",
+            {"parent": "Item #1"},
+        ),
         (
             [
                 TodoItem(summary="Item #1", status=TodoItemStatus.NEEDS_ACTION),
@@ -1070,17 +1149,41 @@ async def test_parent_invalid(
             "item_has_subtasks",
             {"item": "1"},
         ),
+        (
+            [
+                TodoItem(
+                    summary="Item #1", uid="1", status=TodoItemStatus.NEEDS_ACTION
+                ),
+                TodoItem(
+                    summary="Parent",
+                    uid="2",
+                    status=TodoItemStatus.NEEDS_ACTION,
+                    parent_uid="1",
+                ),
+                TodoItem(summary="Parent", uid="3", status=TodoItemStatus.NEEDS_ACTION),
+            ],
+            TodoServices.ADD_ITEM,
+            {
+                TodoServiceArgument.ITEM: "New item",
+                TodoServiceArgument.PARENT: "Parent",
+            },
+            "parent_is_subtask",
+            {"parent": "Parent"},
+        ),
     ],
     ids=[
+        "items_not_loaded",
+        "parent_with_empty_uid",
         "parent_without_uid",
         "item_has_only_completed_subtasks",
         "item_without_summary_has_subtasks",
+        "first_item_with_the_name_is_subtask",
     ],
 )
 async def test_parent_invalid_for_list(
     hass: HomeAssistant,
     subtask_entity: TodoListEntity,
-    items: list[TodoItem],
+    items: list[TodoItem] | None,
     service: TodoServices,
     service_data: dict[str, Any],
     translation_key: str,
@@ -1134,254 +1237,377 @@ async def test_update_todo_item_service_parent_with_same_name(
     )
 
 
+async def test_parent_is_self_in_new_item_objects(
+    hass: HomeAssistant,
+    subtask_entity: TodoListEntity,
+) -> None:
+    """Test a list that creates its items on every access."""
+    items = subtask_entity.todo_items
+    assert items
+    await create_mock_platform(hass, [subtask_entity])
+
+    with (
+        patch.object(
+            MockTodoListEntity,
+            "todo_items",
+            PropertyMock(side_effect=lambda: copy.deepcopy(items)),
+        ),
+        pytest.raises(ServiceValidationError) as exc,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TodoServices.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "3", TodoServiceArgument.PARENT: "3"},
+            target={TargetKey.ENTITY_ID: "todo.entity1"},
+            blocking=True,
+        )
+
+    assert exc.value.translation_key == "parent_is_self"
+
+
+@pytest.mark.parametrize(
+    ("item", "parent"),
+    [
+        (
+            TodoItem(summary="Item", uid="1", status=TodoItemStatus.NEEDS_ACTION),
+            TodoItem(summary="Parent", uid="2", status=TodoItemStatus.COMPLETED),
+        ),
+        (
+            TodoItem(summary="Item", status=TodoItemStatus.NEEDS_ACTION),
+            TodoItem(summary="Parent", uid="2", status=TodoItemStatus.NEEDS_ACTION),
+        ),
+        (
+            TodoItem(summary="Item", uid="1", status=TodoItemStatus.NEEDS_ACTION),
+            TodoItem(
+                summary="Parent",
+                uid="2",
+                status=TodoItemStatus.NEEDS_ACTION,
+                parent_uid="",
+            ),
+        ),
+    ],
+    ids=["completed_parent", "item_without_uid", "parent_with_empty_parent_uid"],
+)
+async def test_update_todo_item_service_accepted_parent(
+    hass: HomeAssistant,
+    subtask_entity: TodoListEntity,
+    item: TodoItem,
+    parent: TodoItem,
+) -> None:
+    """Test items that can be a parent or get one."""
+    subtask_entity._attr_todo_items = [item, parent]
+    await create_mock_platform(hass, [subtask_entity])
+
+    await hass.services.async_call(
+        DOMAIN,
+        TodoServices.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: "Item", TodoServiceArgument.PARENT: "Parent"},
+        target={TargetKey.ENTITY_ID: "todo.entity1"},
+        blocking=True,
+    )
+
+    args = subtask_entity.async_update_todo_item.call_args
+    assert args
+    assert args.kwargs.get("item") == dataclasses.replace(item, parent_uid="2")
+
+
+@pytest.mark.parametrize("item", ["1", "2"], ids=["itself", "other_item"])
+async def test_parent_uid_wins_over_summary(
+    hass: HomeAssistant,
+    subtask_entity: TodoListEntity,
+    item: str,
+) -> None:
+    """Test a parent given by uid is not mistaken for an item named like that uid."""
+    subtask_entity._attr_todo_items = [
+        TodoItem(summary="3", uid="1", status=TodoItemStatus.NEEDS_ACTION),
+        TodoItem(summary="Item #2", uid="2", status=TodoItemStatus.NEEDS_ACTION),
+        TodoItem(summary="Item #3", uid="3", status=TodoItemStatus.NEEDS_ACTION),
+    ]
+    await create_mock_platform(hass, [subtask_entity])
+
+    await hass.services.async_call(
+        DOMAIN,
+        TodoServices.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: item, TodoServiceArgument.PARENT: "3"},
+        target={TargetKey.ENTITY_ID: "todo.entity1"},
+        blocking=True,
+    )
+
+    args = subtask_entity.async_update_todo_item.call_args
+    assert args
+    updated_item = args.kwargs.get("item")
+    assert updated_item
+    assert updated_item.uid == item
+    assert updated_item.parent_uid == "3"
+
+
+def start_call(
+    hass: HomeAssistant,
+    service: TodoServices,
+    service_data: dict[str, str],
+    entity_id: str = "todo.entity1",
+) -> asyncio.Task[Any]:
+    """Call a service without waiting for it."""
+    return hass.async_create_task(
+        hass.services.async_call(
+            DOMAIN,
+            service,
+            service_data,
+            target={TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+    )
+
+
 @pytest.mark.parametrize(
     ("first", "second", "translation_key"),
     [
         (
-            (
-                TodoServices.UPDATE_ITEM,
-                {TodoServiceArgument.ITEM: "1", TodoServiceArgument.PARENT: "3"},
-            ),
-            (
-                TodoServices.UPDATE_ITEM,
-                {TodoServiceArgument.ITEM: "3", TodoServiceArgument.PARENT: "1"},
-            ),
+            (TodoServices.UPDATE_ITEM, {"item": "1", "parent": "3"}),
+            (TodoServices.UPDATE_ITEM, {"item": "3", "parent": "1"}),
             "parent_is_subtask",
         ),
         (
-            (
-                TodoServices.UPDATE_ITEM,
-                {TodoServiceArgument.ITEM: "3", TodoServiceArgument.PARENT: "1"},
-            ),
-            (
-                TodoServices.ADD_ITEM,
-                {TodoServiceArgument.ITEM: "New item", TodoServiceArgument.PARENT: "3"},
-            ),
+            (TodoServices.UPDATE_ITEM, {"item": "1", "parent": "3"}),
+            (TodoServices.UPDATE_ITEM, {"item": "3", "parent": "4"}),
+            "item_has_subtasks",
+        ),
+        (
+            (TodoServices.UPDATE_ITEM, {"item": "3", "parent": "1"}),
+            (TodoServices.ADD_ITEM, {"item": "New item", "parent": "3"}),
             "parent_is_subtask",
         ),
         (
-            (
-                TodoServices.ADD_ITEM,
-                {TodoServiceArgument.ITEM: "New item", TodoServiceArgument.PARENT: "3"},
-            ),
-            (
-                TodoServices.UPDATE_ITEM,
-                {TodoServiceArgument.ITEM: "3", TodoServiceArgument.PARENT: "1"},
-            ),
+            (TodoServices.ADD_ITEM, {"item": "New item", "parent": "3"}),
+            (TodoServices.UPDATE_ITEM, {"item": "3", "parent": "1"}),
             "item_has_subtasks",
         ),
     ],
-    ids=["cycle", "add_below_new_subtask", "move_new_parent"],
+    ids=[
+        "cycle",
+        "move_new_parent",
+        "add_below_new_subtask",
+        "move_parent_of_added_item",
+    ],
 )
-async def test_parent_set_while_another_parent_is_set(
+async def test_parent_conflicts_with_item_being_saved(
     hass: HomeAssistant,
     subtask_entity: TodoListEntity,
     first: tuple[TodoServices, dict[str, str]],
     second: tuple[TodoServices, dict[str, str]],
     translation_key: str,
 ) -> None:
-    """Test a parent is checked against the list after the parent set before it."""
+    """Test a parent is checked against the items other calls are saving."""
     subtask_entity._attr_todo_items = [
-        TodoItem(summary="Item #1", uid="1", status=TodoItemStatus.NEEDS_ACTION),
-        TodoItem(summary="Item #3", uid="3", status=TodoItemStatus.NEEDS_ACTION),
+        TodoItem(summary=f"Item #{uid}", uid=uid, status=TodoItemStatus.NEEDS_ACTION)
+        for uid in ("1", "3", "4")
+    ]
+    other_list = MockTodoListEntity(list(subtask_entity.todo_items or []))
+    other_list.entity_id = "todo.entity2"
+    other_list._attr_supported_features = subtask_entity.supported_features
+    saved = asyncio.Event()
+
+    async def save(item: TodoItem) -> None:
+        item.uid = item.parent_uid = "changed by the entity"
+        await saved.wait()
+
+    subtask_entity.async_create_todo_item.side_effect = save
+    subtask_entity.async_update_todo_item.side_effect = save
+    await create_mock_platform(hass, [subtask_entity, other_list])
+
+    saving = start_call(hass, *first)
+    subtask_entity.async_create_todo_item.side_effect = None
+    subtask_entity.async_update_todo_item.side_effect = None
+
+    async with asyncio.timeout(1):
+        with pytest.raises(ServiceValidationError) as exc:
+            await start_call(hass, *second)
+        assert exc.value.translation_key == translation_key
+        assert not saving.done()
+
+        await start_call(hass, *second, entity_id="todo.entity2")
+
+    saved.set()
+    await saving
+
+
+@pytest.mark.parametrize(
+    ("service_data", "parent_uid"),
+    [
+        ({"item": "2", "rename": "Renamed"}, None),
+        ({"item": "2", "parent": ""}, "1"),
+    ],
+    ids=["old_parent_written_back", "parent_being_cleared"],
+)
+async def test_parent_conflicts_with_old_parent(
+    hass: HomeAssistant,
+    subtask_entity: TodoListEntity,
+    service_data: dict[str, str],
+    parent_uid: str | None,
+) -> None:
+    """Test an item is a subtask if todo_items or a running call has its parent."""
+    assert subtask_entity.todo_items
+    saved = asyncio.Event()
+
+    async def save(item: TodoItem) -> None:
+        await saved.wait()
+
+    subtask_entity.async_update_todo_item.side_effect = save
+    await create_mock_platform(hass, [subtask_entity])
+
+    saving = start_call(hass, TodoServices.UPDATE_ITEM, service_data)
+    subtask_entity.async_update_todo_item.side_effect = None
+    subtask_entity._attr_todo_items[1] = dataclasses.replace(
+        subtask_entity.todo_items[1], parent_uid=parent_uid
+    )
+
+    async with asyncio.timeout(1):
+        with pytest.raises(ServiceValidationError) as exc:
+            await start_call(
+                hass, TodoServices.UPDATE_ITEM, {"item": "3", "parent": "2"}
+            )
+    assert exc.value.translation_key == "parent_is_subtask"
+
+    saved.set()
+    await saving
+
+
+@pytest.mark.parametrize("order", [[0, 1, 2], [2, 1, 0]])
+async def test_parent_conflicts_with_last_of_items_being_saved(
+    hass: HomeAssistant,
+    subtask_entity: TodoListEntity,
+    order: list[int],
+) -> None:
+    """Test a call that is done doesn't hide the ones that are still running."""
+    subtask_entity._attr_todo_items = [
+        TodoItem(summary=f"Item #{uid}", uid=uid, status=TodoItemStatus.NEEDS_ACTION)
+        for uid in ("1", "3", "4", "5")
+    ]
+    saved = [asyncio.Event() for _ in order]
+    calls: dict[int, asyncio.Task[Any]] = {}
+    await create_mock_platform(hass, [subtask_entity])
+
+    for index in order:
+
+        async def save(item: TodoItem, saved: asyncio.Event = saved[index]) -> None:
+            await saved.wait()
+
+        subtask_entity.async_update_todo_item.side_effect = save
+        calls[index] = start_call(
+            hass,
+            TodoServices.UPDATE_ITEM,
+            [
+                {"item": "4", "parent": "5"},
+                {"item": "1", "parent": "3"},
+                {"item": "1", "parent": "3"},
+            ][index],
+        )
+    subtask_entity.async_update_todo_item.side_effect = None
+
+    async with asyncio.timeout(1):
+        for index in (0, 1):
+            saved[index].set()
+            await calls[index]
+            with pytest.raises(ServiceValidationError) as exc:
+                await start_call(
+                    hass, TodoServices.UPDATE_ITEM, {"item": "3", "parent": "5"}
+                )
+            assert exc.value.translation_key == "item_has_subtasks"
+
+        saved[2].set()
+        await calls[2]
+        await start_call(hass, TodoServices.UPDATE_ITEM, {"item": "3", "parent": "5"})
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data"),
+    [
+        (TodoServices.UPDATE_ITEM, {"item": "1", "parent": "3"}),
+        (TodoServices.UPDATE_ITEM, {"item": "4", "parent": "3"}),
+        (TodoServices.UPDATE_ITEM, {"item": "1", "parent": ""}),
+        (TodoServices.UPDATE_ITEM, {"item": "3", "rename": "Renamed"}),
+        (TodoServices.ADD_ITEM, {"item": "New item", "parent": "3"}),
+        (TodoServices.ADD_ITEM, {"item": "New item"}),
+    ],
+    ids=["same", "update", "clear", "rename", "add_subtask", "add"],
+)
+async def test_call_runs_while_item_is_saved(
+    hass: HomeAssistant,
+    subtask_entity: TodoListEntity,
+    service: TodoServices,
+    service_data: dict[str, str],
+) -> None:
+    """Test a call without a conflict neither fails nor waits for another one."""
+    subtask_entity._attr_todo_items = [
+        TodoItem(summary=f"Item #{uid}", uid=uid, status=TodoItemStatus.NEEDS_ACTION)
+        for uid in ("1", "3", "4")
     ]
     saved = asyncio.Event()
 
     async def save(item: TodoItem) -> None:
         await saved.wait()
-        items = subtask_entity._attr_todo_items or []
-        item = dataclasses.replace(item, uid=item.uid or "new")
-        subtask_entity._attr_todo_items = [
-            *(existing for existing in items if existing.uid != item.uid),
-            item,
-        ]
-
-    subtask_entity.async_create_todo_item.side_effect = save
-    subtask_entity.async_update_todo_item.side_effect = save
-    await create_mock_platform(hass, [subtask_entity])
-
-    calls = [
-        hass.async_create_task(
-            hass.services.async_call(
-                DOMAIN,
-                service,
-                service_data,
-                target={TargetKey.ENTITY_ID: "todo.entity1"},
-                blocking=True,
-            ),
-            eager_start=True,
-        )
-        for service, service_data in (first, second)
-    ]
-    saved.set()
-    await calls[0]
-
-    with pytest.raises(ServiceValidationError) as exc:
-        await calls[1]
-    assert exc.value.translation_key == translation_key
-
-
-async def test_set_parent_waits_while_update_is_saved(
-    hass: HomeAssistant,
-    subtask_entity: TodoListEntity,
-) -> None:
-    """Test an update without a parent doesn't write back one changed meanwhile."""
-    subtask_entity._attr_todo_items = [
-        TodoItem(summary="P", uid="p", status=TodoItemStatus.NEEDS_ACTION),
-        TodoItem(
-            summary="A", uid="a", status=TodoItemStatus.NEEDS_ACTION, parent_uid="p"
-        ),
-        TodoItem(summary="B", uid="b", status=TodoItemStatus.NEEDS_ACTION),
-    ]
-    saved = asyncio.Event()
-
-    async def save(item: TodoItem) -> None:
-        if item.summary == "A renamed":
-            await saved.wait()
-        subtask_entity._attr_todo_items = [
-            item if existing.uid == item.uid else existing
-            for existing in subtask_entity._attr_todo_items or []
-        ]
 
     subtask_entity.async_update_todo_item.side_effect = save
     await create_mock_platform(hass, [subtask_entity])
 
-    calls = [
-        hass.async_create_task(
-            hass.services.async_call(
-                DOMAIN,
-                TodoServices.UPDATE_ITEM,
-                data,
-                target={TargetKey.ENTITY_ID: "todo.entity1"},
-                blocking=True,
-            ),
-            eager_start=True,
-        )
-        for data in (
-            {TodoServiceArgument.ITEM: "a", TodoServiceArgument.RENAME: "A renamed"},
-            {TodoServiceArgument.ITEM: "a", TodoServiceArgument.PARENT: ""},
-            {TodoServiceArgument.ITEM: "b", TodoServiceArgument.PARENT: "a"},
-        )
-    ]
-    saved.set()
+    saving = start_call(hass, TodoServices.UPDATE_ITEM, {"item": "1", "parent": "3"})
+    subtask_entity.async_update_todo_item.side_effect = None
+
     async with asyncio.timeout(1):
-        await asyncio.gather(*calls)
+        await start_call(hass, service, service_data)
+    assert not saving.done()
 
-    assert {item.uid: item.parent_uid for item in subtask_entity.todo_items or []} == {
-        "p": None,
-        "a": None,
-        "b": "a",
-    }
-
-
-async def test_add_item_below_one_still_being_added(
-    hass: HomeAssistant,
-    subtask_entity: TodoListEntity,
-) -> None:
-    """Test an item can be added below one that is still being added."""
-    subtask_entity._attr_todo_items = []
-    saved = asyncio.Event()
-
-    async def save(item: TodoItem) -> None:
-        if item.summary == "Parent":
-            await saved.wait()
-        subtask_entity._attr_todo_items = [
-            *(subtask_entity._attr_todo_items or []),
-            dataclasses.replace(item, uid=item.summary.lower()),
-        ]
-
-    subtask_entity.async_create_todo_item.side_effect = save
-    await create_mock_platform(hass, [subtask_entity])
-
-    calls = [
-        hass.async_create_task(
-            hass.services.async_call(
-                DOMAIN,
-                TodoServices.ADD_ITEM,
-                data,
-                target={TargetKey.ENTITY_ID: "todo.entity1"},
-                blocking=True,
-            ),
-            eager_start=True,
-        )
-        for data in (
-            {TodoServiceArgument.ITEM: "Parent"},
-            {TodoServiceArgument.ITEM: "Child", TodoServiceArgument.PARENT: "Parent"},
-        )
-    ]
     saved.set()
-    async with asyncio.timeout(1):
-        await asyncio.gather(*calls)
-
-    assert {item.uid: item.parent_uid for item in subtask_entity.todo_items or []} == {
-        "parent": None,
-        "child": "parent",
-    }
+    await saving
 
 
 @pytest.mark.parametrize(
-    ("features", "entity_id"),
+    "first",
     [
-        (
-            TodoListEntityFeature.UPDATE_TODO_ITEM
-            | TodoListEntityFeature.SET_PARENT_ON_ITEM,
-            "todo.entity2",
-        ),
-        (TodoListEntityFeature.UPDATE_TODO_ITEM, "todo.entity1"),
+        (TodoServices.UPDATE_ITEM, {"item": "1", "parent": "3"}),
+        (TodoServices.ADD_ITEM, {"item": "New item", "parent": "3"}),
     ],
-    ids=["on_other_list", "list_without_subtasks"],
+    ids=["update", "add"],
 )
-async def test_update_runs_while_another_one_is_saved(
+@pytest.mark.parametrize(
+    ("side_effect", "expectation"),
+    [
+        (None, contextlib.nullcontext()),
+        (HomeAssistantError, pytest.raises(HomeAssistantError)),
+        (asyncio.CancelledError, pytest.raises(asyncio.CancelledError)),
+    ],
+    ids=["saved", "failed", "cancelled"],
+)
+async def test_parent_set_after_item_was_saved(
     hass: HomeAssistant,
     subtask_entity: TodoListEntity,
-    features: TodoListEntityFeature,
-    entity_id: str,
+    first: tuple[TodoServices, dict[str, str]],
+    side_effect: type[BaseException] | None,
+    expectation: contextlib.AbstractContextManager,
 ) -> None:
-    """Test an update only waits for another one on the same list with subtasks."""
-    subtask_entity._attr_supported_features = features
-    other_list = MockTodoListEntity(list(subtask_entity.todo_items or []))
-    other_list.entity_id = "todo.entity2"
-    other_list._attr_supported_features = features
-    saved = asyncio.Event()
-
-    async def wait_for_other_call(item: TodoItem) -> None:
-        if item.uid == "3":
-            await saved.wait()
-        else:
-            saved.set()
-
-    async def save_on_other_list(item: TodoItem) -> None:
-        saved.set()
-
-    subtask_entity.async_update_todo_item.side_effect = wait_for_other_call
-    other_list.async_update_todo_item = save_on_other_list
-    await create_mock_platform(hass, [subtask_entity, other_list])
-
-    calls = [
-        hass.async_create_task(
-            hass.services.async_call(
-                DOMAIN,
-                TodoServices.UPDATE_ITEM,
-                data,
-                target={TargetKey.ENTITY_ID: target},
-                blocking=True,
-            ),
-            eager_start=True,
-        )
-        for target, data in (
-            (
-                "todo.entity1",
-                {TodoServiceArgument.ITEM: "3", TodoServiceArgument.RENAME: "Renamed"},
-            ),
-            (
-                entity_id,
-                {TodoServiceArgument.ITEM: "1", TodoServiceArgument.RENAME: "Renamed"},
-            ),
-        )
+    """Test only todo_items counts after a call."""
+    subtask_entity._attr_todo_items = [
+        TodoItem(summary=f"Item #{uid}", uid=uid, status=TodoItemStatus.NEEDS_ACTION)
+        for uid in ("1", "3")
     ]
+    subtask_entity.async_create_todo_item = AsyncMock(side_effect=side_effect)
+    subtask_entity.async_update_todo_item = AsyncMock(side_effect=side_effect)
+    await create_mock_platform(hass, [subtask_entity])
 
-    async with asyncio.timeout(1):
-        await asyncio.gather(*calls)
+    with expectation:
+        await start_call(hass, *first)
+
+    subtask_entity.async_update_todo_item.side_effect = None
+    await start_call(hass, TodoServices.UPDATE_ITEM, {"item": "3", "parent": "1"})
+
+    args = subtask_entity.async_update_todo_item.call_args
+    assert args
+    assert args.kwargs.get("item") == TodoItem(
+        summary="Item #3",
+        uid="3",
+        status=TodoItemStatus.NEEDS_ACTION,
+        parent_uid="1",
+    )
 
 
 async def test_remove_todo_item_service_by_id(

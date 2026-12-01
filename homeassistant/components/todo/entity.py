@@ -1,6 +1,7 @@
 """Entity for the todo integration."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
+import contextlib
 import copy
 import dataclasses
 import datetime as dt
@@ -67,6 +68,7 @@ class TodoListEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     _attr_todo_items: list[TodoItem] | None = None
     _update_listeners: list[Callable[[list[TodoItem] | None], None]] | None = None
     _last_broadcast_items: list[TodoItem] | None = None
+    _parents_being_saved: list[tuple[str | None, str | None]] | None = None
 
     @property
     @override
@@ -104,6 +106,28 @@ class TodoListEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         position in the To-do list.
         """
         raise NotImplementedError
+
+    @final
+    @contextlib.contextmanager
+    def async_saving_item(self, item: TodoItem) -> Generator[None]:
+        """Let the platform count the parent of an item while the item is saved."""
+        if self._parents_being_saved is None:
+            self._parents_being_saved = []
+        parent = (item.uid, item.parent_uid)
+        self._parents_being_saved.append(parent)
+        try:
+            yield
+        finally:
+            self._parents_being_saved.remove(parent)
+
+    @final
+    @callback
+    def async_get_parents(self) -> list[tuple[str | None, str | None]]:
+        """Return uid and parent of all items and of those the platform is saving."""
+        return [
+            *((item.uid, item.parent_uid) for item in self.todo_items or ()),
+            *(self._parents_being_saved or ()),
+        ]
 
     @final
     @callback

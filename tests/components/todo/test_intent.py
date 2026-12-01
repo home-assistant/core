@@ -1,8 +1,9 @@
 """Tests for the todo intents."""
 
 import asyncio
+import dataclasses
 import datetime as dt
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import async_mock_service
@@ -23,6 +24,7 @@ from homeassistant.components.todo import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import intent
 from homeassistant.setup import async_setup_component
 
@@ -196,6 +198,7 @@ async def test_complete_item_intent(
                 status=TodoItemStatus.NEEDS_ACTION,
                 description="Belgian",
                 due=dt.date(2026, 11, 20),
+                parent_uid="2",
             ),
             TodoItem(summary="Wine", uid="2", status=TodoItemStatus.NEEDS_ACTION),
         ]
@@ -226,6 +229,7 @@ async def test_complete_item_intent(
     # Completing an item keeps its other fields
     assert entity1.items[0].description == "Belgian"
     assert entity1.items[0].due == dt.date(2026, 11, 20)
+    assert entity1.items[0].parent_uid == "2"
 
 
 async def test_complete_item_intent_errors(
@@ -381,16 +385,17 @@ async def test_remove_item_intent_errors(
         )
 
 
-async def test_complete_item_intent_waits_while_parent_is_set(
+async def test_parent_conflicts_with_item_being_completed(
     hass: HomeAssistant,
 ) -> None:
-    """Test completing an item doesn't write back a parent changed meanwhile."""
+    """Test a completed item counts with the parent it has while it is saved."""
     entity = MockTodoListEntity(
         [
-            TodoItem(summary="P", uid="p", status=TodoItemStatus.NEEDS_ACTION),
             TodoItem(
                 summary="A", uid="a", status=TodoItemStatus.NEEDS_ACTION, parent_uid="p"
             ),
+            TodoItem(summary="B", uid="b", status=TodoItemStatus.NEEDS_ACTION),
+            TodoItem(summary="P", uid="p", status=TodoItemStatus.NEEDS_ACTION),
         ]
     )
     entity._attr_name = "List 1"
@@ -399,43 +404,38 @@ async def test_complete_item_intent_waits_while_parent_is_set(
         TodoListEntityFeature.UPDATE_TODO_ITEM
         | TodoListEntityFeature.SET_PARENT_ON_ITEM
     )
-    reached, saved = asyncio.Event(), asyncio.Event()
-    update = entity.async_update_todo_item
+    saved = asyncio.Event()
 
     async def save(item: TodoItem) -> None:
-        if item.status != TodoItemStatus.COMPLETED:
-            reached.set()
-            await saved.wait()
-        await update(item)
+        await saved.wait()
 
     entity.async_update_todo_item = save
     await create_mock_platform(hass, [entity])
 
-    set_parent = hass.async_create_task(
-        hass.services.async_call(
-            DOMAIN,
-            TodoServices.UPDATE_ITEM,
-            {TodoServiceArgument.ITEM: "a", TodoServiceArgument.PARENT: ""},
-            target={TargetKey.ENTITY_ID: "todo.list_1"},
-            blocking=True,
-        )
-    )
-    await reached.wait()
-    complete = hass.async_create_task(
+    completing = hass.async_create_task(
         intent.async_handle(
             hass,
             DOMAIN,
             todo_intent.INTENT_LIST_COMPLETE_ITEM,
             {"item": {"value": "A"}, "name": {"value": "list 1"}},
             assistant=conversation.DOMAIN,
-        ),
-        eager_start=True,
+        )
     )
-    saved.set()
-    async with asyncio.timeout(1):
-        await asyncio.gather(set_parent, complete)
+    entity.async_update_todo_item = AsyncMock()
+    entity._attr_todo_items = [
+        dataclasses.replace(item, parent_uid=None) for item in entity.items
+    ]
 
-    assert {item.uid: (item.parent_uid, item.status) for item in entity.items} == {
-        "p": (None, TodoItemStatus.NEEDS_ACTION),
-        "a": (None, TodoItemStatus.COMPLETED),
-    }
+    async with asyncio.timeout(1):
+        with pytest.raises(ServiceValidationError) as exc:
+            await hass.services.async_call(
+                DOMAIN,
+                TodoServices.UPDATE_ITEM,
+                {TodoServiceArgument.ITEM: "b", TodoServiceArgument.PARENT: "a"},
+                target={TargetKey.ENTITY_ID: "todo.list_1"},
+                blocking=True,
+            )
+    assert exc.value.translation_key == "parent_is_subtask"
+
+    saved.set()
+    await completing
