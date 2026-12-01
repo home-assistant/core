@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from PyTado.http import DeviceActivationStatus
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_load_json_array_fixture
+from requests import RequestException
 
 from homeassistant.components.tado.config_flow import TadoException
 from homeassistant.components.tado.const import (
@@ -200,6 +201,32 @@ async def test_tado_x_home_aborts(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "tado_x_unsupported"
+
+
+@pytest.mark.parametrize(
+    ("remaining", "reason"),
+    [
+        ("0", "api_rate_limit_reached"),
+        ("999", "cannot_connect"),
+    ],
+)
+async def test_zones_request_error_aborts(
+    hass: HomeAssistant, mock_tado_api: MagicMock, remaining: str, reason: str
+) -> None:
+    """Test that a failing zones request after login aborts the config flow."""
+    mock_tado_api.get_zones.side_effect = RequestException("Test exception")
+    mock_tado_api.rate_limit_info.return_value = {"remaining": remaining}
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS_DONE
+    assert result["step_id"] == "finish_login"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
 
 
 async def test_tado_creation(hass: HomeAssistant) -> None:
