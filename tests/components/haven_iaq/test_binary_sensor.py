@@ -32,12 +32,13 @@ async def test_controller_relay_states(
     info = DeviceInfo.from_dict(TEST_CONTROLLER_INFO)
     mock_haven_client.get_info.return_value = info
     mock_haven_client.get_controller.return_value = ControllerData.from_dict(
-        {"relays": [{"id": 1, "state": True}, {"id": 2, "state": False}]}
+        {"relays": [{"id": 2, "state": False}, {"id": 1, "state": True}]}
     )
     entry = MockConfigEntry(
         domain=DOMAIN, data={CONF_HOST: TEST_HOST}, unique_id=info.serial_number
     )
     await setup_integration(hass, entry)
+    mock_haven_client.get_info.assert_awaited_once()
     mock_haven_client.get_controller.assert_awaited_once()
     mock_haven_client.get_sensors.assert_not_awaited()
     relay1 = entity_registry.async_get_entity_id(

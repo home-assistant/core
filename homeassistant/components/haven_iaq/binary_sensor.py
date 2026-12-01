@@ -1,14 +1,12 @@
 """Read-only relay state for HAVEN Controllers."""
 
-from typing import cast, override
-
-from haveniaq import ControllerData, ProductType
+from typing import override
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import HavenConfigEntry, HavenDataUpdateCoordinator
+from .coordinator import HavenConfigEntry, HavenControllerCoordinator
 from .entity import HavenEntity
 
 PARALLEL_UPDATES = 0
@@ -21,18 +19,18 @@ async def async_setup_entry(
 ) -> None:
     """Set up read-only Controller relay states."""
     coordinator = entry.runtime_data
-    if coordinator.info.product_type == ProductType.CENTRAL_AIR_CONTROLLER:
+    if isinstance(coordinator, HavenControllerCoordinator):
         async_add_entities(
             HavenRelayState(coordinator, relay_id) for relay_id in (1, 2)
         )
 
 
-class HavenRelayState(HavenEntity, BinarySensorEntity):
+class HavenRelayState(HavenEntity[HavenControllerCoordinator], BinarySensorEntity):
     """Represent the observed relay output, without control actions."""
 
     _attr_translation_key = "relay"
 
-    def __init__(self, coordinator: HavenDataUpdateCoordinator, relay_id: int) -> None:
+    def __init__(self, coordinator: HavenControllerCoordinator, relay_id: int) -> None:
         """Initialize the relay state."""
         super().__init__(coordinator)
         self._relay_id = relay_id
@@ -45,8 +43,4 @@ class HavenRelayState(HavenEntity, BinarySensorEntity):
     @override
     def is_on(self) -> bool | None:
         """Return None if the relay was absent from the response."""
-        data = cast(ControllerData, self.coordinator.data)
-        return next(
-            (relay.state for relay in data.relays if relay.relay_id == self._relay_id),
-            None,
-        )
+        return self.coordinator.data.get(self._relay_id)

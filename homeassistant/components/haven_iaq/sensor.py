@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast, override
+from typing import override
 
 from haveniaq import ProductType, SensorData
 
@@ -25,7 +25,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .coordinator import HavenConfigEntry, HavenDataUpdateCoordinator
+from .coordinator import HavenConfigEntry, HavenMonitorCoordinator
 from .entity import HavenEntity
 
 CONCENTRATION_PARTICLES_PER_MILLILITER = f"particles/{UnitOfVolume.MILLILITERS}"
@@ -215,6 +215,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensors supported by a HAVEN product."""
     coordinator = entry.runtime_data
+    if not isinstance(coordinator, HavenMonitorCoordinator):
+        return
     product_type = coordinator.info.product_type
     async_add_entities(
         HavenSensor(coordinator, description)
@@ -223,14 +225,14 @@ async def async_setup_entry(
     )
 
 
-class HavenSensor(HavenEntity, SensorEntity):
+class HavenSensor(HavenEntity[HavenMonitorCoordinator], SensorEntity):
     """Represent a HAVEN sensor."""
 
     entity_description: HavenSensorEntityDescription
 
     def __init__(
         self,
-        coordinator: HavenDataUpdateCoordinator,
+        coordinator: HavenMonitorCoordinator,
         description: HavenSensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
@@ -242,12 +244,10 @@ class HavenSensor(HavenEntity, SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the current sensor value."""
-        return self.entity_description.value_fn(cast(SensorData, self.coordinator.data))
+        return self.entity_description.value_fn(self.coordinator.data)
 
     @property
     @override
     def available(self) -> bool:
         """Return whether the entity has current data."""
-        return (
-            super().available and cast(SensorData, self.coordinator.data).sensor_ready
-        )
+        return super().available and self.coordinator.data.sensor_ready
