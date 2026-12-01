@@ -963,6 +963,7 @@ async def test_flex_tier_retry(
             CONF_CHAT_MODEL: "gpt-6-astra",
             CONF_REASONING_EFFORT: "high",
             CONF_REASONING_SUMMARY: "off",
+            CONF_SERVICE_TIER: "ultrafast",
             CONF_VERBOSITY: "high",
         },
         {CONF_CHAT_MODEL: "gpt-6-luna"},
