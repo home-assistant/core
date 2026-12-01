@@ -112,6 +112,8 @@ AGENTS.md @home-assistant/core
 /tests/components/aladdin_connect/ @swcloudgenie
 /homeassistant/components/alarm_control_panel/ @home-assistant/core
 /tests/components/alarm_control_panel/ @home-assistant/core
+/homeassistant/components/alarmdecoder/ @pleasantone
+/tests/components/alarmdecoder/ @pleasantone
 /homeassistant/components/alert/ @home-assistant/core @frenck
 /tests/components/alert/ @home-assistant/core @frenck
 /homeassistant/components/alexa/ @home-assistant/cloud @ochlocracy @jbouwh
@@ -255,6 +257,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/bitvis/ @MandusBorjesson @real-tintin @simontegelid
 /tests/components/bitvis/ @MandusBorjesson @real-tintin @simontegelid
 /homeassistant/components/bizkaibus/ @UgaitzEtxebarria
+/tests/components/bizkaibus/ @UgaitzEtxebarria
 /homeassistant/components/blebox/ @bbx-a @swistakm @bkobus-bbx
 /tests/components/blebox/ @bbx-a @swistakm @bkobus-bbx
 /homeassistant/components/blink/ @fronzbot
@@ -477,6 +480,8 @@ AGENTS.md @home-assistant/core
 /tests/components/duco/ @ronaldvdmeer
 /homeassistant/components/duotecno/ @cereal2nd
 /tests/components/duotecno/ @cereal2nd
+/homeassistant/components/dvla/ @jampez77
+/tests/components/dvla/ @jampez77
 /homeassistant/components/dwd_weather_warnings/ @runningman84 @stephan192
 /tests/components/dwd_weather_warnings/ @runningman84 @stephan192
 /homeassistant/components/dynalite/ @ziv1234
@@ -1001,8 +1006,8 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/iqvia/ @bachya
 /tests/components/iqvia/ @bachya
 /homeassistant/components/irish_rail_transport/ @ttroy50
-/homeassistant/components/irm_kmi/ @jdejaegh
-/tests/components/irm_kmi/ @jdejaegh
+/homeassistant/components/irm_kmi/ @jdejaegh @YP30
+/tests/components/irm_kmi/ @jdejaegh @YP30
 /homeassistant/components/iron_os/ @tr4nt0r
 /tests/components/iron_os/ @tr4nt0r
 /homeassistant/components/isal/ @bdraco

@@ -125,8 +125,7 @@ async def async_setup_entry(
         [
             FibaroThermostat(device, controller)
             for device in controller.fibaro_devices[Platform.CLIMATE]
-        ],
-        True,
+        ]
     )
 
 
@@ -264,7 +263,9 @@ class FibaroThermostat(FibaroEntity, ClimateEntity):
         siblings = self.controller.get_siblings(self.fibaro_device)
         for device in siblings:
             if device != self.fibaro_device:
-                self.controller.register(device.fibaro_id, self._update_callback)
+                self.async_on_remove(
+                    self.controller.register(device.fibaro_id, self._update_callback)
+                )
 
     @property
     @override
