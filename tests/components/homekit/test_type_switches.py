@@ -6,7 +6,6 @@ from freezegun import freeze_time
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
-from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
@@ -133,9 +132,7 @@ async def test_multi_outlet(
 
     hass.states.async_set("switch.outlet_1", STATE_ON, {"friendly_name": "Outlet 1"})
     hass.states.async_set("switch.outlet_2", STATE_OFF, {"friendly_name": "Outlet 2"})
-    hass.states.async_set(
-        entity_id, STATE_ON, {GroupEntityStateAttribute.ENTITY_ID: members}
-    )
+    hass.states.async_set(entity_id, STATE_ON, {ATTR_ENTITY_ID: members})
     await hass.async_block_till_done()
     acc = accessory_type(hass, hk_driver, "MultiOutlet", entity_id, 2, None)
     acc.run()

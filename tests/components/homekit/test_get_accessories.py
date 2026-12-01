@@ -6,7 +6,6 @@ import pytest
 
 from homeassistant.components.climate import ATTR_CURRENT_HUMIDITY, ClimateEntityFeature
 from homeassistant.components.cover import CoverEntityFeature
-from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.homekit import TYPE_AIR_PURIFIER
 from homeassistant.components.homekit.accessories import (
     TYPES,
@@ -50,6 +49,7 @@ from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.const import (
     ATTR_CODE,
     ATTR_DEVICE_CLASS,
+    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
@@ -137,7 +137,7 @@ def test_customize_options(config, name) -> None:
             "MultiLight",
             "light.test",
             "on",
-            {GroupEntityStateAttribute.ENTITY_ID: ["light.a", "light.b"]},
+            {ATTR_ENTITY_ID: ["light.a", "light.b"]},
             {CONF_TYPE: TYPE_MULTI_LIGHT},
         ),
         ("Lock", "lock.test", "locked", {}, {ATTR_CODE: "1234"}),
@@ -443,7 +443,7 @@ def test_type_sensors(type_name, entity_id, state, attrs) -> None:
             "MultiOutlet",
             "switch.test",
             "on",
-            {GroupEntityStateAttribute.ENTITY_ID: ["switch.a", "switch.b"]},
+            {ATTR_ENTITY_ID: ["switch.a", "switch.b"]},
             {CONF_TYPE: TYPE_MULTI_OUTLET},
         ),
         ("Outlet", "switch.test", "on", {}, {CONF_TYPE: TYPE_MULTI_OUTLET}),
@@ -451,7 +451,7 @@ def test_type_sensors(type_name, entity_id, state, attrs) -> None:
             "MultiSwitch",
             "switch.test",
             "on",
-            {GroupEntityStateAttribute.ENTITY_ID: ["switch.a", "switch.b"]},
+            {ATTR_ENTITY_ID: ["switch.a", "switch.b"]},
             {CONF_TYPE: TYPE_MULTI_SWITCH},
         ),
         ("Switch", "switch.test", "on", {}, {CONF_TYPE: TYPE_MULTI_SWITCH}),

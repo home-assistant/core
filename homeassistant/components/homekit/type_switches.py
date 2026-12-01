@@ -14,7 +14,6 @@ from pyhap.const import (
 from pyhap.util import callback as pyhap_callback
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.input_button import (
     DOMAIN as INPUT_BUTTON_DOMAIN,
     InputButtonService,
@@ -42,6 +41,7 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     CONF_TYPE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
@@ -174,10 +174,10 @@ class MultiOutlet(HomeAccessory):
         super().__init__(*args, category=category)
         state = self.hass.states.get(self.entity_id)
         assert state
-        self._reload_on_change_attrs.append(GroupEntityStateAttribute.ENTITY_ID)
+        self._reload_on_change_attrs.append(ATTR_ENTITY_ID)
 
         self.member_chars: dict[str, Characteristic] = {}
-        for member_id in state.attributes[GroupEntityStateAttribute.ENTITY_ID]:
+        for member_id in state.attributes[ATTR_ENTITY_ID]:
             member_state = self.hass.states.get(member_id)
             serv_member = self.add_preload_service(
                 service, [CHAR_NAME, CHAR_CONFIGURED_NAME], unique_id=member_id

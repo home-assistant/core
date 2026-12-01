@@ -7,7 +7,6 @@ from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VAL
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
-from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
     CHAR_NAME,
@@ -149,7 +148,7 @@ async def test_multi_light(hass: HomeAssistant, hk_driver, events: list[Event]) 
         entity_id,
         STATE_ON,
         {
-            GroupEntityStateAttribute.ENTITY_ID: [
+            ATTR_ENTITY_ID: [
                 "light.bar_front",
                 "light.bar_back",
                 "light.missing",

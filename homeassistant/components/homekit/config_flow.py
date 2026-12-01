@@ -13,7 +13,6 @@ import probatio
 from homeassistant.components import device_automation
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
-from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
@@ -27,6 +26,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     CONF_DEVICES,
     CONF_DOMAINS,
     CONF_ENTITIES,
@@ -211,7 +211,7 @@ def _async_groups(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
         for entity_id in entity_ids
         if split_entity_id(entity_id)[0] in GROUP_TYPES
         and (state := hass.states.get(entity_id))
-        and state.attributes.get(GroupEntityStateAttribute.ENTITY_ID)
+        and state.attributes.get(ATTR_ENTITY_ID)
     ]
 
 

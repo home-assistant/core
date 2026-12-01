@@ -8,7 +8,6 @@ from pyhap.characteristic import Characteristic
 from pyhap.const import CATEGORY_LIGHTBULB
 from pyhap.util import callback as pyhap_callback
 
-from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
@@ -20,7 +19,7 @@ from homeassistant.components.light import (
     color_supported,
     color_temp_supported,
 )
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import ATTR_ENTITY_ID, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -136,12 +135,12 @@ class MultiLight(HomeAccessory):
         super().__init__(*args, category=CATEGORY_LIGHTBULB)
         state = self.hass.states.get(self.entity_id)
         assert state
-        self._reload_on_change_attrs.append(GroupEntityStateAttribute.ENTITY_ID)
+        self._reload_on_change_attrs.append(ATTR_ENTITY_ID)
 
         # A lightbulb needs the color modes of its light, so we leave out members
         # without a state until the group changes and the accessory reloads
         self.lightbulbs: dict[str, Lightbulb] = {}
-        for member_id in state.attributes[GroupEntityStateAttribute.ENTITY_ID]:
+        for member_id in state.attributes[ATTR_ENTITY_ID]:
             if (member_state := self.hass.states.get(member_id)) is None:
                 _LOGGER.warning(
                     "%s: Light state missing: %s", self.entity_id, member_id

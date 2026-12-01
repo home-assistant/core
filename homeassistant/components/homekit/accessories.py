@@ -30,7 +30,6 @@ from homeassistant.components.cover import (
 )
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
-from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
 from homeassistant.components.input_boolean import DOMAIN as INPUT_BOOLEAN_DOMAIN
 from homeassistant.components.input_button import DOMAIN as INPUT_BUTTON_DOMAIN
@@ -352,7 +351,7 @@ def get_accessory(  # noqa: C901
     elif state.domain == LIGHT_DOMAIN:
         # Only a light group has members to show as lightbulbs
         if config.get(CONF_TYPE) == TYPE_MULTI_LIGHT and state.attributes.get(
-            GroupEntityStateAttribute.ENTITY_ID
+            ATTR_ENTITY_ID
         ):
             a_type = "MultiLight"
         else:
@@ -430,7 +429,7 @@ def get_accessory(  # noqa: C901
             a_type = SWITCH_TYPES[switch_type]
             # Only a switch group has members to show as outlets or switches
             if a_type in ("MultiOutlet", "MultiSwitch") and not state.attributes.get(
-                GroupEntityStateAttribute.ENTITY_ID
+                ATTR_ENTITY_ID
             ):
                 a_type = a_type.removeprefix("Multi")
         elif (
