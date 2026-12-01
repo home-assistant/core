@@ -7714,15 +7714,16 @@
     },
     "keba": {
       "name": "Keba Charging Station",
-      "integration_type": "hub",
+      "integration_type": "device",
       "categories": [
         "energy.ev_charging"
       ],
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
-      "iot_class": "local_polling"
+      "config_flow": true,
+      "iot_class": "local_polling",
+      "single_config_entry": true
     },
     "keenetic_ndms2": {
       "name": "Keenetic NDMS2 Router",

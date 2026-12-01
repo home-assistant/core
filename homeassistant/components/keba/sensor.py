@@ -10,24 +10,19 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import KebaHandler
-from .const import DOMAIN
+from . import KebaConfigEntry, KebaHandler
+from .entity import KebaEntity
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: KebaConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the KEBA charging station platform."""
-    if discovery_info is None:
-        return
-
-    keba = hass.data[DOMAIN]
+    """Set up the entities of a KEBA charging station."""
+    keba = entry.runtime_data
 
     sensors = [
         KebaSensor(
@@ -86,10 +81,8 @@ async def async_setup_platform(
     async_add_entities(sensors)
 
 
-class KebaSensor(SensorEntity):
+class KebaSensor(KebaEntity, SensorEntity):
     """The entity class for KEBA charging stations sensors."""
-
-    _attr_should_poll = False
 
     def __init__(
         self,
@@ -98,11 +91,8 @@ class KebaSensor(SensorEntity):
         description: SensorEntityDescription,
     ) -> None:
         """Initialize the KEBA Sensor."""
-        self._keba = keba
+        super().__init__(keba, entity_type)
         self.entity_description = description
-
-        self._attr_name = f"{keba.device_name} {description.name}"
-        self._attr_unique_id = f"{keba.device_id}_{entity_type}"
 
         self._attributes: dict[str, str] = {}
 
@@ -126,12 +116,3 @@ class KebaSensor(SensorEntity):
             self._attributes["current_i3"] = str(self._keba.get_value("I3"))
         elif self.entity_description.key == "Curr user":
             self._attributes["max_current_hardware"] = self._keba.get_value("Curr HW")
-
-    def update_callback(self) -> None:
-        """Schedule a state update."""
-        self.async_schedule_update_ha_state(True)
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Add update callback after being added to hass."""
-        self._keba.add_update_listener(self.update_callback)

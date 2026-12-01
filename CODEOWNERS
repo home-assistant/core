@@ -1047,8 +1047,8 @@ AGENTS.md @home-assistant/core
 /tests/components/kaleidescape/ @SteveEasley
 /homeassistant/components/karakeep/ @sli-cka
 /tests/components/karakeep/ @sli-cka
-/homeassistant/components/keba/ @dannerph
-/tests/components/keba/ @dannerph
+/homeassistant/components/keba/ @dannerph @skolima
+/tests/components/keba/ @dannerph @skolima
 /homeassistant/components/keenetic_ndms2/ @foxel
 /tests/components/keenetic_ndms2/ @foxel
 /homeassistant/components/kef/ @basnijholt
