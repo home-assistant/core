@@ -817,19 +817,16 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                     _UbusHostOutcome.from_host(_UbusHost(subentry))
                 )
             elif subentry_signature(subentry) != outcome.host.signature:
-                # New router config!  Let's replace it.
+                # New router config!  Let's replace it in-place.
                 new_host = _UbusHost(subentry)
-                if isinstance(outcome, _UbusHostLame):
-                    # The old poll keeps running, but the new host is
-                    # unpolled, and lame until it settles.  We need
-                    # to keep it lame — to keep the number of lame
-                    # routers steady — to comply with the max
-                    # concurrency limitation.
-                    outcome.replace_host(new_host)
-                else:
-                    # The old host's view must not stand for the new one.
-                    outcome = _UbusHostOutcome.from_host(new_host)
-                outcomes[subentry_id] = outcome
+                # We replace the host while keeping any outcome state
+                # or router sightings, so that upon credentials change
+                # the router can begin functioning immediately, without
+                # losing previous sightings.
+                # This used to say "the old host's view must not stand
+                # for the new one", but Copilot raised a good argument as
+                # to why we should in fact preserve the state.
+                outcome.replace_host(new_host)
                 self._async_delete_credentials_issue(subentry_id)
 
         # Restore routers that were lame and their poll finished finally.
