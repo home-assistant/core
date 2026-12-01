@@ -392,6 +392,39 @@ async def test_setup_onboarding_enables_auto_update_by_default(
     assert entry.options[OPTION_CORE_AUTO_UPDATE] is True
 
 
+async def test_setup_retry_after_onboarding_does_not_enable_auto_update(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    supervisor_root_info: AsyncMock,
+) -> None:
+    """Test a retry after onboarding completes keeps the new-install default unset."""
+    entry = MockConfigEntry(domain=DOMAIN, data={}, options={}, unique_id=DOMAIN)
+    entry.add_to_hass(hass)
+    supervisor_client.supervisor.update.side_effect = SupervisorBadRequestError
+    supervisor_root_info.side_effect = SupervisorError
+
+    with (
+        patch.dict(os.environ, MOCK_ENVIRON),
+        patch(
+            "homeassistant.components.hassio.async_is_onboarded",
+            side_effect=[False, True, True],
+        ),
+    ):
+        result = await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+
+        assert result
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+        assert OPTION_CORE_AUTO_UPDATE not in entry.options
+
+        supervisor_root_info.side_effect = None
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert OPTION_CORE_AUTO_UPDATE not in entry.options
+
+
 async def test_setup_onboarding_does_not_enable_auto_update_on_beta_channel(
     hass: HomeAssistant,
     supervisor_client: AsyncMock,
