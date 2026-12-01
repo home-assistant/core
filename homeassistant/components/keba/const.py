@@ -5,7 +5,6 @@ from enum import StrEnum
 DOMAIN = "keba"
 INTEGRATION_TITLE = "Keba Charging Station"
 
-CONF_ENTRY = "entry"
 CONF_RFID = "rfid"
 CONF_FS = "failsafe"
 CONF_FS_TIMEOUT = "failsafe_timeout"

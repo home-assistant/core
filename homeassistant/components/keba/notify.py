@@ -7,11 +7,11 @@ from homeassistant.components.notify import (
     NotifyServiceArgument,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from . import KebaConfigEntry
-from .const import CONF_ENTRY, DOMAIN
+from .const import DOMAIN
 
 
 async def async_get_service(
@@ -20,17 +20,15 @@ async def async_get_service(
     discovery_info: DiscoveryInfoType | None = None,
 ) -> KebaNotificationService:
     """Return the notify service."""
-    service = KebaNotificationService()
-    if discovery_info is not None:
-        # The service of the config entry goes when the entry is unloaded. A
-        # notifier from a YAML notify platform stays, as it is set up only once.
-        entry: KebaConfigEntry = discovery_info[CONF_ENTRY]
-        entry.async_on_unload(service.async_unregister_services)
-    return service
+    return KebaNotificationService()
 
 
 class KebaNotificationService(BaseNotificationService):
-    """Notification service for KEBA EV Chargers."""
+    """Notification service for KEBA EV Chargers.
+
+    It is set up once, from the config entry or from a YAML notify platform,
+    and sends to the charging station that is loaded at that moment.
+    """
 
     @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
@@ -39,7 +37,7 @@ class KebaNotificationService(BaseNotificationService):
             DOMAIN
         )
         if not entries:
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="not_loaded"
             )
 

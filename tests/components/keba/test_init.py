@@ -268,7 +268,7 @@ async def test_unload(
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test unloading stops polling, frees the UDP port and removes the display."""
+    """Test unloading stops polling and frees the UDP port; the actions say why."""
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await async_settle(hass)
 
@@ -276,13 +276,18 @@ async def test_unload(
     setup_keba.transports[0].close.assert_called_once_with()
     assert await async_polls_within(hass, freezer, setup_keba, 30) == 0
     assert hass.states.get("sensor.keba_p30_charging_power").state == STATE_UNAVAILABLE
-    assert not hass.services.has_service(NOTIFY_DOMAIN, NotifyService.NOTIFY)
 
-    # The actions stay registered, and say why they cannot run.
+    # The actions and the display stay registered, and say why they cannot run.
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(DOMAIN, KebaService.ENABLE, blocking=True)
     assert exc_info.value.translation_key == "not_loaded"
     setup_keba.enable.assert_not_awaited()
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            NOTIFY_DOMAIN, NotifyService.NOTIFY, {"message": "Hello"}, blocking=True
+        )
+    assert exc_info.value.translation_key == "not_loaded"
+    setup_keba.set_text.assert_not_awaited()
 
 
 async def test_remove_entry(
