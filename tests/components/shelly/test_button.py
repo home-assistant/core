@@ -409,10 +409,10 @@ async def test_rpc_ircode_button_stale_uid_removed(
 
     config_entry = await init_integration(hass, 4, skip_setup=True)
     device_entry = register_device(device_registry, config_entry)
-    register_entity(
+    stale_entity_id = register_entity(
         hass,
         BUTTON_DOMAIN,
-        "test_name_fan_speed_1_old",
+        "test_name_fan_speed_1",
         "ircode:200-ircode-5a8e3c91-2f7b-4d16-b0a4-7c9e1d3f8b04",
         config_entry,
         device_id=device_entry.id,
@@ -429,8 +429,11 @@ async def test_rpc_ircode_button_stale_uid_removed(
         )
         is None
     )
-    assert entity_registry.async_get_entity_id(
-        BUTTON_DOMAIN, DOMAIN, f"123456789ABC-ircode:200-ircode-{IRCODE_200_UID}"
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN, DOMAIN, f"123456789ABC-ircode:200-ircode-{IRCODE_200_UID}"
+        )
+        == stale_entity_id
     )
     ircode_entries = [
         e for e in entity_registry.entities.values() if "-ircode:" in e.unique_id

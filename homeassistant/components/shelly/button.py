@@ -170,26 +170,6 @@ async def async_setup_entry(
             RpcSleepingSmokeMuteButton,
         )
     else:
-        async_setup_entry_rpc(
-            hass, config_entry, async_add_entities, RPC_BUTTONS, RpcVirtualButton
-        )
-
-        # the user can remove virtual components from the device configuration, so
-        # we need to remove orphaned entities
-        virtual_button_component_ids = get_virtual_component_ids(
-            coordinator.device.config, BUTTON_DOMAIN
-        )
-        async_remove_orphaned_entities(
-            hass,
-            config_entry.entry_id,
-            coordinator.mac,
-            BUTTON_DOMAIN,
-            [
-                *virtual_button_component_ids,
-                *get_rpc_key_instances(coordinator.device.status, "ledstrip"),
-            ],
-        )
-
         # A deleted IR code's id can be given to a new code. If that happens
         # while Home Assistant is not connected, there is no reload to remove
         # the old entity, so remove entities whose uid is no longer on the device.
@@ -209,6 +189,26 @@ async def async_setup_entry(
                 and entry.unique_id not in current_ir_unique_ids
             ):
                 async_remove_shelly_entity(hass, BUTTON_DOMAIN, entry.unique_id)
+
+        async_setup_entry_rpc(
+            hass, config_entry, async_add_entities, RPC_BUTTONS, RpcVirtualButton
+        )
+
+        # the user can remove virtual components from the device configuration, so
+        # we need to remove orphaned entities
+        virtual_button_component_ids = get_virtual_component_ids(
+            coordinator.device.config, BUTTON_DOMAIN
+        )
+        async_remove_orphaned_entities(
+            hass,
+            config_entry.entry_id,
+            coordinator.mac,
+            BUTTON_DOMAIN,
+            [
+                *virtual_button_component_ids,
+                *get_rpc_key_instances(coordinator.device.status, "ledstrip"),
+            ],
+        )
 
 
 class ShellyBaseButton(
