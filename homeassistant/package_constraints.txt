@@ -29,7 +29,7 @@ bluetooth-data-tools==1.29.24
 cached-ipaddress==1.1.2
 certifi>=2021.5.30
 ciso8601==2.4.1
-cronsim==2.8
+cronsim==2.9
 cryptography==50.0.2
 dbus-fast==5.2.0
 file-read-backwards==2.0.0
