@@ -86,7 +86,7 @@ class BoschCameraFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
         except BoschCameraAuthError:
             return self.async_abort(reason="invalid_auth")
         except (BoschCameraConnectionError, BoschCameraInvalidResponseError) as err:
-            self.logger.warning(
+            self.logger.debug(
                 "Could not fetch the camera list: %s (HTTP status: %s, body: %s)",
                 err,
                 err.status,
