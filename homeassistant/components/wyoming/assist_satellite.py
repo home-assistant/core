@@ -761,6 +761,11 @@ class WyomingAssistSatellite(WyomingSatelliteEntity, AssistSatelliteEntity):
                 start_stage=start_stage,
                 end_stage=end_stage,
                 wake_word_phrase=wake_word_phrase,
+                audio_settings=assist_pipeline.AudioSettings(
+                    noise_suppression_level=self.device.noise_suppression_level,
+                    auto_gain_dbfs=self.device.auto_gain,
+                    volume_multiplier=self.device.volume_multiplier,
+                ),
             ),
             "wyoming satellite pipeline",
         )

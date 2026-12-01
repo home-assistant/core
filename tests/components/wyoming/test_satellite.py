@@ -1401,6 +1401,61 @@ async def test_audio_settings_changed(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
 
+async def test_audio_settings_passed_to_pipeline(hass: HomeAssistant) -> None:
+    """Test that the device's audio settings are passed to the pipeline."""
+    assert await async_setup_component(hass, assist_pipeline.DOMAIN, {})
+
+    pipeline_event = asyncio.Event()
+
+    def _async_pipeline_from_audio_stream(*args: Any, **kwargs: Any) -> None:
+        pipeline_event.set()
+
+    with (
+        patch(
+            "homeassistant.components.wyoming.data.load_wyoming_info",
+            return_value=SATELLITE_INFO,
+        ),
+        patch(
+            "homeassistant.components.wyoming.assist_satellite.AsyncTcpClient",
+            SatelliteAsyncTcpClient([], block_until_inject=True),
+        ) as mock_client,
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            wraps=_async_pipeline_from_audio_stream,
+        ) as mock_run_pipeline,
+    ):
+        entry = await setup_config_entry(hass)
+        device: SatelliteDevice = entry.runtime_data.device
+
+        async with asyncio.timeout(1):
+            await mock_client.connect_event.wait()
+            await mock_client.run_satellite_event.wait()
+
+        device.set_noise_suppression_level(2)
+        device.set_auto_gain(15)
+        device.set_volume_multiplier(2.0)
+
+        mock_client.inject_event(
+            RunPipeline(
+                start_stage=PipelineStage.WAKE, end_stage=PipelineStage.TTS
+            ).event()
+        )
+
+        async with asyncio.timeout(1):
+            await pipeline_event.wait()
+
+        assert mock_run_pipeline.call_args.kwargs[
+            "audio_settings"
+        ] == assist_pipeline.AudioSettings(
+            noise_suppression_level=2,
+            auto_gain_dbfs=15,
+            volume_multiplier=2.0,
+        )
+
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
 async def test_invalid_stages(hass: HomeAssistant) -> None:
     """Test error when providing invalid pipeline stages."""
     assert await async_setup_component(hass, assist_pipeline.DOMAIN, {})
