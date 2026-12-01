@@ -11,7 +11,6 @@ type TibberConfigEntry = ConfigEntry[TibberRuntimeData]
 
 
 AUTH_IMPLEMENTATION = "auth_implementation"
-DATA_HASS_CONFIG = "tibber_hass_config"
 DOMAIN = "tibber"
 MANUFACTURER = "Tibber"
 DATA_API_METERS_SCOPE = "data-api-meters-read"

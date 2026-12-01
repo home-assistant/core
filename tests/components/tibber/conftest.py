@@ -241,7 +241,6 @@ def tibber_client_cls() -> AsyncGenerator[MagicMock]:
         tibber_mock.update_info = AsyncMock(return_value=True)
         tibber_mock.user_id = unique_user_id
         tibber_mock.name = title
-        tibber_mock.send_notification = AsyncMock()
         tibber_mock.rt_disconnect = AsyncMock()
         tibber_mock.get_homes = MagicMock(return_value=[])
         tibber_mock.fetch_consumption_data_active_homes = AsyncMock(return_value=None)
@@ -308,7 +307,7 @@ async def setup_credentials(hass: HomeAssistant) -> None:
 @pytest.fixture
 def platforms() -> list[Platform]:
     """Fixture to specify platforms to test."""
-    return [Platform.BINARY_SENSOR, Platform.NOTIFY, Platform.SENSOR]
+    return [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 
 @pytest.fixture(autouse=True)
