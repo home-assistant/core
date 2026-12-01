@@ -1115,6 +1115,27 @@ async def test_state_template(hass: HomeAssistant) -> None:
     assert hass.states.get("media_player.tv").state == STATE_OFF
 
 
+async def test_state_template_after_start(hass: HomeAssistant) -> None:
+    """Test the state template renders when set up after Home Assistant started."""
+    hass.states.async_set("sensor.test_sensor", STATE_ON)
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    await async_setup_component(
+        hass,
+        "media_player",
+        {
+            "media_player": {
+                "platform": "universal",
+                "name": "tv",
+                "state_template": "{{ states.sensor.test_sensor.state }}",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("media_player.tv").state == STATE_ON
+
+
 async def test_browse_media(hass: HomeAssistant) -> None:
     """Test browse media."""
     await async_setup_component(hass, "homeassistant", {})
