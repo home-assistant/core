@@ -112,6 +112,8 @@ AGENTS.md @home-assistant/core
 /tests/components/aladdin_connect/ @swcloudgenie
 /homeassistant/components/alarm_control_panel/ @home-assistant/core
 /tests/components/alarm_control_panel/ @home-assistant/core
+/homeassistant/components/alarmdecoder/ @pleasantone
+/tests/components/alarmdecoder/ @pleasantone
 /homeassistant/components/alert/ @home-assistant/core @frenck
 /tests/components/alert/ @home-assistant/core @frenck
 /homeassistant/components/alexa/ @home-assistant/cloud @ochlocracy @jbouwh
