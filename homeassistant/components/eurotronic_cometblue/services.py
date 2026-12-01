@@ -34,9 +34,6 @@ ATTR_THURSDAY: Final = "thursday"
 ATTR_FRIDAY: Final = "friday"
 ATTR_SATURDAY: Final = "saturday"
 ATTR_SUNDAY: Final = "sunday"
-PAYLOAD_START: Final = "start"
-PAYLOAD_END: Final = "end"
-PAYLOAD_TEMPERATURE: Final = "temperature"
 ATTR_FROM: Final = "from"
 ATTR_TO: Final = "to"
 
@@ -276,11 +273,9 @@ async def set_holiday(
         {
             "number": 1,
             "values": {
-                PAYLOAD_START: service_call.data[CometBlueServiceArgument.FROM],
-                PAYLOAD_END: service_call.data[CometBlueServiceArgument.TO],
-                PAYLOAD_TEMPERATURE: service_call.data[
-                    CometBlueServiceArgument.TEMPERATURE
-                ],
+                "start": service_call.data[CometBlueServiceArgument.FROM],
+                "end": service_call.data[CometBlueServiceArgument.TO],
+                "temperature": service_call.data[CometBlueServiceArgument.TEMPERATURE],
             },
         },
     )
