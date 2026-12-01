@@ -164,7 +164,6 @@ def create_tibber_home(
     home.has_active_subscription = True
     home.has_real_time_consumption = False
     home.last_data_timestamp = None
-    home.update_info = AsyncMock(return_value=None)
     home.update_prices = AsyncMock(return_value=None)
     home.get_prices = AsyncMock(return_value=[])
     home.current_price_data = MagicMock(
@@ -186,18 +185,23 @@ def create_tibber_home(
     home.month_cons = 222.2
     home.hourly_consumption_data = []
     home.hourly_production_data = []
-    home.info = {
-        "viewer": {
-            "home": {
-                "appNickname": "Home",
-                "address": {"address1": "Street 1"},
-                "meteringPointData": {
-                    "gridCompany": "GridCo",
-                    "estimatedAnnualConsumption": 12000,
-                },
+    home.info = {}
+
+    async def update_info() -> None:
+        home.info = {
+            "viewer": {
+                "home": {
+                    "appNickname": "Home",
+                    "address": {"address1": "Street 1"},
+                    "meteringPointData": {
+                        "gridCompany": "GridCo",
+                        "estimatedAnnualConsumption": 12000,
+                    },
+                }
             }
         }
-    }
+
+    home.update_info = AsyncMock(side_effect=update_info)
     return home
 
 

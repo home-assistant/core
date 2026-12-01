@@ -230,6 +230,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
 
     try:
         await tibber_connection.update_info()
+        homes = tibber_connection.get_homes(only_active=False)
+        for home in homes:
+            await home.update_info()
+            if not home.info:
+                raise ConfigEntryNotReady("Tibber returned no home information")
     except (
         TimeoutError,
         aiohttp.ClientError,
@@ -257,7 +262,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
     coordinator = TibberDataAPICoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data.data_api_coordinator = coordinator
-    home_ids = {home.home_id for home in tibber_connection.get_homes(only_active=False)}
+    home_ids = {home.home_id for home in homes}
     _migrate_data_api_registry_entries(hass, entry, coordinator, home_ids)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

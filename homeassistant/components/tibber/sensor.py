@@ -6,8 +6,7 @@ from datetime import timedelta
 import logging
 from typing import Any, override
 
-import aiohttp
-from tibber import FatalHttpExceptionError, RetryableHttpExceptionError, TibberHome
+from tibber import TibberHome
 from tibber.data_api import TibberDevice
 
 from homeassistant.components.sensor import (
@@ -29,7 +28,6 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -646,19 +644,6 @@ async def _async_setup_graphql_sensors(
     price_coordinator = entry.runtime_data.price_coordinator
     entities: list[TibberSensor] = []
     for home in tibber_connection.get_homes(only_active=False):
-        try:
-            await home.update_info()
-        except TimeoutError as err:
-            _LOGGER.error("Timeout connecting to Tibber home: %s ", err)
-            raise PlatformNotReady from err
-        except (
-            RetryableHttpExceptionError,
-            FatalHttpExceptionError,
-            aiohttp.ClientError,
-        ) as err:
-            _LOGGER.error("Error connecting to Tibber home: %s ", err)
-            raise PlatformNotReady from err
-
         if price_coordinator is not None and home.has_active_subscription:
             entities.append(TibberSensorElPrice(price_coordinator, home))
             entities.extend(
