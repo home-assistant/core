@@ -443,7 +443,7 @@ async def test_switch_subentry_flow(
     (subentry,) = loaded_entry.subentries.values()
     assert subentry.subentry_type == "device"
     assert subentry.title == "Pump"
-    assert _component(subentry) == {"platform": "switch", "adsvar": SWITCH_VAR}
+    assert _component(subentry) == {"platform": Platform.SWITCH, "adsvar": SWITCH_VAR}
     assert subentry.unique_id is None
     mock_hub.get_symbol_type.assert_called_once_with(SWITCH_VAR)
 
@@ -535,7 +535,7 @@ async def test_switch_subentry_flow_unverified(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     (subentry,) = loaded_entry.subentries.values()
     assert subentry.title == "Pump"
-    assert _component(subentry) == {"platform": "switch", "adsvar": SWITCH_VAR}
+    assert _component(subentry) == {"platform": Platform.SWITCH, "adsvar": SWITCH_VAR}
 
 
 async def test_switch_subentry_flow_entry_not_loaded(
@@ -596,7 +596,7 @@ async def test_switch_subentry_reconfigure(
                 data={
                     "components": {
                         SWITCH_COMPONENT_ID: {
-                            "platform": "switch",
+                            "platform": Platform.SWITCH,
                             "adsvar": SWITCH_VAR,
                         }
                     }
@@ -629,7 +629,7 @@ async def test_switch_subentry_reconfigure(
     # The component keeps its ID, so the entity keeps its unique ID.
     assert subentry.data == {
         "components": {
-            SWITCH_COMPONENT_ID: {"platform": "switch", "adsvar": "GVL.bFan"}
+            SWITCH_COMPONENT_ID: {"platform": Platform.SWITCH, "adsvar": "GVL.bFan"}
         }
     }
     mock_reload.assert_called_once_with(entry.entry_id)
@@ -648,7 +648,7 @@ async def test_device_type_choice(
         assert result["step_id"] == "user"
 
         result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {"platform": "switch"}
+            result["flow_id"], {"platform": Platform.SWITCH}
         )
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "switch"
@@ -658,7 +658,7 @@ async def test_device_type_choice(
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     (subentry,) = loaded_entry.subentries.values()
-    assert _component(subentry) == {"platform": "switch", "adsvar": SWITCH_VAR}
+    assert _component(subentry) == {"platform": Platform.SWITCH, "adsvar": SWITCH_VAR}
 
 
 def _check_inverted_state(values: Mapping[str, Any]) -> dict[str, str]:
@@ -708,7 +708,7 @@ async def test_section_form(hass: HomeAssistant, loaded_entry: MockConfigEntry) 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     (subentry_id, subentry) = next(iter(loaded_entry.subentries.items()))
     assert _component(subentry) == {
-        "platform": "switch",
+        "platform": Platform.SWITCH,
         "adsvar": SWITCH_VAR,
         "adsvar_state": "GVL.bState",
         "delay": 0,
