@@ -78,6 +78,19 @@ RUN_COMMAND_TIMEOUT_MS = 15_000
 """The segmenter's cap, kept while a run says where the command ends."""
 
 
+async def _skip_audio(
+    audio_stream: AsyncIterable[bytes], num_bytes: int
+) -> AsyncGenerator[bytes]:
+    """Yield the audio after the first num_bytes."""
+    async for chunk in audio_stream:
+        if num_bytes > 0:
+            skipped = min(num_bytes, len(chunk))
+            chunk = chunk[skipped:]
+            num_bytes -= skipped
+        if chunk:
+            yield chunk
+
+
 async def _take_audio(
     audio_stream: AsyncIterable[bytes], num_bytes: int
 ) -> tuple[bytes, AsyncIterable[bytes]]:
@@ -1274,6 +1287,36 @@ class _DefaultPipelineProcessor:
         finally:
             await self._async_close_audio_run()
 
+    async def _async_split_wake_word_audio(
+        self,
+        stt_stream: AsyncIterable[bytes],
+        num_bytes: int,
+        verdict: voice_support.WakeWordAccepted | voice_support.WakeWordRejected | None,
+        wake_word_phrase: str | None,
+    ) -> AsyncIterable[bytes]:
+        """Take the wake word audio off the start of the stream; return the rest."""
+        if isinstance(verdict, voice_support.WakeWordRejected):
+            # A refused run reads no audio, so don't wait for it
+            return _skip_audio(stt_stream, num_bytes)
+
+        # Read the wake word audio now, so it is captured (and saved to its own
+        # debug recording) as when the pipeline detects the wake word itself
+        try:
+            wake_word_audio, stt_stream = await _take_audio(stt_stream, num_bytes)
+        except asyncio.CancelledError, TimeoutError:
+            raise
+        except Exception as src_error:
+            _LOGGER.exception("Unexpected error during speech-to-text")
+            raise SpeechToTextError(
+                code="stt-stream-failed",
+                message="Unexpected error during speech-to-text",
+            ) from src_error
+        self.host.start_debug_recording(
+            f"00_wake-{slugify(wake_word_phrase or 'satellite')}"
+        )
+        self.host.capture_audio(wake_word_audio)
+        return stt_stream
+
     async def _async_execute(self, request: _PipelineProcessorRequest) -> None:
         """Run the stages."""
         current_stage: PipelineStage | None = self.host.start_stage
@@ -1311,16 +1354,12 @@ class _DefaultPipelineProcessor:
             if wake_word_audio_ms is not None:
                 # Whole chunks only, since the partial chunk at the end is dropped
                 skipped_ms = (wake_word_audio_ms // MS_PER_CHUNK) * MS_PER_CHUNK
-                # Read the wake word audio now, so it is captured (and saved to
-                # its own debug recording) as when the pipeline detects the
-                # wake word itself
-                wake_word_audio, stt_stream = await _take_audio(
-                    stt_stream, skipped_ms * BYTES_PER_CHUNK // MS_PER_CHUNK
+                stt_stream = await self._async_split_wake_word_audio(
+                    stt_stream,
+                    skipped_ms * BYTES_PER_CHUNK // MS_PER_CHUNK,
+                    wake_word_verdict,
+                    request.wake_word_phrase,
                 )
-                self.host.start_debug_recording(
-                    f"00_wake-{slugify(request.wake_word_phrase or 'satellite')}"
-                )
-                self.host.capture_audio(wake_word_audio)
 
         if stt_stream is not None:
             # Timestamps count from the start of the stream, as when the

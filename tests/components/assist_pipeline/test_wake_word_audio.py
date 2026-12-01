@@ -232,3 +232,21 @@ async def test_wake_word_audio_debug_recording(
         assert wake_wav.readframes(wake_wav.getnframes()) == WAKE + WORD
     with wave.open(str(files[stt_names[0]]), "rb") as stt_wav:
         assert stt_wav.readframes(stt_wav.getnframes()) == COMMAND
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_wake_word_audio_read_error(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a failure while reading the wake word audio is reported as an error."""
+
+    async def _failing_stream() -> AsyncGenerator[bytes]:
+        yield WAKE
+        raise OSError("satellite went away")
+
+    events = await _async_run_pipeline(hass, _failing_stream(), 2 * MS_PER_CHUNK)
+
+    assert events[-2].type is PipelineEventType.ERROR
+    assert events[-2].data["code"] == "stt-stream-failed"
+    assert events[-1].type is PipelineEventType.RUN_END
+    assert not mock_stt_provider_entity.received
