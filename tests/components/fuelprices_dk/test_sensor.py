@@ -173,7 +173,10 @@ async def test_unavailable_station_recovers(
     await setup_integration(hass, mock_config_entry)
 
     data[1]["prices"]["Blyfri95"] = "16.29"
-    mock_braendstofpriser.get_prices_bulk.return_value = [*unavailable_stations, data[1]]
+    mock_braendstofpriser.get_prices_bulk.return_value = [
+        *unavailable_stations,
+        data[1],
+    ]
     freezer.tick(3600)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
