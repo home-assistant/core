@@ -11,9 +11,6 @@
       }
     },
     "sensor": {
-      "active_fan_level": {
-        "default": "mdi:fan"
-      },
       "carbon_dioxide": {
         "default": "mdi:molecule-co2"
       },
@@ -41,7 +38,7 @@
       "heat_pump_status": {
         "default": "mdi:heat-pump"
       },
-      "heat_pump_status_remaining_time": {
+      "heat_pump_status_end": {
         "default": "mdi:heat-pump"
       },
       "supply_air_fan_actual_speed": {

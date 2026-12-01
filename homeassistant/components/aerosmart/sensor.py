@@ -1,7 +1,7 @@
 """Sensor platform for aerosmart."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import cast, override
 
 from homeassistant.components.sensor import (
@@ -64,43 +64,17 @@ CONTROLLER_CLOCK_DESCRIPTION = AerosmartSensorEntityDescription(
     device_class=SensorDeviceClass.TIMESTAMP,
 )
 
+HEAT_PUMP_STATUS_END_DESCRIPTION = AerosmartSensorEntityDescription(
+    key="heat_pump_status_end",
+    translation_key="heat_pump_status_end",
+    component="heat_pump",
+    attribute="wp_status_restlaufzeit",
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+    device_class=SensorDeviceClass.TIMESTAMP,
+)
+
 SENSOR_DESCRIPTIONS: tuple[AerosmartSensorEntityDescription, ...] = (
-    AerosmartSensorEntityDescription(
-        key="heat_pump_status_remaining_time",
-        translation_key="heat_pump_status_remaining_time",
-        component="heat_pump",
-        attribute="wp_status_restlaufzeit",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
-        device_class=SensorDeviceClass.DURATION,
-    ),
-    AerosmartSensorEntityDescription(
-        key="extract_air_fan_output",
-        translation_key="extract_air_fan_output",
-        component="fans",
-        attribute="drehzahl_abluftventilator",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    AerosmartSensorEntityDescription(
-        key="supply_air_fan_output",
-        translation_key="supply_air_fan_output",
-        component="fans",
-        attribute="drehzahl_zuluftventilator",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    AerosmartSensorEntityDescription(
-        key="active_fan_level",
-        translation_key="active_fan_level",
-        component="ventilation",
-        attribute="aktive_luefterstufe",
-    ),
     AerosmartSensorEntityDescription(
         key="outdoor_air_temperature",
         translation_key="outdoor_air_temperature",
@@ -666,8 +640,13 @@ async def async_setup_entry(
         AerosmartSensor(runtime.coordinator_for(description.component), description)
         for description in SENSOR_DESCRIPTIONS
     ]
-    entities.append(
-        AerosmartControllerClock(runtime.readings, CONTROLLER_CLOCK_DESCRIPTION)
+    entities.extend(
+        (
+            AerosmartControllerClock(runtime.readings, CONTROLLER_CLOCK_DESCRIPTION),
+            AerosmartHeatPumpStatusEnd(
+                runtime.readings, HEAT_PUMP_STATUS_END_DESCRIPTION
+            ),
+        )
     )
     async_add_entities(entities)
 
@@ -725,3 +704,19 @@ class AerosmartControllerClock(AerosmartEntity, SensorEntity):
         if timestamp.utcoffset() != timestamp.replace(fold=1).utcoffset():
             return None
         return timestamp
+
+
+class AerosmartHeatPumpStatusEnd(AerosmartEntity, SensorEntity):
+    """Expose the expected end of the current heat-pump status."""
+
+    entity_description: AerosmartSensorEntityDescription
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Calculate the end from the last successful poll and its countdown."""
+        sampled_at = self.coordinator.last_poll_completed_at
+        seconds = self.coordinator.device.heat_pump.wp_status_restlaufzeit
+        if sampled_at is None or seconds is None or not 0 < seconds <= 3600:
+            return None
+        return sampled_at + timedelta(seconds=seconds)
