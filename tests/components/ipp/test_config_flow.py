@@ -495,15 +495,23 @@ async def test_user_existing_entry_keeps_legacy_tls(
 ) -> None:
     """Test re-adding a printer without the fallback leaves the flag alone."""
     mock_config_entry.add_to_hass(hass)
+    # Same connection settings as the input, so only the "never cleared" rule
+    # keeps the flag
     hass.config_entries.async_update_entry(
-        mock_config_entry, data={**mock_config_entry.data, CONF_LEGACY_TLS: True}
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            **IPPS_ENTRY_SETTINGS,
+            CONF_LEGACY_TLS: True,
+        },
     )
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input=MOCK_USER_INPUT
+        result["flow_id"],
+        user_input={**MOCK_USER_INPUT, **IPPS_ENTRY_SETTINGS},
     )
 
     assert result["type"] is FlowResultType.ABORT
