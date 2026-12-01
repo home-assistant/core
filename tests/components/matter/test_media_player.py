@@ -14,30 +14,15 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.matter.media_player import STATE_WRITE_DEBOUNCE_COOLDOWN
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_SEEK_POSITION,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -154,7 +139,9 @@ async def test_supported_features(
     """Test the supported features follow the device's capabilities."""
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == expected_features
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == expected_features
+    )
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_basic_video_player"])
@@ -169,7 +156,7 @@ async def test_supported_features_update(
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         ALL_FEATURES
         & ~MediaPlayerEntityFeature.PREVIOUS_TRACK
         & ~MediaPlayerEntityFeature.SEEK
@@ -179,7 +166,7 @@ async def test_supported_features_update(
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         ALL_FEATURES
         & ~MediaPlayerEntityFeature.PREVIOUS_TRACK
         & ~MediaPlayerEntityFeature.SEEK
@@ -191,25 +178,29 @@ async def test_supported_features_update(
 @pytest.mark.parametrize(
     ("service", "service_data", "command"),
     [
-        (SERVICE_TURN_ON, {}, clusters.OnOff.Commands.On()),
-        (SERVICE_TURN_OFF, {}, clusters.OnOff.Commands.Off()),
-        (SERVICE_MEDIA_PLAY, {}, clusters.MediaPlayback.Commands.Play()),
-        (SERVICE_MEDIA_PAUSE, {}, clusters.MediaPlayback.Commands.Pause()),
-        (SERVICE_MEDIA_STOP, {}, clusters.MediaPlayback.Commands.Stop()),
+        (MediaPlayerService.TURN_ON, {}, clusters.OnOff.Commands.On()),
+        (MediaPlayerService.TURN_OFF, {}, clusters.OnOff.Commands.Off()),
+        (MediaPlayerService.MEDIA_PLAY, {}, clusters.MediaPlayback.Commands.Play()),
+        (MediaPlayerService.MEDIA_PAUSE, {}, clusters.MediaPlayback.Commands.Pause()),
+        (MediaPlayerService.MEDIA_STOP, {}, clusters.MediaPlayback.Commands.Stop()),
         (
-            SERVICE_MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
             {},
             clusters.MediaPlayback.Commands.Previous(),
         ),
-        (SERVICE_MEDIA_NEXT_TRACK, {}, clusters.MediaPlayback.Commands.Next()),
         (
-            SERVICE_MEDIA_SEEK,
-            {ATTR_MEDIA_SEEK_POSITION: 90.5},
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            {},
+            clusters.MediaPlayback.Commands.Next(),
+        ),
+        (
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 90.5},
             clusters.MediaPlayback.Commands.Seek(position=90500),
         ),
         (
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "HDMI 2"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "HDMI 2"},
             clusters.MediaInput.Commands.SelectInput(index=2),
         ),
     ],
@@ -227,7 +218,7 @@ async def test_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
     assert matter_client.send_device_command.call_args_list == [
@@ -264,8 +255,8 @@ async def test_playback_command_rejected(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_MEDIA_PAUSE,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            MediaPlayerService.MEDIA_PAUSE,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
     assert exc_info.value.translation_key == translation_key
@@ -282,8 +273,8 @@ async def test_playback_command_without_response(
     matter_client.send_device_command.return_value = None
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PAUSE,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        MediaPlayerService.MEDIA_PAUSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert matter_client.send_device_command.call_args_list == [
@@ -305,8 +296,11 @@ async def test_select_unknown_source(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "SCART"},
+            MediaPlayerService.SELECT_SOURCE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "SCART",
+            },
             blocking=True,
         )
     assert exc_info.value.translation_key == "unknown_media_input"
@@ -323,34 +317,37 @@ async def test_position(
     """Test the playback position, converted from the Matter epoch."""
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_MEDIA_DURATION] == 7200
-    assert state.attributes[ATTR_MEDIA_POSITION] == 0
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == datetime(
-        2026, 10, 13, 13, 0, 8, 656000, tzinfo=UTC
-    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 7200
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 0
+    assert state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ] == datetime(2026, 10, 13, 13, 0, 8, 656000, tzinfo=UTC)
 
     set_node_attribute(matter_node, 1, 1286, 3, {"0": 845212000000000, "1": 95250})
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_MEDIA_POSITION] == 95.25
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == datetime(
-        2026, 10, 13, 13, 6, 40, tzinfo=UTC
-    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 95.25
+    assert state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ] == datetime(2026, 10, 13, 13, 6, 40, tzinfo=UTC)
 
     # The Matter SDK example TV app always reports 0 for updatedAt
     set_node_attribute(matter_node, 1, 1286, 3, {"0": 0, "1": 95250})
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert ATTR_MEDIA_POSITION not in state.attributes
-    assert ATTR_MEDIA_POSITION_UPDATED_AT not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_POSITION not in state.attributes
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+        not in state.attributes
+    )
 
     set_node_attribute(matter_node, 1, 1286, 3, {"0": 845212000000000, "1": None})
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert ATTR_MEDIA_POSITION not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_POSITION not in state.attributes
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_basic_video_player"])
@@ -376,8 +373,12 @@ async def test_position_at_playback_speed(
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert (ATTR_MEDIA_POSITION in state.attributes) is has_position
-    assert (ATTR_MEDIA_POSITION_UPDATED_AT in state.attributes) is has_position
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION in state.attributes
+    ) is has_position
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT in state.attributes
+    ) is has_position
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_basic_video_player"])
@@ -390,20 +391,20 @@ async def test_sources(
     """Test the input list and the current input."""
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "Live TV",
         "HDMI 1",
         "HDMI 2",
         "HDMI 3",
         "USB",
     ]
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Live TV"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Live TV"
 
     set_node_attribute(matter_node, 1, 1287, 1, 3)
     await trigger_subscription_callback_debounced(hass, freezer, matter_client)
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE] == "HDMI 3"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "HDMI 3"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_basic_video_player"])
@@ -425,12 +426,12 @@ async def test_blank_source_names(hass: HomeAssistant) -> None:
     """Test inputs without a name use their description or index."""
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "Game console",
         "Input 2",
         "USB",
     ]
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Input 2"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Input 2"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_basic_video_player"])
@@ -478,13 +479,18 @@ async def test_duplicate_source_names(
     """Test inputs with the same name are told apart by their index."""
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == source_list
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Console (2)"
+    assert (
+        state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == source_list
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Console (2)"
+    )
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: selected},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: selected},
         blocking=True,
     )
     assert matter_client.send_device_command.call_args_list == [
