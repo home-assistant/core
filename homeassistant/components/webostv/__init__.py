@@ -13,7 +13,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import config_validation as cv, discovery
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
@@ -43,14 +43,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> N
     await coordinator.async_config_entry_first_refresh()
     await client.register_state_update_callback(coordinator.async_handle_update)
 
-    @callback
-    def _async_ssdp_update(
-        discovery_info: SsdpServiceInfo, change: ssdp.SsdpChange
+    udn = f"uuid:{entry.unique_id}"
+
+    async def _async_ssdp_update(
+        _discovery_info: SsdpServiceInfo, change: ssdp.SsdpChange
     ) -> None:
         """Update the host when the TV announces a new address."""
-        if change is ssdp.SsdpChange.BYEBYE or not discovery_info.ssdp_location:
+        if change is ssdp.SsdpChange.BYEBYE:
             return
-        host = urlparse(discovery_info.ssdp_location).hostname
+        # Headers are cached per service type and may hold an old location,
+        # so use the most recently received one.
+        latest = max(
+            await ssdp.async_get_discovery_info_by_udn(hass, udn),
+            key=lambda info: info.ssdp_headers["_timestamp"],
+            default=None,
+        )
+        if latest is None or not latest.ssdp_location:
+            return
+        host = urlparse(latest.ssdp_location).hostname
         if not host or host == entry.data[CONF_HOST]:
             return
         hass.config_entries.async_update_entry(
@@ -61,9 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> N
     # Match on the UDN, as the discovery flow only sees the location change
     # if the TV first announces it for the webOS service type.
     entry.async_on_unload(
-        await ssdp.async_register_callback(
-            hass, _async_ssdp_update, {"_udn": f"uuid:{entry.unique_id}"}
-        )
+        await ssdp.async_register_callback(hass, _async_ssdp_update, {"_udn": udn})
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
