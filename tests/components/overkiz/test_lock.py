@@ -10,12 +10,7 @@ import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lock import (
-    DOMAIN as LOCK_DOMAIN,
-    SERVICE_LOCK,
-    SERVICE_UNLOCK,
-    LockState,
-)
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -68,8 +63,8 @@ async def test_lock_entities_snapshot(
 @pytest.mark.parametrize(
     ("service", "expected_command"),
     [
-        pytest.param(SERVICE_LOCK, "lock", id="lock"),
-        pytest.param(SERVICE_UNLOCK, "unlock", id="unlock"),
+        pytest.param(LockService.LOCK, "lock", id="lock"),
+        pytest.param(LockService.UNLOCK, "unlock", id="unlock"),
     ],
 )
 async def test_lock_service_call(

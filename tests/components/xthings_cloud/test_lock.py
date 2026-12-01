@@ -6,12 +6,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lock import (
-    DOMAIN as LOCK_DOMAIN,
-    SERVICE_LOCK,
-    SERVICE_UNLOCK,
-    LockState,
-)
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -38,8 +33,8 @@ async def test_locks(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_LOCK, "async_lock_lock"),
-        (SERVICE_UNLOCK, "async_lock_unlock"),
+        (LockService.LOCK, "async_lock_lock"),
+        (LockService.UNLOCK, "async_lock_unlock"),
     ],
 )
 async def test_lock_lock_unlock(

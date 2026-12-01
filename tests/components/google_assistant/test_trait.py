@@ -1982,7 +1982,7 @@ async def test_lock_unlock_lock(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": True})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_LOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.LOCK)
 
     await trt.execute(trait.COMMAND_LOCK_UNLOCK, PIN_DATA, {"lock": True}, {})
 
@@ -2025,7 +2025,7 @@ async def test_lock_unlock_lock_jammed(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": True})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_LOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.LOCK)
 
     await trt.execute(trait.COMMAND_LOCK_UNLOCK, PIN_DATA, {"lock": True}, {})
 
@@ -2050,7 +2050,7 @@ async def test_lock_unlock_unlock(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": False})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_UNLOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.UNLOCK)
 
     # No challenge data
     with pytest.raises(error.ChallengeNeeded) as err:
