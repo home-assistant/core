@@ -29,7 +29,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import DEFAULT_PORT, DOMAIN
 
-BREAKS_IN_HA_VERSION = "2027.6.0"
+BREAKS_IN_HA_VERSION = "2027.7.0"
 KODI_DOCS_URL = "https://www.home-assistant.io/integrations/kodi/"
 
 DEFAULT_PROXY_SSL = False

@@ -260,7 +260,7 @@ async def test_yaml_notify_linked_to_entry(
     )
     assert issue
     assert issue.translation_key == "deprecated_yaml_notify_entity"
-    assert issue.breaks_in_ha_version == "2027.6.0"
+    assert issue.breaks_in_ha_version == "2027.7.0"
     assert issue.translation_placeholders == {
         "action": action,
         "entity_id": entity_id,
@@ -336,7 +336,7 @@ async def test_yaml_notify_without_matching_entry(
     issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_notify_living_room")
     assert issue
     assert issue.translation_key == "deprecated_yaml_notify_no_entry"
-    assert issue.breaks_in_ha_version == "2027.6.0"
+    assert issue.breaks_in_ha_version == "2027.7.0"
     assert issue.translation_placeholders == {
         "action": "notify.living_room",
         "url": "https://www.home-assistant.io/integrations/kodi/",
