@@ -5,6 +5,7 @@ from typing import cast
 from unittest.mock import Mock
 
 from pyheos import (
+    CommandAuthenticationError,
     HeosError,
     HeosOptions,
     HeosPlayer,
@@ -74,8 +75,11 @@ async def test_async_setup_entry_auth_failure_starts_reauth(
     config_entry_options: MockConfigEntry,
     controller: MockHeos,
 ) -> None:
-    """Test load with auth failure starts reauth, loads platforms."""
+    """Test load with rejected credentials starts reauth, loads platforms."""
     config_entry_options.add_to_hass(hass)
+    controller.sign_in.side_effect = CommandAuthenticationError(
+        "sign_in", "Invalid credentials", 6
+    )
 
     # Simulates what happens when the controller can't sign-in during connection
     async def connect_send_auth_failure() -> None:
@@ -96,6 +100,72 @@ async def test_async_setup_entry_auth_failure_starts_reauth(
     assert any(
         config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
     )
+
+
+async def test_auth_failure_signs_in_again_with_stored_credentials(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test an expired session signs in again with the stored credentials."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+    assert controller.current_credentials is not None
+    assert controller.current_credentials.username == "user"
+    assert controller.current_credentials.password == "pass"
+    assert config_entry_options.state is ConfigEntryState.LOADED
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+
+
+async def test_auth_failure_sign_in_error_keeps_entry_loaded(
+    hass: HomeAssistant,
+    config_entry_options: MockConfigEntry,
+    controller: MockHeos,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a network error during sign-in does not start reauth."""
+    config_entry_options.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry_options.entry_id)
+    controller.sign_in.side_effect = HeosError("Connection timed out")
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_awaited_once_with("user", "pass")
+    assert config_entry_options.state is ConfigEntryState.LOADED
+    assert not any(
+        config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
+    )
+    assert "Unable to sign in to the HEOS Account" in caplog.text
+
+
+async def test_auth_failure_without_stored_credentials_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: MockHeos,
+) -> None:
+    """Test an auth failure without stored credentials starts reauth."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    await controller.dispatcher.wait_send(
+        SignalType.HEOS_EVENT, SignalHeosEvent.USER_CREDENTIALS_INVALID
+    )
+    await hass.async_block_till_done()
+
+    controller.sign_in.assert_not_called()
+    assert any(config_entry.async_get_active_flows(hass, sources={SOURCE_REAUTH}))
 
 
 async def test_async_setup_entry_not_signed_in_loads_platforms(

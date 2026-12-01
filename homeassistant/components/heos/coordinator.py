@@ -12,6 +12,7 @@ import logging
 from typing import Any, override
 
 from pyheos import (
+    CommandAuthenticationError,
     Credentials,
     Heos,
     HeosError,
@@ -169,9 +170,31 @@ class HeosCoordinator(DataUpdateCoordinator[None]):
             self._async_update_player_ids(update_result.updated_player_ids)
 
     async def _async_on_auth_failure(self) -> None:
-        """Handle when the user credentials are no longer valid."""
+        """Sign in again with the stored credentials after the session was lost.
+
+        Reauthentication is only started when no credentials are stored or
+        when the HEOS Account rejects them.
+        """
         assert self.config_entry is not None
-        self.config_entry.async_start_reauth(self.hass)
+        if (
+            CONF_USERNAME not in self.config_entry.options
+            or CONF_PASSWORD not in self.config_entry.options
+        ):
+            self.config_entry.async_start_reauth(self.hass)
+            return
+        username = self.config_entry.options[CONF_USERNAME]
+        password = self.config_entry.options[CONF_PASSWORD]
+        # Restore the stored credentials, pyheos clears them on an authentication error
+        self.heos.current_credentials = Credentials(username, password)
+        try:
+            await self.heos.sign_in(username, password)
+        except CommandAuthenticationError:
+            _LOGGER.warning(
+                "The HEOS Account rejected the stored credentials, reauthentication required"
+            )
+            self.config_entry.async_start_reauth(self.hass)
+        except HeosError as error:
+            _LOGGER.warning("Unable to sign in to the HEOS Account: %s", error)
 
     async def _async_on_disconnected(self) -> None:
         """Handle when disconnected so entities are marked unavailable."""
