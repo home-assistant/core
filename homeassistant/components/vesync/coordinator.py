@@ -77,4 +77,6 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from err
         except VeSyncError as err:
-            raise UpdateFailed(f"The service is unavailable: {err}") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="update_failed"
+            ) from err
