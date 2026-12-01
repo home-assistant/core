@@ -174,6 +174,7 @@ async def test_form_duplicate_site_id(hass: HomeAssistant) -> None:
 
     entry = MockConfigEntry(
         domain=DOMAIN,
+        unique_id=TEST_SITE_ID,
         data={
             CONF_SITE_ID: TEST_SITE_ID,
             CONF_SITEKEY: "different_sitekey",

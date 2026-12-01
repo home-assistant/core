@@ -47,7 +47,7 @@ class ClickyConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             await self.async_set_unique_id(user_input[CONF_SITE_ID])
-            self._async_abort_entries_match({CONF_SITE_ID: user_input[CONF_SITE_ID]})
+            self._abort_if_unique_id_configured()
 
             client = ClickyClient(
                 site_id=user_input[CONF_SITE_ID],
