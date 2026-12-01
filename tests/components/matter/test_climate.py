@@ -2143,6 +2143,51 @@ async def test_added_preset_with_lower_handle_does_not_steal_sibling_name(
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_sticky_preset_names_survive_reload(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """A handle's sticky preset name survives recreating the entity on reload.
+
+    Without restoring it, a reload recomputes names from scratch, handing
+    "sleep" to the lower handle 0x05 instead of the 0x10 that owned it before
+    the reload, silently retargeting any automation already using "sleep".
+    """
+    night = _preset(b"\x10", 3, "Night")
+    nap = _preset(b"\x05", 3, "Nap")
+    await _set_presets(hass, matter_client, matter_node, [night])
+    await _set_presets(hass, matter_client, matter_node, [nap, night])
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "sleep" in state.attributes["preset_modes"]
+    assert "sleep (Nap)" in state.attributes["preset_modes"]
+
+    entry = hass.config_entries.async_entries("matter")[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "sleep" in state.attributes["preset_modes"]
+    assert "sleep (Nap)" in state.attributes["preset_modes"]
+
+    await hass.services.async_call(
+        "climate",
+        "set_preset_mode",
+        {ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID, ATTR_PRESET_MODE: "sleep"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.Thermostat.Commands.SetActivePresetRequest(
+            presetHandle=b"\x10"
+        ),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 async def test_user_defined_preset_named_like_scenario_without_collision(
     hass: HomeAssistant,
     matter_client: MagicMock,

@@ -362,14 +362,20 @@ class MatterClimateEntityDescription(ClimateEntityDescription, MatterEntityDescr
 
 @dataclass
 class MatterClimateExtraStoredData(ExtraStoredData):
-    """Store the last running mode separately from the current device state."""
+    """Store the last running mode and sticky preset names separately from the device state."""
 
-    last_hvac_mode: HVACMode
+    last_hvac_mode: HVACMode | None
+    preset_identities: dict[str, tuple[int, str]]
+    preset_names: dict[str, str]
 
     @override
     def as_dict(self) -> dict[str, Any]:
         """Return a dict representation of the stored data."""
-        return {"last_hvac_mode": self.last_hvac_mode}
+        return {
+            "last_hvac_mode": self.last_hvac_mode,
+            "preset_identities": self.preset_identities,
+            "preset_names": self.preset_names,
+        }
 
 
 class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
@@ -400,23 +406,55 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Restore the last running mode without changing the device state."""
+        """Restore the last running mode and sticky preset names without changing device state."""
         await super().async_added_to_hass()
-        if self._last_hvac_mode is not None:
-            return
         if (extra_data := await self.async_get_last_extra_data()) is None:
             return
-        last_hvac_mode = extra_data.as_dict().get("last_hvac_mode")
-        if last_hvac_mode in self.hvac_modes and last_hvac_mode != HVACMode.OFF:
-            self._last_hvac_mode = HVACMode(last_hvac_mode)
+        data = extra_data.as_dict()
+        if self._last_hvac_mode is None:
+            last_hvac_mode = data.get("last_hvac_mode")
+            if last_hvac_mode in self.hvac_modes and last_hvac_mode != HVACMode.OFF:
+                self._last_hvac_mode = HVACMode(last_hvac_mode)
+        self._restore_sticky_preset_names(data)
+
+    def _restore_sticky_preset_names(self, data: dict[str, Any]) -> None:
+        """Re-apply a previous session's handle-to-name preset assignments.
+
+        Runs after this entity's own cold-start naming pass (`__init__` calls
+        `_update_from_device()` before `async_added_to_hass`), so a restored
+        assignment only changes a handle still present with the same identity;
+        any other handle keeps the name that cold-start pass already gave it.
+        """
+        restored_identities: dict[str, Any] | None = data.get("preset_identities")
+        restored_names: dict[str, str] | None = data.get("preset_names")
+        if not restored_identities or not restored_names:
+            return
+        for handle_hex, name in restored_names.items():
+            if (identity := restored_identities.get(handle_hex)) is None:
+                continue
+            handle = bytes.fromhex(handle_hex)
+            self._preset_identity_by_handle[handle] = (identity[0], identity[1])
+            self._preset_name_by_handle[handle] = name
+        self._update_presets()
 
     @property
     @override
     def extra_restore_state_data(self) -> MatterClimateExtraStoredData | None:
-        """Return the last running mode for restoration."""
-        if self._last_hvac_mode is None:
+        """Return the last running mode and sticky preset names for restoration."""
+        if self._last_hvac_mode is None and not self._preset_identity_by_handle:
             return None
-        return MatterClimateExtraStoredData(self._last_hvac_mode)
+        return MatterClimateExtraStoredData(
+            self._last_hvac_mode,
+            {
+                handle.hex(): identity
+                for handle, identity in self._preset_identity_by_handle.items()
+            },
+            {
+                handle.hex(): name
+                for handle, name in self._preset_name_by_handle.items()
+                if handle is not None
+            },
+        )
 
     @override
     async def async_turn_on(self) -> None:
