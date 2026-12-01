@@ -197,7 +197,7 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
         self._cache_deleted = False
         # What the cache file holds, an unchanged state isn't written again.
         self._cache_saved: tuple[str | None, datetime, Image | None] | None = None
-        # Counts URL updates, timestamps can repeat.
+        # Counts URL renders, including None, timestamps can repeat.
         self._url_generation = 0
         # Only applied once the cache file it belongs to is read.
         self._restored_last_updated: datetime | None = None
@@ -206,13 +206,13 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
         self.setup_template(CONF_URL, "_url", None, self._update_url)
 
     def _update_url(self, result: Any) -> None:
+        self._url_generation += 1
         if result is None:
             self._attr_image_url = None
             return
 
         self._attr_image_last_updated = dt_util.utcnow()
         self._cached_image = None
-        self._url_generation += 1
         self._attr_image_url = result
 
     @override
@@ -252,10 +252,11 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
         if (last_updated := self._restored_last_updated) is None:
             return
         self._restored_last_updated = None
-        # Checked after the read, so an update during the await is not overwritten.
+        generation = self._url_generation
+        # A render during the read, even of None, must not be overwritten.
         if (
             cached := await self._async_read_cache(last_updated)
-        ) is None or self._attr_image_last_updated is not None:
+        ) is None or self._url_generation != generation:
             return
         self._attr_image_last_updated = last_updated
         self._attr_image_url = cached.url

@@ -1585,6 +1585,8 @@ async def test_cache_deleted_with_config_entry(
     assert list(images_cache_dir.iterdir()) == [
         images_cache_dir / f"{entity_registry.async_get('image.my_template').id}.bin"
     ]
+    # Saved under the entity_id by an entity without a unique_id, never migrated.
+    (images_cache_dir / "image.my_template.bin").write_bytes(imgbytes_jpg)
 
     await hass.config_entries.async_remove(template_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -1960,19 +1962,23 @@ async def test_unchanged_cache_not_rewritten(
     assert content == imgbytes_jpg
 
 
-@respx.mock
+@pytest.mark.parametrize(
+    ("trigger_state", "expected_state"),
+    [
+        pytest.param("http://example.com", "2026-07-13T00:00:00+00:00", id="url"),
+        # Renders no URL, which keeps the timestamp unset.
+        pytest.param(STATE_UNAVAILABLE, STATE_UNKNOWN, id="none"),
+    ],
+)
 @pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
 async def test_trigger_during_cache_read_wins(
     hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
     images_cache_dir: Path,
-    imgbytes_jpg: bytes,
+    trigger_state: str,
+    expected_state: str,
 ) -> None:
     """Test a trigger while the cache is read is not overwritten by the restore."""
     _write_cache(images_cache_dir, _CACHED_JPEG)
-    respx.get("http://example.com").respond(
-        stream=imgbytes_jpg, content_type="image/jpeg"
-    )
     mock_restore_cache(hass, (_RESTORED_STATE,))
 
     read_cache_file = template_image._read_cache_file
@@ -2001,7 +2007,7 @@ async def test_trigger_during_cache_read_wins(
         try:
             await hass.async_add_executor_job(read_started.wait)
             # async_trigger would wait for the paused read.
-            hass.states.async_set(TEST_STATE_ENTITY_ID, "http://example.com")
+            hass.states.async_set(TEST_STATE_ENTITY_ID, trigger_state)
             for _ in range(10):
                 await asyncio.sleep(0)
         finally:
@@ -2009,10 +2015,4 @@ async def test_trigger_during_cache_read_wins(
             release_read.set()
         await setup
 
-    await _assert_state(
-        hass,
-        hass_client,
-        "2026-07-13T00:00:00+00:00",
-        imgbytes_jpg,
-        entity_id=TEST_IMAGE.entity_id,
-    )
+    assert hass.states.get(TEST_IMAGE.entity_id).state == expected_state

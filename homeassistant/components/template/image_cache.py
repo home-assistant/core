@@ -77,10 +77,12 @@ async def async_remove_entry_image_cache(
     """
     images_dir = image_cache_dir(hass)
     paths = [
-        images_dir / f"{registry_entry.id}.bin"
+        images_dir / f"{key}.bin"
         for registry_entry in er.async_entries_for_config_entry(
             er.async_get(hass), entry.entry_id
         )
         if registry_entry.domain == Platform.IMAGE
+        # The entity_id file is a cache file saved before a unique_id was added.
+        for key in (registry_entry.id, registry_entry.entity_id)
     ]
     await hass.async_add_executor_job(_remove_image_cache_files, paths)
