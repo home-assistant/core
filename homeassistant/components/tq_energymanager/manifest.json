@@ -11,6 +11,7 @@
   "documentation": "https://www.home-assistant.io/integrations/tq_energymanager",
   "integration_type": "device",
   "iot_class": "local_polling",
+  "quality_scale": "bronze",
   "requirements": [
     "tqenergymanager300==0.0.3"
   ],

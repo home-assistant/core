@@ -4,7 +4,7 @@ rules:
     status: exempt
     comment: The integration does not provide additional actions.
   appropriate-polling: done
-  brands: todo
+  brands: done
   common-modules: done
   config-flow-test-coverage: done
   config-flow: done
@@ -15,9 +15,9 @@ rules:
   docs-conditions:
     status: exempt
     comment: The integration does not provide additional conditions.
-  docs-high-level-description: todo
-  docs-installation-instructions: todo
-  docs-removal-instructions: todo
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
   entity-event-setup:
     status: exempt
     comment: Entities do not explicitly subscribe to events.
@@ -83,4 +83,6 @@ rules:
   inject-websession:
     status: exempt
     comment: The library uses its own requests session.
-  strict-typing: done
+  strict-typing:
+    status: todo
+    comment: The library does not ship a py.typed marker yet.
