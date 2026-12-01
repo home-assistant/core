@@ -2102,12 +2102,69 @@ async def test_added_preset_does_not_shadow_builtin_name(
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_added_preset_with_lower_handle_does_not_steal_sibling_name(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """A later preset of the same scenario can't take over a sibling's plain name.
+
+    Recomputing ownership by handle on every update would let a newly added,
+    lower-handle preset of an already-named scenario become its new owner,
+    moving the plain name away from the preset an automation already
+    selects, edits, or removes by it.
+    """
+    night = _preset(b"\x10", 3, "Night")
+    await _set_presets(hass, matter_client, matter_node, [night])
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "sleep" in state.attributes["preset_modes"]
+
+    nap = _preset(b"\x05", 3, "Nap")
+    await _set_presets(hass, matter_client, matter_node, [nap, night])
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "sleep" in state.attributes["preset_modes"]
+    assert "sleep (Nap)" in state.attributes["preset_modes"]
+
+    await hass.services.async_call(
+        "climate",
+        "set_preset_mode",
+        {ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID, ATTR_PRESET_MODE: "sleep"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.Thermostat.Commands.SetActivePresetRequest(
+            presetHandle=b"\x10"
+        ),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_user_defined_preset_named_like_scenario_without_collision(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """A user-defined preset isn't suffixed unless it actually collides."""
+    await _set_presets(
+        hass, matter_client, matter_node, [_preset(b"\x20", 254, "home")]
+    )
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "home" in state.attributes["preset_modes"]
+    assert "home (20)" not in state.attributes["preset_modes"]
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 async def test_preset_names_survive_removal(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Unnamed presets of one scenario are named by handle, so a suffixed name stays with its preset."""
+    """Removing a scenario's plain-name owner doesn't move its name to a sibling."""
     presets = [_preset(b"\x10", 3, None), _preset(b"\x11", 3, None)]
     await _set_presets(
         hass, matter_client, matter_node, [*presets, _preset(b"\x12", 3, None)]
@@ -2121,12 +2178,20 @@ async def test_preset_names_survive_removal(
         PRESET_NONE,
     ]
 
+    # Removing the plain "sleep" owner (handle 0x10) frees that name instead
+    # of handing it to a surviving sibling, which would otherwise retarget
+    # any automation already using "sleep (11)" or a `set_preset_mode: sleep`
+    # call meant for the removed preset.
     await _set_presets(
         hass, matter_client, matter_node, [presets[1], _preset(b"\x12", 3, None)]
     )
     state = hass.states.get(EVE_THERMO_ENTITY_ID)
     assert state
-    assert state.attributes["preset_modes"] == ["sleep", "sleep (12)", PRESET_NONE]
+    assert state.attributes["preset_modes"] == [
+        "sleep (11)",
+        "sleep (12)",
+        PRESET_NONE,
+    ]
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])

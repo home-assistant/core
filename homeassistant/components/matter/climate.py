@@ -89,54 +89,71 @@ def _preset_handle(
     return preset.presetHandle if isinstance(preset.presetHandle, bytes) else None
 
 
-def _preset_names(
-    presets: list[clusters.Thermostat.Structs.PresetStruct],
-) -> list[str]:
-    """Return unique preset names, keeping each name with its preset.
+def _preset_identity(
+    preset: clusters.Thermostat.Structs.PresetStruct,
+) -> tuple[int, str]:
+    """Return the fields of `preset` its assigned name depends on."""
+    device_name = "" if preset.name in (None, NullValue) else str(preset.name).strip()
+    return (preset.presetScenario, device_name)
+
+
+def _assign_preset_names(
+    indexed_presets: list[tuple[int, clusters.Thermostat.Structs.PresetStruct]],
+    *,
+    claimed_scenarios: set[int],
+    used_names: set[str],
+) -> dict[int, str]:
+    """Return a name for each (original list index, preset) pair.
 
     The plain scenario name goes to the scenario's built-in preset, or to its
-    lowest handle when none is built in. Other presets of that scenario get
-    their device name, which is unique per scenario, or their handle appended.
-    A user-defined name that equals a scenario name or `none` gets its handle
-    appended, wherever the preset sorts. A nameless preset of a scenario Home
-    Assistant doesn't translate keeps the pre-existing `Preset{n}` fallback,
-    numbered by its position in the device's own list, so existing automations
-    referencing it keep working.
+    lowest handle when none is built in, unless `claimed_scenarios` already
+    has an owner for it. Other presets of that scenario get their device
+    name, which is unique per scenario, or their handle appended. A
+    user-defined name gets its handle appended too, but only if it actually
+    collides with a name already claimed (`used_names`, or `none`, which is
+    PRESET_NONE's own name and reserved unconditionally). A nameless preset
+    of a scenario Home Assistant doesn't translate keeps the pre-existing
+    `Preset{n}` fallback, numbered by its original position in the device's
+    list. `used_names` seeds names already taken elsewhere, so these avoid
+    them too.
     """
     order = sorted(
-        range(len(presets)),
+        range(len(indexed_presets)),
         key=lambda i: (
-            presets[i].builtIn is not True,
-            _preset_handle(presets[i]) or b"",
+            indexed_presets[i][1].builtIn is not True,
+            _preset_handle(indexed_presets[i][1]) or b"",
         ),
     )
     owners: set[int] = set()
-    claimed_scenarios: set[int] = set()
-    for index in order:
-        scenario = presets[index].presetScenario
+    claimed_scenarios = set(claimed_scenarios)
+    for i in order:
+        scenario = indexed_presets[i][1].presetScenario
         if (
             scenario in PRESET_SCENARIO_TO_HA_PRESET
             and scenario not in claimed_scenarios
         ):
             claimed_scenarios.add(scenario)
-            owners.add(index)
+            owners.add(i)
 
-    reserved_names = {PRESET_NONE, *PRESET_SCENARIO_TO_HA_PRESET.values()}
+    # Only `none` needs a preemptive check: it is PRESET_NONE's own name but
+    # never in `used_names`, since that sentinel is added outside this
+    # function. An actual scenario-name collision is already caught below.
+    reserved_names = {PRESET_NONE}
     names: dict[int, str] = {}
-    used_names: set[str] = set()
-    for index in sorted(order, key=lambda i: i not in owners):
-        preset = presets[index]
+    used_names = set(used_names)
+    for i in sorted(order, key=lambda i: i not in owners):
+        original_index, preset = indexed_presets[i]
         handle = _preset_handle(preset)
-        handle_suffix = handle.hex() if handle is not None else str(index + 1)
+        handle_suffix = handle.hex() if handle is not None else str(original_index + 1)
         device_name = (
             "" if preset.name in (None, NullValue) else str(preset.name).strip()
         )
         if translation := PRESET_SCENARIO_TO_HA_PRESET.get(preset.presetScenario):
             name = translation
-            if index not in owners:
+            if i not in owners:
                 name = f"{translation} ({device_name or handle_suffix})"
         elif not device_name:
-            name = f"Preset{index + 1}"
+            name = f"Preset{original_index + 1}"
         elif device_name in reserved_names:
             name = f"{device_name} ({handle_suffix})"
         else:
@@ -145,7 +162,47 @@ def _preset_names(
             name = f"{name} ({handle_suffix})"
         name = _unique_preset_name(name, used_names)
         used_names.add(name)
+        names[original_index] = name
+    return names
+
+
+def _sync_preset_names(
+    presets: list[clusters.Thermostat.Structs.PresetStruct],
+    sticky_names: dict[bytes | None, str],
+    sticky_identities: dict[bytes, tuple[int, str]],
+) -> list[str]:
+    """Return a name for each of `presets`, keeping a handle's existing name.
+
+    Recomputing every name from scratch on each update can move an existing
+    name to a different preset when one is added or removed elsewhere, or
+    when a removed preset leaves a sibling as the sole survivor of its
+    scenario. Instead, a handle whose scenario and device name haven't
+    changed since it was last named keeps that name; only a new, changed, or
+    previously unseen handle gets one computed fresh, avoiding the names and
+    scenario ownership a stable preset already has.
+    """
+    names: dict[int, str] = {}
+    changed: list[tuple[int, clusters.Thermostat.Structs.PresetStruct]] = []
+    claimed_scenarios: set[int] = set()
+    used_names: set[str] = set()
+
+    for index, preset in enumerate(presets):
+        handle = _preset_handle(preset)
+        if handle is None or sticky_identities.get(handle) != _preset_identity(preset):
+            changed.append((index, preset))
+            continue
+        name = sticky_names[handle]
         names[index] = name
+        used_names.add(name)
+        if name == PRESET_SCENARIO_TO_HA_PRESET.get(preset.presetScenario):
+            claimed_scenarios.add(preset.presetScenario)
+
+    if changed:
+        names.update(
+            _assign_preset_names(
+                changed, claimed_scenarios=claimed_scenarios, used_names=used_names
+            )
+        )
     return [names[index] for index in range(len(presets))]
 
 
@@ -338,6 +395,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self._preset_writes_in_progress = 0
         self._preset_handle_by_name: dict[str, bytes | None] = {}
         self._preset_name_by_handle: dict[bytes | None, str] = {}
+        self._preset_identity_by_handle: dict[bytes, tuple[int, str]] = {}
         super().__init__(*args, **kwargs)
 
     @override
@@ -644,6 +702,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             # Device does not support presets, skip preset update
             self._preset_handle_by_name.clear()
             self._preset_name_by_handle.clear()
+            self._preset_identity_by_handle.clear()
             self._attr_preset_modes = []
             self._attr_preset_mode = None
             return
@@ -658,14 +717,23 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             # The device may report an empty list in the middle of an atomic write.
             if presets or not self._preset_writes_in_progress:
                 self._matter_presets = presets
-        self._preset_handle_by_name.clear()
-        self._preset_name_by_handle.clear()
-        for preset, preset_name in zip(
-            self._matter_presets, _preset_names(self._matter_presets), strict=True
-        ):
+
+        names = _sync_preset_names(
+            self._matter_presets,
+            self._preset_name_by_handle,
+            self._preset_identity_by_handle,
+        )
+        self._preset_handle_by_name = {}
+        self._preset_name_by_handle = {}
+        self._preset_identity_by_handle = {}
+        for preset, preset_name in zip(self._matter_presets, names, strict=True):
             preset_handle = _preset_handle(preset)
             self._preset_handle_by_name[preset_name] = preset_handle
             self._preset_name_by_handle[preset_handle] = preset_name
+            if preset_handle is not None:
+                self._preset_identity_by_handle[preset_handle] = _preset_identity(
+                    preset
+                )
 
         # Always include PRESET_NONE to allow users to clear the preset
         self._preset_handle_by_name[PRESET_NONE] = None
