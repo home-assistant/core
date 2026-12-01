@@ -29,7 +29,7 @@ from homeassistant.const import CONF_API_KEY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
-CURRENT_BACKENDS = ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3"]
+CURRENT_BACKENDS = ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3", "s3-pro"]
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
