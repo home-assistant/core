@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import aiohttp
 import evohomeasync2 as ec2
-from evohomeasync2.auth import AbstractTokenManager
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
@@ -113,36 +112,36 @@ SETUP_FAILURE_TESTS: Final = [
 )
 async def test_authentication_failure_v2(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
     exception: Exception | Mock,
     state: ConfigEntryState,
     translation_key: str,
 ) -> None:
     """Test a failed authentication (v2 API) fails the setup, by its reason."""
 
-    config_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     with patch(
         "_evohome.credentials.CredentialsManagerBase._request",
         side_effect=exception,
     ):
-        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    assert config_entry.state is state
-    assert config_entry.error_reason_translation_key == translation_key
+    assert mock_config_entry.state is state
+    assert mock_config_entry.error_reason_translation_key == translation_key
 
 
 @pytest.mark.parametrize(("exception", "state", "translation_key"), SETUP_FAILURE_TESTS)
 async def test_client_request_failure_v2(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
     exception: Exception,
     state: ConfigEntryState,
     translation_key: str,
 ) -> None:
     """Test a failed request (v2 API) fails the setup, by its reason."""
 
-    config_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     with (
         patch(
@@ -151,20 +150,20 @@ async def test_client_request_failure_v2(
         ),
         patch("_evohome.auth.AbstractAuth._request", side_effect=exception),
     ):
-        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    assert config_entry.state is state
-    assert config_entry.error_reason_translation_key == translation_key
+    assert mock_config_entry.state is state
+    assert mock_config_entry.error_reason_translation_key == translation_key
 
 
 async def test_bad_credentials_v1(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test high-precision temps are disabled if the v1 API refuses the credentials."""
 
-    config_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     with (
         patch(
@@ -177,7 +176,7 @@ async def test_bad_credentials_v1(
         ),
         patch("_evohome.auth.AbstractAuth._make_request", mock_make_request("default")),
     ):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert get_evo_data(hass).account.client_v1 is None
@@ -186,29 +185,29 @@ async def test_bad_credentials_v1(
 
 async def test_no_location_with_tcs(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test setup fails if no location of the account has a TCS."""
 
-    config_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     with (
         mock_evohome_api("default"),
         patch.object(ec2.Location, "tcs", new_callable=PropertyMock, return_value=None),
     ):
-        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    assert config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert config_entry.error_reason_translation_key == "no_systems"
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key == "no_systems"
 
 
 async def test_location_first_refresh_failure(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a failed first refresh of a location is retried, by its reason."""
 
-    config_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     with (
         mock_evohome_api("default"),
@@ -218,19 +217,19 @@ async def test_location_first_refresh_failure(
             side_effect=ec2.ApiCallFailedError("API call failed"),
         ),
     ):
-        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert config_entry.error_reason_translation_key == "api_request_failed"
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "api_request_failed"
 
 
 async def test_services_registered_if_setup_fails(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the actions are registered even if setup fails."""
 
-    config_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     with patch.object(
         ec2.EvohomeClient, "setup", side_effect=ec2.ApiCallFailedError("API failed")
@@ -238,7 +237,7 @@ async def test_services_registered_if_setup_fails(
         assert await async_setup_component(hass, DOMAIN, {})
         await hass.async_block_till_done()
 
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert set(hass.services.async_services_for_domain(DOMAIN)) == set(EvoService)
 
 
@@ -384,22 +383,22 @@ async def test_import_yaml_keeps_registry_entries(
 async def test_import_yaml_already_configured(
     hass: HomeAssistant,
     config: ConfigType,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test the YAML configuration is imported only once, but is still deprecated."""
 
-    config_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     with patch.object(
         ec2.EvohomeClient, "setup", wraps=ec2.EvohomeClient.setup, autospec=True
     ) as mock_setup:
         await _async_setup_yaml(hass, config | {CONF_PASSWORD: "changed"})
 
-    assert hass.config_entries.async_entries(DOMAIN) == [config_entry]
-    assert config_entry.data == config
+    assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
+    assert mock_config_entry.data == config
     mock_setup.assert_awaited_once()  # by the entry's setup, not by the import
-    assert config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
@@ -551,31 +550,16 @@ async def test_import_yaml_rejected_keeps_cached_tokens(
 async def test_import_yaml_logs_in_once(
     hass: HomeAssistant,
     config: ConfigType,
+    mock_token_request: AsyncMock,
 ) -> None:
     """Test the import logs in, and the setup then uses its tokens."""
 
-    token_requests: list[str] = []
-    post_request = mock_post_request("default")
-
-    async def counted_post_request(
-        self: AbstractTokenManager, url: str, /, **kwargs: Any
-    ) -> Any:
-        if "Token" in url:
-            token_requests.append(url)
-        return await post_request(self, url, **kwargs)
-
-    with (
-        mock_evohome_api("default"),
-        patch(
-            "evohomeasync2.auth.CredentialsManagerBase._post_request",
-            counted_post_request,
-        ),
-    ):
+    with mock_evohome_api("default"):
         assert await async_setup_component(hass, DOMAIN, {DOMAIN: config})
         await hass.async_block_till_done()
 
     assert hass.config_entries.async_entries(DOMAIN)[0].state is ConfigEntryState.LOADED
-    assert len(token_requests) == 1  # by the import
+    assert mock_token_request.call_count == 1  # by the import
 
 
 _STALE_ISSUES = {  # issue_id: translation_key
