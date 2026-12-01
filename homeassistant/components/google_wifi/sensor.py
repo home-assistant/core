@@ -194,6 +194,4 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
     @override
     def native_value(self) -> bool | datetime | float | str | None:
         """Return the sensor value."""
-        if self.coordinator.data is None:
-            return None
         return self.entity_description.value_fn(self.coordinator.data)
