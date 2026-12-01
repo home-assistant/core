@@ -3198,7 +3198,7 @@ simplisafe-python==2026.09.0
 sisyphus-control==3.1.4
 
 # homeassistant.components.skoda
-skoda-public-api==1.4.0
+skoda-public-api==1.5.0
 
 # homeassistant.components.sky_remote
 skyboxremote==0.0.6
