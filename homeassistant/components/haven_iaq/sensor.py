@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from typing import cast, override
 
 from haveniaq import ProductType, SensorData
 
@@ -242,10 +242,12 @@ class HavenSensor(HavenEntity, SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the current sensor value."""
-        return self.entity_description.value_fn(self.coordinator.data)
+        return self.entity_description.value_fn(cast(SensorData, self.coordinator.data))
 
     @property
     @override
     def available(self) -> bool:
         """Return whether the entity has current data."""
-        return super().available and self.coordinator.data.sensor_ready
+        return (
+            super().available and cast(SensorData, self.coordinator.data).sensor_ready
+        )

@@ -18,10 +18,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from . import (
+    TEST_CONTROLLER_INFO,
     TEST_HOST,
     TEST_INFO,
     TEST_SERIAL,
-    TEST_UNSUPPORTED_CONTROLLER_INFO,
     ZEROCONF_DISCOVERY,
 )
 
@@ -67,9 +67,9 @@ async def test_user_flow_success(
             id="unsupported-product",
         ),
         pytest.param(
-            DeviceInfo.from_dict(TEST_UNSUPPORTED_CONTROLLER_INFO),
+            DeviceInfo.from_dict({**TEST_CONTROLLER_INFO, "capabilities": []}),
             "unsupported_product",
-            id="missing-air-quality-capability",
+            id="missing-supported-capability",
         ),
     ],
 )
@@ -212,3 +212,37 @@ async def test_zeroconf_aborts_on_device_errors(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == expected
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_controller_user_flow(
+    hass: HomeAssistant, mock_haven_client: AsyncMock
+) -> None:
+    """A Controller advertising relay state can be set up manually."""
+    info = DeviceInfo.from_dict(TEST_CONTROLLER_INFO)
+    mock_haven_client.get_info.return_value = info
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: TEST_HOST}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == info.serial_number
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_controller_discovery_flow(
+    hass: HomeAssistant, mock_haven_client: AsyncMock
+) -> None:
+    """A Controller advertising relay state can be discovered."""
+    info = DeviceInfo.from_dict(TEST_CONTROLLER_INFO)
+    mock_haven_client.get_info.return_value = info
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_DISCOVERY
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == info.serial_number

@@ -4,11 +4,13 @@ from datetime import timedelta
 from typing import override
 
 from haveniaq import (
+    ControllerData,
     DeviceInfo,
     HavenApiError,
     HavenClient,
     HavenUnsupportedApiVersionError,
     HavenUnsupportedProductError,
+    ProductType,
     SensorData,
 )
 
@@ -26,7 +28,7 @@ UPDATE_INTERVAL = timedelta(minutes=1)
 type HavenConfigEntry = ConfigEntry[HavenDataUpdateCoordinator]
 
 
-class HavenDataUpdateCoordinator(DataUpdateCoordinator[SensorData]):
+class HavenDataUpdateCoordinator(DataUpdateCoordinator[SensorData | ControllerData]):
     """Coordinate sequential polling of a HAVEN device."""
 
     config_entry: HavenConfigEntry
@@ -78,8 +80,10 @@ class HavenDataUpdateCoordinator(DataUpdateCoordinator[SensorData]):
             )
 
     @override
-    async def _async_update_data(self) -> SensorData:
+    async def _async_update_data(self) -> SensorData | ControllerData:
         try:
+            if self.info.product_type == ProductType.CENTRAL_AIR_CONTROLLER:
+                return await self.client.get_controller()
             return await self.client.get_sensors()
         except HavenApiError as err:
             raise UpdateFailed(

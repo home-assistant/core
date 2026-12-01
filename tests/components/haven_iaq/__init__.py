@@ -16,9 +16,7 @@ TEST_CAM_SERIAL = "TEST-CAM-0001"
 
 TEST_INFO = load_json_object_fixture("ram_info.json", DOMAIN)
 TEST_CAM_INFO = load_json_object_fixture("cam_info.json", DOMAIN)
-TEST_UNSUPPORTED_CONTROLLER_INFO = load_json_object_fixture(
-    "controller_info.json", DOMAIN
-)
+TEST_CONTROLLER_INFO = load_json_object_fixture("controller_info.json", DOMAIN)
 TEST_SENSORS = load_json_object_fixture("ram_sensors.json", DOMAIN)
 TEST_CAM_SENSORS = load_json_object_fixture("cam_sensors.json", DOMAIN)
 
