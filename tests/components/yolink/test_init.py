@@ -23,6 +23,7 @@ from homeassistant.components.yolink.const import (
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import UnknownImplementationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
@@ -300,23 +301,39 @@ async def test_migrate_is_retried_when_refresh_token_is_refused(
     assert len(list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))) == 1
 
 
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        pytest.param(
+            "homeassistant.components.yolink.async_get_home_info",
+            YoLinkAuthFailError("000103", "Invalid token"),
+            id="home_lookup_refused",
+        ),
+        pytest.param(
+            "homeassistant.components.yolink.async_get_config_entry_implementation",
+            UnknownImplementationError(),
+            id="unknown_implementation",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("setup_credentials", "mock_auth_manager", "mock_yolink_home")
-async def test_migrate_fails_when_home_lookup_is_refused(
-    hass: HomeAssistant, mock_get_home_info: AsyncMock
+async def test_migrate_is_retried_with_reauth_when_refused(
+    hass: HomeAssistant, target: str, error: Exception
 ) -> None:
-    """Test a refused home lookup fails the migration without a reauthentication."""
-    mock_get_home_info.side_effect = YoLinkAuthFailError("000103", "Invalid token")
+    """Test a refused home lookup retries the migration and starts a reauth."""
     entry = _add_oauth_entry(hass, OAUTH_ENTRY_DATA)
 
-    await hass.config_entries.async_setup(entry.entry_id)
+    with patch(target, side_effect=error):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert entry.reason == (
         "YoLink rejected the authentication while obtaining the home of this account"
     )
     assert entry.minor_version == 1
     assert entry.data == OAUTH_ENTRY_DATA
-    assert not hass.config_entries.flow.async_progress()
+    assert len(list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))) == 1
 
 
 async def test_uac_setup_auth_failure(

@@ -208,12 +208,15 @@ async def _async_get_oauth_auth_mgr(
 
 async def _async_get_home_id(hass: HomeAssistant, entry: YoLinkConfigEntry) -> str:
     """Look up the id of the home of an OAuth2 entry."""
-    auth_mgr = await _async_get_oauth_auth_mgr(hass, entry)
     try:
+        auth_mgr = await _async_get_oauth_auth_mgr(hass, entry)
         async with asyncio.timeout(10):
             home_info = await async_get_home_info(auth_mgr)
-    except YoLinkAuthFailError as err:
-        raise ConfigEntryAuthFailed(
+    except (ConfigEntryAuthFailed, YoLinkAuthFailError) as err:
+        # Core starts no reauth for a migration error, and a retry keeps the entry
+        # reloadable for the reauth that records the home id.
+        entry.async_start_reauth(hass)
+        raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="home_lookup_auth_failed"
         ) from err
     except (YoLinkClientError, TimeoutError) as err:
