@@ -39,10 +39,10 @@ IRCODE_CONFIG = {
     "irdevice:201": {"id": 201, "name": "Light"},
 }
 IRCODE_STATUS = {
-    "ircode:200": {"id": 200},
-    "ircode:201": {"id": 201},
-    "ircode:202": {"id": 202},
-    "ircode:203": {"id": 203},
+    "ircode:200": {"id": 200, "uid": "uid200"},
+    "ircode:201": {"id": 201, "uid": "uid201"},
+    "ircode:202": {"id": 202, "uid": "uid202"},
+    "ircode:203": {"id": 203, "uid": "uid203"},
     "irdevice:200": {"id": 200},
     "irdevice:201": {"id": 201},
 }
@@ -349,6 +349,42 @@ async def test_rpc_remove_virtual_button_when_orphaned(
     assert not entry
 
 
+async def test_rpc_ircode_button_unique_id_migration(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test IR code button unique_id migration to include the uid."""
+    monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
+    monkeypatch.setattr(mock_rpc_device, "status", IRCODE_STATUS)
+
+    config_entry = await init_integration(hass, 4, skip_setup=True)
+    device_entry = register_device(device_registry, config_entry)
+    entity_id = register_entity(
+        hass,
+        BUTTON_DOMAIN,
+        "test_name_fan_speed_1",
+        "ircode:200-ircode",
+        config_entry,
+        device_id=device_entry.id,
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.unique_id == "123456789ABC-ircode:200-ircode-uid200"
+    ircode_unique_ids = [
+        e.unique_id
+        for e in entity_registry.entities.values()
+        if "-ircode:" in e.unique_id
+    ]
+    assert len(ircode_unique_ids) == 4
+    assert "123456789ABC-ircode:200-ircode" not in ircode_unique_ids
+
+
 async def test_wall_display_virtual_button(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
@@ -549,7 +585,7 @@ async def test_rpc_ircode_button_no_custom_name(
         mock_rpc_device,
         "status",
         {
-            "ircode:20": {"id": 20},
+            "ircode:20": {"id": 20, "uid": "uid20"},
             "irdevice:30": {"id": 30},
         },
     )
@@ -565,7 +601,7 @@ async def test_rpc_ircode_button_no_custom_name(
     assert state.state == STATE_UNKNOWN
 
     assert (entry := entity_registry.async_get(entity_id))
-    assert entry.unique_id == "123456789ABC-ircode:20-ircode"
+    assert entry.unique_id == "123456789ABC-ircode:20-ircode-uid20"
 
     # Verify IR device with fallback name
     ir_device = device_registry.async_get_child_device_by_identifier(

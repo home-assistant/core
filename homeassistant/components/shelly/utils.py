@@ -33,6 +33,7 @@ from awesomeversion import AwesomeVersion
 from yarl import URL
 
 from homeassistant.components import network
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.network import async_get_source_ip
 from homeassistant.const import (
@@ -1098,6 +1099,32 @@ def async_migrate_rpc_virtual_components_unique_ids(
                     entity_entry.unique_id, new_unique_id
                 )
             }
+
+    return None
+
+
+@callback
+def async_migrate_rpc_ircode_unique_ids(
+    status: dict[str, Any], entity_entry: er.RegistryEntry
+) -> dict[str, Any] | None:
+    """Migrate RPC IR code button unique_ids to include the uid.
+
+    The old unique_id format is: {mac}-{key}-ircode
+    The new unique_id format is: {mac}-{key}-ircode-{uid}
+    """
+    if (
+        entity_entry.domain == BUTTON_DOMAIN
+        and entity_entry.unique_id.endswith("-ircode")
+        and (key := entity_entry.unique_id.split("-")[-2]) in status
+    ):
+        new_unique_id = f"{entity_entry.unique_id}-{status[key]['uid']}"
+        LOGGER.debug(
+            "Migrating unique_id for %s entity from [%s] to [%s]",
+            entity_entry.entity_id,
+            entity_entry.unique_id,
+            new_unique_id,
+        )
+        return {"new_unique_id": new_unique_id}
 
     return None
 
