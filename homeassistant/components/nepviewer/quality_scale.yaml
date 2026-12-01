@@ -4,9 +4,7 @@ rules:
     status: exempt
     comment: This integration does not provide any actions.
   appropriate-polling: done
-  brands:
-    status: exempt
-    comment: Not met yet, the brand images are missing.
+  brands: done
   common-modules: done
   config-flow-test-coverage: done
   config-flow: done
