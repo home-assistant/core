@@ -10,15 +10,11 @@ from switchbot import SwitchbotOperationError
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.fan import (
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_OSCILLATE,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
+    FanService,
+    FanServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -41,27 +37,27 @@ from . import (
     ),
     [
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "baby"},
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "baby"},
             "set_preset_mode",
         ),
         (
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_PERCENTAGE: 27},
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 27},
             "set_percentage",
         ),
         (
-            SERVICE_OSCILLATE,
-            {ATTR_OSCILLATING: True},
+            FanService.OSCILLATE,
+            {FanServiceArgument.OSCILLATING: True},
             "set_oscillation",
         ),
         (
-            SERVICE_TURN_OFF,
+            FanService.TURN_OFF,
             {},
             "turn_off",
         ),
         (
-            SERVICE_TURN_ON,
+            FanService.TURN_ON,
             {},
             "turn_on",
         ),
@@ -114,22 +110,22 @@ async def test_circulator_fan_controlling(
     ("service", "service_data", "mock_method"),
     [
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "sleep"},
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "sleep"},
             "set_preset_mode",
         ),
         (
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_PERCENTAGE: 27},
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 27},
             "set_percentage",
         ),
         (
-            SERVICE_TURN_OFF,
+            FanService.TURN_OFF,
             {},
             "turn_off",
         ),
         (
-            SERVICE_TURN_ON,
+            FanService.TURN_ON,
             {},
             "turn_on",
         ),
@@ -184,9 +180,13 @@ async def test_air_purifier_controlling(
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method"),
     [
-        (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: "sleep"}, "set_preset_mode"),
-        (SERVICE_TURN_OFF, {}, "turn_off"),
-        (SERVICE_TURN_ON, {}, "turn_on"),
+        (
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "sleep"},
+            "set_preset_mode",
+        ),
+        (FanService.TURN_OFF, {}, "turn_off"),
+        (FanService.TURN_ON, {}, "turn_on"),
     ],
 )
 @pytest.mark.parametrize(
@@ -239,15 +239,25 @@ async def test_exception_handling_air_purifier_service(
     ("service", "service_data", "mock_method", "expected_call"),
     [
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "hurricane"},
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "hurricane"},
             "set_preset_mode",
             ("hurricane",),
         ),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 27}, "set_percentage", (27,)),
-        (SERVICE_OSCILLATE, {ATTR_OSCILLATING: True}, "set_oscillation", (True,)),
-        (SERVICE_TURN_OFF, {}, "turn_off", ()),
-        (SERVICE_TURN_ON, {}, "turn_on", ()),
+        (
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 27},
+            "set_percentage",
+            (27,),
+        ),
+        (
+            FanService.OSCILLATE,
+            {FanServiceArgument.OSCILLATING: True},
+            "set_oscillation",
+            (True,),
+        ),
+        (FanService.TURN_OFF, {}, "turn_off", ()),
+        (FanService.TURN_ON, {}, "turn_on", ()),
     ],
 )
 async def test_circulator_fan_pro_controlling(
@@ -290,15 +300,25 @@ async def test_circulator_fan_pro_controlling(
     ("service", "service_data", "mock_method", "expected_call"),
     [
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "sleep"},
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "sleep"},
             "set_preset_mode",
             ("sleep",),
         ),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 50}, "set_percentage", (50,)),
-        (SERVICE_OSCILLATE, {ATTR_OSCILLATING: True}, "set_oscillation", (True,)),
-        (SERVICE_TURN_OFF, {}, "turn_off", ()),
-        (SERVICE_TURN_ON, {}, "turn_on", ()),
+        (
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 50},
+            "set_percentage",
+            (50,),
+        ),
+        (
+            FanService.OSCILLATE,
+            {FanServiceArgument.OSCILLATING: True},
+            "set_oscillation",
+            (True,),
+        ),
+        (FanService.TURN_OFF, {}, "turn_off", ()),
+        (FanService.TURN_ON, {}, "turn_on", ()),
     ],
 )
 async def test_standing_fan_controlling(
@@ -339,11 +359,23 @@ async def test_standing_fan_controlling(
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method"),
     [
-        (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: "sleep"}, "set_preset_mode"),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 50}, "set_percentage"),
-        (SERVICE_OSCILLATE, {ATTR_OSCILLATING: True}, "set_oscillation"),
-        (SERVICE_TURN_OFF, {}, "turn_off"),
-        (SERVICE_TURN_ON, {}, "turn_on"),
+        (
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "sleep"},
+            "set_preset_mode",
+        ),
+        (
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 50},
+            "set_percentage",
+        ),
+        (
+            FanService.OSCILLATE,
+            {FanServiceArgument.OSCILLATING: True},
+            "set_oscillation",
+        ),
+        (FanService.TURN_OFF, {}, "turn_off"),
+        (FanService.TURN_ON, {}, "turn_on"),
     ],
 )
 async def test_exception_handling_standing_fan_service(
@@ -388,11 +420,23 @@ async def test_exception_handling_standing_fan_service(
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method"),
     [
-        (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: "sleep"}, "set_preset_mode"),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 50}, "set_percentage"),
-        (SERVICE_OSCILLATE, {ATTR_OSCILLATING: True}, "set_oscillation"),
-        (SERVICE_TURN_OFF, {}, "turn_off"),
-        (SERVICE_TURN_ON, {}, "turn_on"),
+        (
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "sleep"},
+            "set_preset_mode",
+        ),
+        (
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 50},
+            "set_percentage",
+        ),
+        (
+            FanService.OSCILLATE,
+            {FanServiceArgument.OSCILLATING: True},
+            "set_oscillation",
+        ),
+        (FanService.TURN_OFF, {}, "turn_off"),
+        (FanService.TURN_ON, {}, "turn_on"),
     ],
 )
 async def test_standing_fan_command_failure(

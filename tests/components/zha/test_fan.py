@@ -11,10 +11,9 @@ from zigpy.typing import UNDEFINED
 from zigpy.zcl.clusters import general, hvac
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
     FanService,
+    FanServiceArgument,
     NotValidPresetModeError,
 )
 from homeassistant.components.zha.helpers import (
@@ -144,7 +143,10 @@ async def async_turn_on(hass: HomeAssistant, entity_id, percentage=None):
     """Turn fan on."""
     data = {
         key: value
-        for key, value in ((ATTR_ENTITY_ID, entity_id), (ATTR_PERCENTAGE, percentage))
+        for key, value in (
+            (ATTR_ENTITY_ID, entity_id),
+            (FanServiceArgument.PERCENTAGE, percentage),
+        )
         if value is not None
     }
 
@@ -162,7 +164,10 @@ async def async_set_percentage(hass: HomeAssistant, entity_id, percentage=None):
     """Set percentage for specified fan."""
     data = {
         key: value
-        for key, value in ((ATTR_ENTITY_ID, entity_id), (ATTR_PERCENTAGE, percentage))
+        for key, value in (
+            (ATTR_ENTITY_ID, entity_id),
+            (FanServiceArgument.PERCENTAGE, percentage),
+        )
         if value is not None
     }
 
@@ -175,7 +180,10 @@ async def async_set_preset_mode(hass: HomeAssistant, entity_id, preset_mode=None
     """Set preset_mode for specified fan."""
     data = {
         key: value
-        for key, value in ((ATTR_ENTITY_ID, entity_id), (ATTR_PRESET_MODE, preset_mode))
+        for key, value in (
+            (ATTR_ENTITY_ID, entity_id),
+            (FanServiceArgument.PRESET_MODE, preset_mode),
+        )
         if value is not None
     }
 
