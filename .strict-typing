@@ -668,6 +668,7 @@ homeassistant.components.tolo.*
 homeassistant.components.tonewinner.*
 homeassistant.components.tplink.*
 homeassistant.components.tplink_omada.*
+homeassistant.components.tq_energymanager.*
 homeassistant.components.trace.*
 homeassistant.components.tractive.*
 homeassistant.components.tradfri.*

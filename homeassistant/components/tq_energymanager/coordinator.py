@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+from typing import override
 
 import requests
 from tqenergymanager300.tqenergymanager300 import TqEnergyManagerJsonClient
@@ -21,7 +22,7 @@ SCAN_INTERVAL = timedelta(seconds=60)
 type TqEnergyManagerConfigEntry = ConfigEntry[TqEnergyManagerCoordinator]
 
 
-class TqEnergyManagerCoordinator(DataUpdateCoordinator[dict]):
+class TqEnergyManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
     """Fetch data from the TQ Energy Manager."""
 
     config_entry: TqEnergyManagerConfigEntry
@@ -52,11 +53,13 @@ class TqEnergyManagerCoordinator(DataUpdateCoordinator[dict]):
         if not logged_in:
             raise ConfigEntryAuthFailed("Invalid credentials")
 
+    @override
     async def _async_setup(self) -> None:
         """Log in once before the first refresh."""
         await self._async_login()
 
-    async def _async_update_data(self) -> dict:
+    @override
+    async def _async_update_data(self) -> dict[str, float]:
         """Fetch data from the device, logging in again if the session expired."""
         try:
             return await self.hass.async_add_executor_job(self.client.fetch_data)

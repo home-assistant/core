@@ -1,5 +1,7 @@
 """Platform for TQ Energy Manager sensors."""
 
+from typing import override
+
 from tqenergymanager300.tqenergymanager300 import (
     TQDATA_ACTIVE_ENERGY_FEEDIN,
     TQDATA_ACTIVE_ENERGY_PURCHASE,
@@ -102,6 +104,7 @@ class EnergyMeterSensor(CoordinatorEntity[TqEnergyManagerCoordinator], SensorEnt
         )
 
     @property
+    @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
         return self.coordinator.data[self.entity_description.key]

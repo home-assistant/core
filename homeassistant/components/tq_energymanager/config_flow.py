@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import Any, override
 from urllib.parse import urlparse
 
 import probatio
@@ -70,6 +70,7 @@ class TqEnergyManagerConfigFlow(ConfigFlow, domain=DOMAIN):
             return "unknown"
         return None
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -95,6 +96,7 @@ class TqEnergyManagerConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    @override
     async def async_step_ssdp(
         self, discovery_info: SsdpServiceInfo
     ) -> ConfigFlowResult:
@@ -110,7 +112,10 @@ class TqEnergyManagerConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured(updates={CONF_HOST: host})
 
         # Remember for next step
-        self._ssdp_info = {CONF_HOST: host, CONF_SERIALNUMBER: serial_number}
+        self._ssdp_info = {
+            CONF_HOST: str(host),
+            CONF_SERIALNUMBER: str(serial_number),
+        }
 
         return await self.async_step_ssdp_user()
 

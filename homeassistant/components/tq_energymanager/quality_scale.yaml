@@ -83,4 +83,4 @@ rules:
   inject-websession:
     status: exempt
     comment: The library uses its own requests session.
-  strict-typing: todo
+  strict-typing: done
