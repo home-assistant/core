@@ -11572,7 +11572,7 @@ async def test_load_unique_id_collisions(
     stored_entries = [
         _stored_entry("a1", "test", "uid"),
         _stored_entry("b1", "test", None),
-        # Equally ranked, the first stored entry is kept
+        # Equally ranked, the last stored entry is kept
         _stored_entry("a2", "test", "uid"),
         _stored_entry("b2", "test", None),
         # Same unique_id in another domain is not a collision
@@ -11590,7 +11590,9 @@ async def test_load_unique_id_collisions(
         _stored_entry("g1", "test5", "uid"),
         _stored_entry("g2", "test5", "uid", modified_at="2026-01-01T00:00:00+00:00"),
         # An entry of a taken over custom integration collides after migration
-        _stored_entry("e1", "marketplace", "12345"),
+        _stored_entry(
+            "e1", "marketplace", "12345", modified_at="2026-01-01T00:00:00+00:00"
+        ),
         _stored_entry("e2", "hacs", "12345"),
     ]
     hass_storage[config_entries.STORAGE_KEY] = {
@@ -11603,11 +11605,11 @@ async def test_load_unique_id_collisions(
     await manager.async_initialize()
     await hass.async_block_till_done()
 
-    loaded_entry_ids = ["a1", "b1", "b2", "c1", "d3", "f2", "g2", "e1"]
+    loaded_entry_ids = ["b1", "a2", "b2", "c1", "d4", "f2", "g2", "e1"]
     assert manager.async_entry_ids() == loaded_entry_ids
     for domain, unique_id, entry_id in (
-        ("test", "uid", "a1"),
-        ("test3", "uid", "d3"),
+        ("test", "uid", "a2"),
+        ("test3", "uid", "d4"),
         ("test4", "uid", "f2"),
         ("test5", "uid", "g2"),
         ("marketplace", "12345", "e1"),
@@ -11620,12 +11622,12 @@ async def test_load_unique_id_collisions(
         "20261103123456.json"
     )
     removed = [
-        ("a2", "a1", "test", "uid"),
-        ("a3", "a1", "test", "uid"),
+        ("a1", "a2", "test", "uid"),
+        ("a3", "a2", "test", "uid"),
         # The entry finally kept is named
-        ("d2", "d3", "test3", "uid"),
-        ("d1", "d3", "test3", "uid"),
-        ("d4", "d3", "test3", "uid"),
+        ("d1", "d4", "test3", "uid"),
+        ("d2", "d4", "test3", "uid"),
+        ("d3", "d4", "test3", "uid"),
         ("f1", "f2", "test4", "uid"),
         ("g1", "g2", "test5", "uid"),
         ("e2", "e1", "marketplace", "12345"),
@@ -11639,8 +11641,8 @@ async def test_load_unique_id_collisions(
     # The integration removes discarded entries which are not ignored, an
     # exception is logged and does not stop the removal
     assert _removed_entries(remove_entry) == [
-        ("a2", "test", {"host": "a2"}),
-        ("d4", "test3", {"host": "d4"}),
+        ("a1", "test", {"host": "a1"}),
+        ("d3", "test3", {"host": "d3"}),
         ("g1", "test5", {"host": "g1"}),
         ("e2", "marketplace", {"host": "e2"}),
     ]
@@ -11705,23 +11707,29 @@ async def test_load_unique_id_collisions_backup_fails(
     await manager.async_initialize()
     await hass.async_block_till_done()
 
-    assert manager.async_entry_ids() == ["a1"]
+    assert manager.async_entry_ids() == ["a2"]
     assert "Saving file failed" in caplog.text
     assert (
-        "Config entry 'Title a2' (a2) of integration test was not loaded because "
-        "config entry 'Title a1' (a1) has the same unique id 'uid'. It could not be "
+        "Config entry 'Title a1' (a1) of integration test was not loaded because "
+        "config entry 'Title a2' (a2) has the same unique id 'uid'. It could not be "
         "backed up to"
     ) in caplog.text
     assert not issue_registry.issues
     remove_entry.assert_not_called()
 
     # A later save keeps the entry which was not loaded
-    manager.async_update_entry(manager.async_get_entry("a1"), title="New title")
+    manager.async_update_entry(manager.async_get_entry("a2"), title="New title")
     await flush_store(manager._store)
     saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
     assert [entry["entry_id"] for entry in saved_entries] == ["a1", "a2"]
-    assert saved_entries[0]["title"] == "New title"
-    assert saved_entries[1] == stored_entries[1]
+    assert saved_entries[0] == stored_entries[0]
+    assert saved_entries[1]["title"] == "New title"
+
+    # The same entry is kept when the removal is retried
+    restarted_manager = config_entries.ConfigEntries(hass, {})
+    await restarted_manager.async_initialize()
+    await hass.async_block_till_done()
+    assert restarted_manager.async_entry_ids() == ["a2"]
 
 
 @pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
@@ -11783,7 +11791,7 @@ async def test_load_unique_id_collisions_finish_at_started(
     await hass.async_block_till_done()
 
     # Loading without starting, like the check_config script, changes nothing
-    assert manager.async_entry_ids() == ["a1"]
+    assert manager.async_entry_ids() == ["a2"]
     assert not backup_path.exists()
     assert "has the same unique id" not in caplog.text
     assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id) is None
@@ -11794,11 +11802,11 @@ async def test_load_unique_id_collisions_finish_at_started(
             assert entity_registry.async_get(entity_id) is not None
 
     # A save before start keeps the removed entry in the store
-    manager.async_update_entry(manager.async_get_entry("a1"), title="New title")
+    manager.async_update_entry(manager.async_get_entry("a2"), title="New title")
     await flush_store(manager._store)
     saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
     assert [entry["entry_id"] for entry in saved_entries] == ["a1", "a2"]
-    assert saved_entries[1] == _stored_entry("a2", "test", "uid")
+    assert saved_entries[0] == _stored_entry("a1", "test", "uid")
 
     # Nothing is removed while starting
     hass.set_state(CoreState.starting)
@@ -11813,25 +11821,25 @@ async def test_load_unique_id_collisions_finish_at_started(
     await hass.async_block_till_done()
 
     assert json_loads(backup_path.read_text()) == {
-        "entries": [_stored_entry("a2", "test", "uid")]
+        "entries": [_stored_entry("a1", "test", "uid")]
     }
-    assert "Config entry 'Title a2' (a2) of integration test was removed" in (
+    assert "Config entry 'Title a1' (a1) of integration test was removed" in (
         caplog.text
     )
-    assert _removed_entries(remove_entry) == [("a2", "test", {"host": "a2"})]
+    assert _removed_entries(remove_entry) == [("a1", "test", {"host": "a1"})]
     assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id)
-    device_id, *entity_ids = registry_entries["a1"]
+    device_id, *entity_ids = registry_entries["a2"]
     assert device_registry.async_get(device_id) is not None
     for entity_id in entity_ids:
         assert entity_registry.async_get(entity_id) is not None
-    device_id, *entity_ids = registry_entries["a2"]
+    device_id, *entity_ids = registry_entries["a1"]
     assert device_registry.async_get(device_id) is None
     for entity_id in entity_ids:
         assert entity_registry.async_get(entity_id) is None
 
     await flush_store(manager._store)
     saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
-    assert [entry["entry_id"] for entry in saved_entries] == ["a1"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a2"]
 
 
 @pytest.mark.freeze_time("2026-11-03 12:34:56+00:00")
@@ -11869,15 +11877,15 @@ async def test_load_unique_id_collisions_integration_import_fails(
         await hass.async_block_till_done()
 
     assert (
-        "Error removing config entry 'Title a2' (a2) of integration broken"
+        "Error removing config entry 'Title a1' (a1) of integration broken"
     ) in caplog.text
-    assert _removed_entries(remove_entry) == [("b2", "test", {"host": "b2"})]
+    assert _removed_entries(remove_entry) == [("b1", "test", {"host": "b1"})]
     assert issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, "config_entry_unique_id_collisions_removed_20261103123456"
     )
     await flush_store(manager._store)
     saved_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
-    assert [entry["entry_id"] for entry in saved_entries] == ["a1", "b1"]
+    assert [entry["entry_id"] for entry in saved_entries] == ["a2", "b2"]
 
 
 @pytest.mark.parametrize("mode", ["recovery_mode", "safe_mode"])

@@ -2486,8 +2486,8 @@ class ConfigEntries:
             not self.hass.config.recovery_mode and not self.hass.config.safe_mode
         )
         stored_entries: dict[str, dict[str, Any]] = {}
-        # Removed entry, and the entry kept instead of it
-        removed_entries: list[tuple[dict[str, Any], ConfigEntry]] = []
+        # Removed entry, and its domain after migrating taken over integrations
+        removed: list[tuple[dict[str, Any], str]] = []
         for entry in config["entries"]:
             entry_id = entry["entry_id"]
             entry_domain = entry["domain"]
@@ -2505,7 +2505,6 @@ class ConfigEntries:
                 migrated_domains.add(entry_domain)
                 entry_domain = replacement
 
-            replaced_entry: ConfigEntry | None = None
             if (
                 remove_collisions
                 and (unique_id := entry["unique_id"]) is not None
@@ -2516,37 +2515,30 @@ class ConfigEntries:
                 )
                 is not None
             ):
-                if _colliding_entry_rank(entry) <= _colliding_entry_rank(
+                if _colliding_entry_rank(entry) < _colliding_entry_rank(
                     stored_entries[existing_entry.entry_id]
                 ):
-                    removed_entries.append((entry, existing_entry))
+                    removed.append((entry, entry_domain))
                     continue
-                replaced_entry = existing_entry
-                del entries[replaced_entry.entry_id]
+                del entries[existing_entry.entry_id]
+                removed.append((stored_entries[existing_entry.entry_id], entry_domain))
 
-            config_entry = _config_entry_from_storage(entry, entry_domain)
-            entries[entry_id] = config_entry
-            if replaced_entry is not None:
-                removed_entries.append(
-                    (stored_entries[replaced_entry.entry_id], config_entry)
-                )
+            entries[entry_id] = _config_entry_from_storage(entry, entry_domain)
 
         self._entries = entries
 
-        if removed_entries:
-            # Name the entry finally kept, the one an entry collided with may
-            # itself have been replaced by a higher ranked entry
+        if removed:
             removed_entries = [
                 (
                     entry,
                     cast(
                         ConfigEntry,
                         entries.get_entry_by_domain_and_unique_id(
-                            kept_entry.domain, entry["unique_id"]
+                            domain, entry["unique_id"]
                         ),
                     ),
                 )
-                for entry, kept_entry in removed_entries
+                for entry, domain in removed
             ]
             self._unloaded_colliding_entries = [entry for entry, _ in removed_entries]
 
@@ -3271,8 +3263,8 @@ class ConfigEntries:
         # typing does not know that the storage fragment will serialize to a dict
         return {
             "entries": [
-                *(entry.as_storage_fragment for entry in self._entries.values()),  # type: ignore[list-item]
                 *self._unloaded_colliding_entries,
+                *(entry.as_storage_fragment for entry in self._entries.values()),  # type: ignore[list-item]
             ]
         }
 
