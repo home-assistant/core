@@ -8,9 +8,7 @@ from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerato
 import python_otbr_api
 
 from homeassistant.components import otbr, thread
-from homeassistant.components.otbr import DOMAIN
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from . import (
     BASE_URL,
@@ -83,9 +81,10 @@ async def test_get_info_no_entry(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     hass_ws_client: WebSocketGenerator,
+    otbr_config_entry_multipan: str,
 ) -> None:
     """Test async_get_info."""
-    await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_unload(otbr_config_entry_multipan)
     websocket_client = await hass_ws_client(hass)
     await websocket_client.send_json_auto_id({"type": "otbr/info"})
 
@@ -173,9 +172,10 @@ async def test_create_network_no_entry(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     hass_ws_client: WebSocketGenerator,
+    otbr_config_entry_multipan: str,
 ) -> None:
     """Test create network."""
-    await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_unload(otbr_config_entry_multipan)
     websocket_client = await hass_ws_client(hass)
     await websocket_client.send_json_auto_id(
         {"type": "otbr/create_network", "extended_address": "blah"}
@@ -468,9 +468,10 @@ async def test_set_network_no_entry(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     hass_ws_client: WebSocketGenerator,
+    otbr_config_entry_multipan: str,
 ) -> None:
     """Test set network."""
-    await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_unload(otbr_config_entry_multipan)
     websocket_client = await hass_ws_client(hass)
     await websocket_client.send_json_auto_id(
         {
@@ -759,9 +760,10 @@ async def test_set_channel_no_entry(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     hass_ws_client: WebSocketGenerator,
+    otbr_config_entry_multipan: str,
 ) -> None:
     """Test set channel."""
-    await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_unload(otbr_config_entry_multipan)
     websocket_client = await hass_ws_client(hass)
     await websocket_client.send_json_auto_id(
         {

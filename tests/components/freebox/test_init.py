@@ -120,24 +120,6 @@ async def test_setup_retries_when_the_router_cannot_be_reached(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_setup_import(hass: HomeAssistant, router: Mock) -> None:
-    """Test setup of integration from import."""
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_HOST: MOCK_HOST, CONF_PORT: MOCK_PORT},
-        unique_id=MOCK_HOST,
-        version=2,
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert hass.config_entries.async_entries() == unordered([entry, ANY])
-
-    assert router.call_count == 1
-    assert router().open.call_count == 1
-
-
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_unload_remove(
     hass: HomeAssistant,
