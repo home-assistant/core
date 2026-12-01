@@ -163,6 +163,7 @@ async def test_device_tracker_ip_state(
     hass: HomeAssistant,
     router: Mock,
     entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
     connectivities: list[dict],
     expected_ip: str | None,
 ) -> None:
@@ -183,7 +184,7 @@ async def test_device_tracker_ip_state(
         return_value=True,
     ):
         entry = await setup_platform(hass, DEVICE_TRACKER_DOMAIN)
-    device = dr.async_get(hass).async_get_device_by_connection(
+    device = device_registry.async_get_device_by_connection(
         (dr.CONNECTION_NETWORK_MAC, "8c:97:ea:00:00:00"), entry.entry_id
     )
     assert device is not None
@@ -201,6 +202,7 @@ async def test_device_tracker_ip_updates_and_disconnects(
     freezer: FrozenDateTimeFactory,
     router: Mock,
     entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test that polling updates the IP and retains it after disconnection."""
     hosts = deepcopy(DATA_LAN_GET_HOSTS_LIST)
@@ -227,7 +229,7 @@ async def test_device_tracker_ip_updates_and_disconnects(
         return_value=True,
     ):
         entry = await setup_platform(hass, DEVICE_TRACKER_DOMAIN)
-    device = dr.async_get(hass).async_get_device_by_connection(
+    device = device_registry.async_get_device_by_connection(
         (dr.CONNECTION_NETWORK_MAC, "8c:97:ea:00:00:00"), entry.entry_id
     )
     assert device is not None
