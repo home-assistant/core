@@ -57,6 +57,7 @@ from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectServi
 from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import device_registry as dr, intent as intent_helper
 from homeassistant.helpers.network import get_url
 from homeassistant.setup import async_setup_component
@@ -3265,3 +3266,173 @@ async def test_wake_word_audio_waits_for_the_satellite_configuration(
         await hass.async_block_till_done()
 
     assert mock_device.voice_assistant_wake_word_audio is expected
+
+
+SSL_URL_CONFIGS = [
+    pytest.param(
+        {
+            "internal_url": "https://ha.local.example:8123",
+            "external_url": "https://ha.example.com",
+        },
+        "https://ha.local.example:8123",
+        id="internal_preferred",
+    ),
+    pytest.param(
+        {"external_url": "https://ha.example.com"},
+        "https://ha.example.com",
+        id="external_fallback",
+    ),
+    pytest.param(
+        {
+            "internal_url": "https://192.168.1.2:8123",
+            "external_url": "https://ha.example.com",
+        },
+        "https://ha.example.com",
+        id="internal_ip_not_allowed",
+    ),
+]
+
+
+@pytest.mark.parametrize(("core_config", "expected_base_url"), SSL_URL_CONFIGS)
+async def test_tts_url_with_ssl(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    core_config: dict[str, str],
+    expected_base_url: str,
+) -> None:
+    """Test TTS URLs sent to the satellite prefer the internal URL with SSL."""
+    hass.config.api = Mock(use_ssl=True, port=8123, local_ip="192.168.1.2")
+    await async_process_ha_core_config(hass, core_config)
+
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+        },
+    )
+    await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    mock_tts_result_stream = MockResultStream(hass, "wav", b"")
+    tts_output = {
+        "media_id": "test-media-id",
+        "url": mock_tts_result_stream.url,
+        "token": mock_tts_result_stream.token,
+    }
+    expected_url = f"{expected_base_url}{mock_tts_result_stream.url}"
+
+    satellite.on_pipeline_event(
+        PipelineEvent(type=PipelineEventType.RUN_START, data={"tts_output": tts_output})
+    )
+    assert mock_client.send_voice_assistant_event.call_args_list[-1].args == (
+        VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START,
+        {"url": expected_url},
+    )
+
+    satellite.on_pipeline_event(
+        PipelineEvent(type=PipelineEventType.TTS_END, data={"tts_output": tts_output})
+    )
+    assert mock_client.send_voice_assistant_event.call_args_list[-1].args == (
+        VoiceAssistantEventType.VOICE_ASSISTANT_TTS_END,
+        {"url": expected_url},
+    )
+
+
+@pytest.mark.parametrize(("core_config", "expected_base_url"), SSL_URL_CONFIGS)
+async def test_announce_url_with_ssl(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    core_config: dict[str, str],
+    expected_base_url: str,
+) -> None:
+    """Test announcement URLs sent to the satellite prefer the internal URL with SSL."""
+    hass.config.api = Mock(use_ssl=True, port=8123, local_ip="192.168.1.2")
+    await async_process_ha_core_config(hass, core_config)
+
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.SPEAKER
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+        entity_info=[
+            MediaPlayerInfo(
+                object_id="mymedia_player",
+                key=1,
+                name="my media_player",
+                supports_pause=True,
+                supported_formats=[
+                    MediaPlayerSupportedFormat(
+                        format="flac",
+                        sample_rate=48000,
+                        num_channels=2,
+                        purpose=MediaPlayerFormatPurpose.ANNOUNCEMENT,
+                        sample_bytes=2,
+                    ),
+                ],
+            )
+        ],
+        states=[],
+    )
+    await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    done = asyncio.Event()
+
+    async def send_voice_assistant_announcement_await_response(
+        media_id: str,
+        timeout: float,
+        text: str,
+        start_conversation: bool,
+        preannounce_media_id: str | None = None,
+    ):
+        assert media_id == f"{expected_base_url}/api/tts_proxy/test-token"
+        assert (
+            preannounce_media_id
+            == f"{expected_base_url}/api/esphome/ffmpeg_proxy/test-device/test-chime.flac"
+        )
+        done.set()
+
+    with (
+        patch(
+            "homeassistant.components.tts.generate_media_source_id",
+            return_value="media-source://bla",
+        ),
+        patch(
+            "homeassistant.components.tts.async_resolve_engine",
+            return_value="tts.cloud_tts",
+        ),
+        patch(
+            "homeassistant.components.tts.async_create_stream",
+            return_value=MockResultStream(hass, "wav", b""),
+        ),
+        patch(
+            "homeassistant.components.esphome.assist_satellite.async_create_proxy_url",
+            return_value="/api/esphome/ffmpeg_proxy/test-device/test-chime.flac",
+        ),
+        patch.object(
+            mock_client,
+            "send_voice_assistant_announcement_await_response",
+            new=send_voice_assistant_announcement_await_response,
+        ),
+    ):
+        async with asyncio.timeout(1):
+            await hass.services.async_call(
+                assist_satellite.DOMAIN,
+                "announce",
+                {
+                    ATTR_ENTITY_ID: satellite.entity_id,
+                    "message": "test-text",
+                    "preannounce_media_id": "https://www.home-assistant.io/chime.mp3",
+                },
+                blocking=True,
+            )
+            await done.wait()

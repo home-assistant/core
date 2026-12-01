@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterable, Callable
+from contextlib import suppress
 from functools import partial
 import hashlib
 from itertools import chain
@@ -24,6 +25,7 @@ from aioesphomeapi import (
 )
 import probatio
 from probatio.humanize import humanize_error
+import yarl
 
 from homeassistant.components import assist_satellite, stt, tts, voice_support
 from homeassistant.components.assist_pipeline import (
@@ -42,7 +44,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.network import get_url
+from homeassistant.helpers.network import NoURLAvailableError, get_url, is_hass_url
 from homeassistant.helpers.singleton import singleton
 from homeassistant.util.hass_dict import HassKey
 
@@ -130,6 +132,25 @@ async def async_setup_entry(
         entry_data.api_version
     ):
         async_add_entities([EsphomeAssistSatellite(entry)])
+
+
+@callback
+def _async_process_media_url(hass: HomeAssistant, media_url: str) -> str:
+    """Make a media URL for the satellite, preferring the internal URL.
+
+    The satellite is on the local network, so the external URL that get_url
+    prefers when SSL is enabled may not be reachable from it.
+    """
+    parsed = yarl.URL(media_url)
+    if parsed.is_absolute() and is_hass_url(hass, media_url):
+        media_url = str(parsed.relative())
+
+    if media_url.startswith("/"):
+        # Without a URL, async_process_play_media_url raises a translated error
+        with suppress(NoURLAvailableError):
+            media_url = f"{get_url(hass, prefer_external=False)}{media_url}"
+
+    return async_process_play_media_url(hass, media_url)
 
 
 class EsphomeAssistSatellite(
@@ -448,8 +469,7 @@ class EsphomeAssistSatellite(
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_TTS_END:
             assert event.data is not None
             if tts_output := event.data["tts_output"]:
-                path = tts_output["url"]
-                url = async_process_play_media_url(self.hass, path)
+                url = _async_process_media_url(self.hass, tts_output["url"])
                 data_to_send = {"url": url}
 
                 assert self._entry_data.device_info is not None
@@ -485,8 +505,7 @@ class EsphomeAssistSatellite(
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START:
             assert event.data is not None
             if tts_output := event.data.get("tts_output"):
-                path = tts_output["url"]
-                url = async_process_play_media_url(self.hass, path)
+                url = _async_process_media_url(self.hass, tts_output["url"])
                 data_to_send = {"url": url}
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
             if self._tts_streaming_task is None:
@@ -557,14 +576,18 @@ class EsphomeAssistSatellite(
                 )
 
                 if not is_media_tts:
-                    media_id = async_process_play_media_url(
-                        self.hass, make_proxy_url(media_url=media_id)
-                    )
+                    media_id = make_proxy_url(media_url=media_id)
 
                 if preannounce_media_id:
-                    preannounce_media_id = async_process_play_media_url(
-                        self.hass, make_proxy_url(media_url=preannounce_media_id)
+                    preannounce_media_id = make_proxy_url(
+                        media_url=preannounce_media_id
                     )
+
+        media_id = _async_process_media_url(self.hass, media_id)
+        if preannounce_media_id:
+            preannounce_media_id = _async_process_media_url(
+                self.hass, preannounce_media_id
+            )
 
         await self.cli.send_voice_assistant_announcement_await_response(
             media_id,
