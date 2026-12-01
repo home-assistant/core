@@ -19,6 +19,26 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 
+from .conftest import create_tibber_home
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_setup_retries_when_home_info_is_empty(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    tibber_mock: MagicMock,
+) -> None:
+    """An empty home response should retry setup before fetching prices."""
+    home = create_tibber_home()
+    home.update_info.side_effect = None
+    tibber_mock.get_homes.return_value = [home]
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    home.update_prices.assert_not_awaited()
+
 
 async def test_entry_unload(
     recorder_mock: Recorder, hass: HomeAssistant, mock_tibber_setup: MagicMock

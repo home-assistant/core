@@ -49,12 +49,12 @@ class TibberHomeData(TypedDict):
     current_subsidized_price: float | None
     current_production_price: float | None
     intraday_price_ranking: float | None
-    max_price: float
-    avg_price: float
-    min_price: float
-    off_peak_1: float
-    peak: float
-    off_peak_2: float
+    max_price: float | None
+    avg_price: float | None
+    min_price: float | None
+    off_peak_1: float | None
+    peak: float | None
+    off_peak_2: float | None
     month_cost: float | None
     peak_hour: float | None
     peak_hour_time: datetime | None
@@ -92,12 +92,12 @@ def _build_home_data(home: tibber.TibberHome) -> TibberHomeData:
         "current_subsidized_price": _round_price(subsidized_price),
         "current_production_price": _round_price(production_price),
         "intraday_price_ranking": price_rank,
-        "max_price": attributes["max_price"],
-        "avg_price": attributes["avg_price"],
-        "min_price": attributes["min_price"],
-        "off_peak_1": attributes["off_peak_1"],
-        "peak": attributes["peak"],
-        "off_peak_2": attributes["off_peak_2"],
+        "max_price": attributes.get("max_price"),
+        "avg_price": attributes.get("avg_price"),
+        "min_price": attributes.get("min_price"),
+        "off_peak_1": attributes.get("off_peak_1"),
+        "peak": attributes.get("peak"),
+        "off_peak_2": attributes.get("off_peak_2"),
         "month_cost": home.month_cost,
         "peak_hour": home.peak_hour,
         "peak_hour_time": home.peak_hour_time,

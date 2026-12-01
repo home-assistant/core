@@ -29,13 +29,22 @@ RT_POWER_ENTITY_ID = "sensor.tibber_pulse_home_power"
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    "active", [pytest.param(True, id="active"), pytest.param(False, id="inactive")]
+)
 async def test_realtime_error_recovery(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     realtime_home: MagicMock,
+    tibber_mock: MagicMock,
+    active: bool,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Realtime errors make sensors unavailable until a new measurement arrives."""
+    realtime_home.has_active_subscription = active
+    tibber_mock.get_homes.side_effect = lambda only_active=True: (
+        [] if only_active and not active else [realtime_home]
+    )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     on_update = realtime_home.rt_subscribe.call_args.args[0]
@@ -240,6 +249,36 @@ async def test_subsidized_and_production_price_sensors(
         assert state is not None
         assert state.state == expected
         assert state.attributes["unit_of_measurement"] == "NOK/kWh"
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_production_price_without_consumption_prices(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    tibber_mock: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Production prices remain available when consumption prices are missing."""
+    interval = PriceInterval(
+        start=dt_util.utcnow(), production=PriceDetails(price=0.75)
+    )
+    home = create_tibber_home(prices=[interval], current_price_interval=interval)
+    home.current_price_data.return_value = (None, None, None)
+    home.current_attributes.return_value = {}
+    tibber_mock.get_homes.return_value = [home]
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for unique_id, expected in (
+        ("home-id", STATE_UNAVAILABLE),
+        ("home-id_production_price", "0.75"),
+    ):
+        entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
