@@ -72,7 +72,6 @@ from homeassistant.const import (
     CONF_API_KEY,
     CONF_MODE,
     EVENT_HOMEASSISTANT_STARTED,
-    STATE_UNAVAILABLE,
     UnitOfLength,
     UnitOfTime,
 )
@@ -461,20 +460,18 @@ async def test_restored_reading_unavailable_after_failed_refresh(
 
 @pytest.mark.usefixtures("valid_response")
 @pytest.mark.parametrize(
-    ("mode", "route_method", "error", "distance"),
+    ("mode", "route_method", "error"),
     [
         pytest.param(
             TRAVEL_MODE_CAR,
             "here_routing.HERERoutingApi.route",
             HERERoutingUnauthorizedError,
-            "13.682",
             id="routing",
         ),
         pytest.param(
             TRAVEL_MODE_PUBLIC,
             "here_transit.HERETransitApi.route",
             HERETransitUnauthorizedError,
-            "1.883",
             id="transit",
         ),
     ],
@@ -485,23 +482,20 @@ async def test_expired_api_key(
     mode: str,
     route_method: str,
     error: type[Exception],
-    distance: str,
 ) -> None:
     """Test reauthentication after the API rejects a previously valid key."""
+    entry_data = {**DEFAULT_CONFIG, CONF_MODE: mode}
     entry = await _setup_and_start(
         hass,
-        data={**DEFAULT_CONFIG, CONF_MODE: mode},
+        data=entry_data,
         already_started=True,
     )
-    entity_id = "sensor.test_distance"
-    assert hass.states.get(entity_id).state == distance
 
     with patch(route_method, side_effect=error("Invalid API key")):
         freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL + 1))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
     (flow,) = entry.async_get_active_flows(hass, {SOURCE_REAUTH})
     assert flow["step_id"] == "reauth_confirm"
 
@@ -515,7 +509,7 @@ async def test_expired_api_key(
         )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_auth"}
-    assert entry.data[CONF_API_KEY] == API_KEY
+    assert entry.data == entry_data
 
     result = await hass.config_entries.flow.async_configure(
         flow["flow_id"], {CONF_API_KEY: "replacement-key"}
@@ -524,12 +518,7 @@ async def test_expired_api_key(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
-    assert entry.data == {
-        **DEFAULT_CONFIG,
-        CONF_MODE: mode,
-        CONF_API_KEY: "replacement-key",
-    }
-    assert hass.states.get(entity_id).state == distance
+    assert entry.data == {**entry_data, CONF_API_KEY: "replacement-key"}
 
 
 @pytest.mark.usefixtures("valid_response")

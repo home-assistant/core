@@ -145,7 +145,7 @@ class HERETravelTimeConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Validate and save a replacement API key."""
-        errors = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
             errors = await async_validate_api_key(user_input[CONF_API_KEY])
             if not errors:

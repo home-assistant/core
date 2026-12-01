@@ -119,7 +119,9 @@ class HERERoutingDataUpdateCoordinator(DataUpdateCoordinator[HERETravelTimeData]
                 spans=[Spans.NAMES],
             )
         except HERERoutingUnauthorizedError as error:
-            raise ConfigEntryAuthFailed("HERE rejected the API key") from error
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from error
         except HERERoutingTooManyRequestsError as error:
             assert self.update_interval is not None
             _LOGGER.debug(
@@ -241,7 +243,9 @@ class HERETransitDataUpdateCoordinator(
                 ],
             )
         except HERETransitUnauthorizedError as error:
-            raise ConfigEntryAuthFailed("HERE rejected the API key") from error
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from error
         except HERETransitTooManyRequestsError as error:
             assert self.update_interval is not None
             _LOGGER.debug(
