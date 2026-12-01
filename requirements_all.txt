@@ -1369,7 +1369,7 @@ holidays==0.109
 home-assistant-frontend==20261125.2
 
 # homeassistant.components.conversation
-home-assistant-intents==2026.11.25
+home-assistant-intents==2026.12.1
 
 # homeassistant.components.homekit
 homekit-audio-proxy==1.2.1
