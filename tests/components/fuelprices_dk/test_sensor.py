@@ -143,20 +143,37 @@ async def test_bulk_updates(
 
 
 @pytest.mark.parametrize("mock_config_entry", [2], indirect=True)
-async def test_missing_station_recovers(
+@pytest.mark.parametrize(
+    "unavailable_stations",
+    [
+        pytest.param([], id="omitted"),
+        pytest.param(
+            [
+                {
+                    "station": {"id": 1234, "name": "Aarhus C"},
+                    "inactive": True,
+                    "prices": {},
+                }
+            ],
+            id="inactive",
+        ),
+    ],
+)
+async def test_unavailable_station_recovers(
     hass: HomeAssistant,
     mock_braendstofpriser: AsyncMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    unavailable_stations: list[dict[str, object]],
 ) -> None:
-    """Test an omitted station does not affect other stations and can recover."""
+    """Test an unavailable station does not affect other stations and can recover."""
     data = await async_load_json_array_fixture(hass, "bulk_prices.json", DOMAIN)
     mock_braendstofpriser.get_prices_bulk.return_value = data
     await setup_integration(hass, mock_config_entry)
 
     data[1]["prices"]["Blyfri95"] = "16.29"
-    mock_braendstofpriser.get_prices_bulk.return_value = data[1:]
+    mock_braendstofpriser.get_prices_bulk.return_value = [*unavailable_stations, data[1]]
     freezer.tick(3600)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
