@@ -185,11 +185,10 @@ class UniversalMediaPlayer(MediaPlayerEntity):
                 track_templates,
                 _async_on_template_update,
             )
+            self.async_on_remove(result.async_remove)
             self.async_on_remove(
                 async_at_start(self.hass, callback(lambda _: result.async_refresh()))
             )
-
-            self.async_on_remove(result.async_remove)
 
         depend = copy(self._children)
         for entity in self._attrs.values():
@@ -200,6 +199,7 @@ class UniversalMediaPlayer(MediaPlayerEntity):
                 self.hass, list(set(depend)), _async_on_dependency_update
             )
         )
+        self._async_update()
 
     def _entity_lkp(self, entity_id, state_attr=None):
         """Look up an entity state."""
