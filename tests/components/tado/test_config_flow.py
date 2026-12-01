@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from PyTado.http import DeviceActivationStatus
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, load_json_array_fixture
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_array_fixture
 
 from homeassistant.components.tado.config_flow import TadoException
 from homeassistant.components.tado.const import (
@@ -186,8 +186,8 @@ async def test_tado_x_home_aborts(
     hass: HomeAssistant, mock_tado_api: MagicMock
 ) -> None:
     """Test that a Tado X (LINE_X generation) home aborts the config flow."""
-    mock_tado_api.get_zones.return_value = load_json_array_fixture(
-        "tadox_rooms.json", DOMAIN
+    mock_tado_api.get_zones.return_value = await async_load_json_array_fixture(
+        hass, "tadox_rooms.json", DOMAIN
     )
 
     result = await hass.config_entries.flow.async_init(
