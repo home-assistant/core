@@ -51,6 +51,9 @@
     },
     "cannot_connect": {
       "message": "Could not connect to the NEPViewer API."
+    },
+    "session_rejected": {
+      "message": "NEPViewer ended the session because another app or device signed in to the same account."
     }
   }
 }

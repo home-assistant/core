@@ -2,7 +2,7 @@
 
 from unittest.mock import MagicMock
 
-from aionepviewer import NepApiError, NepAuthError, NepConnectionError
+from aionepviewer import NepApiError, NepAuthError, NepConnectionError, NepSessionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
@@ -48,6 +48,11 @@ async def test_load_unload_entry(
             NepApiError(500, "error"),
             ConfigEntryState.SETUP_RETRY,
             id="api_error_setup_retry",
+        ),
+        pytest.param(
+            NepSessionError,
+            ConfigEntryState.SETUP_RETRY,
+            id="session_rejected_setup_retry",
         ),
     ],
 )

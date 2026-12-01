@@ -9,6 +9,7 @@ from aionepviewer import (
     DeviceStatisticsOverview,
     NepAuthError,
     NepConnectionError,
+    NepSessionError,
     SiteModulesData,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -139,6 +140,30 @@ async def test_auth_failed(
     await hass.async_block_till_done()
 
     assert hass.states.get(SITE_ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+async def test_session_rejected(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nepviewer: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that polling goes on when another client takes over the session."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_nepviewer.get_site_overview.side_effect = NepSessionError
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(SITE_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_nepviewer.get_site_overview.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(SITE_ENTITY_ID).state == "1500.0"
 
 
 @pytest.mark.parametrize(

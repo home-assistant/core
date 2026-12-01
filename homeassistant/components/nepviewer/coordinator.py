@@ -14,6 +14,7 @@ from aionepviewer import (
     NepApiError,
     NepAuthError,
     NepConnectionError,
+    NepSessionError,
     NepViewer,
     Site,
     SiteOverview,
@@ -69,6 +70,10 @@ def _translate_errors() -> Generator[None]:
     except NepApiError as err:
         raise UpdateFailed(
             translation_domain=DOMAIN, translation_key="api_error"
+        ) from err
+    except NepSessionError as err:
+        raise UpdateFailed(
+            translation_domain=DOMAIN, translation_key="session_rejected"
         ) from err
 
 
