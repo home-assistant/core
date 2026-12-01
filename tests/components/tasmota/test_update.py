@@ -25,6 +25,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.typing import MqttMockHAClient
 
+from homeassistant.components.tasmota import discovery
 from homeassistant.components.tasmota.const import (
     CONF_DISCOVERY_PREFIX,
     DEFAULT_PREFIX,
@@ -601,3 +602,45 @@ async def test_firmware_tracking_stopped_on_unload(
         await hass.async_block_till_done()
 
     unsubscribe_topics.assert_awaited_once()
+
+
+async def test_firmware_ignored_during_unload(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a STATUS2 received while unloading does not re-add the update entity.
+
+    The platforms are unloaded before discovery is stopped, the STATUS2
+    subscriptions are only dropped after that.
+    """
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEVICE_CONFIG)
+    mac = config["mac"]
+
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+
+    entity_id = get_update_entity_id(entity_registry, mac)
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+
+    async_stop = discovery.async_stop
+
+    async def async_stop_after_status2(hass: HomeAssistant) -> None:
+        await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+        await async_stop(hass)
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    with patch.object(discovery, "async_stop", side_effect=async_stop_after_status2):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert hass.data[DATA_COMPONENT].get_entity(entity_id) is None
