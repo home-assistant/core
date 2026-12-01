@@ -10,7 +10,7 @@ from tqenergymanager300.tqenergymanager300 import TqEnergyManagerJsonClient
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_SERIALNUMBER, DOMAIN
@@ -44,19 +44,18 @@ class TqEnergyManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
             config_entry.data[CONF_PASSWORD],
         )
 
-    async def _async_login(self) -> None:
-        """Log in to the device."""
+    async def _async_login(self) -> bool:
+        """Log in to the device and return whether the credentials were accepted."""
         try:
-            logged_in = await self.hass.async_add_executor_job(self.client.login)
+            return await self.hass.async_add_executor_job(self.client.login)
         except requests.exceptions.RequestException as err:
             raise UpdateFailed(f"Cannot connect to the device: {err}") from err
-        if not logged_in:
-            raise ConfigEntryAuthFailed("Invalid credentials")
 
     @override
     async def _async_setup(self) -> None:
         """Log in once before the first refresh."""
-        await self._async_login()
+        if not await self._async_login():
+            raise ConfigEntryError("Invalid credentials")
 
     @override
     async def _async_update_data(self) -> dict[str, float]:
@@ -65,7 +64,8 @@ class TqEnergyManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
             return await self.hass.async_add_executor_job(self.client.fetch_data)
         except requests.exceptions.RequestException, ValueError, KeyError:
             # The session might have expired, so log in again and retry once.
-            await self._async_login()
+            if not await self._async_login():
+                raise UpdateFailed("Invalid credentials") from None
         try:
             return await self.hass.async_add_executor_job(self.client.fetch_data)
         except (requests.exceptions.RequestException, ValueError, KeyError) as err:

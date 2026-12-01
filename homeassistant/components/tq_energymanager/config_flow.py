@@ -140,32 +140,6 @@ class TqEnergyManagerConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_reauth(
-        self, entry_data: Mapping[str, Any]
-    ) -> ConfigFlowResult:
-        """Handle re-authentication when the credentials are no longer valid."""
-        return await self.async_step_reauth_confirm()
-
-    async def async_step_reauth_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Ask for the new password."""
-        errors: dict[str, str] = {}
-        entry = self._get_reauth_entry()
-
-        if user_input is not None:
-            new_data = {**entry.data, CONF_PASSWORD: user_input[CONF_PASSWORD]}
-            if error := await self._async_validate(new_data):
-                errors["base"] = error
-            else:
-                return self.async_update_reload_and_abort(entry, data=new_data)
-
-        return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=STEP_PASSWORD_DATA_SCHEMA,
-            errors=errors,
-        )
-
 
 class CannotConnect(HomeAssistantError):
     """Error to indicate we cannot connect."""

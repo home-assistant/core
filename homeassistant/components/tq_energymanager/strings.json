@@ -22,15 +22,6 @@
         "data_description": {
           "password": "Password of the Energy Manager."
         }
-      },
-      "reauth_confirm": {
-        "description": "The password of the Energy Manager is no longer valid. Enter the current password.",
-        "data": {
-          "password": "[%key:common::config_flow::data::password%]"
-        },
-        "data_description": {
-          "password": "Password of the Energy Manager."
-        }
       }
     },
     "error": {

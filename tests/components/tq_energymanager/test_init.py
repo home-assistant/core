@@ -47,12 +47,12 @@ async def test_setup_cannot_connect(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_setup_invalid_auth_starts_reauth(
+async def test_setup_invalid_auth(
     hass: HomeAssistant,
     mock_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a reauth flow is started on invalid credentials."""
+    """Test the entry fails to set up with invalid credentials."""
     mock_client.login.return_value = False
     mock_config_entry.add_to_hass(hass)
 
@@ -60,9 +60,26 @@ async def test_setup_invalid_auth_starts_reauth(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
-    flows = hass.config_entries.flow.async_progress()
-    assert len(flows) == 1
-    assert flows[0]["context"]["source"] == "reauth"
+
+
+async def test_unavailable_when_relogin_is_rejected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the entities become unavailable if the device rejects the login."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_client.fetch_data.side_effect = ValueError("Expecting value")
+    mock_client.login.return_value = False
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(POWER_ENTITY).state == STATE_UNAVAILABLE
 
 
 async def test_relogin_when_session_expired(
