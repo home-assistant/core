@@ -1,0 +1,11 @@
+{
+  "statisticsProduction": {
+    "today": "5.0",
+    "total": "100.0"
+  },
+  "energy": {
+    "PVPanel": {
+      "power": 1500.0
+    }
+  }
+}

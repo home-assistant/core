@@ -1,0 +1,18 @@
+{
+  "list": [
+    {
+      "sn": "TEST_SN",
+      "modules": [
+        {
+          "plcSN": "TEST_SN_1",
+          "addr": 1,
+          "now": 750.0,
+          "todayPower": 2.5,
+          "totalPower": 50.0
+        }
+      ]
+    }
+  ],
+  "total_plc": 1,
+  "is_all": true
+}

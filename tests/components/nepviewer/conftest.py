@@ -15,7 +15,7 @@ from aionepviewer import (
     SiteOverview,
 )
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.components.nepviewer.const import DOMAIN
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
@@ -55,63 +55,10 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 def mock_nepviewer() -> Generator[MagicMock]:
     """Return a mock NepViewer client."""
 
-    mock_auth_data = AuthData(
-        {
-            "userInfo": {"uid": "test_uid", "email": "test@example.com"},
-            "tokenInfo": {"token": "test_token", "expiresAt": 9999999999},
-            "siteCount": 1,
-        }
+    device_overview = load_json_object_fixture(
+        "device_statistics_overview.json", DOMAIN
     )
-    mock_site = Site({"sid": "test_sid", "siteName": "Test Site"})
-    mock_device = Device(
-        {
-            "sid": "test_sid",
-            "sn": "TEST_SN",
-            "alias": "Test Device",
-            "modelName": "Test Model",
-            "CPUVersion": "1.0",
-            "WIFIVersion": "2.0",
-        }
-    )
-    mock_site_overview = SiteOverview(
-        {
-            "statisticsProduction": {"today": "5.0", "total": "100.0"},
-            "energy": {"PVPanel": {"power": 1500.0}},
-        }
-    )
-    mock_device_overview = DeviceStatisticsOverview(
-        {
-            "totalNow": 1500.0,
-            "lastUpdateTime": api_timestamp(LAST_REPORTED),
-            "production": {"today": "5.0", "total": "100.0"},
-        }
-    )
-    mock_site_modules = SiteModulesData(
-        {
-            "list": [
-                {
-                    "sn": "TEST_SN",
-                    "modules": [
-                        {
-                            "plcSN": "TEST_SN_1",
-                            "addr": 1,
-                            "now": 750.0,
-                            "todayPower": 2.5,
-                            "totalPower": 50.0,
-                        },
-                    ],
-                }
-            ],
-            "total_plc": 1,
-            "is_all": True,
-        }
-    )
-    mock_site_detail = SiteDetail(
-        {
-            "sid": "test_sid",
-            "timezone": "America/Sao_Paulo",
-        }
-    )
+    device_overview["lastUpdateTime"] = api_timestamp(LAST_REPORTED)
 
     with (
         patch(
@@ -120,11 +67,25 @@ def mock_nepviewer() -> Generator[MagicMock]:
         patch("homeassistant.components.nepviewer.config_flow.NepViewer", new=mock_cls),
     ):
         mock_client = mock_cls.return_value
-        mock_client.authenticate.return_value = mock_auth_data
-        mock_client.get_sites.return_value = [mock_site]
-        mock_client.get_devices.return_value = [mock_device]
-        mock_client.get_site_overview.return_value = mock_site_overview
-        mock_client.get_device_statistics_overview.return_value = mock_device_overview
-        mock_client.get_site_modules.return_value = mock_site_modules
-        mock_client.get_site_detail.return_value = mock_site_detail
+        mock_client.authenticate.return_value = AuthData(
+            load_json_object_fixture("auth.json", DOMAIN)
+        )
+        mock_client.get_sites.return_value = [
+            Site(load_json_object_fixture("site.json", DOMAIN))
+        ]
+        mock_client.get_devices.return_value = [
+            Device(load_json_object_fixture("device.json", DOMAIN))
+        ]
+        mock_client.get_site_overview.return_value = SiteOverview(
+            load_json_object_fixture("site_overview.json", DOMAIN)
+        )
+        mock_client.get_device_statistics_overview.return_value = (
+            DeviceStatisticsOverview(device_overview)
+        )
+        mock_client.get_site_modules.return_value = SiteModulesData(
+            load_json_object_fixture("site_modules.json", DOMAIN)
+        )
+        mock_client.get_site_detail.return_value = SiteDetail(
+            load_json_object_fixture("site_detail.json", DOMAIN)
+        )
         yield mock_client
