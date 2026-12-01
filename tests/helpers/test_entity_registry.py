@@ -5121,21 +5121,17 @@ async def test_has_entity_name_false_device_name_changes(
     updated2 = entity_registry.async_get(entry2.entity_id)
     assert updated2.name == "Brightness"
     assert er.async_get_full_entity_name(hass, updated2) == "Hue Brightness"
-    assert updated2.original_name_unprefixed is None
+    assert updated2.original_name_unprefixed == "Brightness"
 
     updated3 = entity_registry.async_get(entry3.entity_id)
     assert updated3.name == "My name"
-    assert updated3.original_name_unprefixed is None
+    assert updated3.original_name_unprefixed == "Brightness"
 
     updated4 = entity_registry.async_get(entry4.entity_id)
     assert updated4.name is None
     assert updated4.original_name_unprefixed is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="The registry strips only the user-set device name from legacy names",
-)
 async def test_has_entity_name_false_entity_added_after_user_renamed_device(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

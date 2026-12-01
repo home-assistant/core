@@ -551,16 +551,14 @@ def _async_get_full_entity_name(
         full_name = overridden_name
 
     else:
-        raw_device_name: str | None = None
+        device: dr.AnyDeviceEntry | None = None
         device_name: str | None = None
         parent_device_name: str | None = None
         if device_id is not None:
             device_registry = dr.async_get(hass)
             if (device := device_registry.async_get(device_id)) is not None:
-                raw_device_name = device.name_by_user or device.name
-
                 if not use_next_name_part or next_name_part is NextNamePart.DEVICE:
-                    device_name = raw_device_name
+                    device_name = device.name_by_user or device.name
                     if (
                         EntityNamePart.PARENT_DEVICE in parts
                         and isinstance(device, dr.ChildDeviceEntry)
@@ -602,7 +600,7 @@ def _async_get_full_entity_name(
         if entity_name is None:
             if original_name_unprefixed is Undefined:
                 original_name_unprefixed = (
-                    _async_strip_prefix_from_entity_name(original_name, raw_device_name)
+                    _async_strip_device_name_from_entity_name(original_name, device)
                     if not has_entity_name
                     else None
                 )
@@ -778,6 +776,21 @@ def _async_strip_prefix_from_entity_name(
     return new_name[0].upper() + new_name[1:]
 
 
+def _async_strip_device_name_from_entity_name(
+    entity_name: str | None, device: dr.AnyDeviceEntry | None
+) -> str | None:
+    """Strip the device name from an entity name."""
+    if device is None:
+        return None
+    if (
+        stripped := _async_strip_prefix_from_entity_name(
+            entity_name, device.name_by_user or device.name
+        )
+    ) is not None or not device.name_by_user:
+        return stripped
+    return _async_strip_prefix_from_entity_name(entity_name, device.name)
+
+
 @callback
 def _unprefix_original_name(
     hass: HomeAssistant,
@@ -789,11 +802,9 @@ def _unprefix_original_name(
     if has_entity_name or device_id is None:
         return None
 
-    if (device := dr.async_get(hass).async_get(device_id)) is None:
-        return None
-
-    device_name = device.name_by_user or device.name
-    return _async_strip_prefix_from_entity_name(original_name, device_name)
+    return _async_strip_device_name_from_entity_name(
+        original_name, dr.async_get(hass).async_get(device_id)
+    )
 
 
 @attr.s(frozen=True, slots=True)
@@ -1950,7 +1961,6 @@ class EntityRegistry(BaseRegistry):
             entities = async_entries_for_device(
                 self, event.data["device_id"], include_disabled_entities=True
             )
-            device_name = device.name_by_user or device.name
             for entity in entities:
                 name: str | Undefined | None = Undefined
                 original_name_unprefixed: str | Undefined | None = Undefined
@@ -1959,8 +1969,10 @@ class EntityRegistry(BaseRegistry):
                     # original name so the new device name is not prefixed twice.
                     if by_user and entity.name is None:
                         name = entity.original_name_unprefixed
-                    original_name_unprefixed = _async_strip_prefix_from_entity_name(
-                        entity.original_name, device_name
+                    original_name_unprefixed = (
+                        _async_strip_device_name_from_entity_name(
+                            entity.original_name, device
+                        )
                     )
 
                 self._async_update_entity(
