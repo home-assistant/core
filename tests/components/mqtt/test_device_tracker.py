@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 import logging
+from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -456,6 +458,99 @@ async def test_deprecated_state_topic_yaml_issue_details(
         "options": "`state_topic`, `payload_home`",
         "breaks_in_ha_version": "2027.7.0",
     }
+
+
+DEPRECATED_YAML_CONFIG = {
+    DOMAIN: {
+        device_tracker.DOMAIN: {
+            "name": "test",
+            "state_topic": "test-topic",
+            "payload_home": "home",
+        }
+    }
+}
+DEPRECATED_ISSUE_ID = "deprecated_device_tracker_state_topic_device_tracker.test"
+
+
+async def _reload_yaml(hass: HomeAssistant, config: dict[str, Any]) -> None:
+    with patch("homeassistant.config.load_yaml_config_file", return_value=config):
+        await hass.services.async_call(DOMAIN, "reload", {}, blocking=True)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("hass_config", [DEPRECATED_YAML_CONFIG])
+@pytest.mark.parametrize(
+    ("reload_config", "expected_issue_ids"),
+    [
+        pytest.param(
+            {
+                DOMAIN: {
+                    device_tracker.DOMAIN: {"name": "test", "state_topic": "test-topic"}
+                }
+            },
+            {DEPRECATED_ISSUE_ID},
+            id="unchanged",
+        ),
+        pytest.param(
+            {
+                DOMAIN: {
+                    device_tracker.DOMAIN: {
+                        "name": "test",
+                        "json_attributes_topic": "attributes-topic",
+                    }
+                }
+            },
+            set(),
+            id="migrated",
+        ),
+        pytest.param({DOMAIN: {}}, set(), id="removed"),
+        pytest.param(
+            {
+                DOMAIN: {
+                    device_tracker.DOMAIN: {
+                        "name": "renamed",
+                        "state_topic": "test-topic",
+                    }
+                }
+            },
+            {"deprecated_device_tracker_state_topic_device_tracker.renamed"},
+            id="renamed",
+        ),
+    ],
+)
+async def test_deprecated_state_topic_yaml_issue_refreshed_on_reload(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+    reload_config: dict[str, Any],
+    expected_issue_ids: set[str],
+) -> None:
+    """Test the repair issue follows the YAML config on a reload."""
+    await mqtt_mock_entry()
+    assert issue_registry.async_get_issue(DOMAIN, DEPRECATED_ISSUE_ID) is not None
+
+    await _reload_yaml(hass, reload_config)
+
+    assert {
+        issue_id for domain, issue_id in issue_registry.issues if domain == DOMAIN
+    } == expected_issue_ids
+
+
+@pytest.mark.parametrize("hass_config", [DEPRECATED_YAML_CONFIG])
+async def test_ignored_deprecated_state_topic_yaml_issue_kept_on_reload(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an ignored repair issue stays ignored when the tracker is unchanged."""
+    await mqtt_mock_entry()
+    ir.async_ignore_issue(hass, DOMAIN, DEPRECATED_ISSUE_ID, True)
+
+    await _reload_yaml(hass, DEPRECATED_YAML_CONFIG)
+
+    issue = issue_registry.async_get_issue(DOMAIN, DEPRECATED_ISSUE_ID)
+    assert issue is not None
+    assert issue.dismissed_version is not None
 
 
 async def test_discovery_update_from_state_topic_to_in_zones(

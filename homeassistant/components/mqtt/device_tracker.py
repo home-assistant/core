@@ -36,6 +36,7 @@ from .const import (
     CONF_JSON_ATTRS_TOPIC,
     CONF_PAYLOAD_RESET,
     CONF_STATE_TOPIC,
+    DEPRECATED_DEVICE_TRACKER_STATE_TOPIC_ISSUE_PREFIX,
     DOMAIN,
 )
 from .entity import MqttEntity, async_setup_entity_entry_helper
@@ -170,7 +171,9 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
                     DOCS_URL_IN_ZONES,
                 )
             return
-        issue_id = f"deprecated_device_tracker_state_topic_{self.entity_id}"
+        issue_id = (
+            f"{DEPRECATED_DEVICE_TRACKER_STATE_TOPIC_ISSUE_PREFIX}{self.entity_id}"
+        )
         if not deprecated_options:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             return
@@ -179,6 +182,7 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
             DOMAIN,
             issue_id,
             breaks_in_ha_version=STATE_TOPIC_BREAKS_IN_HA_VERSION,
+            config_entry_id=self._config_entry.entry_id,
             is_fixable=False,
             issue_domain=device_tracker.DOMAIN,
             learn_more_url=DOCS_URL_IN_ZONES,
