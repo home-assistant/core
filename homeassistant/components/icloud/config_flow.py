@@ -643,6 +643,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             assert self.api is not None
 
         if self._refresh_security_key_challenge:
+            challenged = False
             try:
                 await self.hass.async_add_executor_job(
                     partial(self.api.authenticate, force_refresh=True)
@@ -654,11 +655,16 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             ):
                 raise
             except PyiCloudException as error:
-                _LOGGER.error("Failed to start a new iCloud sign-in: %s", error)
-                return {"base": "security_key_failed"}
+                if not (
+                    isinstance(error, PyiCloudAPIResponseException)
+                    and is_2fa_status(error)
+                ):
+                    _LOGGER.error("Failed to start a new iCloud sign-in: %s", error)
+                    return {"base": "security_key_failed"}
+                challenged = True
             # The challenge it was forced for belonged to the old session.
-            self._forced_2fa = False
-            if not self.api.requires_2fa:
+            self._forced_2fa = challenged
+            if not challenged and not self.api.requires_2fa:
                 self._refresh_security_key_challenge = False
                 return {}
 

@@ -1805,6 +1805,33 @@ async def test_security_key_login_error(
     assert service_security_key.call_count == logins
 
 
+async def test_security_key_new_challenge_reported_as_2fa_status(
+    hass: HomeAssistant, service_security_key: MagicMock
+) -> None:
+    """Test a 2FA status while asking for a new challenge is still a challenge."""
+    api = service_security_key.return_value
+    confirm = api.confirm_security_key.side_effect
+    api.confirm_security_key.side_effect = _refuse
+    api.authenticate.side_effect = PyiCloudAPIResponseException(
+        "2FA required", AppleAuthError.TWO_FACTOR_REQUIRED
+    )
+
+    result = await _start_security_key_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    assert result["errors"] == {"base": "security_key_failed"}
+
+    api.confirm_security_key.side_effect = confirm
+    api.requires_2fa = False
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+
+
 async def test_security_key_unplugged_before_submit(
     hass: HomeAssistant, service_security_key: MagicMock
 ) -> None:
