@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.watercryst.coordinator import STATE_POLLING_INTERVAL
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -34,13 +34,13 @@ async def test_availability(
     mock_api_client: AsyncMock,
     advance_time: TriggerPollFunc,
 ) -> None:
-    """Test entities unavailability when device is offline."""
+    """Test entities unavailable when device is offline."""
     for online_status in (True, False, True):
         data = copy(mock_api_client.get_state.return_value)
-        data.online = online_status
         mock_api_client.get_state.return_value = data
+        data.online = online_status
 
         await advance_time(STATE_POLLING_INTERVAL)
 
-        for state in hass.states.async_all(domain_filter=Platform.SENSOR):
+        for state in hass.states.async_all():
             assert (state.state != STATE_UNAVAILABLE) is online_status
