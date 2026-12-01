@@ -80,6 +80,17 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_success")
+async def test_setup_default_monitored_conditions(hass: HomeAssistant) -> None:
+    """Test YAML without monitored conditions creates all sensors."""
+    assert await async_setup_component(
+        hass, "sensor", {"sensor": {"platform": "google_wifi"}}
+    )
+    await hass.async_block_till_done()
+
+    assert len(hass.states.async_all("sensor")) == len(MONITORED_CONDITIONS)
+
+
+@pytest.mark.usefixtures("mock_success")
 async def test_config_entry_setup_links_entities_to_device(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

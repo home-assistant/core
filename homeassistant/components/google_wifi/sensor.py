@@ -98,14 +98,9 @@ SENSOR_TYPES: dict[str, GoogleWifiSensorEntityDescription] = {
 
 SENSOR_KEYS: list[str] = [desc.key for desc in SENSOR_TYPES.values()]
 
-CONFIG_SCHEMA = probatio.Schema(
+PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
         probatio.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
-    }
-)
-
-PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(CONFIG_SCHEMA).extend(
-    {
         probatio.Optional(CONF_MONITORED_CONDITIONS, default=SENSOR_KEYS): probatio.All(
             probatio.EnsureList(), [probatio.In(SENSOR_KEYS)]
         ),

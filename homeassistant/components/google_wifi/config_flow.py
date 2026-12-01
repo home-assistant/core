@@ -9,20 +9,18 @@ import probatio
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_MONITORED_CONDITIONS, CONF_NAME
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN
-from .sensor import SENSOR_KEYS
+from .const import DEFAULT_NAME, DOMAIN
 
 USER_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
 
-async def _validate_host(flow: GoogleWifiConfigFlow, host: str) -> dict[str, str]:
+async def _validate_host(hass: HomeAssistant, host: str) -> dict[str, str]:
     """Validate the host."""
     try:
-        await GoogleWifiAPI(
-            host, sess=async_get_clientsession(flow.hass)
-        ).async_update()
+        await GoogleWifiAPI(host, sess=async_get_clientsession(hass)).async_update()
     except GoogleWifiClientError:
         return {"base": "cannot_connect"}
     except GoogleWifiDataValidationError:
@@ -43,9 +41,11 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host: str = user_input[CONF_HOST]
-            if (errors := await _validate_host(self, host)) == {}:
-                self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
-                return self.async_create_entry(title="Google Wifi", data=user_input)
+            self._async_abort_entries_match({CONF_HOST: host})
+            if not (errors := await _validate_host(self.hass, host)):
+                # Another flow may have added this host during validation
+                self._async_abort_entries_match({CONF_HOST: host})
+                return self.async_create_entry(title=DEFAULT_NAME, data=user_input)
 
         return self.async_show_form(
             step_id="user", data_schema=USER_SCHEMA, errors=errors
@@ -55,10 +55,12 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the reconfigure step."""
-        errors: dict = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
-            host = user_input[CONF_HOST]
-            if (errors := await _validate_host(self, host)) == {}:
+            host: str = user_input[CONF_HOST]
+            self._async_abort_entries_match({CONF_HOST: host})
+            if not (errors := await _validate_host(self.hass, host)):
+                # Another flow may have added this host during validation
                 self._async_abort_entries_match({CONF_HOST: host})
                 return self.async_update_reload_and_abort(
                     self._get_reconfigure_entry(),
@@ -66,18 +68,23 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
 
         return self.async_show_form(
-            step_id="reconfigure", data_schema=USER_SCHEMA, errors=errors
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                USER_SCHEMA, user_input or self._get_reconfigure_entry().data
+            ),
+            errors=errors,
         )
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Handle import of configuration from YAML."""
-        host = import_data[CONF_HOST]
-        name = import_data.get(CONF_NAME, "Google Wifi")
+        host: str = import_data[CONF_HOST]
+        name: str = import_data[CONF_NAME]
 
         self._async_abort_entries_match({CONF_HOST: host})
-        errors = await _validate_host(self, host)
+        errors = await _validate_host(self.hass, host)
         if errors and errors["base"] != "cannot_connect":
             return self.async_abort(reason=errors["base"])
+        # YAML platforms are set up concurrently
         self._async_abort_entries_match({CONF_HOST: host})
 
         return self.async_create_entry(
@@ -85,8 +92,6 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data={
                 CONF_HOST: host,
                 CONF_NAME: name,
-                CONF_MONITORED_CONDITIONS: import_data.get(
-                    CONF_MONITORED_CONDITIONS, SENSOR_KEYS
-                ),
+                CONF_MONITORED_CONDITIONS: import_data[CONF_MONITORED_CONDITIONS],
             },
         )

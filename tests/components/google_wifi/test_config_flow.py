@@ -1,19 +1,29 @@
 """Test the Google Wifi config flow."""
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
+from googlewifiapi.const import ENDPOINT
 from googlewifiapi.exception import GoogleWifiClientError, GoogleWifiDataValidationError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.google_wifi import CONF_HOST, DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
-from homeassistant.const import CONF_NAME
+from homeassistant.const import CONF_MONITORED_CONDITIONS, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .const import DEFAULT_RESPONSE
+
+IMPORT_DATA = {
+    CONF_HOST: "192.168.86.1",
+    CONF_NAME: "Test Wifi",
+    CONF_MONITORED_CONDITIONS: ["uptime"],
+}
+NEW_HOST = "192.168.86.2"
+NEW_RESOURCE_URL = f"http://{NEW_HOST}{ENDPOINT}"
 
 
 @pytest.mark.usefixtures("mock_success")
@@ -48,20 +58,12 @@ async def test_import(
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_IMPORT},
-        data={
-            CONF_HOST: "192.168.86.1",
-            CONF_NAME: "Test Wifi",
-            "monitored_conditions": ["uptime"],
-        },
+        data=IMPORT_DATA,
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Test Wifi"
-    assert result["data"] == {
-        CONF_HOST: "192.168.86.1",
-        CONF_NAME: "Test Wifi",
-        "monitored_conditions": ["uptime"],
-    }
+    assert result["data"] == IMPORT_DATA
     assert len(mock_setup_entry.mock_calls) == 1
 
 
@@ -78,12 +80,56 @@ async def test_import_already_configured(
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_IMPORT},
-            data={CONF_HOST: "192.168.86.1"},
+            data=IMPORT_DATA,
         )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     mock_update.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_import_concurrent_same_host(hass: HomeAssistant) -> None:
+    """Test concurrent imports of the same host create a single entry."""
+    with patch(
+        "homeassistant.components.google_wifi.config_flow.GoogleWifiAPI.async_update",
+        side_effect=asyncio.Barrier(2).wait,
+    ):
+        await asyncio.gather(
+            *(
+                hass.config_entries.flow.async_init(
+                    DOMAIN, context={"source": SOURCE_IMPORT}, data=IMPORT_DATA
+                )
+                for _ in range(2)
+            )
+        )
+
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_concurrent_same_host(hass: HomeAssistant) -> None:
+    """Test concurrent user flows for the same host create a single entry."""
+    flows = [
+        await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        for _ in range(2)
+    ]
+    with patch(
+        "homeassistant.components.google_wifi.config_flow.GoogleWifiAPI.async_update",
+        side_effect=asyncio.Barrier(2).wait,
+    ):
+        await asyncio.gather(
+            *(
+                hass.config_entries.flow.async_configure(
+                    flow["flow_id"], {CONF_HOST: "192.168.86.1"}
+                )
+                for flow in flows
+            )
+        )
+
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
 @pytest.mark.usefixtures("mock_success")
@@ -114,6 +160,7 @@ async def test_user_already_configured(
     [
         (GoogleWifiClientError(), "cannot_connect"),
         (GoogleWifiDataValidationError(), "unknown"),
+        (Exception(), "unknown"),
     ],
 )
 async def test_user_cannot_connect(
@@ -165,6 +212,12 @@ async def test_user_cannot_connect(
             "unknown",
             id="invalid_data",
         ),
+        pytest.param(
+            Exception(),
+            FlowResultType.ABORT,
+            "unknown",
+            id="unexpected_error",
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -182,80 +235,110 @@ async def test_import_cannot_connect(
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_IMPORT},
-            data={CONF_HOST: "192.168.86.1"},
+            data=IMPORT_DATA,
         )
 
     assert result["type"] is expected_result_type
     assert result.get("reason") == expected_reason
 
 
-@pytest.mark.parametrize(
-    (
-        "mock_device_response_with_optional_error",
-        "expected_result_type",
-        "expected_reason",
-        "expected_errors",
-        "expected_call_count",
-    ),
-    [
-        pytest.param(
-            {"response": DEFAULT_RESPONSE, "host": "192.168.86.2", "error": None},
-            FlowResultType.ABORT,
-            "reconfigure_successful",
-            {},
-            2,
-            id="normal_conditions",
-        ),
-        pytest.param(
-            {
-                "response": DEFAULT_RESPONSE,
-                "host": "192.168.86.2",
-                "error": GoogleWifiClientError(),
-            },
-            FlowResultType.FORM,
-            None,
-            {"base": "cannot_connect"},
-            1,
-            id="cannot_connect",
-        ),
-        pytest.param(
-            {
-                "response": DEFAULT_RESPONSE,
-                "host": "192.168.86.2",
-                "error": GoogleWifiDataValidationError(),
-            },
-            FlowResultType.FORM,
-            None,
-            {"base": "unknown"},
-            1,
-            id="unknown_error",
-        ),
-    ],
-    indirect=["mock_device_response_with_optional_error"],
-)
-@pytest.mark.usefixtures("mock_unreachable")
-async def test_reconfigure(
+async def test_reconfigure_success(
     hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    expected_result_type: FlowResultType,
-    expected_reason: str | None,
-    expected_errors: dict[str, str],
-    expected_call_count: int,
-    mock_device_response_with_optional_error: AiohttpClientMocker,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test reconfigure flow."""
+    """Test successful reconfiguration."""
+    aioclient_mock.get(NEW_RESOURCE_URL, json=DEFAULT_RESPONSE)
     mock_config_entry.add_to_hass(hass)
     result = await mock_config_entry.start_reconfigure_flow(hass)
+
     assert result["type"] is FlowResultType.FORM
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_HOST)
+        == "192.168.86.1"
+    )
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_HOST: "192.168.86.2"},
+        result["flow_id"], {CONF_HOST: NEW_HOST}
     )
 
-    assert result["type"] is expected_result_type
-    assert result.get("reason") == expected_reason
-    assert result.get("errors", {}) == expected_errors
-    assert (
-        len(mock_device_response_with_optional_error.mock_calls) == expected_call_count
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_HOST] == NEW_HOST
+    await hass.async_block_till_done()
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_success")
+async def test_reconfigure_same_host(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reconfiguring an entry to its current host succeeds."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "192.168.86.1"}
     )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected_error"),
+    [
+        pytest.param(GoogleWifiClientError(), "cannot_connect", id="cannot_connect"),
+        pytest.param(GoogleWifiDataValidationError(), "unknown", id="invalid_data"),
+        pytest.param(Exception(), "unknown", id="unexpected_error"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_error_recovery(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    exception: Exception,
+    expected_error: str,
+) -> None:
+    """Test reconfiguration can be retried after validation errors."""
+    aioclient_mock.get(NEW_RESOURCE_URL, exc=exception)
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: NEW_HOST}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": expected_error}
+    assert mock_config_entry.data[CONF_HOST] == "192.168.86.1"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(NEW_RESOURCE_URL, json=DEFAULT_RESPONSE)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: NEW_HOST}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_HOST] == NEW_HOST
+
+
+async def test_reconfigure_already_configured(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfiguring to a host used by another entry aborts."""
+    mock_config_entry.add_to_hass(hass)
+    MockConfigEntry(domain=DOMAIN, data={CONF_HOST: NEW_HOST}).add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: NEW_HOST}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "192.168.86.1"
