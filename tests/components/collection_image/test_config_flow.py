@@ -17,6 +17,7 @@ from .const import (
     MOCK_MEDIA_DIR_URI_2,
     MOCK_MEDIA_DIR_URI_BROWSE_ERROR,
     MOCK_MEDIA_DIR_URI_EMPTY,
+    MOCK_MEDIA_IMAGE_URI_1,
 )
 from .helpers import data_from_uri
 
@@ -30,6 +31,9 @@ TEST_TIME_NEXT = "2026-09-12T07:30:00+00:00"
         ([MOCK_MEDIA_DIR_URI_1], "My pictures collection"),
         ([MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2], "My pictures collection"),
         ([MOCK_MEDIA_DIR_URI_2, MOCK_MEDIA_DIR_URI_1], "Three pictures collection"),
+        ([MOCK_MEDIA_IMAGE_URI_1], "Unnamed collection"),
+        ([MOCK_MEDIA_IMAGE_URI_1, MOCK_MEDIA_DIR_URI_2], "Three pictures collection"),
+        ([MOCK_MEDIA_IMAGE_URI_1, MOCK_MEDIA_DIR_URI_EMPTY], "Unnamed collection"),
     ],
 )
 @pytest.mark.usefixtures("mock_media_source")

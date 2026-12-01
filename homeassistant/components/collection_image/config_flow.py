@@ -18,7 +18,7 @@ IMAGE_MEDIA_URI = f"{URI_SCHEME}{IMAGE_DOMAIN}"
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_MEDIA): MediaSelector(
-            {"accept": ["directory"], "multiple": True}
+            {"accept": ["directory", "image/*"], "multiple": True}
         ),
     }
 )
@@ -28,10 +28,11 @@ async def _async_validate_media(
     hass: HomeAssistant,
     user_input: dict[str, Any],
 ) -> tuple[str | None, dict[str, str], dict[str, str]]:
-    """Validate selected directories and return title and form errors."""
+    """Validate selected directories and images and return title and form errors."""
     errors: dict[str, str] = {}
     placeholders: dict[str, str] = {}
     found_pictures = False
+    found_image_pick = False
     title = "Unnamed collection"
 
     for user_media in user_input[CONF_MEDIA]:
@@ -39,6 +40,11 @@ async def _async_validate_media(
             errors[CONF_MEDIA] = "invalid_selection"
             placeholders["error"] = IMAGE_MEDIA_URI
             break
+
+        # Media sources cannot browse a single image.
+        if user_media.get("media_content_type", "").startswith("image/"):
+            found_image_pick = True
+            continue
 
         try:
             browse = await async_browse_media(
@@ -59,7 +65,7 @@ async def _async_validate_media(
             if browse.title:
                 title = f"{browse.title} collection"
 
-    if not errors and not found_pictures:
+    if not errors and not found_pictures and not found_image_pick:
         errors[CONF_MEDIA] = "selected_media_no_images"
 
     return (title if not errors else None), errors, placeholders
