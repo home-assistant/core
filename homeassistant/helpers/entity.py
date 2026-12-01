@@ -59,6 +59,7 @@ from homeassistant.util.async_ import wait_shared_future
 from homeassistant.util.frozen_dataclass_compat import FrozenOrThawed
 
 from . import device_registry as dr, entity_registry as er
+from .deprecation import check_if_deprecated_constant
 from .device_registry import ChildDeviceInfo, DeviceInfo, EventDeviceRegistryUpdatedData
 from .event import (
     async_track_device_registry_updated_event,
@@ -67,7 +68,12 @@ from .event import (
 from .frame import report_non_thread_safe_operation, report_usage
 from .group import Group
 from .singleton import singleton
-from .typing import StateType, Undefined
+from .typing import (
+    _DEPRECATED_UNDEFINED,  # noqa: F401
+    StateType,
+    Undefined,
+    _DEPRECATED_UndefinedType,  # noqa: F401
+)
 
 timer = time.time
 
@@ -1980,3 +1986,7 @@ class ToggleEntity(
             await self.async_turn_off(**kwargs)
         else:
             await self.async_turn_on(**kwargs)
+
+
+# This can be removed if no deprecated aliases are in this module anymore
+__getattr__ = ft.partial(check_if_deprecated_constant, module_globals=globals())

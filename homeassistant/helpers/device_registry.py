@@ -7,7 +7,7 @@ import copy
 from dataclasses import KW_ONLY, MISSING, Field, dataclass, fields as dataclass_fields
 from datetime import datetime
 from enum import StrEnum
-from functools import lru_cache
+from functools import lru_cache, partial
 import logging
 from operator import attrgetter
 import os
@@ -47,6 +47,7 @@ from homeassistant.util.json import format_unserializable_data
 
 from . import frame, storage, translation
 from .debounce import Debouncer
+from .deprecation import check_if_deprecated_constant
 from .frame import (
     MissingIntegrationFrame,
     ReportBehavior,
@@ -61,7 +62,11 @@ from .json import (
     json_fragment,
 )
 from .registry import BaseRegistry, BaseRegistryItems, NextNamePart, RegistryIndexType
-from .typing import Undefined
+from .typing import (
+    _DEPRECATED_UNDEFINED,  # noqa: F401
+    Undefined,
+    _DEPRECATED_UndefinedType,  # noqa: F401
+)
 
 if TYPE_CHECKING:
     # mypy cannot workout _cache Protocol with attrs
@@ -5347,3 +5352,7 @@ def async_setup_cleanup(hass: HomeAssistant, dev_reg: DeviceRegistry) -> None:
         debounced_cleanup.async_cancel()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_homeassistant_stop)
+
+
+# This can be removed if no deprecated aliases are in this module anymore
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())

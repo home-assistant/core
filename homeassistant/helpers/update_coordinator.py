@@ -38,7 +38,12 @@ from homeassistant.util.dt import utcnow
 
 from . import entity, event
 from .debounce import Debouncer
-from .typing import Undefined
+from .deprecation import check_if_deprecated_constant
+from .typing import (
+    _DEPRECATED_UNDEFINED,  # noqa: F401
+    Undefined,
+    _DEPRECATED_UndefinedType,  # noqa: F401
+)
 
 REQUEST_REFRESH_DEFAULT_COOLDOWN = 10
 REQUEST_REFRESH_DEFAULT_IMMEDIATE = True
@@ -797,3 +802,7 @@ class CoordinatorEntity[
             return
 
         await self.coordinator.async_request_refresh()
+
+
+# This can be removed if no deprecated aliases are in this module anymore
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
