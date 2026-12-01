@@ -122,7 +122,6 @@ SENSORS: tuple[WaviotSensorEntityDescription, ...] = (
         translation_key="charger_state",
         device_class=SensorDeviceClass.ENUM,
         options=[*dict.fromkeys([*EVSE_STATE_KEYS.values(), "unknown"])],
-        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda status: evse_state_key(status["state"]),
     ),
     WaviotSensorEntityDescription(
