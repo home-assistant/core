@@ -98,10 +98,17 @@ async def test_restore_timers(
 
 @pytest.mark.freeze_time(NOW)
 async def test_restore_overdue_timer(hass: HomeAssistant) -> None:
-    """Test a timer that ran out a while ago is archived without an event."""
+    """Test a timer that ran out long ago is archived without an event."""
     entity, events = await _setup(
         hass,
-        [_stored("overdue", "active", finishes_at="2026-11-25T11:58:00+00:00")],
+        [
+            _stored(
+                "overdue",
+                "active",
+                created_at="2026-11-25T11:20:00+00:00",
+                finishes_at="2026-11-25T11:44:59+00:00",
+            )
+        ],
     )
 
     assert hass.states.get(TEST_ENTITY_ID).state == "0"
@@ -109,8 +116,25 @@ async def test_restore_overdue_timer(hass: HomeAssistant) -> None:
     assert timer.status == TimerStatus.FINISHED
     assert timer.finishes_at is None
     # When it ran out, not when it was restored
-    assert timer.ended_at == dt_util.parse_datetime("2026-11-25T11:58:00+00:00")
+    assert timer.ended_at == dt_util.parse_datetime("2026-11-25T11:44:59+00:00")
     assert events == []
+
+
+@pytest.mark.freeze_time(NOW)
+async def test_restore_timer_that_ran_out_a_while_ago(hass: HomeAssistant) -> None:
+    """Test a timer that ran out within LATE_FINISH finishes late, with its event."""
+    entity, events = await _setup(
+        hass,
+        [_stored("late", "active", finishes_at="2026-11-25T11:45:00+00:00")],
+    )
+    await hass.async_block_till_done()
+
+    assert [(event.event_type, event.item.timer_id) for event in events] == [
+        (TimerListEventType.FINISHED, "late")
+    ]
+    (timer,) = entity.timers
+    assert timer.status == TimerStatus.FINISHED
+    assert hass.states.get(TEST_ENTITY_ID).state == "0"
 
 
 @pytest.mark.freeze_time(NOW)

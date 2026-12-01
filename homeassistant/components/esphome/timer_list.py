@@ -1,6 +1,5 @@
 """Timer lists for ESPHome voice satellites."""
 
-from datetime import timedelta
 import logging
 import math
 from typing import TYPE_CHECKING, Any, override
@@ -8,6 +7,7 @@ from typing import TYPE_CHECKING, Any, override
 from aioesphomeapi import APIConnectionError, VoiceAssistantTimerEventType
 
 from homeassistant.components.timer_list import (
+    LATE_FINISH,
     RestoreTimerListEntity,
     TimerListEvent,
     TimerListEventType,
@@ -25,10 +25,6 @@ from .entry_data import ESPHomeConfigEntry, RuntimeEntryData
 _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
-
-# How long after it ran out a timer the device missed still rings once the
-# device is back; one that ran out longer ago is dropped without a ring.
-LATE_FINISH = timedelta(minutes=15)
 
 # The firmware has a single event for every change to a running timer.
 _TIMER_EVENT_TYPES: dict[TimerListEventType, VoiceAssistantTimerEventType] = {

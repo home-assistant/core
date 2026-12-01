@@ -262,19 +262,24 @@ class TimerListExtraStoredData(ExtraStoredData):
         return {**self.extra, "timers": self.timers}
 
 
-RESTORED_LATE_FINISH = timedelta(minutes=1)
-"""How long after its finish time a restored timer still finishes normally."""
+LATE_FINISH = timedelta(minutes=15)
+"""How long after its finish time a timer that was missed still finishes.
+
+A timer that ran out while its list was not set up, or while the device that
+rings it was away, finishes late within this time, so it still goes off. One
+that ran out longer ago is archived without ringing: acting on a timer long
+after it ran out, for example by ringing at night, is more surprising than not
+acting at all.
+"""
 
 
 class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
     """An in-memory timer list that keeps its timers across restarts and reloads.
 
     An active timer that should have finished while the list was not set up
-    finishes as soon as it is restored when that was a moment ago, as with a
-    reload, and is archived as ``finished`` at the time it should have
-    finished, without an event, when it was longer ago: acting on a timer long
-    after it ran out, for example by ringing, is more surprising than not
-    acting at all.
+    finishes as soon as it is restored, with its event, when that was at most
+    ``LATE_FINISH`` ago, and is archived as ``finished`` at the time it should
+    have finished, without an event, when it was longer ago.
     """
 
     @property
@@ -311,9 +316,9 @@ class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
             self._timers[timer.timer_id] = timer
             if timer.status != TimerStatus.ACTIVE or timer.finishes_at is None:
                 continue
-            if timer.finishes_at > now - RESTORED_LATE_FINISH:
-                # Finishes when it should, or right away if that was a moment
-                # ago, with the event it would have had
+            if timer.finishes_at >= now - LATE_FINISH:
+                # Finishes when it should, or right away and late, with the
+                # event it would have had
                 self._schedule(timer, timer.finishes_at)
                 continue
             timer.status = TimerStatus.FINISHED

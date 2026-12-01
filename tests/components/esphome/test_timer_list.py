@@ -603,6 +603,12 @@ async def test_timers_restored_after_restart(
                             "overdue", "active", finishes_at="2026-11-25T11:58:00+00:00"
                         ),
                         stored(
+                            "long overdue",
+                            "active",
+                            created_at="2026-11-25T11:20:00+00:00",
+                            finishes_at="2026-11-25T11:35:00+00:00",
+                        ),
+                        stored(
                             "archived",
                             "cancelled",
                             ended_at="2026-11-25T11:55:00+00:00",
@@ -612,6 +618,7 @@ async def test_timers_restored_after_restart(
                         "running": "running",
                         "paused": "paused",
                         "overdue": "overdue",
+                        "long overdue": "long overdue",
                     },
                 },
             )
@@ -627,10 +634,13 @@ async def test_timers_restored_after_restart(
     assert _timer_list_entity_id(hass, device) == "timer_list.test_timers"
     assert hass.states.get("timer_list.test_timers").state == "1"
     assert mock_client.send_voice_assistant_timer_event.mock_calls == [
-        # Ran out while Home Assistant was stopped, a little while ago: rings late
-        call(FINISHED, "overdue", "overdue", 900, 0, False),
+        # Ran out long before the restart ended: dropped without ringing
+        call(CANCELLED, "long overdue", "long overdue", 0, 0, False),
         call(UPDATED, "running", "running", 900, 300, True),
         call(UPDATED, "paused", "paused", 900, 120, False),
+        # Ran out a little while ago: finishes late, so it rings
+        call(UPDATED, "overdue", "overdue", 900, 0, True),
+        call(FINISHED, "overdue", "overdue", 900, 0, False),
     ]
 
 
