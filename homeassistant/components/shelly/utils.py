@@ -1116,8 +1116,9 @@ def async_migrate_rpc_ircode_unique_ids(
         entity_entry.domain == BUTTON_DOMAIN
         and entity_entry.unique_id.endswith("-ircode")
         and (key := entity_entry.unique_id.split("-")[-2]) in status
+        and (uid := status[key]["uid"]) is not None
     ):
-        new_unique_id = f"{entity_entry.unique_id}-{status[key]['uid']}"
+        new_unique_id = f"{entity_entry.unique_id}-{uid}"
         LOGGER.debug(
             "Migrating unique_id for %s entity from [%s] to [%s]",
             entity_entry.entity_id,

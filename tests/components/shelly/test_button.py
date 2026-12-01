@@ -349,16 +349,29 @@ async def test_rpc_remove_virtual_button_when_orphaned(
     assert not entry
 
 
+@pytest.mark.parametrize(
+    ("uid", "expected_unique_id"),
+    [
+        ("uid200", "123456789ABC-ircode:200-ircode-uid200"),
+        (None, "123456789ABC-ircode:200-ircode"),
+    ],
+)
 async def test_rpc_ircode_button_unique_id_migration(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
     device_registry: DeviceRegistry,
     mock_rpc_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
+    uid: str | None,
+    expected_unique_id: str,
 ) -> None:
     """Test IR code button unique_id migration to include the uid."""
     monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
-    monkeypatch.setattr(mock_rpc_device, "status", IRCODE_STATUS)
+    monkeypatch.setattr(
+        mock_rpc_device,
+        "status",
+        {**IRCODE_STATUS, "ircode:200": {"id": 200, "uid": uid}},
+    )
 
     config_entry = await init_integration(hass, 4, skip_setup=True)
     device_entry = register_device(device_registry, config_entry)
@@ -375,14 +388,11 @@ async def test_rpc_ircode_button_unique_id_migration(
     await hass.async_block_till_done()
 
     assert (entry := entity_registry.async_get(entity_id))
-    assert entry.unique_id == "123456789ABC-ircode:200-ircode-uid200"
-    ircode_unique_ids = [
-        e.unique_id
-        for e in entity_registry.entities.values()
-        if "-ircode:" in e.unique_id
+    assert entry.unique_id == expected_unique_id
+    ircode_entries = [
+        e for e in entity_registry.entities.values() if "-ircode:" in e.unique_id
     ]
-    assert len(ircode_unique_ids) == 4
-    assert "123456789ABC-ircode:200-ircode" not in ircode_unique_ids
+    assert len(ircode_entries) == 4
 
 
 async def test_wall_display_virtual_button(
