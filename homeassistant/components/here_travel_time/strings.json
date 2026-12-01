@@ -75,7 +75,7 @@
   },
   "exceptions": {
     "invalid_auth": {
-      "message": "HERE rejected the API key"
+      "message": "[%key:common::config_flow::error::invalid_auth%]"
     }
   },
   "issues": {
