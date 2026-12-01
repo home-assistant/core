@@ -33,10 +33,9 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.frame import IntegrationFrame
 import homeassistant.helpers.issue_registry as ir
-
-from .common import MockFixFlowNextFlowRepairsFlow
 
 
 @pytest.fixture(autouse=True)
@@ -51,8 +50,6 @@ async def mock_repairs_integration(hass: HomeAssistant) -> None:
     ) -> RepairsFlow:
         if issue_id == "context_issue":
             return MockFixFlowContext()
-        if issue_id in ("repairs_flow_issue", "repairs_flow_issue_fail"):
-            return MockFixFlowNextFlowRepairsFlow()
         if issue_id == "issue_1":
             return ConfirmRepairFlow()
         return MockFixFlowNextFlow()
@@ -181,7 +178,9 @@ class MockFixFlowNextFlow(RepairsFlow):
         (FlowType.CONFIG_SUBENTRIES_FLOW, ["fake_integration"]),
     ],
 )
-async def test_fix_issue_next_flow(hass: HomeAssistant, flow_type: FlowType) -> None:
+async def test_fix_issue_next_flow(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, flow_type: FlowType
+) -> None:
     """Test that that a repair flow can refer to an options/subentries flow."""
     assert await async_setup_component(hass, DOMAIN, {})
 
@@ -218,6 +217,8 @@ async def test_fix_issue_next_flow(hass: HomeAssistant, flow_type: FlowType) -> 
 
     assert next_flow_type is flow_type
     assert mock_entry == flow["result"]
+    assert flow["type"] == FlowResultType.CREATE_ENTRY
+    assert issue_registry.async_get_issue("fake_integration", flow_type) is None
 
 
 @pytest.mark.parametrize(

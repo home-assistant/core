@@ -42,8 +42,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
-from .common import MockFixFlowNextFlowRepairsFlow
-
 DEFAULT_ISSUES = [
     {
         "breaks_in_ha_version": "2022.9",
@@ -148,6 +146,39 @@ class MockFixFlowAbort(RepairsFlow):
     ) -> RepairsFlowResult:
         """Handle the first step of a fix flow."""
         return self.async_abort(reason="not_given")
+
+
+class MockFixFlowNextFlowRepairsFlow(RepairsFlow):
+    """Mock RepairsFlow for testing repairs flow that continue in other repairs flows."""
+
+    _step_confirm_call_count = 0
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None
+    ) -> RepairsFlowResult:
+        """Start a flow."""
+        return await self.async_step_confirm(None)
+
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None
+    ) -> RepairsFlowResult:
+        """Complete the mock repairs flow."""
+        if user_input is not None or self._step_confirm_call_count > 0:
+            repairs = repairs_flow_manager(self.hass)
+            next_flow = await repairs.async_init(
+                "fake_integration", context={"issue_id": "issue_1"}
+            )
+            if self.issue_id == "repairs_flow_issue_removed":
+                ir.async_delete_issue(self.hass, "fake_integration", "issue_1")
+            return self.async_abort(
+                reason="next_flow",
+                next_flow=(FlowType.REPAIRS_FLOW, next_flow["flow_id"]),
+            )
+        self._step_confirm_call_count += 1  # Allow a GET to run block above
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=probatio.Schema({}),
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -665,6 +696,12 @@ async def test_fix_issue_next_flow_repair_flow(
         "translation_key": issue.translation_key,
         "translation_placeholders": issue.translation_placeholders,
     }
+    assert data["type"] == data_entry_flow.FlowResultType.ABORT
+    assert data["reason"] == "next_flow"
+    assert (
+        issue_registry.async_get_issue("fake_integration", "repairs_flow_issue")
+        is not None
+    )
 
 
 @pytest.mark.parametrize(
