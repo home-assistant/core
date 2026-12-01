@@ -36,6 +36,6 @@ class WebOsTvServiceArgument(StrEnum):
     SOUND_OUTPUT = "sound_output"
 
 
-DEFAULT_HIDE_SKIPPED_CHANNELS = True
+DEFAULT_HIDE_SKIPPED_CHANNELS = False
 
 LIVE_TV_APP_ID = "com.webos.app.livetv"

@@ -750,7 +750,9 @@ SKIPPED_CHANNELS = [
 @pytest.mark.parametrize(
     ("options", "browse_ids", "played_id"),
     [
-        pytest.param({}, ["ch_shown"], "ch_shown", id="hidden_by_default"),
+        pytest.param(
+            {}, ["ch_skipped", "ch_shown"], "ch_skipped", id="shown_by_default"
+        ),
         pytest.param(
             {CONF_HIDE_SKIPPED_CHANNELS: True}, ["ch_shown"], "ch_shown", id="hidden"
         ),
