@@ -1,12 +1,13 @@
 """Support for Genius Hub climate devices."""
 
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.climate import (
     PRESET_ACTIVITY,
     PRESET_BOOST,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -112,3 +113,8 @@ class GeniusClimateZone(GeniusHeatingZone, ClimateEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set a new preset mode."""
         await self._zone.set_mode(HA_PRESET_TO_GH.get(preset_mode, "timer"))
+
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Set a new target temperature for this zone."""
+        await self._async_set_override(kwargs[ClimateServiceArgument.TEMPERATURE])

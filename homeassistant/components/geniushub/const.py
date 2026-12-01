@@ -7,8 +7,6 @@ from homeassistant.const import Platform
 
 DOMAIN = "geniushub"
 
-ATTR_DURATION = "duration"
-
 SCAN_INTERVAL = timedelta(seconds=60)
 
 SENSOR_PREFIX = "Genius"

@@ -3,12 +3,12 @@
 from datetime import datetime, timedelta
 from typing import Any, override
 
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTR_DURATION, DOMAIN, GeniusHubService, GeniusHubServiceArgument
+from .const import DOMAIN, GeniusHubService, GeniusHubServiceArgument
 
 # temperature is repeated here, as it gives access to high-precision temps
 GH_ZONE_ATTRS = ["mode", "temperature", "type", "occupied", "override"]
@@ -171,8 +171,6 @@ class GeniusHeatingZone(GeniusZone):
         """Return the unit of measurement used by the zone."""
         return UnitOfTemperature.CELSIUS
 
-    async def async_set_temperature(self, **kwargs) -> None:
-        """Set a new target temperature for this zone."""
-        await self._zone.set_override(
-            kwargs[ATTR_TEMPERATURE], kwargs.get(ATTR_DURATION, 3600)
-        )
+    async def _async_set_override(self, temperature: float) -> None:
+        """Override the target temperature of this zone for an hour."""
+        await self._zone.set_override(temperature, 3600)

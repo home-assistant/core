@@ -1,10 +1,11 @@
 """Support for Genius Hub water_heater devices."""
 
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
 from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
@@ -80,3 +81,8 @@ class GeniusWaterHeater(GeniusHeatingZone, WaterHeaterEntity):
     async def async_set_operation_mode(self, operation_mode: str) -> None:
         """Set a new operation mode for this boiler."""
         await self._zone.set_mode(HA_OPMODE_TO_GH[operation_mode])
+
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Set a new target temperature for this zone."""
+        await self._async_set_override(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
