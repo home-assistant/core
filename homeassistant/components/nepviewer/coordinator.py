@@ -105,7 +105,13 @@ class NepViewerCoordinator(DataUpdateCoordinator[NepViewerData]):
             self.sites = await self._client.get_sites()
             self.devices = await self._client.get_devices()
 
+    @override
+    async def _async_update_data(self) -> NepViewerData:
+        """Fetch current overview data for all sites and devices."""
+        with _translate_errors():
             for site in self.sites:
+                if site.sid in self.site_details:
+                    continue
                 try:
                     detail = await self._client.get_site_detail(site.sid)
                 except NepConnectionError, NepApiError:
@@ -116,10 +122,6 @@ class NepViewerCoordinator(DataUpdateCoordinator[NepViewerData]):
                         detail.timezone
                     )
 
-    @override
-    async def _async_update_data(self) -> NepViewerData:
-        """Fetch current overview data for all sites and devices."""
-        with _translate_errors():
             site_overviews = {
                 site.sid: await self._client.get_site_overview(site.sid)
                 for site in self.sites

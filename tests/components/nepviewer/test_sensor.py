@@ -241,3 +241,25 @@ async def test_unknown_last_reported(
 
     assert hass.states.get(LAST_REPORTED_ENTITY_ID).state == STATE_UNKNOWN
     assert hass.states.get(DEVICE_ENTITY_ID).state == "1500.0"
+
+
+async def test_site_detail_retried(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nepviewer: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a site detail that failed to load is fetched on later updates."""
+    mock_nepviewer.get_site_detail.side_effect = NepConnectionError
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(LAST_REPORTED_ENTITY_ID).state == STATE_UNKNOWN
+
+    mock_nepviewer.get_site_detail.side_effect = None
+    for _ in range(2):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert hass.states.get(LAST_REPORTED_ENTITY_ID).state == LAST_REPORTED.isoformat()
+    assert mock_nepviewer.get_site_detail.call_count == 2
