@@ -33,7 +33,6 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowError, FlowResultType
 from homeassistant.helpers.frame import IntegrationFrame
 import homeassistant.helpers.issue_registry as ir
 
@@ -219,60 +218,6 @@ async def test_fix_issue_next_flow(hass: HomeAssistant, flow_type: FlowType) -> 
 
     assert next_flow_type is flow_type
     assert mock_entry == flow["result"]
-
-
-@pytest.mark.parametrize(
-    ("ignore_translations_for_mock_domains"),
-    [
-        ["fake_integration"],
-    ],
-)
-async def test_fix_issue_next_flow_missing_issue(hass: HomeAssistant) -> None:
-    """Test repairs flow error handling of issue removal after flow start."""
-    assert await async_setup_component(hass, DOMAIN, {})
-
-    repairs_issue = {
-        "domain": "fake_integration",
-        "issue_id": "repairs_flow_issue",
-        "severity": ir.IssueSeverity.ERROR,
-        "translation_key": "fake_key",
-        "is_fixable": True,
-    }
-    issue_1 = {
-        "domain": "fake_integration",
-        "issue_id": "issue_1",
-        "severity": ir.IssueSeverity.ERROR,
-        "translation_key": "fake_key",
-        "is_fixable": True,
-    }
-
-    ir.async_create_issue(
-        hass, **repairs_issue | {"issue_id": "repairs_flow_issue_fail"}
-    )
-    ir.async_create_issue(hass, **issue_1)
-
-    flow_mgr = repairs_flow_manager(hass)
-    result = await flow_mgr.async_init(
-        "fake_integration", context={"issue_id": "repairs_flow_issue_fail"}
-    )
-
-    assert result["type"] == FlowResultType.FORM
-    with pytest.raises(FlowError) as exc:
-        await flow_mgr.async_configure(result["flow_id"], {"remove_issue": True})
-    assert str(exc.value) == "issue issue_1 does not exist"
-    flow_mgr.async_abort(result["flow_id"])
-
-    ir.async_create_issue(hass, **repairs_issue)
-    ir.async_create_issue(hass, **issue_1)
-    issue = ir.async_get(hass).async_get_issue("fake_integration", "issue_1")
-    assert issue
-    result = await flow_mgr.async_init(
-        "fake_integration", context={"issue_id": "repairs_flow_issue"}
-    )
-    result = await flow_mgr.async_configure(result["flow_id"], {})
-    assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["next_flow"]
-    assert result["result"].issue_id == "issue_1"
 
 
 @pytest.mark.parametrize(
