@@ -38,11 +38,12 @@ IRCODE_CONFIG = {
     "irdevice:200": {"id": 200, "name": "Fan"},
     "irdevice:201": {"id": 201, "name": "Light"},
 }
+IRCODE_200_UID = "9985fb6e-d805-4ebe-a4fa-12af2541aee5"
 IRCODE_STATUS = {
-    "ircode:200": {"id": 200, "uid": "uid200"},
-    "ircode:201": {"id": 201, "uid": "uid201"},
-    "ircode:202": {"id": 202, "uid": "uid202"},
-    "ircode:203": {"id": 203, "uid": "uid203"},
+    "ircode:200": {"id": 200, "uid": IRCODE_200_UID},
+    "ircode:201": {"id": 201, "uid": "3f1c2a7e-5b4d-4c8a-9e60-1d2b7a9c4f01"},
+    "ircode:202": {"id": 202, "uid": "b7d04e12-8a3f-4f65-a1c9-6e5d2c8b3a02"},
+    "ircode:203": {"id": 203, "uid": "c21a9f48-e6b7-4d03-8f15-9a4e7b6d5c03"},
     "irdevice:200": {"id": 200},
     "irdevice:201": {"id": 201},
 }
@@ -352,7 +353,7 @@ async def test_rpc_remove_virtual_button_when_orphaned(
 @pytest.mark.parametrize(
     ("uid", "expected_unique_id"),
     [
-        ("uid200", "123456789ABC-ircode:200-ircode-uid200"),
+        (IRCODE_200_UID, f"123456789ABC-ircode:200-ircode-{IRCODE_200_UID}"),
         (None, "123456789ABC-ircode:200-ircode"),
     ],
 )
@@ -412,7 +413,7 @@ async def test_rpc_ircode_button_stale_uid_removed(
         hass,
         BUTTON_DOMAIN,
         "test_name_fan_speed_1_old",
-        "ircode:200-ircode-olduid",
+        "ircode:200-ircode-5a8e3c91-2f7b-4d16-b0a4-7c9e1d3f8b04",
         config_entry,
         device_id=device_entry.id,
     )
@@ -422,12 +423,14 @@ async def test_rpc_ircode_button_stale_uid_removed(
 
     assert (
         entity_registry.async_get_entity_id(
-            BUTTON_DOMAIN, DOMAIN, "123456789ABC-ircode:200-ircode-olduid"
+            BUTTON_DOMAIN,
+            DOMAIN,
+            "123456789ABC-ircode:200-ircode-5a8e3c91-2f7b-4d16-b0a4-7c9e1d3f8b04",
         )
         is None
     )
     assert entity_registry.async_get_entity_id(
-        BUTTON_DOMAIN, DOMAIN, "123456789ABC-ircode:200-ircode-uid200"
+        BUTTON_DOMAIN, DOMAIN, f"123456789ABC-ircode:200-ircode-{IRCODE_200_UID}"
     )
     ircode_entries = [
         e for e in entity_registry.entities.values() if "-ircode:" in e.unique_id
@@ -635,7 +638,7 @@ async def test_rpc_ircode_button_no_custom_name(
         mock_rpc_device,
         "status",
         {
-            "ircode:20": {"id": 20, "uid": "uid20"},
+            "ircode:20": {"id": 20, "uid": "e4f6a0b2-7c1d-4e93-a5b8-3d2f9c6e1a05"},
             "irdevice:30": {"id": 30},
         },
     )
@@ -651,7 +654,10 @@ async def test_rpc_ircode_button_no_custom_name(
     assert state.state == STATE_UNKNOWN
 
     assert (entry := entity_registry.async_get(entity_id))
-    assert entry.unique_id == "123456789ABC-ircode:20-ircode-uid20"
+    assert (
+        entry.unique_id
+        == "123456789ABC-ircode:20-ircode-e4f6a0b2-7c1d-4e93-a5b8-3d2f9c6e1a05"
+    )
 
     # Verify IR device with fallback name
     ir_device = device_registry.async_get_child_device_by_identifier(
