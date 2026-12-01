@@ -5,10 +5,13 @@
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "continue_setup": "Continue setting up the discovered iZone controller.",
       "discovery_failed": "Failed to start iZone discovery. Make sure your network is properly configured.",
-      "discovery_started": "iZone discovery has started. Your controllers will appear as discovered devices under Settings \u003e Devices \u0026 services.",
+      "discovery_started": "iZone discovery has started. Your controllers will appear as discovered devices under Settings > Devices & services.",
       "host_updated": "Updated the address of {title}.",
+      "legacy_discovery_conflicts": "Discovered controllers have unresolved history in these saved iZone entries:\n{controllers}\nReview their controller ownership and matching ignored discoveries in Settings > Devices & services, or contact the integration maintainer before retrying. This setup flow has kept the entries and their settings.",
+      "legacy_entry_conflict": "The saved iZone entry \"{entry_title}\" has unresolved controller history for {controller_uid}. Review its controller ownership and matching ignored discoveries in Settings > Devices & services, or contact the integration maintainer before retrying. This setup flow has kept the entry and its settings.",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
       "other_controller": "A different iZone controller answered at the address this controller was discovered at.",
+      "recovery_mode": "Restart Home Assistant in normal mode before setting up iZone.",
       "unpaired_bridge": "This iZone Smart Hub is not paired with an air conditioner.",
       "unreadable_reply": "A device answered at the controller's address, but not with iZone controller data."
     },
@@ -31,7 +34,7 @@
         "description": "Do you want to set up iZone?\n\nController UID: {controller_uid}\nController IP: {host}"
       },
       "confirm_update_host": {
-        "description": "Controller {controller_uid} ({title}) is already set up at {old_host}. Save {new_host} as its address?"
+        "description": "Controller {controller_uid} ({title}) is already set up. Save {new_host} as its address?"
       },
       "manual_host": {
         "data": {
@@ -47,7 +50,7 @@
           "selected_controller_uid": "Controller"
         },
         "data_description": {
-          "selected_controller_uid": "Select the controller to set up now. Controllers you skip stay available under Settings \u003e Devices \u0026 services."
+          "selected_controller_uid": "Select the controller to set up now. Controllers you skip stay available under Settings > Devices & services."
         },
         "description": "Multiple unconfigured iZone controllers were found:\n{controllers}\n\nChoose the controller you want to set up now. Any controller you do not select will remain available as a discovered device you can set up later under **Settings** > **Devices & services**."
       },
@@ -123,7 +126,7 @@
       "message": "Airflow {value}% is not a multiple of 5%"
     },
     "invalid_temperature_step": {
-      "message": "Temperature {value}°C is not a multiple of 0.5°C"
+      "message": "Temperature {value}\u00b0C is not a multiple of 0.5\u00b0C"
     },
     "missing_unique_id": {
       "message": "iZone config entry is missing unique_id"
