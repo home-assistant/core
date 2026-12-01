@@ -411,6 +411,14 @@ class _UbusHostOutcome:
             # be deemed as unpolled.  Otherwise we run the risk of the
             # sightings from the old router be reused to mark clients as
             # not_home instead of unavailable (incorrectly).
+            if isinstance(self, _UbusHostLame):
+                # In this case, we keep this state instead of creating
+                # a new state.  This prevents the host from being polled
+                # until the future is done, counting against the concurrency
+                # budget calculated by the coordinator.
+                self.host = host
+                self.result = None
+                return self
             return self.fresh_from_host(host)
         self.host = host
         return self
