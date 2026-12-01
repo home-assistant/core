@@ -29,11 +29,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util, ssl as ssl_util
 
-from .const import (
-    DATA_API_PRICES_SCOPE,
-    DOMAIN,
-    TibberConfigEntry,
-)
+from .const import DATA_API_PRICES_SCOPE, DOMAIN, TibberConfigEntry
 from .coordinator import (
     TibberDataAPICoordinator,
     TibberDataCoordinator,
