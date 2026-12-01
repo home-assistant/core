@@ -745,21 +745,27 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             async for outcome in queue:
                 old_outcome = self._outcome_by_subentry.get(outcome.host.subentry_id)
                 if isinstance(outcome, _UbusHostFailed):
-                    _LOGGER.error(
-                        "Router %s failed to update: %s",
-                        outcome.host.host,
-                        outcome.exception,
-                    )
+                    if (
+                        not isinstance(old_outcome, _UbusHostFailed)
+                        or outcome.exception.__class__
+                        != old_outcome.exception.__class__
+                    ):
+                        _LOGGER.error(
+                            "Router %s failed to update: %s",
+                            outcome.host.host,
+                            outcome.exception,
+                        )
                     if isinstance(outcome.exception, InvalidCredentialsError):
                         self._async_create_credentials_issue(outcome.host.subentry_id)
                 elif isinstance(outcome, _UbusHostLame):
-                    _LOGGER.error(
-                        "Router %s did not finish updating", outcome.host.host
-                    )
+                    if not isinstance(old_outcome, _UbusHostLame):
+                        _LOGGER.error(
+                            "Router %s did not finish updating", outcome.host.host
+                        )
                 elif isinstance(outcome, _UbusHostSucceeded):
                     self._async_delete_credentials_issue(outcome.host.subentry_id)
-                    if isinstance(old_outcome, _UbusHostFailed):
-                        _LOGGER.info("Router %s is reachable again", outcome.host)
+                    if not isinstance(old_outcome, _UbusHostSucceeded):
+                        _LOGGER.info("Router %s is reachable", outcome.host.host)
 
                 outcomes[outcome.host.subentry_id] = outcome
         else:
