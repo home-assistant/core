@@ -648,6 +648,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # signal always dispatches.
         self._last_signature: tuple | None = None
         self._expiry_handle: asyncio.TimerHandle | None = None
+        self._abandoned_but_still_running_lame_outcomes: list[_UbusHostLame] = []
 
     @callback
     def subentries_changed(self) -> bool:
@@ -727,11 +728,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             key=lambda outcome: _OUTCOME_ORDER[type(outcome)],
         )
 
-        poll_concurrency = max(
-            0,
-            MAX_CONCURRENT_POLLS
-            - sum(isinstance(o, _UbusHostLame) for o in poll_order),
+        # Count still-running lame outcomes, even ones deleted in the past.
+        lame_count = sum(isinstance(o, _UbusHostLame) for o in poll_order) + len(
+            self._abandoned_but_still_running_lame_outcomes
         )
+        poll_concurrency = max(0, MAX_CONCURRENT_POLLS - lame_count)
 
         if poll_concurrency:
             queue = _PollQueue(
@@ -763,7 +764,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 outcomes[outcome.host.subentry_id] = outcome
         else:
             _LOGGER.error(
-                "Too many routers did not finish updating last round, so this update round is skipped"
+                "%d routers did not finish updating last round, so this update round is skipped",
+                lame_count,
             )
 
         # A subentry may have been added, removed or rehosted while the
@@ -787,7 +789,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         subentries = self.config_entry.subentries
         for subentry_id in list(outcomes):
             if subentry_id not in subentries:
-                del outcomes[subentry_id]
+                maybe_lame = outcomes.pop(subentry_id)
+                if (
+                    isinstance(maybe_lame, _UbusHostLame)
+                    and not maybe_lame.future.done()
+                ):
+                    self._abandoned_but_still_running_lame_outcomes.append(maybe_lame)
                 self._async_delete_credentials_issue(subentry_id)
 
         # Figure out if router config changed, then adapt.
@@ -818,6 +825,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         for subentry_id, outcome in outcomes.items():
             if isinstance(outcome, _UbusHostLame):
                 outcomes[subentry_id] = outcome.delamify_if_possibly()
+
+        # Clean up deleted lame outcomes that finished.
+        self._abandoned_but_still_running_lame_outcomes = [
+            outcome
+            for outcome in self._abandoned_but_still_running_lame_outcomes
+            if not outcome.future.done()
+        ]
+
         return outcomes
 
     @callback
