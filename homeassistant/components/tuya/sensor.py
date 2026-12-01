@@ -2084,20 +2084,6 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
 }
 
 
-def _get_sensor_definition(
-    device: CustomerDevice,
-    dpcode: str | tuple[DPCode, ...],
-    wrapper_class: tuple[type[DPCodeTypeInformationWrapper], ...] | None,
-) -> SensorDefinition | None:
-    """Return the sensor definition, accepting a tuple of DP codes."""
-    if isinstance(dpcode, tuple):
-        for candidate in wrapper_class or ():
-            if wrapper := candidate.find_dpcode(device, dpcode):
-                return SensorDefinition(sensor_wrapper=wrapper)
-        return None
-    return get_default_definition(device, dpcode, wrapper_class)
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: TuyaConfigEntry,
@@ -2130,7 +2116,7 @@ async def async_setup_entry(
                     )
                     for description in descriptions
                     if (
-                        definition := _get_sensor_definition(
+                        definition := get_default_definition(
                             device,
                             description.dpcode or description.key,
                             description.wrapper_class,
