@@ -341,7 +341,7 @@ aioimmich==0.18.0
 aioindiallsky==0.1.8
 
 # homeassistant.components.ipp
-aioipp==0.21.2
+aioipp==0.22.0
 
 # homeassistant.components.apache_kafka
 aiokafka==0.10.0
