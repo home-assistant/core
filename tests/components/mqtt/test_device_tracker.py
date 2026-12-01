@@ -626,6 +626,10 @@ async def test_discovery_update_from_state_topic_to_in_zones(
     assert state.attributes["in_zones"] == ["zone.home"]
     assert state.state == STATE_HOME
 
+    # The removed state topic is unsubscribed and cannot override in_zones
+    async_fire_mqtt_message(hass, "test-topic", "work")
+    assert hass.states.get("device_tracker.test").state == STATE_HOME
+
 
 async def test_setting_device_tracker_value_via_mqtt_message_and_template(
     hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
