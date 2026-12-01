@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import timedelta, timezone
 from http import HTTPMethod
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from evohomeasync2 import ControlSystem, EvohomeClient, HotWater, Zone
 from evohomeasync2.auth import AbstractTokenManager, Auth
@@ -160,7 +160,9 @@ def config() -> ConfigType:
     }
 
 
-def mock_config_entry(config: ConfigType, install: str = "default") -> MockConfigEntry:
+def create_config_entry(
+    config: ConfigType, install: str = "default"
+) -> MockConfigEntry:
     """Return a config entry of the evohome integration, for an installation."""
     return MockConfigEntry(
         domain=DOMAIN,
@@ -171,9 +173,21 @@ def mock_config_entry(config: ConfigType, install: str = "default") -> MockConfi
 
 
 @pytest.fixture
-def config_entry(config: ConfigType) -> MockConfigEntry:
+def mock_config_entry(config: ConfigType) -> MockConfigEntry:
     """Return a config entry of the evohome integration (not yet added to hass)."""
-    return mock_config_entry(config)
+    return create_config_entry(config)
+
+
+@pytest.fixture
+def mock_token_request() -> Iterator[AsyncMock]:
+    """Spy on the access token requests of the vendor's web API."""
+    with patch.object(
+        AbstractTokenManager,
+        "_post_access_token_request",
+        autospec=True,
+        side_effect=AbstractTokenManager._post_access_token_request,
+    ) as mock:
+        yield mock
 
 
 def get_evo_data(hass: HomeAssistant) -> EvoData:
@@ -197,7 +211,7 @@ async def setup_evohome(
     utc_offset: int = locn["locationInfo"]["timeZone"]["currentOffsetMinutes"]  # type: ignore[assignment, call-overload, index]
     dt_util.set_default_time_zone(timezone(timedelta(minutes=utc_offset)))
 
-    config_entry = mock_config_entry(config, install)
+    config_entry = create_config_entry(config, install)
     config_entry.add_to_hass(hass)
 
     with (

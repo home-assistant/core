@@ -550,7 +550,7 @@ _API_CALL_FAILED_TESTS: Final = [
 )
 async def test_setup_failed(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
     exception: evo_exc.EvohomeError,
     error_type: type[UpdateFailed],
     translation_key: str,
@@ -571,10 +571,10 @@ async def test_setup_failed(
         ),
         patch("evohomeasync2.EvohomeClient.setup", side_effect=exception),
     ):
-        config_entry.add_to_hass(hass)
-        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+        mock_config_entry.add_to_hass(hass)
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
     assert isinstance(coordinators[0].last_exception, error_type)
     assert type(coordinators[0].last_exception) is error_type
@@ -841,19 +841,19 @@ async def test_invalid_schedule_poll_keeps_entities_available(
 
 async def test_setup_credentials_invalid(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a setup that the vendor refuses the credentials for starts a reauth."""
 
-    config_entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
 
     with patch(
         "evohomeasync2.EvohomeClient.setup",
         side_effect=evo_exc.BadUserCredentialsError("Bad credentials"),
     ):
-        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
 

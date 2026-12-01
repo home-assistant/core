@@ -35,14 +35,12 @@
           "broker": "Broker",
           "password": "[%key:common::config_flow::data::password%]",
           "port": "[%key:common::config_flow::data::port%]",
-          "protocol": "MQTT protocol",
           "username": "[%key:common::config_flow::data::username%]"
         },
         "data_description": {
           "broker": "The hostname or IP address of your MQTT broker.",
           "password": "The password to log in to your MQTT broker.",
           "port": "The port your MQTT broker listens to. For example 1883.",
-          "protocol": "The MQTT protocol version that is used. Note that Home Assistant will silently change to version 5 if your broker supports it.",
           "username": "The username to log in to your MQTT broker."
         },
         "description": "Please enter the connection information of your MQTT broker.",
@@ -1125,9 +1123,6 @@
     "mqtt_max_subscription_id_reached": {
       "message": "MQTT Subscription ID limit reached. Cannot generate more IDs to subscribe."
     },
-    "mqtt_message_expiry_interval_not_supported": {
-      "message": "Publishing to topic {topic} with a Message Expiry Interval is not supported for protocol version {protocol}."
-    },
     "mqtt_not_enabled_cannot_subscribe": {
       "message": "Cannot subscribe to topic \"{topic}\" because MQTT is not enabled, make sure MQTT is set up correctly."
     },
@@ -1195,10 +1190,6 @@
       "description": "Home Assistant detected an invalid config for a manually configured item.\n\nPlatform domain: **{domain}**\nConfiguration file: **{config_file}**\nNear line: **{line}**\nConfiguration found:\n```yaml\n{config}\n```\nError: **{error}**.\n\nMake sure the configuration is valid and [reload](/config/tools/yaml) the manually configured MQTT items or restart Home Assistant to fix this issue.",
       "title": "Invalid config found for MQTT {domain} item"
     },
-    "protocol_5_migration": {
-      "description": "The automatic migration to MQTT protocol version 5 failed. The currently configured protocol version for MQTT broker {broker} is {protocol}, but this protocol version is deprecated, and support for it will be removed.\n\nMake sure your broker supports protocol version 5. Update your MQTT broker's connection settings, and restart Home Assistant to fix this issue.",
-      "title": "MQTT protocol migration failed"
-    },
     "subentry_migration_discovery": {
       "fix_flow": {
         "step": {
@@ -1220,6 +1211,10 @@
         }
       },
       "title": "MQTT device \"{name}\" subentry migration to YAML"
+    },
+    "unsupported_protocol_version": {
+      "description": "MQTT broker {broker} does not support MQTT protocol version 5, so Home Assistant cannot connect to it. Home Assistant only supports MQTT protocol version 5.\n\nUpdate your MQTT broker, or switch to a broker that supports MQTT protocol version 5, like the Mosquitto broker app. Then reload the MQTT integration or restart Home Assistant to fix this issue.",
+      "title": "MQTT broker does not support MQTT protocol version 5"
     },
     "yaml_setup_without_active_setup": {
       "description": "Home Assistant detected manually configured MQTT items, but these items cannot be loaded because MQTT is not set up correctly. Make sure the MQTT broker is set up correctly, or remove the MQTT configuration from your `configuration.yaml` file and restart Home Assistant to fix this issue.",
@@ -1438,7 +1433,7 @@
           "name": "Evaluate payload"
         },
         "message_expiry_interval": {
-          "description": "Expires a publish message after the interval in case the device subscriber was temporarily offline, or the message was set as a retained message. Only supported with MQTT protocol version 5.0.",
+          "description": "Expires a publish message after the interval in case the device subscriber was temporarily offline, or the message was set as a retained message.",
           "name": "Message Expiry Interval"
         },
         "payload": {

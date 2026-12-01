@@ -113,7 +113,7 @@
       "title": "The evohome YAML configuration import failed"
     },
     "deprecated_yaml_import_issue_no_systems": {
-      "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, as the account has no location with a heating system. Check the account in the vendor's app, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
+      "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, as the account has no location with a heating system. Add one to the account in the vendor's app, then restart Home Assistant to try again, or set up the integration in the UI. Once it is set up, remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
       "title": "The evohome YAML configuration import failed"
     },
     "deprecated_yaml_import_issue_unknown": {
