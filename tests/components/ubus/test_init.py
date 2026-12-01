@@ -1838,6 +1838,87 @@ async def test_router_addition_refreshes_while_tick_in_flight(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_subentry_removal_releases_stamps_and_keeps_tracker(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing a router releases its stamps and keeps its trackers.
+
+    The client last seen only on the removed router reports not home on
+    the remaining router's complete view, with the entry still loaded
+    and the client's tracker and device registered to the hub; the
+    client reports home again when a remaining router sees it.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    laptop_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert hass.states.get(phone_id).state == STATE_HOME
+    laptop_state = hass.states.get(laptop_id)
+    assert laptop_state.state == STATE_HOME
+    assert laptop_state.attributes["source"] == MOCK_HOST_B
+
+    subentry_b = next(
+        subentry
+        for subentry in two_router_hub.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_B
+    )
+    hass.config_entries.async_remove_subentry(two_router_hub, subentry_b.subentry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The entry stays loaded with its remaining router, and the laptop's
+    # tracker and device stay registered to the hub.
+    assert two_router_hub.state is ConfigEntryState.LOADED
+    assert len(two_router_hub.subentries) == 1
+    assert (
+        entity_registry.async_get(laptop_id).config_entry_id == two_router_hub.entry_id
+    )
+    assert device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, MAC_LAPTOP), two_router_hub.entry_id
+    )
+
+    # The laptop's stamps were released with its router, so the remaining
+    # router's complete view establishes its absence, while the remaining
+    # router still reports the phone.
+    laptop_state = hass.states.get(laptop_id)
+    assert laptop_state.state == STATE_NOT_HOME
+    assert "source" not in laptop_state.attributes
+    assert hass.states.get(phone_id).state == STATE_HOME
+
+    # The laptop is seen again by the remaining router.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {
+            MAC_PHONE: {"authorized": True},
+            MAC_LAPTOP: {"authorized": True},
+        }
+    }
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    laptop_state = hass.states.get(laptop_id)
+    assert laptop_state.state == STATE_HOME
+    assert laptop_state.attributes["source"] == MOCK_HOST
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_midtick_subentry_removal_keeps_client_on_older_stamp(
     hass: HomeAssistant,
     two_router_hub: MockConfigEntry,
