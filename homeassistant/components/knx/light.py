@@ -32,7 +32,7 @@ from .entity import (
     KnxUiEntity,
     KnxUiEntityPlatformController,
     KnxYamlEntity,
-    _KnxEntityBase,
+    _KnxActorEntity,
     build_yaml_unique_id,
 )
 from .knx_module import KNXModule
@@ -309,12 +309,31 @@ def _create_ui_light(xknx: XKNX, conf: LightKnxConfig, name: str | None) -> Xknx
     )
 
 
-class _KnxLight(LightEntity, _KnxEntityBase):
+class _KnxLight(LightEntity, _KnxActorEntity):
     """Representation of a KNX light."""
 
     _attr_max_color_temp_kelvin: int
     _attr_min_color_temp_kelvin: int
     _device: XknxLight
+
+    @override
+    def _knx_state_initialized(self) -> bool:
+        """Wait for the main switch or all configured individual color channels."""
+        if not super()._knx_state_initialized():
+            return False
+        if self._device.switch.initialized:
+            return self._device.switch.value is not None
+        # XKNX can report off after only one individual channel has responded.
+        return self._device.state is not None and all(
+            channel.is_on is not None
+            for channel in (
+                self._device.red,
+                self._device.green,
+                self._device.blue,
+                self._device.white,
+            )
+            if channel.switch.initialized or channel.brightness.initialized
+        )
 
     @property
     @override

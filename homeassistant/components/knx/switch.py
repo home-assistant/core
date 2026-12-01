@@ -27,7 +27,7 @@ from .entity import (
     KnxUiEntity,
     KnxUiEntityPlatformController,
     KnxYamlEntity,
-    _KnxEntityBase,
+    _KnxActorEntity,
     build_yaml_unique_id,
 )
 from .knx_module import KNXModule
@@ -70,7 +70,7 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class _KnxSwitch(SwitchEntity, RestoreEntity, _KnxEntityBase):
+class _KnxSwitch(SwitchEntity, RestoreEntity, _KnxActorEntity):
     """Base class for a KNX switch."""
 
     _device: XknxSwitch

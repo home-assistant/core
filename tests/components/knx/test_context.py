@@ -4,7 +4,12 @@ from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_capture_events, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockUser,
+    async_capture_events,
+    async_fire_time_changed,
+)
+from xknx.core import XknxConnectionState, XknxConnectionType
 from xknx.telegram import Telegram, TelegramDirection
 
 from homeassistant.components.knx.const import EVENT_KNX_STATE_CHANGED
@@ -471,19 +476,26 @@ async def test_cover_stop_and_feedback(
     assert len(events) == 2
 
 
-async def test_cover_feedback_does_not_extend_deadline(
+async def test_cover_feedback_renews_deadline_while_traveling(
     hass: HomeAssistant,
     knx: KNXTestKit,
     freezer: FrozenDateTimeFactory,
     moving_cover: Context,
 ) -> None:
-    """Intermediate position reports cannot keep an old cause alive forever."""
+    """Accepted position reports adjust the deadline, but a confirmed end closes it."""
     events = async_capture_events(hass, EVENT_KNX_STATE_CHANGED)
     freezer.tick(timedelta(seconds=59))
+    # Halfway after 59 seconds: XKNX now expects another 30 seconds of travel.
     await knx.receive_write("2/0/4", (128,), source="1.1.40")
     assert hass.states.get(COVER_ENTITY_ID).context is moving_cover
-    freezer.tick(timedelta(seconds=3))
+    freezer.tick(timedelta(seconds=25))
     await knx.receive_write("2/0/4", (255,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).state == "closed"
+    assert hass.states.get(COVER_ENTITY_ID).context is moving_cover
+    assert not events
+
+    freezer.tick(timedelta(seconds=2))
+    await knx.receive_write("2/0/4", (0,), source="1.1.40")
     assert len(events) == 1
     assert hass.states.get(COVER_ENTITY_ID).context is events[0].context
     assert events[0].data["source"] == "1.1.40"
@@ -866,3 +878,201 @@ async def test_rgb_initial_responses_before_main_switch(
     assert len(events) == 1
     assert events[0].data["source"] == "1.1.23"
     assert hass.states.get(LIGHT_ENTITY_ID).context is events[0].context
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "recent"), [(0.1, True), (1.2, True), (6.0, False)]
+)
+async def test_cover_tilt_feedback_during_automated_travel(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    knx: KNXTestKit,
+    freezer: FrozenDateTimeFactory,
+    elapsed: float,
+    recent: bool,
+) -> None:
+    """A travel timer must not replace a newer tilt action's feedback cause."""
+    await knx.setup_integration(
+        {
+            "cover": {
+                "name": "test",
+                "move_long_address": "2/0/1",
+                "position_state_address": "2/0/4",
+                "angle_address": "2/0/5",
+                "angle_state_address": "2/0/6",
+                "travelling_time_down": 60,
+                "travelling_time_up": 60,
+            }
+        },
+        state_updater=False,
+    )
+    await knx.receive_response("2/0/4", (0,))
+    await knx.receive_response("2/0/6", (0,))
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": [
+                {
+                    "alias": "Start cover movement",
+                    "triggers": [
+                        {"trigger": "event", "event_type": "start_cover_test"}
+                    ],
+                    "actions": [
+                        {
+                            "action": "cover.close_cover",
+                            "target": {"entity_id": COVER_ENTITY_ID},
+                        }
+                    ],
+                },
+                {
+                    "alias": "Observe tilt feedback",
+                    "triggers": [
+                        {
+                            "trigger": "numeric_state",
+                            "entity_id": COVER_ENTITY_ID,
+                            "attribute": "current_tilt_position",
+                            "below": 40,
+                        }
+                    ],
+                    "actions": [{"event": "tilt_feedback_observed"}],
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    automations = async_capture_events(hass, "automation_triggered")
+    hass.bus.async_fire("start_cover_test")
+    await hass.async_block_till_done()
+    await knx.assert_write("2/0/1", True)
+    assert len(automations) == 1
+    movement_context = automations[0].context
+    assert hass.states.get(COVER_ENTITY_ID).context is movement_context
+
+    user_context = Context(user_id=hass_admin_user.id)
+    await hass.services.async_call(
+        "cover",
+        "set_cover_tilt_position",
+        {"entity_id": COVER_ENTITY_ID, "tilt_position": 50},
+        blocking=True,
+        context=user_context,
+    )
+    await knx.assert_write("2/0/5", (128,))
+    assert hass.states.get(COVER_ENTITY_ID).context is user_context
+    freezer.tick(timedelta(seconds=elapsed))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    await knx.receive_write("2/0/6", (191,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).attributes["current_tilt_position"] == 25
+    assert len(automations) == 2
+    tilt_context = hass.states.get(COVER_ENTITY_ID).context
+    tilt_automation_parent = automations[1].context.parent_id
+
+    await knx.receive_write("2/0/4", (255,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).state == "closed"
+    assert tilt_automation_parent == tilt_context.id
+    assert (tilt_context is user_context) is recent
+    assert tilt_context is not movement_context
+    assert hass.states.get(COVER_ENTITY_ID).context is movement_context
+
+
+@pytest.mark.parametrize("stop_service", ["stop_cover", "stop_cover_tilt"])
+async def test_cover_stop_replaces_tilt_feedback_cause(
+    hass: HomeAssistant, knx: KNXTestKit, stop_service: str
+) -> None:
+    """A stop supersedes the angle command for subsequent feedback."""
+    await knx.setup_integration(
+        {
+            "cover": {
+                "name": "test",
+                "move_long_address": "2/0/1",
+                "stop_address": "2/0/2",
+                "position_state_address": "2/0/4",
+                "angle_address": "2/0/5",
+                "angle_state_address": "2/0/6",
+            }
+        },
+        state_updater=False,
+    )
+    await knx.receive_response("2/0/4", (0,))
+    await knx.receive_response("2/0/6", (0,))
+    await hass.services.async_call(
+        "cover",
+        "close_cover",
+        {"entity_id": COVER_ENTITY_ID},
+        blocking=True,
+    )
+    await knx.assert_write("2/0/1", True)
+    tilt_context = Context()
+    await hass.services.async_call(
+        "cover",
+        "set_cover_tilt_position",
+        {"entity_id": COVER_ENTITY_ID, "tilt_position": 50},
+        blocking=True,
+        context=tilt_context,
+    )
+    await knx.assert_write("2/0/5", (128,))
+    stop_context = Context()
+    await hass.services.async_call(
+        "cover",
+        stop_service,
+        {"entity_id": COVER_ENTITY_ID},
+        blocking=True,
+        context=stop_context,
+    )
+    await knx.assert_write("2/0/2", True)
+    await knx.receive_write("2/0/6", (191,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).context is stop_context
+
+
+@pytest.mark.parametrize("elapsed", [0, 1.2])
+@pytest.mark.parametrize("disconnect_after", [0, 10])
+async def test_cover_feedback_after_reconnection(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    freezer: FrozenDateTimeFactory,
+    moving_cover: Context,
+    elapsed: float,
+    disconnect_after: int,
+) -> None:
+    """Availability changes must not replace an ongoing movement's cause."""
+    freezer.tick(timedelta(seconds=disconnect_after))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    knx.xknx.connection_manager.connection_state_changed(
+        XknxConnectionState.DISCONNECTED
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(COVER_ENTITY_ID).state == "unavailable"
+    assert hass.states.get(COVER_ENTITY_ID).context is not moving_cover
+    knx.xknx.connection_manager.connection_state_changed(
+        XknxConnectionState.CONNECTED, XknxConnectionType.TUNNEL_TCP
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(COVER_ENTITY_ID).state == "closing"
+    assert hass.states.get(COVER_ENTITY_ID).context is not moving_cover
+    freezer.tick(timedelta(seconds=elapsed))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await knx.receive_write("2/0/4", (255,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).state == "closed"
+    assert hass.states.get(COVER_ENTITY_ID).context is moving_cover
+
+
+async def test_cover_confirmed_end_shortens_recent_service_window(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    freezer: FrozenDateTimeFactory,
+    moving_cover: Context,
+) -> None:
+    """A confirmed end also shortens an otherwise recent HA service cause."""
+    freezer.tick(timedelta(seconds=1))
+    await knx.receive_write("2/0/4", (255,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).context is moving_cover
+    freezer.tick(timedelta(seconds=2))
+    events = async_capture_events(hass, EVENT_KNX_STATE_CHANGED)
+    await knx.receive_write("2/0/4", (0,), source="1.1.40")
+    assert len(events) == 1
+    assert hass.states.get(COVER_ENTITY_ID).context is events[0].context
+    assert events[0].data["source"] == "1.1.40"

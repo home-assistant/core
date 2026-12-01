@@ -1,5 +1,6 @@
 """Support for KNX cover entities."""
 
+import time
 from typing import Any, override
 
 from xknx import XKNX
@@ -20,7 +21,8 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.helpers.entity import CONTEXT_RECENT_TIME_SECONDS
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     async_get_current_platform,
@@ -33,13 +35,14 @@ from .entity import (
     KnxUiEntity,
     KnxUiEntityPlatformController,
     KnxYamlEntity,
-    _KnxEntityBase,
+    _KnxActorEntity,
     build_yaml_unique_id,
 )
 from .knx_module import KNXModule
 from .schema import CoverSchema
 from .storage.entity_store_schema import CoverKnxConfig, KnxEntityData
 from .storage.knx_selector import state_and_passive, write_and_passive
+from .telegrams import KnxTelegramContext
 
 
 async def async_setup_entry(
@@ -76,10 +79,83 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class _KnxCover(CoverEntity, RestoreEntity, _KnxEntityBase):
+class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
     """Representation of a KNX cover."""
 
     _device: XknxCover
+
+    _travel_context: Context | None = None
+    _travel_context_until: float = 0
+    _tilt_context: Context | None = None
+    _tilt_context_until: float = 0
+
+    def _is_tilt_update(self) -> bool:
+        """Identify absolute angle updates using XKNX's configured addresses."""
+        telegram = self._device.last_update.telegram
+        return telegram is not None and any(
+            telegram.destination_address == address
+            for address in self._device.angle.group_addresses()
+        )
+
+    @override
+    def _context_for_update(self, context: Context) -> Context:
+        """Keep position and angle feedback tied to their respective commands."""
+        if not self._device.last_update.from_state_address:
+            if (
+                context is not self._travel_context
+                and context is not self._tilt_context
+            ):
+                return super()._context_for_update(context)
+            return context
+        if isinstance(context, KnxTelegramContext):
+            if self._is_tilt_update():
+                if (
+                    self._tilt_context is not None
+                    and time.time() <= self._tilt_context_until
+                ):
+                    return self._tilt_context
+            elif (
+                self._travel_context is not None
+                and time.time() <= self._travel_context_until
+            ):
+                return self._travel_context
+        return context
+
+    @override
+    def _remember_update_context(self, context: Context) -> None:
+        """Retain separate causes and follow accepted position estimates."""
+        if self._device.last_update.from_state_address:
+            if not self._is_tilt_update() and context is self._travel_context:
+                deadline = time.time() + self._device.remaining_travel_time() + 1
+                self._travel_context_until = (
+                    deadline
+                    if self._device.is_traveling()
+                    else min(self._travel_context_until, deadline)
+                )
+            return
+        tilt_update = self._is_tilt_update()
+        telegram = self._device.last_update.telegram
+        # Short/stop commands can stop both movement and tilt.
+        stops_movement = telegram is not None and any(
+            telegram.destination_address == address
+            for value in (self._device.step, self._device.stop_)
+            for address in value.group_addresses()
+        )
+        if tilt_update or stops_movement:
+            self._tilt_context = context
+            self._tilt_context_until = time.time() + CONTEXT_RECENT_TIME_SECONDS
+        if tilt_update:
+            return
+        # Timer callbacks carry the movement cause, even after a newer tilt action.
+        service_until = (
+            self._service_context_set + CONTEXT_RECENT_TIME_SECONDS
+            if context is self._service_context
+            else 0
+        )
+        self._travel_context = context
+        self._travel_context_until = max(
+            service_until, time.time() + self._device.remaining_travel_time() + 1
+        )
 
     def init_base(self) -> None:
         """Initialize common attributes - may be based on xknx device instance."""
@@ -201,6 +277,8 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxEntityBase):
     @override
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
+        self._tilt_context = self._recent_service_context
+        self._tilt_context_until = time.time() + CONTEXT_RECENT_TIME_SECONDS
         with self._telegram_context():
             await self._device.stop()
 
@@ -240,8 +318,7 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxEntityBase):
     @override
     async def async_stop_cover_tilt(self, **kwargs: Any) -> None:
         """Stop the cover tilt."""
-        with self._telegram_context():
-            await self._device.stop()
+        await self.async_stop_cover(**kwargs)
 
 
 class KnxYamlCover(_KnxCover, KnxYamlEntity):
