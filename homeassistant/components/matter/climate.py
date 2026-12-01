@@ -15,7 +15,6 @@ from matter_server.common.helpers.util import create_attribute_path_from_attribu
 
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
     ATTR_TARGET_TEMP_HIGH,
     ATTR_TARGET_TEMP_LOW,
     DEFAULT_MAX_TEMP,
@@ -27,6 +26,7 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -485,7 +485,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
 
     async def async_set_thermostat_preset(self, **kwargs: Any) -> None:
         """Create a new thermostat preset, or edit an existing one."""
-        preset_mode: str | None = kwargs.get(ATTR_PRESET_MODE)
+        preset_mode: str | None = kwargs.get(ClimateServiceArgument.PRESET_MODE)
         preset_scenario_str: str | None = kwargs.get(ATTR_PRESET_SCENARIO)
         preset_handle: bytes | None = None
         if preset_mode is not None:
@@ -529,7 +529,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
 
     async def async_clear_thermostat_preset(self, **kwargs: Any) -> None:
         """Remove a thermostat preset."""
-        preset_mode: str = kwargs[ATTR_PRESET_MODE]
+        preset_mode: str = kwargs[ClimateServiceArgument.PRESET_MODE]
         preset_handle = self._get_preset_handle(preset_mode)
         if preset_handle is None:
             raise ServiceValidationError(
