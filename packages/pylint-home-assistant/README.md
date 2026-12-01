@@ -508,7 +508,8 @@ When an integration defines a typed config entry, such as
 `type MyConfigEntry = ConfigEntry[MyData]`, it should use it everywhere it
 handles its own config entry, so `entry.runtime_data` stays typed. Argument,
 return and variable annotations that use a plain `ConfigEntry`, including
-nested ones such as `ConfigEntry | None` or `list[ConfigEntry]`, are flagged:
+nested ones such as `ConfigEntry | None` or `list[ConfigEntry]`, are flagged,
+and so are ones that spell out `ConfigEntry[MyData]` instead of using the alias:
 
 ```python
 def get_device_info(entry: MyConfigEntry) -> DeviceInfo:

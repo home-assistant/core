@@ -1,9 +1,10 @@
-"""Checker for plain ``ConfigEntry`` annotations in integrations with a typed one.
+"""Checker for ``ConfigEntry`` annotations in integrations with a typed one.
 
 When an integration defines a typed config entry, such as
 ``type MyConfigEntry = ConfigEntry[MyData]``, it should use that type
 everywhere it handles its own config entry, so ``entry.runtime_data`` stays
-typed. A plain ``ConfigEntry`` loses that.
+typed. A plain ``ConfigEntry`` loses that, and spelling out
+``ConfigEntry[MyData]`` instead of the alias bypasses it.
 
 ``W7464`` (``home-assistant-use-typed-config-entry``)
 """
@@ -23,24 +24,22 @@ from pylint_home_assistant.helpers.integration import get_integration_dir
 from pylint_home_assistant.helpers.module_info import is_integration_module
 
 
-def _plain_config_entries(annotation: nodes.NodeNG) -> Iterator[nodes.NodeNG]:
-    """Yield each ``ConfigEntry`` in an annotation that has no type arguments."""
-    if is_config_entry(annotation):
-        yield annotation
-        return
+def _config_entries(annotation: nodes.NodeNG) -> Iterator[nodes.NodeNG]:
+    """Yield each ``ConfigEntry`` or ``ConfigEntry[...]`` in an annotation."""
     match annotation:
-        # ConfigEntry[...] is already typed, but its arguments are not checked
+        case _ if is_config_entry(annotation):
+            yield annotation
         case nodes.Subscript(value=value) if is_config_entry(value):
-            return
+            yield annotation
         case nodes.Subscript(slice=slice_):
-            yield from _plain_config_entries(slice_)
+            yield from _config_entries(slice_)
         case nodes.BinOp(op="|", left=left, right=right):
-            yield from _plain_config_entries(left)
-            yield from _plain_config_entries(right)
+            yield from _config_entries(left)
+            yield from _config_entries(right)
         # Callable[[ConfigEntry], None] keeps its arguments in a list
         case nodes.Tuple(elts=elts) | nodes.List(elts=elts):
             for elt in elts:
-                yield from _plain_config_entries(elt)
+                yield from _config_entries(elt)
 
 
 def _function_annotations(node: nodes.FunctionDef) -> Iterator[nodes.NodeNG]:
@@ -61,7 +60,7 @@ def _function_annotations(node: nodes.FunctionDef) -> Iterator[nodes.NodeNG]:
 
 
 class HassTypedConfigEntryChecker(BaseChecker):
-    """Checker for plain ``ConfigEntry`` annotations."""
+    """Checker for ``ConfigEntry`` annotations that bypass the typed one."""
 
     name = "home_assistant_typed_config_entry"
     priority = -1
@@ -72,7 +71,8 @@ class HassTypedConfigEntryChecker(BaseChecker):
             (
                 "Used when an integration that defines a typed config entry, "
                 "such as `type MyConfigEntry = ConfigEntry[MyData]`, annotates "
-                "a config entry as a plain `ConfigEntry`."
+                "a config entry as a plain `ConfigEntry` or spells out "
+                "`ConfigEntry[...]` instead of using the alias."
             ),
         ),
     }
@@ -103,10 +103,10 @@ class HassTypedConfigEntryChecker(BaseChecker):
             self._check_annotation(node.annotation)
 
     def _check_annotation(self, annotation: nodes.NodeNG) -> None:
-        for plain in _plain_config_entries(annotation):
+        for config_entry in _config_entries(annotation):
             self.add_message(
                 "home-assistant-use-typed-config-entry",
-                node=plain,
+                node=config_entry,
                 args=(", ".join(f"`{name}`" for name in self._typed_entries),),
             )
 

@@ -183,6 +183,26 @@ def register(callback: Callable[[ConfigEntry], None]) -> None:
             [6],
             id="callable_argument",
         ),
+        pytest.param(
+            """
+from homeassistant.config_entries import ConfigEntry
+
+async def async_setup_entry(hass, entry: ConfigEntry[MyData], add_entities) -> None:
+    pass
+""",
+            [4],
+            id="spelled_out_typed_entry",
+        ),
+        pytest.param(
+            """
+from homeassistant.config_entries import ConfigEntry
+
+def get_entries(hass) -> list[ConfigEntry[MyData]]:
+    pass
+""",
+            [4],
+            id="spelled_out_typed_entry_nested",
+        ),
     ],
 )
 def test_plain_config_entry(
