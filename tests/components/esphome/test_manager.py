@@ -146,7 +146,6 @@ async def test_esphome_device_subscribe_logs(
     ):
         assert device.current_log_level == LogLevel.LOG_LEVEL_VERY_VERBOSE
 
-        caplog.set_level(logging.DEBUG)
         device.mock_on_log_message(
             Mock(level=LogLevel.LOG_LEVEL_INFO, message=b"test_log_message")
         )
@@ -1856,10 +1855,32 @@ async def test_state_subscription(
     mock_client.send_home_assistant_state.reset_mock()
     hass.states.async_set("binary_sensor.test", "on", {})
     await hass.async_block_till_done()
-    assert mock_client.send_home_assistant_state.mock_calls == []
+    assert mock_client.send_home_assistant_state.mock_calls == [
+        call("binary_sensor.test", "bool", "None"),
+        call("binary_sensor.test", "float", "None"),
+    ]
+    mock_client.send_home_assistant_state.reset_mock()
+    hass.states.async_set("binary_sensor.test", "off", {})
+    await hass.async_block_till_done()
+    assert mock_client.send_home_assistant_state.mock_calls == [
+        call("binary_sensor.test", None, "off")
+    ]
+    mock_client.send_home_assistant_state.reset_mock()
     hass.states.async_remove("binary_sensor.test")
     await hass.async_block_till_done()
-    assert mock_client.send_home_assistant_state.mock_calls == []
+    assert mock_client.send_home_assistant_state.mock_calls == [
+        call("binary_sensor.test", None, "None")
+    ]
+    mock_client.send_home_assistant_state.reset_mock()
+    hass.states.async_set("binary_sensor.test", "on", {"bool": True})
+    await hass.async_block_till_done()
+    mock_client.send_home_assistant_state.reset_mock()
+    hass.states.async_remove("binary_sensor.test")
+    await hass.async_block_till_done()
+    assert mock_client.send_home_assistant_state.mock_calls == [
+        call("binary_sensor.test", None, "None"),
+        call("binary_sensor.test", "bool", "None"),
+    ]
 
 
 async def test_state_subscription_entity_added_later(
@@ -2462,7 +2483,7 @@ async def test_entry_missing_unique_id(
         options={CONF_ALLOW_SERVICE_CALLS: True},
     )
     entry.add_to_hass(hass)
-    await mock_esphome_device(mock_client=mock_client, mock_storage=True)
+    await mock_esphome_device(mock_client=mock_client, entry=entry, mock_storage=True)
     await hass.async_block_till_done()
     assert entry.unique_id == "11:22:33:44:55:aa"
 
