@@ -72,6 +72,30 @@ HTPWX_SERVICE_INFO = make_bluetooth_service_info(
 )
 
 
+# HTPWX_SERVICE_INFO's next reading: only the pressure has changed
+HTPWX_NEW_PRESSURE_SERVICE_INFO = make_bluetooth_service_info(
+    name="SensorPush HTP.xw F4D",
+    address="4125DDBA-2774-4851-9889-6AADDD4CAC3D",
+    rssi=-56,
+    manufacturer_data={41216: b"\xe8\x94{\xd4\xb9"},
+    service_data={},
+    service_uuids=["ef090000-11d6-42ba-93b8-9dd7ec090ab0"],
+    source="local",
+)
+
+
+# An HT1 advertises its local name as "s"
+HT1_SERVICE_INFO = make_bluetooth_service_info(
+    name="s",
+    address="AA:BB:CC:DD:26:20",
+    rssi=-60,
+    manufacturer_data={23104: b"m\x05"},
+    service_data={},
+    service_uuids=["ef090000-11d6-42ba-93b8-9dd7ec090aa9"],
+    source="local",
+)
+
+
 HTPWX_EMPTY_SERVICE_INFO = make_bluetooth_service_info(
     name="SensorPush HTP.xw F4D",
     address="4125DDBA-2774-4851-9889-6AADDD4CAC3D",
