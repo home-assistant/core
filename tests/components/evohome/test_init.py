@@ -14,7 +14,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.evohome.const import CONF_LOCATION_IDX, DOMAIN, EvoService
 from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import (
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
@@ -399,6 +399,28 @@ async def test_import_yaml_already_configured(
     assert mock_config_entry.data == config
     mock_setup.assert_awaited_once()  # by the entry's setup, not by the import
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+
+
+async def test_import_yaml_already_in_progress(
+    hass: HomeAssistant,
+    config: ConfigType,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the import gives way to a UI flow for the account, but is deprecated."""
+
+    await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER, "unique_id": USER_ID}
+    )
+
+    await _async_setup_yaml(hass, config)
+
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert not issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_already_in_progress"
+    )
     assert issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
