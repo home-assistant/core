@@ -43,7 +43,7 @@ class BaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
     """Ntfy base coordinator."""
 
     config_entry: NtfyConfigEntry
-    update_interval: timedelta
+    _update_interval: timedelta
 
     def __init__(
         self, hass: HomeAssistant, config_entry: NtfyConfigEntry, ntfy: Ntfy
@@ -54,7 +54,7 @@ class BaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_interval=self.update_interval,
+            update_interval=self._update_interval,
         )
 
         self.ntfy = ntfy
@@ -102,7 +102,7 @@ class BaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
 class NtfyDataUpdateCoordinator(BaseDataUpdateCoordinator[NtfyAccount]):
     """Ntfy data update coordinator."""
 
-    update_interval = timedelta(minutes=15)
+    _update_interval = timedelta(minutes=15)
 
     @override
     async def async_update_data(self) -> NtfyAccount:
@@ -120,7 +120,7 @@ class NtfyDataUpdateCoordinator(BaseDataUpdateCoordinator[NtfyAccount]):
 class NtfyVersionDataUpdateCoordinator(BaseDataUpdateCoordinator[Version | None]):
     """Ntfy data update coordinator."""
 
-    update_interval = timedelta(hours=3)
+    _update_interval = timedelta(hours=3)
 
     @override
     async def async_update_data(self) -> Version | None:

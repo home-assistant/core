@@ -36,9 +36,13 @@ async def async_new_device_discovery(call: ServiceCall) -> None:
     config_entry: VesyncConfigEntry | None = entries[0] if entries else None
 
     if not config_entry:
-        raise ServiceValidationError("Entry not found")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="entry_not_found"
+        )
     if config_entry.state is not ConfigEntryState.LOADED:
-        raise ServiceValidationError("Entry not loaded")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="entry_not_loaded"
+        )
     manager = config_entry.runtime_data.manager
     known_devices = list(manager.devices)
     new_devices: list[VeSyncBaseDevice] = []
