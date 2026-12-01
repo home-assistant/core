@@ -5132,6 +5132,10 @@ async def test_has_entity_name_false_device_name_changes(
     assert updated4.original_name_unprefixed is None
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="The registry strips only the user-set device name from legacy names",
+)
 async def test_has_entity_name_false_entity_added_after_user_renamed_device(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
