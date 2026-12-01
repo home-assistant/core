@@ -32,13 +32,74 @@
     }
   },
   "entity": {
+    "button": {
+      "apps": {
+        "name": "Apps"
+      },
+      "back": {
+        "name": "Back"
+      },
+      "busy": {
+        "name": "BUSY"
+      },
+      "custom": {
+        "name": "Custom"
+      },
+      "down": {
+        "name": "Down"
+      },
+      "off": {
+        "name": "Off"
+      },
+      "ok": {
+        "name": "OK"
+      },
+      "settings": {
+        "name": "Settings"
+      },
+      "start": {
+        "name": "Start/Pause"
+      },
+      "up": {
+        "name": "Up"
+      }
+    },
     "sensor": {
+      "battery_current": {
+        "name": "Battery current"
+      },
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
+      "charging_state": {
+        "name": "Charging state",
+        "state": {
+          "charged": "Charged",
+          "charging": "[%key:common::state::charging%]",
+          "discharging": "[%key:common::state::discharging%]"
+        }
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
+      "usb_voltage": {
+        "name": "USB voltage"
+      },
+      "wifi_channel": {
+        "name": "Wi-Fi channel"
+      },
       "wifi_signal": {
         "name": "Wi-Fi signal"
+      },
+      "wifi_ssid": {
+        "name": "Wi-Fi SSID"
       }
     }
   },
   "exceptions": {
+    "input_failed": {
+      "message": "Unable to send the key press to the BUSY Bar."
+    },
     "invalid_auth": {
       "message": "BUSY Bar rejected the access token. Remove and add the integration again."
     }
