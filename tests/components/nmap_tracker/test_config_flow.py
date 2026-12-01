@@ -294,6 +294,12 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
 
+    for key in (CONF_HOSTS_EXCLUDE, CONF_MAC_EXCLUDE):
+        marker = next(
+            marker for marker in result["data_schema"].schema if marker == key
+        )
+        assert marker.description["suggested_value"] == config_entry.options[key]
+
     assert result["data_schema"]({}) == {
         CONF_HOSTS_EXCLUDE: [],
         CONF_HOME_INTERVAL: 3,
