@@ -13,10 +13,12 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.intesis_modbus.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 
-from . import MOCK_TCP_ENTRY_DATA
+from . import MOCK_ENTRY_DATA, MOCK_TCP_ENTRY_DATA
+
+MOCK_SOCKET_ENTRY_DATA = {**MOCK_ENTRY_DATA, CONF_DEVICE: "socket://192.168.1.50:4196"}
 
 
 async def test_diagnostics(
@@ -128,18 +130,38 @@ async def test_diagnostics_do_not_tell_where_the_bridge_is(
     assert result["registers"] is not None
 
 
-@pytest.mark.parametrize("entry_data", [MOCK_TCP_ENTRY_DATA])
+@pytest.mark.parametrize("entry_data", [MOCK_SOCKET_ENTRY_DATA])
+async def test_diagnostics_do_not_tell_where_a_networked_serial_port_is(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_integration: MockConfigEntry,
+) -> None:
+    """A serial port reached over the network keeps its scheme, not its address."""
+    result = await get_diagnostics_for_config_entry(hass, hass_client, init_integration)
+    assert result["entry"][CONF_DEVICE] == "socket://**REDACTED**"
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "message"),
+    [
+        pytest.param(MOCK_TCP_ENTRY_DATA, "no answer from 192.168.1.50:502", id="tcp"),
+        pytest.param(
+            MOCK_SOCKET_ENTRY_DATA,
+            "could not open socket://192.168.1.50:4196",
+            id="networked_serial_port",
+        ),
+    ],
+)
 async def test_diagnostics_scrub_the_bridge_from_failures(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     freezer: FrozenDateTimeFactory,
     init_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
+    message: str,
 ) -> None:
     """A failed block whose error names the bridge does not give its host away."""
-    mock_connection.for_unit(1).fail_read(
-        60, IllegalDataAddressError("no answer from 192.168.1.50:502")
-    )
+    mock_connection.for_unit(1).fail_read(60, IllegalDataAddressError(message))
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
