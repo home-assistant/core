@@ -100,6 +100,8 @@ async def test_sensor_disabled_by_default(
         "sensor.google_health_height": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_body_mass_index": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_vo2_max": er.RegistryEntryDisabler.INTEGRATION,
+        "sensor.google_health_minimum_heart_rate": er.RegistryEntryDisabler.INTEGRATION,
+        "sensor.google_health_maximum_heart_rate": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_dietary_fiber": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_sugar": er.RegistryEntryDisabler.INTEGRATION,
         "sensor.google_health_sodium": er.RegistryEntryDisabler.INTEGRATION,
@@ -187,6 +189,32 @@ async def test_sensor_body_partial_data(
         "sensor.google_health_height": STATE_UNKNOWN,
         "sensor.google_health_body_mass_index": STATE_UNKNOWN,
         "sensor.google_health_heart_rate_variability": STATE_UNKNOWN,
+    }
+    assert {
+        entity_id: getattr(hass.states.get(entity_id), "state", None)
+        for entity_id in expected_states
+    } == expected_states
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensor_empty_heart_rate(
+    hass: HomeAssistant,
+    mock_google_health_client: AsyncMock,
+    integration_setup: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test heart rate sensors when heart rate endpoints return no data."""
+    mock_google_health_client.heart_rate.list.return_value = ListDataPointResult(
+        _ListDataPointsModel(data_points=[])
+    )
+    mock_google_health_client.heart_rate.today.return_value = None
+
+    assert await integration_setup()
+
+    expected_states = {
+        "sensor.google_health_heart_rate": STATE_UNKNOWN,
+        "sensor.google_health_average_heart_rate": STATE_UNKNOWN,
+        "sensor.google_health_minimum_heart_rate": STATE_UNKNOWN,
+        "sensor.google_health_maximum_heart_rate": STATE_UNKNOWN,
     }
     assert {
         entity_id: getattr(hass.states.get(entity_id), "state", None)

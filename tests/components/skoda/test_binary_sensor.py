@@ -14,6 +14,7 @@ from pytest_homeassistant.common import (
 from skoda_public_api.models.enums import (
     AirConditioningState,
     AuxiliaryHeatingState,
+    MovementState,
     PlugConnectionState,
 )
 from skoda_public_api.models.vehicle import VehicleResponse
@@ -107,6 +108,7 @@ async def test_lock_prefers_reliable_lock_status(
         ("binary_sensor.enyaq_coupe_charging_cable", STATE_ON),
         ("binary_sensor.enyaq_coupe_air_conditioning", STATE_OFF),
         ("binary_sensor.enyaq_coupe_auxiliary_heating", STATE_OFF),
+        ("binary_sensor.enyaq_coupe_moving", STATE_OFF),
     ],
 )
 async def test_binary_sensor_unknown_when_data_missing(
@@ -209,4 +211,29 @@ async def test_auxiliary_heating_state(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get("binary_sensor.enyaq_coupe_auxiliary_heating"))
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("movement_state", "expected_state"),
+    [
+        pytest.param(MovementState.IN_MOTION, STATE_ON, id="in_motion"),
+        pytest.param(MovementState.PARKED, STATE_OFF, id="parked"),
+        pytest.param(MovementState.UNKNOWN, STATE_UNKNOWN, id="unknown"),
+    ],
+)
+async def test_moving_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    movement_state: MovementState,
+    expected_state: str,
+) -> None:
+    """Test the moving sensor follows the parking position state."""
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    vehicle.parking_position.state = movement_state
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get("binary_sensor.enyaq_coupe_moving"))
     assert state.state == expected_state
