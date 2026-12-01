@@ -7,7 +7,7 @@ repos:
           - --fix
       - id: ruff-format
         types_or: [markdown, python, pyi]
-        files: ^((homeassistant|packages|script|tests)/.+)?[^/]+\.(md|py|pyi)$
+        files: ^(((homeassistant|packages|script|tests)/.+)?[^/]+\.(py|pyi)|.+\.md)$
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.3
     hooks:
