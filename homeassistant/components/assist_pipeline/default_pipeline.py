@@ -40,6 +40,7 @@ from .const import (
     SAMPLE_RATE,
     SAMPLE_WIDTH,
     SAMPLES_PER_CHUNK,
+    SATELLITE_ABORT,
 )
 from .error import (
     IntentRecognitionError,
@@ -100,6 +101,8 @@ def _async_local_fallback_intent_filter(result: RecognizeResult) -> bool:
 
 class _PipelineController(Protocol):
     """Home Assistant services exposed to a pipeline processor."""
+
+    wake_word_verification: str | None
 
     @property
     def hass(self) -> HomeAssistant:
@@ -1275,7 +1278,17 @@ class _DefaultPipelineProcessor:
 
             if self._audio_run is not None:
                 stt_stream = self._audio_run.async_stream()
-                wake_word_verdict = await self._audio_run.async_wake_word()
+                try:
+                    wake_word_verdict = await self._audio_run.async_wake_word()
+                except asyncio.CancelledError as err:
+                    self.host.wake_word_verification = (
+                        "satellite_aborted"
+                        if err.args == (SATELLITE_ABORT,)
+                        else "cancelled"
+                    )
+                    raise
+                if self._audio_run.wake_word_timed_out:
+                    self.host.wake_word_verification = "timed_out"
                 if isinstance(wake_word_verdict, voice_support.WakeWordAccepted):
                     # Something that found the wake word knows where it
                     # ends better than the threshold a device crossed.

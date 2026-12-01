@@ -8,11 +8,13 @@ from dataclasses import dataclass
 from enum import IntEnum
 import json
 import logging
+import os
 from ssl import PROTOCOL_TLS_CLIENT, SSLContext, SSLError
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast, override
 from uuid import uuid4
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
     NoEncryption,
@@ -85,7 +87,6 @@ from homeassistant.const import (
     CONF_PAYLOAD_ON,
     CONF_PLATFORM,
     CONF_PORT,
-    CONF_PROTOCOL,
     CONF_STATE_TEMPLATE,
     CONF_TEMPERATURE_UNIT,
     CONF_UNIQUE_ID,
@@ -157,8 +158,11 @@ from .const import (
     CONF_BRIGHTNESS_VALUE_TEMPLATE,
     CONF_BROKER,
     CONF_CERTIFICATE,
+    CONF_CERTIFICATE_FILE,
     CONF_CLIENT_CERT,
+    CONF_CLIENT_CERT_FILE,
     CONF_CLIENT_KEY,
+    CONF_CLIENT_KEY_FILE,
     CONF_CODE_ARM_REQUIRED,
     CONF_CODE_DISARM_REQUIRED,
     CONF_CODE_FORMAT,
@@ -396,7 +400,6 @@ from .const import (
     DEFAULT_POSITION_CLOSED,
     DEFAULT_POSITION_OPEN,
     DEFAULT_PREFIX,
-    DEFAULT_PROTOCOL,
     DEFAULT_QOS,
     DEFAULT_SPEED_RANGE_MAX,
     DEFAULT_SPEED_RANGE_MIN,
@@ -415,7 +418,6 @@ from .const import (
     DOMAIN,
     REMOTE_CODE,
     REMOTE_CODE_TEXT,
-    SUPPORTED_PROTOCOLS,
     TRANSPORT_TCP,
     TRANSPORT_WEBSOCKETS,
     VALUES_ON_COMMAND_TYPE,
@@ -557,12 +559,6 @@ KEEPALIVE_SELECTOR = probatio.All(
 PORT_SELECTOR = probatio.All(
     NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX, min=1, max=65535)),
     probatio.Coerce(int),
-)
-PROTOCOL_SELECTOR = SelectSelector(
-    SelectSelectorConfig(
-        options=SUPPORTED_PROTOCOLS,
-        mode=SelectSelectorMode.DROPDOWN,
-    )
 )
 PUBLISH_TOPIC_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT))
 SUPPORTED_TRANSPORTS = [
@@ -3994,10 +3990,13 @@ OTHER_SETTINGS_SCHEMA = probatio.Schema(
         probatio.Optional(CONF_KEEPALIVE): KEEPALIVE_SELECTOR,
         probatio.Required(SET_CLIENT_CERT): BOOLEAN_SELECTOR,
         probatio.Optional(CONF_CLIENT_CERT): CERT_UPLOAD_SELECTOR,
+        probatio.Optional(CONF_CLIENT_CERT_FILE): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_CLIENT_KEY)): CERT_KEY_UPLOAD_SELECTOR,
+        probatio.Optional(CONF_CLIENT_KEY_FILE): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_CLIENT_KEY_PASSWORD)): PASSWORD_SELECTOR,
         probatio.Required(SET_CA_CERT): BROKER_VERIFICATION_SELECTOR,
         probatio.Optional(CONF_CERTIFICATE): CA_CERT_UPLOAD_SELECTOR,
+        probatio.Optional(CONF_CERTIFICATE_FILE): TEXT_SELECTOR,
         probatio.Optional(CONF_TLS_INSECURE): BOOLEAN_SELECTOR,
         probatio.Required(
             CONF_TRANSPORT, default=DEFAULT_TRANSPORT
@@ -4010,7 +4009,6 @@ CONFIG_DATAFLOW_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_BROKER): TEXT_SELECTOR,
         probatio.Required(CONF_PORT, default=DEFAULT_PORT): PORT_SELECTOR,
-        probatio.Required(CONF_PROTOCOL, default=DEFAULT_PROTOCOL): PROTOCOL_SELECTOR,
         probatio.Optional(CONF_USERNAME): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_PASSWORD)): PASSWORD_SELECTOR,
         probatio.Required(OTHER_SETTINGS): section(
@@ -4135,7 +4133,6 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             config: dict[str, Any] = {
                 CONF_BROKER: addon_discovery_config[CONF_HOST],
                 CONF_PORT: addon_discovery_config[CONF_PORT],
-                CONF_PROTOCOL: DEFAULT_PROTOCOL,
                 CONF_USERNAME: addon_discovery_config.get(CONF_USERNAME),
                 CONF_PASSWORD: addon_discovery_config.get(CONF_PASSWORD),
             }
@@ -4273,13 +4270,19 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 reauth_entry.data.get(CONF_PASSWORD), substituted_used_data
             )
             new_entry_data = {**reauth_entry.data, **substituted_used_data}
-            if await self.hass.async_add_executor_job(
-                try_connection,
-                new_entry_data,
-            ):
-                return self.async_update_and_abort(reauth_entry, data=new_entry_data)
-
-            errors["base"] = "invalid_auth"
+            try:
+                can_connect = await self.hass.async_add_executor_job(
+                    try_connection,
+                    new_entry_data,
+                )
+            except OSError:
+                errors["base"] = "cannot_load_certificates"
+            else:
+                if can_connect:
+                    return self.async_update_and_abort(
+                        reauth_entry, data=new_entry_data
+                    )
+                errors["base"] = "invalid_auth"
 
         schema = self.add_suggested_values_to_schema(
             REAUTH_SCHEMA,
@@ -4303,9 +4306,9 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             for key in OTHER_SETTINGS_SCHEMA.schema
             if key in data
         }
-        other_settings[SET_CLIENT_CERT] = (CONF_CLIENT_CERT in other_settings) and (
-            CONF_CLIENT_KEY in other_settings
-        )
+        other_settings[SET_CLIENT_CERT] = bool(
+            {CONF_CLIENT_CERT, CONF_CLIENT_CERT_FILE} & other_settings.keys()
+        ) and bool({CONF_CLIENT_KEY, CONF_CLIENT_KEY_FILE} & other_settings.keys())
         other_settings.pop(CONF_CLIENT_CERT, None)
         other_settings.pop(CONF_CLIENT_KEY, None)
         conf_cert = other_settings.pop(CONF_CERTIFICATE, None)
@@ -4313,7 +4316,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             "auto"
             if conf_cert == "auto"
             else "custom"
-            if conf_cert is not None
+            if conf_cert is not None or CONF_CERTIFICATE_FILE in other_settings
             else "off"
         )
         if CONF_WS_HEADERS in other_settings:
@@ -4351,6 +4354,13 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             errors,
         ):
             if is_reconfigure:
+                # The update listener that reloads MQTT is only registered
+                # when the client was set up
+                if not reconfigure_entry.update_listeners:
+                    return self.async_update_reload_and_abort(
+                        reconfigure_entry,
+                        data=entry_config_update,
+                    )
                 return self.async_update_and_abort(
                     reconfigure_entry,
                     data=entry_config_update,
@@ -4393,7 +4403,6 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             data: dict[str, Any] = self._hassio_discovery.copy()
             data[CONF_BROKER] = data.pop(CONF_HOST)
-            data[CONF_PROTOCOL] = DEFAULT_PROTOCOL
             can_connect = await self.hass.async_add_executor_job(
                 try_connection,
                 data,
@@ -4405,7 +4414,6 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                     data={
                         CONF_BROKER: data[CONF_BROKER],
                         CONF_PORT: data[CONF_PORT],
-                        CONF_PROTOCOL: DEFAULT_PROTOCOL,
                         CONF_USERNAME: data.get(CONF_USERNAME),
                         CONF_PASSWORD: data.get(CONF_PASSWORD),
                     },
@@ -5236,6 +5244,52 @@ async def _get_uploaded_file(hass: HomeAssistant, id: str) -> bytes:
     return await hass.async_add_executor_job(_proces_uploaded_file)
 
 
+def _validate_certificate_settings(
+    other_settings: dict[str, Any], file_paths: dict[str, str]
+) -> str | None:
+    """Validate the uploaded certificates and certificate file paths."""
+    if any(
+        other_settings.get(upload) and file_path in file_paths
+        for upload, file_path in (
+            (CONF_CERTIFICATE, CONF_CERTIFICATE_FILE),
+            (CONF_CLIENT_CERT, CONF_CLIENT_CERT_FILE),
+            (CONF_CLIENT_KEY, CONF_CLIENT_KEY_FILE),
+        )
+    ):
+        return "upload_and_file_path"
+    # A relative path would resolve against the working directory of the process
+    if not all(os.path.isabs(file_path) for file_path in file_paths.values()):
+        return "file_path_not_absolute"
+    if CONF_CLIENT_KEY_FILE in file_paths and other_settings.get(
+        CONF_CLIENT_KEY_PASSWORD
+    ):
+        return "client_key_password_with_file"
+    # The client certificate and key must both be uploaded, or both be files
+    if bool(other_settings.get(CONF_CLIENT_CERT)) != bool(
+        other_settings.get(CONF_CLIENT_KEY)
+    ) or (CONF_CLIENT_CERT_FILE in file_paths) != (CONF_CLIENT_KEY_FILE in file_paths):
+        return "invalid_inclusion"
+    return None
+
+
+def _missing_certificate_error(
+    entry_config_update: dict[str, Any], set_ca_cert: str, set_client_cert: bool
+) -> str | None:
+    """Return an error when a selected certificate is not configured."""
+    # Without a certificate TLS or client authentication would be disabled silently
+    if set_ca_cert == "custom" and not (
+        CONF_CERTIFICATE in entry_config_update
+        or CONF_CERTIFICATE_FILE in entry_config_update
+    ):
+        return "ca_certificate_missing"
+    if set_client_cert and not (
+        CONF_CLIENT_CERT in entry_config_update
+        or CONF_CLIENT_CERT_FILE in entry_config_update
+    ):
+        return "client_certificate_missing"
+    return None
+
+
 async def async_validate_broker_settings(
     flow: FlowHandler,
     entry_config: MappingProxyType[str, Any] | None,
@@ -5292,14 +5346,41 @@ async def async_validate_broker_settings(
         CONF_CLIENT_CERT,
         CONF_CLIENT_KEY,
         CONF_CLIENT_KEY_PASSWORD,
+        CONF_CERTIFICATE_FILE,
+        CONF_CLIENT_CERT_FILE,
+        CONF_CLIENT_KEY_FILE,
     ):
         entry_config_update.pop(key, None)
 
-    # Get current CA certificate settings from config entry
-    if (set_ca_cert := user_input[OTHER_SETTINGS][SET_CA_CERT]) == "auto":
+    other_settings: dict[str, Any] = user_input[OTHER_SETTINGS]
+    set_ca_cert = other_settings[SET_CA_CERT]
+    set_client_cert = other_settings[SET_CLIENT_CERT]
+    # The form is pre-filled with the file paths, so ignore them when disabled
+    file_paths: dict[str, str] = {
+        key: file_path
+        for key, enabled in (
+            (CONF_CERTIFICATE_FILE, set_ca_cert == "custom"),
+            (CONF_CLIENT_CERT_FILE, set_client_cert),
+            (CONF_CLIENT_KEY_FILE, set_client_cert),
+        )
+        if enabled and (file_path := other_settings.get(key))
+    }
+    if error := _validate_certificate_settings(other_settings, file_paths):
+        errors["base"] = error
+        return False
+
+    entry_config_update |= file_paths
+    certificate_file = file_paths.get(CONF_CERTIFICATE_FILE)
+    client_cert_file = file_paths.get(CONF_CLIENT_CERT_FILE)
+    client_key_file = file_paths.get(CONF_CLIENT_KEY_FILE)
+
+    # Get current CA certificate settings from config entry,
+    # a CA certificate file takes precedence
+    if set_ca_cert == "auto":
         entry_config_update[CONF_CERTIFICATE] = "auto"
     elif (
-        entry_config is not None
+        not certificate_file
+        and entry_config is not None
         and set_ca_cert == "custom"
         and (current_cert := entry_config.get(CONF_CERTIFICATE))
     ):
@@ -5307,19 +5388,10 @@ async def async_validate_broker_settings(
 
     # Prepare entry update with uploaded certificate files
     # converted to PEM format
-    new_client_certificate: str | None = user_input[OTHER_SETTINGS].get(
-        CONF_CLIENT_CERT
-    )
-    new_client_key: str | None = user_input[OTHER_SETTINGS].get(CONF_CLIENT_KEY)
-    set_client_cert = user_input[OTHER_SETTINGS][SET_CLIENT_CERT]
+    new_client_certificate: str | None = other_settings.get(CONF_CLIENT_CERT)
+    new_client_key: str | None = other_settings.get(CONF_CLIENT_KEY)
 
-    if (new_client_certificate and not new_client_key) or (
-        not new_client_certificate and new_client_key
-    ):
-        errors["base"] = "invalid_inclusion"
-        return False
-
-    if new_certificate := user_input[OTHER_SETTINGS].get(CONF_CERTIFICATE):
+    if new_certificate := other_settings.get(CONF_CERTIFICATE):
         if not await _async_process_file_upload(
             new_certificate, CONF_CERTIFICATE, PEMType.CERTIFICATE, "bad_certificate"
         ):
@@ -5334,7 +5406,8 @@ async def async_validate_broker_settings(
         ):
             return False
     elif (
-        entry_config is not None
+        not client_cert_file
+        and entry_config is not None
         and set_client_cert
         and (client_cert := entry_config.get(CONF_CLIENT_CERT))
     ):
@@ -5350,17 +5423,24 @@ async def async_validate_broker_settings(
         ):
             return False
     elif (
-        entry_config is not None
+        not client_key_file
+        and entry_config is not None
         and set_client_cert
         and (client_key := entry_config.get(CONF_CLIENT_KEY))
     ):
         entry_config_update[CONF_CLIENT_KEY] = client_key
 
+    if error := _missing_certificate_error(
+        entry_config_update, set_ca_cert, set_client_cert
+    ):
+        errors["base"] = error
+        return False
+
     # We temporarily create the current and new uploaded certificate files
     # and we check the certificate chain.
     await async_create_certificate_temp_files(hass, entry_config_update)
     if error := await hass.async_add_executor_job(
-        check_certicate_chain,
+        check_certicate_chain, entry_config_update
     ):
         errors["base"] = error
         return False
@@ -5385,44 +5465,73 @@ async def async_validate_broker_settings(
         update_password_from_user_input(
             entry_config.get(CONF_PASSWORD), entry_config_update
         )
-    if await hass.async_add_executor_job(
-        try_connection,
-        entry_config_update,
-    ):
+    return await _async_test_connection(hass, entry_config_update, errors)
+
+
+async def _async_test_connection(
+    hass: HomeAssistant, entry_config_update: dict[str, Any], errors: dict[str, str]
+) -> bool:
+    """Test the connection to the MQTT broker."""
+    try:
+        can_connect = await hass.async_add_executor_job(
+            try_connection,
+            entry_config_update,
+        )
+    except OSError:
+        # The certificate files can be replaced after they were checked
+        errors["base"] = "cannot_load_certificates"
+        return False
+    if can_connect:
         return True
 
     errors["base"] = "cannot_connect"
     return False
 
 
-def check_certicate_chain() -> str | None:
+def check_certicate_chain(config: dict[str, Any]) -> str | None:
     """Check the MQTT certificates."""
-    if client_certificate := get_file_path(CONF_CLIENT_CERT):
+    client_certificate = config.get(CONF_CLIENT_CERT_FILE) or get_file_path(
+        CONF_CLIENT_CERT
+    )
+    private_key = config.get(CONF_CLIENT_KEY_FILE) or get_file_path(CONF_CLIENT_KEY)
+    ca_cert = config.get(CONF_CERTIFICATE_FILE) or get_file_path(CONF_CERTIFICATE)
+    if ca_cert and not (os.path.isfile(ca_cert) and os.access(ca_cert, os.R_OK)):
+        return "cannot_read_certificate_file"
+
+    if client_certificate:
         try:
             with open(client_certificate, "rb") as client_certificate_file:
-                load_pem_x509_certificate(client_certificate_file.read())
+                data = client_certificate_file.read()
+        except OSError:
+            return "cannot_read_client_cert_file"
+        try:
+            load_pem_x509_certificate(data)
         except ValueError:
             return "bad_client_cert"
     # Check we can serialize the private key file
-    if private_key := get_file_path(CONF_CLIENT_KEY):
+    if private_key:
         try:
             with open(private_key, "rb") as client_key_file:
-                load_pem_private_key(client_key_file.read(), password=None)
-        except TypeError, ValueError:
+                data = client_key_file.read()
+        except OSError:
+            return "cannot_read_client_key_file"
+        try:
+            load_pem_private_key(data, password=None)
+        except TypeError, ValueError, UnsupportedAlgorithm:
             return "client_key_error"
     # Check the certificate chain
     context = SSLContext(PROTOCOL_TLS_CLIENT)
     if client_certificate and private_key:
         try:
             context.load_cert_chain(client_certificate, private_key)
-        except SSLError:
+        except OSError:
             return "bad_client_cert_key"
     # try to load the custom CA file
-    if (ca_cert := get_file_path(CONF_CERTIFICATE)) is None:
+    if ca_cert is None:
         return None
 
     try:
         context.load_verify_locations(ca_cert)
-    except SSLError:
+    except OSError:
         return "bad_certificate"
     return None

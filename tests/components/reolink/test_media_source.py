@@ -3,7 +3,7 @@
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -21,6 +21,7 @@ from homeassistant.components.media_source import (
 from homeassistant.components.reolink.config_flow import DEFAULT_PROTOCOL
 from homeassistant.components.reolink.const import CONF_BC_PORT, CONF_USE_HTTPS, DOMAIN
 from homeassistant.components.reolink.media_source import VOD_SPLIT_TIME
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -75,13 +76,16 @@ async def setup_component(hass: HomeAssistant) -> None:
 
 async def test_platform_loads_before_config_entry(
     hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
+    reolink_host: MagicMock,
+    config_entry: MockConfigEntry,
 ) -> None:
-    """Test that the platform can be loaded before the config entry."""
-    # Fake that the config entry is not loaded before the media_source platform
-    assert await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
-    assert mock_setup_entry.call_count == 0
+    """Test that the media source works while the config entry isn't loaded."""
+    reolink_host.get_host_data.side_effect = ReolinkError("Test error")
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    browse = await async_browse_media(hass, f"{URI_SCHEME}{DOMAIN}")
+    assert browse.children == []
 
 
 async def test_resolve(
