@@ -211,9 +211,12 @@ async def test_tts_error(
     """Test exception handling during text to speech generation."""
     # Mock the OpenAI response stream
     mock_create_speech.side_effect = RateLimitError(
-        response=httpx2.Response(status_code=429, request=""),
+        response=httpx2.Response(
+            429,
+            request=httpx2.Request("POST", "https://api.openai.com/v1/audio/speech"),
+        ),
         body=None,
-        message=None,
+        message="Rate limit exceeded",
     )
 
     service_data = {

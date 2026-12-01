@@ -3,9 +3,9 @@
 import logging
 from typing import Any, override
 
-from qbusmqttapi.const import KEY_PROPERTIES_REGIME, KEY_PROPERTIES_SET_TEMPERATURE
 from qbusmqttapi.discovery import QbusMqttOutput
-from qbusmqttapi.state import QbusMqttThermoState, StateType
+from qbusmqttapi.state import StateType
+from qbusmqttapi.state.thermo import QbusMqttThermoState, ThermoStateProperty
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -75,10 +75,10 @@ class QbusClimate(QbusEntity, ClimateEntity):
         self._attr_hvac_mode = HVACMode.HEAT
 
         set_temp: dict[str, Any] = mqtt_output.properties.get(
-            KEY_PROPERTIES_SET_TEMPERATURE, {}
+            ThermoStateProperty.SET_TEMPERATURE, {}
         )
         current_regime: dict[str, Any] = mqtt_output.properties.get(
-            KEY_PROPERTIES_REGIME, {}
+            ThermoStateProperty.CURRENT_REGIME, {}
         )
 
         self._attr_min_temp: float = set_temp.get("min", 0)
