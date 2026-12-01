@@ -22,8 +22,9 @@ Both methods also set the level of the shared capture handler, even with a
 ``logger``, and set the root logger level and undo ``logging.disable``. A
 DEBUG call is therefore not checked either when the level may be different
 at that point. A persistent change to another level is a
-``caplog.set_level``, a ``setLevel`` on a logger that may be the root logger,
-or ``logging.disable``. The level may be different when the DEBUG call:
+``caplog.set_level``, a ``caplog.at_level`` that is not used directly in a
+``with`` statement, a ``setLevel`` on a logger that may be the root logger,
+or ``logging.disable``, however it is imported. The level may be different when the DEBUG call:
 
 * follows a persistent change in the same function,
 * is inside a ``with caplog.at_level(...)`` block with another level,
@@ -101,6 +102,23 @@ def _is_debug_level(level: nodes.NodeNG | None) -> bool:
     return isinstance(inferred, nodes.Const) and inferred.value in _DEBUG_LEVELS
 
 
+def _is_with_item(call: nodes.Call) -> bool:
+    """Return True when *call* is used directly as a ``with`` item."""
+    return isinstance(call.parent, nodes.With) and any(
+        item is call for item, _ in call.parent.items
+    )
+
+
+def _is_logging_disable(call: nodes.Call) -> bool:
+    """Return True when *call* calls ``logging.disable``, however imported."""
+    inferred = utils.safe_infer(call.func)
+    return (
+        isinstance(inferred, nodes.FunctionDef)
+        and inferred.name == "disable"
+        and inferred.root().name == "logging"
+    )
+
+
 def _is_named_logger(node: nodes.NodeNG) -> bool:
     """Return True when *node* is ``logging.getLogger`` with a logger name."""
     if not (
@@ -118,16 +136,19 @@ def _is_named_logger(node: nodes.NodeNG) -> bool:
 def _sets_other_level(call: nodes.Call) -> bool:
     """Return True when *call* persistently sets a level other than DEBUG.
 
-    That is ``caplog.set_level``, ``setLevel`` on a logger that may be the
-    root logger, or ``logging.disable``.
+    That is ``caplog.set_level``, ``caplog.at_level`` not used directly in a
+    ``with`` statement, as where its context ends is not visible, ``setLevel``
+    on a logger that may be the root logger, or ``logging.disable``.
     """
     if (parsed := _parse_level_call(call)) is not None:
-        return parsed.method == "set_level" and not parsed.sets_debug
+        return not parsed.sets_debug and (
+            parsed.method == "set_level" or not _is_with_item(call)
+        )
+    if _is_logging_disable(call):
+        return True
     func = call.func
     if not isinstance(func, nodes.Attribute):
         return False
-    if func.attrname == "disable":
-        return isinstance(func.expr, nodes.Name) and func.expr.name == "logging"
     if func.attrname != "setLevel" or _is_named_logger(func.expr):
         return False
     level = call.args[0] if call.args else None
@@ -178,10 +199,7 @@ class RedundantCaplogLevelChecker(BaseChecker):
         call = _parse_level_call(node)
         if call is None or not call.root_logger or not call.sets_debug:
             return
-        if call.method == "at_level" and not (
-            isinstance(node.parent, nodes.With)
-            and any(item is node for item, _ in node.parent.items)
-        ):
+        if call.method == "at_level" and not _is_with_item(node):
             return
 
         if (

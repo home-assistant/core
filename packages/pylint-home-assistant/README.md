@@ -1417,9 +1417,10 @@ statement, as only then is the block it applies to visible.
 Both methods also set the level of the shared capture handler, even with a
 `logger`, and set the root logger level and undo `logging.disable`. A DEBUG
 call is not flagged when the level may be different at that point. A
-persistent change to another level is a `caplog.set_level`, a `setLevel` on
-a logger that may be the root logger, or `logging.disable`. The level may be
-different when the DEBUG call:
+persistent change to another level is a `caplog.set_level`, a
+`caplog.at_level` that is not used directly in a `with` statement, a
+`setLevel` on a logger that may be the root logger, or `logging.disable`,
+however it is imported. The level may be different when the DEBUG call:
 
 * follows a persistent change in the same function,
 * is inside a `with caplog.at_level(...)` block with another level,

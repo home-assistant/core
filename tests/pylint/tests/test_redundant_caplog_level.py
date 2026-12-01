@@ -215,6 +215,17 @@ def test_something(caplog):
             "set_level",
             id="before_root_logger_set_level",
         ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog, thing):
+    thing.disable()
+    caplog.set_level(logging.DEBUG)
+""",
+            "set_level",
+            id="after_unrelated_disable",
+        ),
     ],
 )
 def test_redundant_debug_level(
@@ -456,6 +467,49 @@ def test_something(caplog, items):
         logging.getLogger().setLevel(logging.WARNING)
 """,
             id="loop_sets_root_logger_level_later",
+        ),
+        pytest.param(
+            """
+from logging import DEBUG, INFO, disable
+
+def test_something(caplog):
+    disable(INFO)
+    caplog.set_level(DEBUG)
+""",
+            id="after_imported_logging_disable",
+        ),
+        pytest.param(
+            """
+import logging as log
+
+def test_something(caplog):
+    log.disable(log.INFO)
+    caplog.set_level(log.DEBUG)
+""",
+            id="after_aliased_logging_disable",
+        ),
+        pytest.param(
+            """
+import contextlib
+import logging
+
+def test_something(caplog):
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(caplog.at_level(logging.WARNING))
+        caplog.set_level(logging.DEBUG)
+""",
+            id="after_exit_stack_other_level",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog):
+    context = caplog.at_level(logging.WARNING)
+    with context:
+        caplog.set_level(logging.DEBUG)
+""",
+            id="after_stored_other_level_context",
         ),
         pytest.param(
             """
