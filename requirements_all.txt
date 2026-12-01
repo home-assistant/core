@@ -341,7 +341,7 @@ aioimmich==0.18.0
 aioindiallsky==0.1.8
 
 # homeassistant.components.ipp
-aioipp==0.21.2
+aioipp==0.22.0
 
 # homeassistant.components.apache_kafka
 aiokafka==0.10.0
@@ -374,7 +374,7 @@ aiolyric==2.2.1
 aiomealie==2.1.5
 
 # homeassistant.components.melcloud_home
-aiomelcloudhome==0.3.2
+aiomelcloudhome==0.3.3
 
 # homeassistant.components.modern_forms
 aiomodernforms==0.3.1
@@ -862,7 +862,7 @@ cookidoo-api==0.18.4
 
 # homeassistant.components.backup
 # homeassistant.components.utility_meter
-cronsim==2.8
+cronsim==2.9
 
 # homeassistant.components.data_grand_lyon
 data-grand-lyon-ha==0.9.0
@@ -1369,7 +1369,7 @@ holidays==0.109
 home-assistant-frontend==20261125.2
 
 # homeassistant.components.conversation
-home-assistant-intents==2026.11.25
+home-assistant-intents==2026.12.1
 
 # homeassistant.components.homekit
 homekit-audio-proxy==1.2.1
@@ -2513,7 +2513,7 @@ pymeteoclimatic==0.1.1
 pymicro-vad==1.0.1
 
 # homeassistant.components.miele
-pymiele==0.6.3
+pymiele==0.6.4
 
 # homeassistant.components.xiaomi_tv
 pymitv==1.4.3
@@ -3198,7 +3198,7 @@ simplisafe-python==2026.09.0
 sisyphus-control==3.1.4
 
 # homeassistant.components.skoda
-skoda-public-api==1.4.0
+skoda-public-api==1.5.0
 
 # homeassistant.components.sky_remote
 skyboxremote==0.0.6
@@ -3496,7 +3496,7 @@ viaggiatreno_ha==0.2.4
 victron-ble-ha-parser==0.8.0
 
 # homeassistant.components.victron_gx
-victron-mqtt==2026.11.6
+victron-mqtt==2026.12.0
 
 # homeassistant.components.victron_remote_monitoring
 victron-vrm==0.1.14
@@ -3625,7 +3625,7 @@ yeelight==0.7.16
 yeelightsunflower==0.0.10
 
 # homeassistant.components.yolink
-yolink-api==0.6.6
+yolink-api==0.6.7
 
 # homeassistant.components.yoto
 yoto-api==4.6.0
