@@ -1561,6 +1561,37 @@ async def test_set_thermostat_preset_edit(
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_set_thermostat_preset_edit_applies_immediately(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Editing a preset's name updates preset_modes right away.
+
+    The entity's attribute cache can lag behind a successful write until the
+    device's own subscription report of it catches up; the edited list is
+    applied directly instead of waiting on that report.
+    """
+    _mock_preset_write(matter_client)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_thermostat_preset",
+        {
+            ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID,
+            ATTR_PRESET_MODE: "Eco",
+            ATTR_PRESET_NAME: "Eco Mode",
+        },
+        blocking=True,
+    )
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "Eco Mode" in state.attributes["preset_modes"]
+    assert "Eco" not in state.attributes["preset_modes"]
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 @pytest.mark.parametrize("attributes", [{"1/513/72": TWO_OCCUPIED_PRESET_TYPES}])
 async def test_set_thermostat_preset_add(
     hass: HomeAssistant,
@@ -1676,6 +1707,36 @@ async def test_clear_thermostat_preset(
     new_presets = matter_client.write_atomic_attribute.call_args.kwargs["value"]
     assert len(new_presets) == 6
     assert all(p.presetHandle != b"\x03" for p in new_presets)
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_clear_thermostat_preset_removes_last_live_preset(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Removing the only preset left in the live list empties preset_modes.
+
+    The entity's own cached presets can be ahead of the device's live list,
+    for example right after another controller already removed the rest; the
+    live list read during the write is what decides whether anything is
+    left, and that result is applied immediately rather than waiting on the
+    device's own report of it.
+    """
+    sleep_preset = next(p for p in _eve_thermo_presets() if p.presetHandle == b"\x03")
+    _mock_preset_write(matter_client, [sleep_preset])
+
+    await hass.services.async_call(
+        DOMAIN,
+        "clear_thermostat_preset",
+        {ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID, ATTR_PRESET_MODE: "sleep"},
+        blocking=True,
+    )
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == [PRESET_NONE]
+    assert state.attributes["preset_mode"] == PRESET_NONE
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])

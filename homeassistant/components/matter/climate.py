@@ -462,14 +462,15 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         return self._preset_handle_by_name[preset_mode]
 
     @contextmanager
-    def _preset_write(self, *, leaves_presets: bool = True) -> Iterator[None]:
+    def _preset_write(self) -> Iterator[None]:
         """Translate client errors of a preset write and refresh presets after it.
 
-        While a write that leaves presets behind runs, an empty Presets report is
-        an intermediate state of the atomic write and is not shown.
+        While a write runs, an empty Presets report is an intermediate state of
+        the atomic write and is not shown; a write that ends with no presets
+        left applies that result itself (see `async_clear_thermostat_preset`),
+        rather than relying on this guard.
         """
-        if leaves_presets:
-            self._preset_writes_in_progress += 1
+        self._preset_writes_in_progress += 1
         try:
             yield
         except ServerVersionTooOld as err:
@@ -482,8 +483,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             ) from err
         finally:
             self._update_presets()
-            if leaves_presets:
-                self._preset_writes_in_progress -= 1
+            self._preset_writes_in_progress -= 1
             self.async_write_ha_state()
 
     async def async_set_thermostat_preset(self, **kwargs: Any) -> None:
@@ -512,7 +512,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         heating_setpoint: float | None = kwargs.get(ATTR_HEATING_SETPOINT)
         cooling_setpoint: float | None = kwargs.get(ATTR_COOLING_SETPOINT)
         with self._preset_write():
-            await set_thermostat_preset(
+            next_presets = await set_thermostat_preset(
                 self.matter_client,
                 self._endpoint,
                 preset_handle=preset_handle,
@@ -529,6 +529,13 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
                     else None
                 ),
             )
+        if next_presets is not None:
+            # Editing a preset keeps its handle, so the written list can be
+            # applied directly instead of waiting on the device's own report
+            # of it. Adding one returns None: the device assigns the new
+            # preset's handle, so there is nothing to apply optimistically.
+            self._update_presets(next_presets)
+            self.async_write_ha_state()
 
     async def async_clear_thermostat_preset(self, **kwargs: Any) -> None:
         """Remove a thermostat preset."""
@@ -554,10 +561,16 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="preset_active_not_removable"
             )
-        with self._preset_write(leaves_presets=len(self._matter_presets) > 1):
-            await remove_thermostat_preset(
+        with self._preset_write():
+            is_empty = await remove_thermostat_preset(
                 self.matter_client, self._endpoint, preset_handle
             )
+        if is_empty:
+            # The device confirmed the removed preset was the last one; apply
+            # that directly rather than wait for its own report of it, which
+            # the guard above would otherwise still be suppressing.
+            self._update_presets([])
+            self.async_write_ha_state()
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -612,8 +625,16 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self._update_temperature_limits()
 
     @callback
-    def _update_presets(self) -> None:
-        """Update preset modes and active preset."""
+    def _update_presets(
+        self, presets: list[clusters.Thermostat.Structs.PresetStruct] | None = None
+    ) -> None:
+        """Update preset modes and active preset.
+
+        `presets` overrides the device's cached report with the result of a
+        write already known to have succeeded, since that cache can still
+        reflect the state from before it until the device's own report
+        catches up.
+        """
         # Check if the device supports presets feature before attempting to load.
         # Use the already computed supported features instead of re-reading
         # the FeatureMap attribute to keep a single source of truth and avoid
@@ -627,13 +648,16 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             self._attr_preset_mode = None
             return
 
-        presets = (
-            self.get_matter_attribute_value(clusters.Thermostat.Attributes.Presets)
-            or []
-        )
-        # The device may report an empty list in the middle of an atomic write.
-        if presets or not self._preset_writes_in_progress:
+        if presets is not None:
             self._matter_presets = presets
+        else:
+            presets = (
+                self.get_matter_attribute_value(clusters.Thermostat.Attributes.Presets)
+                or []
+            )
+            # The device may report an empty list in the middle of an atomic write.
+            if presets or not self._preset_writes_in_progress:
+                self._matter_presets = presets
         self._preset_handle_by_name.clear()
         self._preset_name_by_handle.clear()
         for preset, preset_name in zip(

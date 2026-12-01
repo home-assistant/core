@@ -325,13 +325,18 @@ async def set_thermostat_preset(
     name: str | None,
     heating_setpoint: int | None,
     cooling_setpoint: int | None,
-) -> None:
+) -> list[Any] | None:
     """Add a new preset, or edit an existing one, on the thermostat.
 
     `preset_handle` is None to add a preset (then `preset_scenario` is
     required); otherwise it identifies the preset to edit, whose scenario
     and built-in flag are kept unchanged. Setpoints are in centidegrees; a
     setpoint of None keeps the current value of an existing preset.
+
+    Returns the final list when editing, from the live list read just before
+    the write, so the caller can apply it directly instead of waiting on the
+    device's own report of it. Returns None when adding: the device assigns
+    the new preset's handle, so the result can't be applied optimistically.
     """
     _ensure_presets_supported(endpoint)
     preset_types = (
@@ -373,11 +378,13 @@ async def set_thermostat_preset(
             return [*current_presets, new_preset]
 
         await _write_presets(matter_client, endpoint, build_add)
-        return
+        return None
 
     _validate_setpoints(endpoint, heating_setpoint, cooling_setpoint)
+    next_presets: list[Any] = []
 
     def build_next(current_presets: list[Any]) -> list[Any]:
+        nonlocal next_presets
         for preset in current_presets:
             if preset.presetHandle == preset_handle:
                 break
@@ -415,12 +422,14 @@ async def set_thermostat_preset(
                 exclude_handle=preset_handle,
             )
 
-        return [
+        next_presets = [
             edited_preset if preset.presetHandle == preset_handle else preset
             for preset in current_presets
         ]
+        return next_presets
 
     await _write_presets(matter_client, endpoint, build_next)
+    return next_presets
 
 
 def _validate_unique_preset_name(
@@ -454,19 +463,26 @@ async def remove_thermostat_preset(
     matter_client: MatterClient,
     endpoint: MatterEndpoint,
     preset_handle: bytes,
-) -> None:
+) -> bool:
     """Remove a preset from the thermostat.
 
     A preset that a schedule references is refused by the device's own write
-    rules (§4.3.11.50).
+    rules (§4.3.11.50). Returns whether the thermostat has no presets left,
+    from the live list read just before the write, so the caller can apply
+    that result directly instead of waiting on the device's own report of it.
     """
     _ensure_presets_supported(endpoint)
+    is_empty = False
 
     def build_next(current_presets: list[Any]) -> list[Any]:
+        nonlocal is_empty
         if not any(preset.presetHandle == preset_handle for preset in current_presets):
             raise PresetNotFoundError
-        return [
+        next_presets = [
             preset for preset in current_presets if preset.presetHandle != preset_handle
         ]
+        is_empty = not next_presets
+        return next_presets
 
     await _write_presets(matter_client, endpoint, build_next)
+    return is_empty
