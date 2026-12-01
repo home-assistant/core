@@ -3436,3 +3436,78 @@ async def test_announce_url_with_ssl(
                 blocking=True,
             )
             await done.wait()
+
+
+@pytest.mark.parametrize(
+    ("core_config", "media_id", "expected_media_id"),
+    [
+        pytest.param(
+            {
+                "internal_url": "https://ha.local.example:8123",
+                "external_url": "https://ha.example.com",
+            },
+            "https://ha.example.com/local/chime.mp3",
+            "https://ha.local.example:8123/local/chime.mp3",
+            id="external_to_internal",
+        ),
+        pytest.param(
+            {"internal_url": "https://192.168.1.2:8123"},
+            "https://192.168.1.2:8123/local/chime.mp3",
+            "https://192.168.1.2:8123/local/chime.mp3",
+            id="kept_without_base_url",
+        ),
+        pytest.param(
+            {
+                "internal_url": "https://ha.local.example:8123",
+                "external_url": "https://ha.example.com",
+            },
+            "https://www.home-assistant.io/chime.mp3",
+            "https://www.home-assistant.io/chime.mp3",
+            id="other_host",
+        ),
+    ],
+)
+async def test_announce_absolute_url_with_ssl(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    core_config: dict[str, str],
+    media_id: str,
+    expected_media_id: str,
+) -> None:
+    """Test absolute announcement URLs sent to the satellite with SSL."""
+    hass.config.api = Mock(use_ssl=True, port=8123, local_ip="192.168.1.2")
+    await async_process_ha_core_config(hass, core_config)
+
+    # Custom wake word URLs also need a base URL, which kept_without_base_url lacks
+    with patch(
+        "homeassistant.components.esphome.assist_satellite.async_get_custom_wake_words",
+        return_value={},
+    ):
+        mock_device = await mock_esphome_device(
+            mock_client=mock_client,
+            device_info={
+                "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+                | VoiceAssistantFeature.ANNOUNCE
+            },
+        )
+        await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    with patch.object(
+        mock_client, "send_voice_assistant_announcement_await_response"
+    ) as mock_announce:
+        await hass.services.async_call(
+            assist_satellite.DOMAIN,
+            "announce",
+            {
+                ATTR_ENTITY_ID: satellite.entity_id,
+                "media_id": media_id,
+                "preannounce": False,
+            },
+            blocking=True,
+        )
+
+    assert mock_announce.call_args.args[0] == expected_media_id

@@ -142,13 +142,18 @@ def _async_process_media_url(hass: HomeAssistant, media_url: str) -> str:
     prefers when SSL is enabled may not be reachable from it.
     """
     parsed = yarl.URL(media_url)
-    if parsed.is_absolute() and is_hass_url(hass, media_url):
-        media_url = str(parsed.relative())
+    path: str | None = None
+    if parsed.is_absolute():
+        if is_hass_url(hass, media_url):
+            path = str(parsed.relative())
+    elif media_url.startswith("/"):
+        path = media_url
 
-    if media_url.startswith("/"):
-        # Without a URL, async_process_play_media_url raises a translated error
+    if path is not None:
+        # Without a URL, an absolute URL is kept and a relative one makes
+        # async_process_play_media_url raise a translated error
         with suppress(NoURLAvailableError):
-            media_url = f"{get_url(hass, prefer_external=False)}{media_url}"
+            media_url = f"{get_url(hass, prefer_external=False)}{path}"
 
     return async_process_play_media_url(hass, media_url)
 
