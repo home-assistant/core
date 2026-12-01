@@ -1,0 +1,24 @@
+{
+  "domain": "tq_energymanager",
+  "name": "TQ-Automation",
+  "categories": [
+    "energy.meters_monitoring"
+  ],
+  "codeowners": [
+    "@stieler-it"
+  ],
+  "config_flow": true,
+  "documentation": "https://www.home-assistant.io/integrations/tq_energymanager",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "requirements": [
+    "tqenergymanager300==0.0.3"
+  ],
+  "ssdp": [
+    {
+      "manufacturer": "B-control",
+      "deviceType": "upnp:rootdevice",
+      "modelName": "Energy Manager 300"
+    }
+  ]
+}

@@ -15865,6 +15865,15 @@
         "matter"
       ]
     },
+    "tq_energymanager": {
+      "name": "TQ-Automation",
+      "integration_type": "device",
+      "categories": [
+        "energy.meters_monitoring"
+      ],
+      "config_flow": true,
+      "iot_class": "local_polling"
+    },
     "traccar": {
       "name": "Traccar",
       "integrations": {
