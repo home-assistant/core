@@ -56,26 +56,6 @@ EXPIRY_SIGNAL_SLACK = timedelta(seconds=1)
 type UbusConfigEntry = ConfigEntry["UbusDataUpdateCoordinator"]
 
 
-def _poll_exception_retrieved(poll: asyncio.Future) -> None:
-    """Mark a finished poll's exception as retrieved.
-
-    A poll whose router is removed or reconfigured while it runs is never
-    awaited again; without this its failure would be logged as an unhandled
-    exception.
-    """
-    with contextlib.suppress(asyncio.CancelledError):
-        poll.exception()
-
-
-def _settled_poll(host: _UbusHost) -> ClientView:
-    """Fetch one router's client view, stamped per client.
-
-    The per-client timestamps are captured when each interface is read,
-    as a slow later interface must not stretch the earlier sightings.
-    """
-    return host.poll()
-
-
 class InvalidCredentialsError(UpdateFailed):
     """The router rejected the configured credentials."""
 
@@ -572,10 +552,30 @@ class _PollQueue:
                 # counted against the cap.
                 self._lame.append(outcome)
                 continue
+
+            def _settled_poll(host: _UbusHost) -> ClientView:
+                """Fetch one router's client view, stamped per client.
+
+                The per-client timestamps are captured when each interface is read,
+                as a slow later interface must not stretch the earlier sightings.
+                """
+                return host.poll()
+
             poll = self._hass.async_add_executor_job(_settled_poll, outcome.host)
+
             # A poll which goes lame is never awaited again, so a
             # cancelled tick would leave its failure unreported
             # without this.
+            def _poll_exception_retrieved(poll: asyncio.Future) -> None:
+                """Mark a finished poll's exception as retrieved.
+
+                A poll whose router is removed or reconfigured while it runs is never
+                awaited again; without this its failure would be logged as an unhandled
+                exception.
+                """
+                with contextlib.suppress(asyncio.CancelledError):
+                    poll.exception()
+
             poll.add_done_callback(_poll_exception_retrieved)
             self._inflight[asyncio.create_task(self._awaited(poll))] = (
                 outcome,
