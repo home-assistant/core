@@ -9,7 +9,7 @@ from fullykiosk import FullyKioskError
 
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import DOMAIN
+from .const import DOMAIN, LOGGER
 
 
 def fully_kiosk_exception_handler[**_P, _R](
@@ -27,9 +27,11 @@ def fully_kiosk_exception_handler[**_P, _R](
                 translation_key="device_error",
             ) from err
         except (ClientError, TimeoutError) as err:
+            LOGGER.debug("Request to Fully Kiosk Browser failed", exc_info=err)
+            # Not chained, as the aiohttp error contains the URL with the password
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",
-            ) from err
+            ) from None
 
     return handler

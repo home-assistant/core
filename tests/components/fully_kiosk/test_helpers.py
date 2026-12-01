@@ -1,5 +1,6 @@
 """Test the error handling of Fully Kiosk Browser actions."""
 
+import traceback
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -233,3 +234,60 @@ async def test_image_errors(
 
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == translation_key
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(
+            ConnectionTimeoutError(
+                "Connection timeout to host "
+                "http://192.168.1.234:2323/?cmd=screenOn&password=mocked-password"
+            ),
+            id="connection_timeout",
+        ),
+        pytest.param(
+            ClientConnectionError("mocked-password"), id="client_connection_error"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_transport_error_not_chained(
+    hass: HomeAssistant,
+    mock_fully_kiosk: MagicMock,
+    side_effect: Exception,
+) -> None:
+    """Test transport errors are not chained, as they can contain the password."""
+    mock_fully_kiosk.screenOn.side_effect = side_effect
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            "switch",
+            "turn_on",
+            {ATTR_ENTITY_ID: "switch.amazon_fire_screen"},
+            blocking=True,
+        )
+
+    assert err.value.__cause__ is None
+    assert err.value.__suppress_context__
+    assert "mocked-password" not in "".join(traceback.format_exception(err.value))
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_device_error_chained(
+    hass: HomeAssistant,
+    mock_fully_kiosk: MagicMock,
+) -> None:
+    """Test device errors keep the original error as cause."""
+    device_error = FullyKioskError("error", "status")
+    mock_fully_kiosk.screenOn.side_effect = device_error
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            "switch",
+            "turn_on",
+            {ATTR_ENTITY_ID: "switch.amazon_fire_screen"},
+            blocking=True,
+        )
+
+    assert err.value.__cause__ is device_error
