@@ -512,7 +512,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             mime_type = media.mime_type
 
         if kwargs.get(MediaPlayerServiceArgument.ANNOUNCE):
-            volume = kwargs.get("extra", {}).get("volume")
+            volume = kwargs.get(MediaPlayerServiceArgument.EXTRA, {}).get("volume")
             ext = os.path.splitext(urlparse(media_id).path)[1].lower()
             if ext and ext not in ANNOUNCE_AUDIOCLIP_SUPPORTED_FORMATS:
                 _LOGGER.warning(
