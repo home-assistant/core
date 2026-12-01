@@ -2,11 +2,12 @@
   "domain": "whirlpool_infrared",
   "name": "Whirlpool Infrared",
   "categories": ["climate.heat_pumps_air_conditioning"],
-  "codeowners": [],
+  "codeowners": ["@rishabmehta7"],
   "config_flow": true,
   "connectivity": ["infrared"],
   "dependencies": ["infrared"],
   "documentation": "https://www.home-assistant.io/integrations/whirlpool_infrared",
   "integration_type": "device",
-  "iot_class": "assumed_state"
+  "iot_class": "assumed_state",
+  "quality_scale": "bronze"
 }

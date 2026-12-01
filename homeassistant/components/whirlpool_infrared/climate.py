@@ -107,7 +107,7 @@ class _WhirlpoolExtraStoredData(ClimateExtraStoredData):
     @override
     def from_dict(cls, restored: dict[str, Any]) -> Self | None:
         """Restore extra stored data from a dict."""
-        if (climate_data := super().from_dict(restored)) is None:
+        if (climate_data := ClimateExtraStoredData.from_dict(restored)) is None:
             return None
         if not isinstance(
             last_active_hvac_mode := restored.get("last_active_hvac_mode"), str
@@ -241,6 +241,15 @@ class WhirlpoolAcClimateEntity(
 
         fan, silent = _HA_FAN_TO_LIB[self._attr_fan_mode or FAN_AUTO]
         eco, turbo, sleep = _PRESET_FLAGS[self._attr_preset_mode or PRESET_NONE]
+        swing_v = (
+            WhirlpoolWlpSwingV.SWING
+            if self._attr_swing_mode == SWING_VERTICAL
+            else (
+                WhirlpoolWlpSwingV.OFF
+                if self._runtime_data.ac_state.swing_v == WhirlpoolWlpSwingV.SWING
+                else self._runtime_data.ac_state.swing_v
+            )
+        )
         self._runtime_data.ac_state = replace(
             self._runtime_data.ac_state,
             power=self._attr_hvac_mode is not HVACMode.OFF,
@@ -248,11 +257,7 @@ class WhirlpoolAcClimateEntity(
             temperature=int(self._attr_native_target_temperature or 24),
             fan=fan,
             silent=silent,
-            swing_v=(
-                WhirlpoolWlpSwingV.SWING
-                if self._attr_swing_mode == SWING_VERTICAL
-                else WhirlpoolWlpSwingV.OFF
-            ),
+            swing_v=swing_v,
             eco=eco,
             turbo=turbo,
             sleep=sleep,
@@ -284,10 +289,13 @@ class WhirlpoolAcClimateEntity(
     async def _async_apply_changes(self, *, send: bool, **changes: Any) -> None:
         """Apply updates to shared state, optionally sending the full IR frame."""
         async with self._runtime_data.send_lock:
-            new_state = replace(self._runtime_data.ac_state, **changes)
             if send:
-                await self._send_command(new_state.to_command())
-            self._runtime_data.ac_state = new_state
+                await self._send_command(
+                    replace(self._runtime_data.ac_state, **changes).to_command()
+                )
+            self._runtime_data.ac_state = replace(
+                self._runtime_data.ac_state, **changes
+            )
         self._runtime_data.async_notify_listeners()
 
     @override

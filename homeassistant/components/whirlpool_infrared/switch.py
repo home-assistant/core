@@ -73,9 +73,12 @@ class WhirlpoolDisplaySwitch(
     async def _async_set_display(self, is_on: bool) -> None:
         """Transmit updated frame with the display LED flag toggled."""
         async with self._runtime_data.send_lock:
-            new_state = replace(self._runtime_data.ac_state, display=is_on)
-            await self._send_command(new_state.to_command())
-            self._runtime_data.ac_state = new_state
+            await self._send_command(
+                replace(self._runtime_data.ac_state, display=is_on).to_command()
+            )
+            self._runtime_data.ac_state = replace(
+                self._runtime_data.ac_state, display=is_on
+            )
         self._attr_is_on = is_on
         self.async_write_ha_state()
 

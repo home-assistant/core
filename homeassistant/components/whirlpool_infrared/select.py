@@ -133,11 +133,14 @@ class WhirlpoolSelect(
     async def async_select_option(self, option: str) -> None:
         """Select a new option and transmit updated IR state."""
         async with self._runtime_data.send_lock:
-            new_state = self.entity_description.set_value_fn(
+            await self._send_command(
+                self.entity_description.set_value_fn(
+                    self._runtime_data.ac_state, option
+                ).to_command()
+            )
+            self._runtime_data.ac_state = self.entity_description.set_value_fn(
                 self._runtime_data.ac_state, option
             )
-            await self._send_command(new_state.to_command())
-            self._runtime_data.ac_state = new_state
         self._attr_current_option = option
         self.async_write_ha_state()
         self._runtime_data.async_notify_listeners()
