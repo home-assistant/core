@@ -7,7 +7,7 @@ description: >
   repository to that repository, and reports that are not bug reports (feature
   requests, questions) to the right channel. For the rest it searches open and
   recently closed issues for one that reports the same problem with the same
-  root cause; when it finds one, it adds the `potential-duplicate` label.
+  root cause, and points the reporter to it.
   Otherwise it works out the cause from the report and the code: a bug in Home
   Assistant (with the code location and any open or merged pull request that
   fixes it), a problem in a dependency, device or service, or a configuration
@@ -47,8 +47,9 @@ permissions:
   issues: read
   pull-requests: read
   copilot-requests: write
-# One AI credit is $0.01. The daily budget is shared by all runs of this
-# workflow in the last 24 hours, whoever started them.
+# One AI credit is $0.01. `max-ai-credits` caps the agent of one run; threat
+# detection has its own cap, gh-aw's default. The daily budget is shared by
+# all runs of this workflow in the last 24 hours, whoever started them.
 max-ai-credits: 300
 # A normal run needs about ten tool calls.
 max-turns: 60
@@ -56,6 +57,10 @@ max-daily-ai-credits: 10000
 user-rate-limit:
   max-runs-per-window: 5
   window: 60
+checkout:
+  # A manual run can be started from any branch; the agent always reads the
+  # default one.
+  ref: ${{ github.event.repository.default_branch }}
 tools:
   github:
     mode: gh-proxy
@@ -215,7 +220,6 @@ safe-outputs:
                   "home-assistant/brands",
                 ].map((name) => [name.toLowerCase(), name]),
               );
-              const DUPLICATE_LABEL = "potential-duplicate";
               const NO_CONCLUSION = "Automated triage could not determine the cause of this issue.";
               // Bounds the API calls one field can cause.
               const MAX_VALUES = 10;
@@ -250,6 +254,19 @@ safe-outputs:
               if (carried === NO_TEMPLATE && body && !body.startsWith(TRANSLATION)) {
                 core.warning("The body uses no known template: posting it without its data");
               }
+
+              // A record that does not exist is dropped. Any other API error fails the
+              // job, so that an outage cannot pass for a failed validation.
+              const dropIfMissing = (error) => {
+                if (error.status !== undefined && error.status !== 404 && error.status !== 410) throw error;
+              };
+              // A review that says more than its data can back is not posted; the
+              // translation stays.
+              const dropReview = (reason) => {
+                core.warning(`Dropping the review: ${reason}`);
+                body = body.includes(TRANSLATION) ? body.slice(body.indexOf(TRANSLATION)) : "";
+                carried = NO_TEMPLATE;
+              };
 
               const list = (value) =>
                 [...new Set(String(value ?? "").split(",").map((v) => v.trim()).filter(Boolean))].slice(0, MAX_VALUES);
@@ -299,14 +316,16 @@ safe-outputs:
                     const { data } = await github.rest.issues.get({ owner, repo, issue_number: number });
                     if (Boolean(data.pull_request) !== pullRequest || !valid(data)) throw new Error("not accepted");
                     numbers.push(number);
-                  } catch {
+                  } catch (error) {
+                    dropIfMissing(error);
                     core.warning(`Dropping ${name} "${value}": not ${pullRequest ? "a matching pull request" : "a matching issue"}`);
                   }
                 }
                 return numbers;
               };
 
-              const duplicates = await existing(values("duplicates", carried.duplicates), {
+              const givenDuplicates = values("duplicates", carried.duplicates);
+              let duplicates = await existing(givenDuplicates, {
                 pullRequest: false,
                 accept: (number) => number < issueNumber,
                 // One the reporter can follow, or one that was fixed.
@@ -315,10 +334,49 @@ safe-outputs:
               });
               // The oldest report is the one to follow.
               duplicates.sort((a, b) => a - b);
-              if (carried.duplicates && duplicates.length === 0) {
-                core.warning("No duplicate left: dropping the duplicate review");
-                body = body.includes(TRANSLATION) ? body.slice(body.indexOf(TRANSLATION)) : "";
-                carried = NO_TEMPLATE;
+              // The comment names the oldest duplicate and argues from all of them.
+              if (
+                carried.duplicates &&
+                (duplicates.length === 0 ||
+                  duplicates.length !== givenDuplicates.length ||
+                  !new RegExp(`#${duplicates[0]}\\b`).test(body))
+              ) {
+                dropReview("its duplicates were not all accepted, or it does not name the oldest");
+                duplicates = [];
+              }
+
+              // One of the other Home Assistant repositories, or the repository of
+              // a custom integration: outside the organization, with an issue
+              // tracker and the integration's folder.
+              const [belongsInValue = ""] = values("belongs_in", Boolean(carried.belongsIn)).map((value) =>
+                value.toLowerCase().replace(/^https?:\/\/github\.com\//, "").replace(/\/(issues\/?)?$/, ""),
+              );
+              let belongsIn = null;
+              if (carried.belongsIn === "listed") {
+                belongsIn = OTHER_REPOSITORIES.get(belongsInValue) ?? null;
+              } else if (belongsInValue) {
+                const [otherOwner, otherName, ...rest] = belongsInValue.split("/");
+                try {
+                  if (!otherName || rest.length > 0) throw new Error("not owner/repo");
+                  const { data } = await github.rest.repos.get({ owner: otherOwner, repo: otherName });
+                  if (data.owner.login.toLowerCase() === owner.toLowerCase() || data.archived || !data.has_issues) {
+                    throw new Error("not accepted");
+                  }
+                  await github.rest.repos.getContent({ owner: otherOwner, repo: otherName, path: "custom_components" });
+                  belongsIn = data.full_name;
+                } catch (error) {
+                  dropIfMissing(error);
+                }
+              }
+              // The comment sends the reporter to that repository, so it stands only
+              // when the repository was accepted and is the one the comment names.
+              if (
+                belongsIn
+                  ? !body.toLowerCase().includes(belongsIn.toLowerCase())
+                  : carried.belongsIn === "listed" || Boolean(belongsInValue)
+              ) {
+                dropReview(`its repository "${belongsInValue}" was not accepted, or it names another`);
+                belongsIn = null;
               }
 
               const integrations = [];
@@ -334,7 +392,8 @@ safe-outputs:
                     path: `homeassistant/components/${domain}/manifest.json`,
                   });
                   integrations.push(domain);
-                } catch {
+                } catch (error) {
+                  dropIfMissing(error);
                   core.warning(`Dropping integration "${domain}": not a core integration`);
                 }
               }
@@ -375,31 +434,6 @@ safe-outputs:
                         return false;
                       });
 
-              // One of the other Home Assistant repositories, or the repository of
-              // a custom integration: outside the organization, with an issue
-              // tracker and the integration's folder.
-              const [belongsInValue = ""] = values("belongs_in", Boolean(carried.belongsIn)).map((value) =>
-                value.toLowerCase().replace(/^https?:\/\/github\.com\//, "").replace(/\/(issues\/?)?$/, ""),
-              );
-              let belongsIn = null;
-              if (carried.belongsIn === "listed") {
-                belongsIn = OTHER_REPOSITORIES.get(belongsInValue) ?? null;
-                if (belongsInValue && !belongsIn) core.warning(`Dropping repository "${belongsInValue}"`);
-              } else if (belongsInValue) {
-                const [otherOwner, otherName, ...rest] = belongsInValue.split("/");
-                try {
-                  if (!otherName || rest.length > 0) throw new Error("not owner/repo");
-                  const { data } = await github.rest.repos.get({ owner: otherOwner, repo: otherName });
-                  if (data.owner.login.toLowerCase() === owner.toLowerCase() || data.archived || !data.has_issues) {
-                    throw new Error("not accepted");
-                  }
-                  await github.rest.repos.getContent({ owner: otherOwner, repo: otherName, path: "custom_components" });
-                  belongsIn = data.full_name;
-                } catch {
-                  core.warning(`Dropping repository "${belongsInValue}"`);
-                }
-              }
-
               const data = {
                 v: 1,
                 language,
@@ -431,23 +465,6 @@ safe-outputs:
                   body: comment,
                 });
                 core.info(`Posted ${created.html_url}`);
-              }
-
-              // The label matters least: the comment is posted, so do not fail on it.
-              try {
-                if (duplicates.length > 0) {
-                  await github.rest.issues.addLabels({
-                    owner,
-                    repo,
-                    issue_number: issueNumber,
-                    labels: [DUPLICATE_LABEL],
-                  });
-                } else if (previous) {
-                  // A re-run that no longer finds a duplicate takes the label back.
-                  await github.rest.issues.removeLabel({ owner, repo, issue_number: issueNumber, name: DUPLICATE_LABEL });
-                }
-              } catch (error) {
-                if (error.status !== 404) core.warning(`Could not update the label: ${error.message}`);
               }
   # Do not open an issue for every run skipped by the daily AI-credit budget.
   report-failure-as-issue:
