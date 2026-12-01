@@ -566,6 +566,7 @@ async def test_cover_late_feedback_recorded_activity(
     clock = Mock()
     clock.time.return_value = 1000.0
     with (
+        patch("homeassistant.components.knx.cover.time", clock),
         patch("homeassistant.components.knx.entity.time", clock),
         patch("xknx.devices.travelcalculator.time", clock),
     ):
