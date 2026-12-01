@@ -1113,25 +1113,39 @@ async def _async_listen_stream(
 ) -> None:
     """Listen to the stream, refreshing a rejected token once before reauth."""
     refreshed_token: str | None = None
-    while True:
-        try:
-            await stream.listen()
-        except TeslemetryStreamAuthenticationError:
-            if oauth_session.token[CONF_ACCESS_TOKEN] == refreshed_token:
-                entry.async_start_reauth(hass)
+
+    @callback
+    def _connection_changed(connected: bool) -> None:
+        nonlocal refreshed_token
+        # Only a rejection before the refreshed token connects uses up the retry.
+        if connected:
+            refreshed_token = None
+
+    remove_connection_listener = stream.async_add_connection_listener(
+        _connection_changed
+    )
+    try:
+        while True:
+            try:
+                await stream.listen()
+            except TeslemetryStreamAuthenticationError:
+                if oauth_session.token[CONF_ACCESS_TOKEN] == refreshed_token:
+                    entry.async_start_reauth(hass)
+                    return
+            else:
                 return
-        else:
-            return
-        async_expire_token(hass, entry)
-        try:
-            await oauth_session.async_ensure_token_valid()
-        except OAuth2TokenRequestReauthError:
-            # The session has already started reauth.
-            return
-        except OAuth2TokenRequestBaseError:
-            # Reconnecting retries the refresh, and the stream backs off on its errors.
-            continue
-        refreshed_token = oauth_session.token[CONF_ACCESS_TOKEN]
+            async_expire_token(hass, entry)
+            try:
+                await oauth_session.async_ensure_token_valid()
+            except OAuth2TokenRequestReauthError:
+                # The session has already started reauth.
+                return
+            except OAuth2TokenRequestBaseError, TimeoutError:
+                # Reconnecting retries the refresh.
+                continue
+            refreshed_token = oauth_session.token[CONF_ACCESS_TOKEN]
+    finally:
+        remove_connection_listener()
 
 
 def _setup_subentry_change_reload(

@@ -1400,18 +1400,22 @@ async def test_get_access_token_rate_limited_after_setup_is_not_fatal(
 
 
 STREAM_TOKEN_REFRESH_CASES = [
-    pytest.param(HTTPStatus.OK, None, False, id="refreshed_token_accepted"),
+    pytest.param({"status": HTTPStatus.OK}, None, False, id="refreshed_token_accepted"),
     pytest.param(
-        HTTPStatus.BAD_REQUEST,
+        {"status": HTTPStatus.BAD_REQUEST},
         TeslemetryStreamAuthenticationError,
         True,
         id="refresh_rejected",
     ),
     pytest.param(
-        HTTPStatus.INTERNAL_SERVER_ERROR, None, False, id="refresh_unavailable"
+        {"status": HTTPStatus.INTERNAL_SERVER_ERROR},
+        None,
+        False,
+        id="refresh_unavailable",
     ),
+    pytest.param({"exc": TimeoutError()}, None, False, id="refresh_timeout"),
     pytest.param(
-        HTTPStatus.OK,
+        {"status": HTTPStatus.OK},
         TeslemetryStreamAuthenticationError,
         True,
         id="refreshed_token_rejected",
@@ -1434,19 +1438,19 @@ def _reauth_started(hass: HomeAssistant) -> bool:
 
 
 @pytest.mark.parametrize(
-    ("token_status", "second_listen", "reauth"), STREAM_TOKEN_REFRESH_CASES
+    ("token_reply", "second_listen", "reauth"), STREAM_TOKEN_REFRESH_CASES
 )
 async def test_stream_rejected_token_refreshes_before_reauth(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     mock_token_response: dict[str, Any],
     mock_stream_listen: AsyncMock,
-    token_status: HTTPStatus,
+    token_reply: dict[str, HTTPStatus | Exception],
     second_listen: type[Exception] | None,
     reauth: bool,
 ) -> None:
     """Test a stream token rejection refreshes the token before starting reauth."""
-    aioclient_mock.post(TOKEN_URL, status=token_status, json=mock_token_response)
+    aioclient_mock.post(TOKEN_URL, json=mock_token_response, **token_reply)
     mock_stream_listen.side_effect = [
         TeslemetryStreamAuthenticationError,
         second_listen,
@@ -1459,6 +1463,40 @@ async def test_stream_rejected_token_refreshes_before_reauth(
     assert aioclient_mock.call_count == 1
     assert _reauth_started(hass) is reauth
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_stream_token_rejected_after_reconnect_refreshes_again(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_token_response: dict[str, Any],
+    mock_stream_listen: AsyncMock,
+    mock_add_connection_listener: MagicMock,
+) -> None:
+    """Test a refreshed token that connected gets its own refresh when rejected later."""
+    aioclient_mock.post(TOKEN_URL, json=mock_token_response)
+
+    def reject() -> None:
+        raise TeslemetryStreamAuthenticationError
+
+    def connect_then_reject() -> None:
+        mock_add_connection_listener.send(True)
+        raise TeslemetryStreamAuthenticationError
+
+    def stay_connected() -> None:
+        return
+
+    listens = iter([reject, connect_then_reject, stay_connected])
+
+    async def listen() -> None:
+        next(listens)()
+
+    mock_stream_listen.side_effect = listen
+
+    await setup_platform(hass)
+    await hass.async_block_till_done()
+
+    assert aioclient_mock.call_count == 2
+    assert not _reauth_started(hass)
 
 
 @pytest.mark.parametrize(
