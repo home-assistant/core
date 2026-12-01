@@ -127,14 +127,15 @@ def _domain_arg(call: nodes.Call) -> nodes.NodeNG | None:
 def _is_domain(node: nodes.NodeNG, domain: str) -> bool:
     """Return True if *node* evaluates to *domain*.
 
-    A ``DOMAIN`` constant that can't be inferred is assumed to be the domain of
-    the tested integration.
+    A bare ``DOMAIN`` name that can't be inferred is assumed to be the domain of
+    the tested integration. An attribute like ``platform.DOMAIN`` that can't be
+    inferred is not, since it can belong to any integration.
     """
     inferred = safe_infer(node)
     if isinstance(inferred, nodes.Const):
         return bool(inferred.value == domain)
     match node:
-        case nodes.Name(name="DOMAIN") | nodes.Attribute(attrname="DOMAIN"):
+        case nodes.Name(name="DOMAIN"):
             return True
     return False
 

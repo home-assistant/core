@@ -96,7 +96,7 @@ async def test_setup(hass):
 from homeassistant import setup
 
 async def test_setup(hass):
-    await setup.async_setup_component(hass, const.DOMAIN, {})
+    await setup.async_setup_component(hass, "test_integration", {})
 """,
             id="attribute_calls",
         ),
@@ -180,6 +180,13 @@ async def test_setup(hass):
     assert await async_setup_component(hass, DOMAIN, {})
 """,
             id="imported_domain_of_other_integration",
+        ),
+        pytest.param(
+            """
+async def test_setup(hass, platform):
+    assert await async_setup_component(hass, platform.DOMAIN, {})
+""",
+            id="uninferred_attribute_domain",
         ),
         pytest.param(
             """
