@@ -313,12 +313,12 @@ async def test_onoff_fan(hass: HomeAssistant) -> None:
     trt_off = trait.OnOffTrait(hass, State("fan.bla", STATE_OFF), BASIC_CONFIG)
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, fan.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
     assert on_calls[0].data == {ATTR_ENTITY_ID: "fan.bla"}
 
-    off_calls = async_mock_service(hass, fan.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.TURN_OFF)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
     assert off_calls[0].data == {ATTR_ENTITY_ID: "fan.bla"}
@@ -2450,7 +2450,7 @@ async def test_fan_speed(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_SET_FAN_SPEED, params={"fanSpeedPercent": 10})
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PERCENTAGE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PERCENTAGE)
     await trt.execute(
         trait.COMMAND_SET_FAN_SPEED, BASIC_DATA, {"fanSpeedPercent": 10}, {}
     )
@@ -2590,7 +2590,7 @@ async def test_fan_speed_ordered(
 
     assert trt.can_execute(trait.COMMAND_SET_FAN_SPEED, params={"fanSpeed": speed})
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PERCENTAGE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PERCENTAGE)
     await trt.execute(trait.COMMAND_SET_FAN_SPEED, BASIC_DATA, {"fanSpeed": speed}, {})
 
     assert len(calls) == 1
@@ -2613,7 +2613,7 @@ async def test_fan_reverse(
 ) -> None:
     """Test FanSpeed trait speed control support for fan domain."""
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_DIRECTION)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_DIRECTION)
 
     trt = trait.FanSpeedTrait(
         hass,
@@ -3275,8 +3275,8 @@ async def test_preset_modes(hass: HomeAssistant) -> None:
             "fan.living_room",
             STATE_ON,
             attributes={
-                fan.ATTR_PRESET_MODES: ["auto", "whoosh"],
-                fan.ATTR_PRESET_MODE: "auto",
+                fan.FanEntityCapabilityAttribute.PRESET_MODES: ["auto", "whoosh"],
+                fan.FanEntityStateAttribute.PRESET_MODE: "auto",
                 ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
             },
         ),
@@ -3318,7 +3318,7 @@ async def test_preset_modes(hass: HomeAssistant) -> None:
         params={"updateModeSettings": {"preset mode": "auto"}},
     )
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PRESET_MODE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PRESET_MODE)
     await trt.execute(
         trait.COMMAND_SET_MODES,
         BASIC_DATA,
