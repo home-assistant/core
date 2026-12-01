@@ -130,6 +130,7 @@ from .const import (
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_LIGHT,
     TYPE_MULTI_OUTLET,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
@@ -347,7 +348,13 @@ def get_accessory(  # noqa: C901
         a_type = "HumidifierDehumidifier"
 
     elif state.domain == LIGHT_DOMAIN:
-        a_type = "Light"
+        # Only a light group has members to show as lightbulbs
+        if config.get(CONF_TYPE) == TYPE_MULTI_LIGHT and state.attributes.get(
+            GroupEntityStateAttribute.ENTITY_ID
+        ):
+            a_type = "MultiLight"
+        else:
+            a_type = "Light"
 
     elif state.domain == LOCK_DOMAIN:
         a_type = "Lock"

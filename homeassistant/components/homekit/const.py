@@ -127,6 +127,7 @@ MANUFACTURER = "Home Assistant"
 
 # #### Switch Types ####
 TYPE_FAUCET = "faucet"
+TYPE_MULTI_LIGHT = "multi_light"
 TYPE_MULTI_OUTLET = "multi_outlet"
 TYPE_OUTLET = "outlet"
 TYPE_SHOWER = "shower"

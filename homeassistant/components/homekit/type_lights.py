@@ -6,7 +6,9 @@ from typing import Any, override
 
 from pyhap.characteristic import Characteristic
 from pyhap.const import CATEGORY_LIGHTBULB
+from pyhap.util import callback as pyhap_callback
 
+from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
@@ -18,9 +20,16 @@ from homeassistant.components.light import (
     color_supported,
     color_temp_supported,
 )
-from homeassistant.const import STATE_ON, TargetKey
-from homeassistant.core import CALLBACK_TYPE, State, callback
-from homeassistant.helpers.event import async_call_later
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, TargetKey
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HassJobType,
+    State,
+    callback,
+)
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
     color_temperature_mired_to_kelvin,
@@ -32,14 +41,16 @@ from .accessories import TYPES, HomeAccessory
 from .const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
+    CHAR_CONFIGURED_NAME,
     CHAR_HUE,
+    CHAR_NAME,
     CHAR_ON,
     CHAR_SATURATION,
     PROP_MAX_VALUE,
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
-from .util import get_min_max
+from .util import cleanup_name_for_homekit, get_min_max
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -116,11 +127,83 @@ class Light(HomeAccessory):
         self.lightbulb.async_update_state(new_state)
 
 
+@TYPES.register("MultiLight")
+class MultiLight(HomeAccessory):
+    """Generate a Light accessory with one lightbulb per light group member."""
+
+    def __init__(self, *args: Any) -> None:
+        """Initialize a MultiLight accessory object."""
+        super().__init__(*args, category=CATEGORY_LIGHTBULB)
+        state = self.hass.states.get(self.entity_id)
+        assert state
+        self._reload_on_change_attrs.append(GroupEntityStateAttribute.ENTITY_ID)
+
+        # A lightbulb needs the color modes of its light, so we leave out members
+        # without a state until the group changes and the accessory reloads
+        self.lightbulbs: dict[str, Lightbulb] = {}
+        for member_id in state.attributes[GroupEntityStateAttribute.ENTITY_ID]:
+            if (member_state := self.hass.states.get(member_id)) is None:
+                _LOGGER.warning(
+                    "%s: Light state missing: %s", self.entity_id, member_id
+                )
+                continue
+            self.lightbulbs[member_id] = Lightbulb(
+                self, member_state, cleanup_name_for_homekit(member_state.name)
+            )
+
+    @callback
+    @pyhap_callback  # type: ignore[untyped-decorator]
+    @override
+    def run(self) -> None:
+        """Handle accessory driver started event.
+
+        Run inside the Home Assistant event loop.
+        """
+        self._subscriptions.append(
+            async_track_state_change_event(
+                self.hass,
+                list(self.lightbulbs),
+                self._async_update_member_event,
+                job_type=HassJobType.Callback,
+            )
+        )
+        super().run()
+
+    @callback
+    def _async_update_member_event(self, event: Event[EventStateChangedData]) -> None:
+        """Handle state change event listener callback."""
+        new_state = event.data["new_state"]
+        old_state = event.data["old_state"]
+        if new_state is None or new_state.state == STATE_UNAVAILABLE:
+            return
+        if (
+            old_state
+            and old_state.state != STATE_UNAVAILABLE
+            and any(
+                old_state.attributes.get(attr) != new_state.attributes.get(attr)
+                for attr in RELOAD_ON_CHANGE_ATTRS
+            )
+        ):
+            self.async_reload()
+            return
+        self.lightbulbs[new_state.entity_id].async_update_state(new_state)
+
+    @callback
+    @override
+    def async_update_state(self, new_state: State) -> None:
+        """Members are tracked separately, so the group state is not used."""
+
+
 class Lightbulb:
     """Sync a Lightbulb service of an accessory with a light entity."""
 
-    def __init__(self, accessory: HomeAccessory, state: State) -> None:
-        """Add the Lightbulb service for the light entity to the accessory."""
+    def __init__(
+        self, accessory: HomeAccessory, state: State, name: str | None = None
+    ) -> None:
+        """Add the Lightbulb service for the light entity to the accessory.
+
+        A name is only needed when the accessory has more than one lightbulb.
+        """
         self.accessory = accessory
         self.hass = accessory.hass
         self.entity_id = state.entity_id
@@ -150,7 +233,16 @@ class Lightbulb:
         ):
             self.chars.append(CHAR_COLOR_TEMPERATURE)
 
-        serv_light = accessory.add_preload_service(SERV_LIGHTBULB, self.chars)
+        unique_id = None
+        if name:
+            self.chars.extend([CHAR_NAME, CHAR_CONFIGURED_NAME])
+            unique_id = self.entity_id
+        serv_light = accessory.add_preload_service(
+            SERV_LIGHTBULB, self.chars, unique_id=unique_id
+        )
+        if name:
+            serv_light.configure_char(CHAR_NAME, value=name)
+            serv_light.configure_char(CHAR_CONFIGURED_NAME, value=name)
         self.char_on = serv_light.configure_char(CHAR_ON, value=0)
 
         if self.brightness_supported:

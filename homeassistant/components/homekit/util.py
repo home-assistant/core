@@ -25,6 +25,7 @@ from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
 from homeassistant.components.input_number import DOMAIN as INPUT_NUMBER_DOMAIN
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -119,6 +120,7 @@ from .const import (
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_LIGHT,
     TYPE_MULTI_OUTLET,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
@@ -235,6 +237,14 @@ CAMERA_SCHEMA = BASIC_INFO_SCHEMA.extend(
 
 HUMIDIFIER_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {probatio.Optional(CONF_LINKED_HUMIDITY_SENSOR): cv.entity_domain(SENSOR_DOMAIN)}
+)
+
+LIGHT_SCHEMA = BASIC_INFO_SCHEMA.extend(
+    {
+        probatio.Optional(CONF_TYPE): probatio.All(
+            cv.string, probatio.In((TYPE_MULTI_LIGHT,))
+        ),
+    }
 )
 
 FAN_SCHEMA = BASIC_INFO_SCHEMA.extend(
@@ -441,6 +451,9 @@ def validate_entity_config(values: dict) -> dict[str, dict]:
 
         elif domain == FAN_DOMAIN:
             config = FAN_SCHEMA(config)
+
+        elif domain == LIGHT_DOMAIN:
+            config = LIGHT_SCHEMA(config)
 
         elif domain == SENSOR_DOMAIN:
             config = SENSOR_SCHEMA(config)

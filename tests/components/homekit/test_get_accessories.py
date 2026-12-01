@@ -20,6 +20,7 @@ from homeassistant.components.homekit.const import (
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_LIGHT,
     TYPE_MULTI_OUTLET,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
@@ -130,6 +131,14 @@ def test_customize_options(config, name) -> None:
     [
         ("Fan", "fan.test", "on", {}, {}),
         ("Light", "light.test", "on", {}, {}),
+        ("Light", "light.test", "on", {}, {CONF_TYPE: TYPE_MULTI_LIGHT}),
+        (
+            "MultiLight",
+            "light.test",
+            "on",
+            {GroupEntityStateAttribute.ENTITY_ID: ["light.a", "light.b"]},
+            {CONF_TYPE: TYPE_MULTI_LIGHT},
+        ),
         ("Lock", "lock.test", "locked", {}, {ATTR_CODE: "1234"}),
         (
             "SecuritySystem",
