@@ -35,6 +35,7 @@ from .const import (
     CONF_FILTER_TIME_CONSTANT,
     CONF_FILTER_UPPER_BOUND,
     CONF_FILTER_WINDOW_SIZE,
+    CONF_MAX_SUB_INTERVAL,
     CONF_TIME_SMA_TYPE,
     DEFAULT_FILTER_RADIUS,
     DEFAULT_FILTER_TIME_CONSTANT,
@@ -147,6 +148,9 @@ LOWPASS_SCHEMA = probatio.Schema(
         ): NumberSelector(
             NumberSelectorConfig(min=0, step=1, mode=NumberSelectorMode.BOX)
         ),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): DurationSelector(
+            DurationSelectorConfig(enable_day=False, allow_negative=False)
+        ),
     }
 ).extend(BASE_OPTIONS_SCHEMA)
 
@@ -173,6 +177,9 @@ TIME_SMA_SCHEMA = probatio.Schema(
         probatio.Required(CONF_FILTER_WINDOW_SIZE): DurationSelector(
             DurationSelectorConfig(enable_day=False, allow_negative=False)
         ),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): DurationSelector(
+            DurationSelectorConfig(enable_day=False, allow_negative=False)
+        ),
     }
 ).extend(BASE_OPTIONS_SCHEMA)
 
@@ -189,6 +196,9 @@ THROTTLE_SCHEMA = probatio.Schema(
 TIME_THROTTLE_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_FILTER_WINDOW_SIZE): DurationSelector(
+            DurationSelectorConfig(enable_day=False, allow_negative=False)
+        ),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): DurationSelector(
             DurationSelectorConfig(enable_day=False, allow_negative=False)
         ),
     }

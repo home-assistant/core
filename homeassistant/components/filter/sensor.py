@@ -61,6 +61,7 @@ from .const import (
     CONF_FILTER_UPPER_BOUND,
     CONF_FILTER_WINDOW_SIZE,
     CONF_FILTERS,
+    CONF_MAX_SUB_INTERVAL,
     CONF_TIME_SMA_TYPE,
     DEFAULT_FILTER_RADIUS,
     DEFAULT_FILTER_TIME_CONSTANT,
@@ -90,6 +91,11 @@ FILTER_SCHEMA = probatio.Schema(
     {probatio.Optional(CONF_FILTER_PRECISION): probatio.Coerce(int)}
 )
 
+# A zero max_sub_interval turns the option off, as in the derivative integration
+MAX_SUB_INTERVAL_SCHEMA = probatio.All(
+    cv.time_period, cv.positive_timedelta, lambda value: value or None
+)
+
 FILTER_OUTLIER_SCHEMA = FILTER_SCHEMA.extend(
     {
         probatio.Required(CONF_FILTER_NAME): FILTER_NAME_OUTLIER,
@@ -111,6 +117,7 @@ FILTER_LOWPASS_SCHEMA = FILTER_SCHEMA.extend(
         probatio.Optional(
             CONF_FILTER_TIME_CONSTANT, default=DEFAULT_FILTER_TIME_CONSTANT
         ): probatio.Coerce(int),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): MAX_SUB_INTERVAL_SCHEMA,
     }
 )
 
@@ -131,6 +138,7 @@ FILTER_TIME_SMA_SCHEMA = FILTER_SCHEMA.extend(
         probatio.Required(CONF_FILTER_WINDOW_SIZE): probatio.All(
             cv.time_period, cv.positive_timedelta
         ),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): MAX_SUB_INTERVAL_SCHEMA,
     }
 )
 
@@ -149,6 +157,7 @@ FILTER_TIME_THROTTLE_SCHEMA = FILTER_SCHEMA.extend(
         probatio.Required(CONF_FILTER_WINDOW_SIZE): probatio.All(
             cv.time_period, cv.positive_timedelta
         ),
+        probatio.Optional(CONF_MAX_SUB_INTERVAL): MAX_SUB_INTERVAL_SCHEMA,
     }
 )
 
@@ -221,6 +230,10 @@ async def async_setup_entry(
     ):
         filter_config[CONF_FILTER_WINDOW_SIZE] = timedelta(
             **filter_config[CONF_FILTER_WINDOW_SIZE]
+        )
+    if CONF_MAX_SUB_INTERVAL in filter_config:
+        filter_config[CONF_MAX_SUB_INTERVAL] = (
+            timedelta(**filter_config[CONF_MAX_SUB_INTERVAL]) or None
         )
 
     filters = [
