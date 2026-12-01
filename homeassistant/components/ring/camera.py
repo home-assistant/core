@@ -30,7 +30,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .coordinator import RingConfigEntry, RingDataCoordinator
+from .coordinator import RingConfigEntry, RingDataCoordinator, get_last_ready_recording
 from .entity import RingDeviceT, RingEntity, exception_wrap
 
 # Coordinator is used to centralize the data updates
@@ -135,7 +135,7 @@ class RingCam(RingEntity[RingDoorBell], Camera):
 
         history_data = self._device.last_history
         if history_data and self._device.has_subscription:
-            self._last_event = history_data[0]
+            self._last_event = get_last_ready_recording(history_data) or history_data[0]
             # will call async_update to update the attributes and get the
             # video url from the api
             self.async_schedule_update_ha_state(True)
