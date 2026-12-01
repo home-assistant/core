@@ -21,7 +21,11 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import CONF_ADDRESSES, CONF_CREDENTIALS
 from .coordinator import MitsubishiComfortConfigEntry
-from .helpers import async_reconcile_missing_address_issue, has_full_credentials
+from .helpers import (
+    async_disabled_serials,
+    async_reconcile_missing_address_issue,
+    has_full_credentials,
+)
 
 
 async def _async_reload_entry(
@@ -100,11 +104,14 @@ class MissingAddressRepairFlow(RepairsFlow):
         # may be empty (no discovery succeeded yet) or hold removed devices.
         # Only fully-credentialed devices (secrets plus MAC): a partial record
         # cannot pass the authenticated probe, and setup counts its device as
-        # incomplete rather than addressless.
+        # incomplete rather than addressless. Disabled devices are skipped:
+        # they may sit at another site and never be reachable from here.
+        disabled = async_disabled_serials(self.hass, self.entry.entry_id)
         macs: dict[str, str] = {
             formatted: serial
             for serial, cred in credentials.items()
             if has_full_credentials(cred)
+            and serial not in disabled
             and (formatted := dr.format_mac(cred["mac"])) not in stored
         }
         # The registry supplies friendly names; a device never registered
