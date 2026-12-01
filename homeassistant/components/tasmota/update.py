@@ -11,6 +11,7 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityFeature,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import Event, HassJobType, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -47,6 +48,9 @@ async def async_setup_entry(
     @callback
     def async_firmware_updated(mac: str, firmware: TasmotaFirmware | None) -> None:
         """Add or remove the update entity when the device reports its firmware."""
+        if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            # The platforms are unloaded before the subscriptions are dropped
+            return
         if firmware is None or not firmware.is_release:
             added_macs.discard(mac)
             if entity_id := entity_registry.async_get_entity_id(
