@@ -2,7 +2,7 @@
 
 from typing import override
 
-from whirlpool.oven import Cavity as OvenCavity, CookMode, Oven
+from whirlpool.oven import Cavity as OvenCavity, CookMode, CookOperation, Oven
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity
 from homeassistant.const import UnitOfTemperature
@@ -66,10 +66,17 @@ class WhirlpoolOvenTargetTemperature(WhirlpoolOvenEntity, NumberEntity):
         mode = self._appliance.get_cook_mode(self.cavity)
         if mode is None or mode is CookMode.Standby:
             mode = CookMode.Bake
+            operation = CookOperation.Start
+        else:
+            # While cooking, the oven ignores a new start and needs a modify.
+            operation = CookOperation.Modify
         try:
             WhirlpoolOvenTargetTemperature._check_service_request(
                 await self._appliance.set_cook(
-                    target_temp=value, mode=mode, cavity=self.cavity
+                    target_temp=value,
+                    mode=mode,
+                    cavity=self.cavity,
+                    operation_type=operation,
                 )
             )
         except ValueError as err:
