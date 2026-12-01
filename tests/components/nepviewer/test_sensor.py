@@ -260,3 +260,43 @@ async def test_site_detail_retried(
         await hass.async_block_till_done()
     assert hass.states.get(LAST_REPORTED_ENTITY_ID).state == LAST_REPORTED.isoformat()
     assert mock_nepviewer.get_site_detail.call_count == 2
+
+
+async def test_reported_units(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nepviewer: MagicMock,
+) -> None:
+    """Test that values are converted from the units NEPViewer reports."""
+    production = {
+        "today": "0.005",
+        "todayUnit": "MWh",
+        "total": "0.1",
+        "totalUnit": "MWh",
+    }
+    mock_nepviewer.get_site_overview.return_value.raw_data.update(
+        statisticsProduction=production,
+        energy={"PVPanel": {"power": 1.5, "powerUnit": "kW"}},
+    )
+    mock_nepviewer.get_device_statistics_overview.return_value.raw_data.update(
+        totalNow=1.5, totalNowUnit="kW", production=production
+    )
+    (device,) = mock_nepviewer.get_site_modules.return_value.raw_data["list"]
+    device["modules"][0].update(
+        now=0.75, nowUnit="kW", todayPower=0.0025, todayPowerUnit="MWh"
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for entity_id, state in (
+        (SITE_ENTITY_ID, "1500.0"),
+        ("sensor.test_site_energy_today", "5.0"),
+        ("sensor.test_site_lifetime_energy", "100.0"),
+        (DEVICE_ENTITY_ID, "1500.0"),
+        ("sensor.test_device_energy_today", "5.0"),
+        ("sensor.test_device_lifetime_energy", "100.0"),
+        (PANEL_ENTITY_ID, "750.0"),
+        ("sensor.panel_1_energy_today", "2.5"),
+    ):
+        assert hass.states.get(entity_id).state == state, entity_id

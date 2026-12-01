@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
 from .const import DOMAIN
 from .coordinator import NepViewerConfigEntry, NepViewerCoordinator
@@ -33,6 +34,16 @@ class NepViewerSensorEntityDescription[_DataT](SensorEntityDescription):
     value_fn: Callable[[_DataT], float]
 
 
+def _watts(value: float, unit: str) -> float:
+    """Convert a power from the unit NEPViewer reports it in."""
+    return PowerConverter.convert(value, unit, UnitOfPower.WATT)
+
+
+def _kilowatt_hours(value: float, unit: str) -> float:
+    """Convert an energy from the unit NEPViewer reports it in."""
+    return EnergyConverter.convert(value, unit, UnitOfEnergy.KILO_WATT_HOUR)
+
+
 SITE_SENSOR_DESCRIPTIONS: tuple[NepViewerSensorEntityDescription[SiteOverview], ...] = (
     NepViewerSensorEntityDescription(
         key="current_power",
@@ -40,7 +51,9 @@ SITE_SENSOR_DESCRIPTIONS: tuple[NepViewerSensorEntityDescription[SiteOverview], 
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda data: data.energy.pv_panel.power,
+        value_fn=lambda data: _watts(
+            data.energy.pv_panel.power, data.energy.pv_panel.power_unit
+        ),
     ),
     NepViewerSensorEntityDescription(
         key="energy_today",
@@ -48,7 +61,9 @@ SITE_SENSOR_DESCRIPTIONS: tuple[NepViewerSensorEntityDescription[SiteOverview], 
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda data: data.production.today,
+        value_fn=lambda data: _kilowatt_hours(
+            data.production.today, data.production.today_unit
+        ),
     ),
     NepViewerSensorEntityDescription(
         key="energy_total",
@@ -56,7 +71,9 @@ SITE_SENSOR_DESCRIPTIONS: tuple[NepViewerSensorEntityDescription[SiteOverview], 
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda data: data.production.total,
+        value_fn=lambda data: _kilowatt_hours(
+            data.production.total, data.production.total_unit
+        ),
     ),
 )
 
@@ -69,7 +86,7 @@ DEVICE_SENSOR_DESCRIPTIONS: tuple[
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda data: data.total_now,
+        value_fn=lambda data: _watts(data.total_now, data.total_now_unit),
     ),
     NepViewerSensorEntityDescription(
         key="energy_today",
@@ -77,7 +94,9 @@ DEVICE_SENSOR_DESCRIPTIONS: tuple[
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda data: data.production.today,
+        value_fn=lambda data: _kilowatt_hours(
+            data.production.today, data.production.today_unit
+        ),
     ),
     NepViewerSensorEntityDescription(
         key="energy_total",
@@ -85,7 +104,9 @@ DEVICE_SENSOR_DESCRIPTIONS: tuple[
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda data: data.production.total,
+        value_fn=lambda data: _kilowatt_hours(
+            data.production.total, data.production.total_unit
+        ),
     ),
 )
 
@@ -103,7 +124,7 @@ MODULE_SENSOR_DESCRIPTIONS: tuple[NepViewerSensorEntityDescription[Module], ...]
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda data: data.now,
+        value_fn=lambda data: _watts(data.now, data.now_unit),
     ),
     NepViewerSensorEntityDescription(
         key="energy_today",
@@ -111,7 +132,7 @@ MODULE_SENSOR_DESCRIPTIONS: tuple[NepViewerSensorEntityDescription[Module], ...]
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda data: data.today_power,
+        value_fn=lambda data: _kilowatt_hours(data.today_power, data.today_power_unit),
     ),
 )
 
