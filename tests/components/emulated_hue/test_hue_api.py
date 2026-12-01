@@ -1099,8 +1099,8 @@ async def test_put_light_state_fan(
     # Turn the fan off first
     await hass_hue.services.async_call(
         fan.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "fan.living_room_fan"},
+        fan.FanService.TURN_OFF,
+        {const.TargetKey.ENTITY_ID: "fan.living_room_fan"},
         blocking=True,
     )
 

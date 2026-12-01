@@ -13,7 +13,7 @@ from homeassistant.components.fan import (
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -198,7 +198,7 @@ async def test_commands(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id} | data,
+        {TargetKey.ENTITY_ID: entity_id} | data,
         blocking=True,
     )
     assert appliances.send_command.mock_calls == [
@@ -256,7 +256,7 @@ async def test_commands_error(
         await hass.services.async_call(
             FAN_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id} | data,
+            {TargetKey.ENTITY_ID: entity_id} | data,
             blocking=True,
         )
 
