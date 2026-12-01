@@ -99,6 +99,7 @@ from .const import (
     RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
     RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
     RECOMMENDED_WEB_SEARCH_USER_LOCATION,
+    ULTRAFAST_SERVICE_TIERS_MODELS,
     UNSUPPORTED_CODE_INTERPRETER_MODELS,
     UNSUPPORTED_FLEX_SERVICE_TIERS_MODELS,
     UNSUPPORTED_IMAGE_MODELS,
@@ -509,7 +510,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             options.pop(CONF_REASONING_SUMMARY)
 
         service_tiers = self._get_service_tiers(model)
-        if "flex" in service_tiers or "priority" in service_tiers:
+        if service_tiers != ["auto", "default"]:
             step_schema[
                 probatio.Optional(
                     CONF_SERVICE_TIER,
@@ -676,6 +677,9 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
 
         if not model.startswith(tuple(UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS)):
             service_tiers.append("priority")
+
+        if model.startswith(tuple(ULTRAFAST_SERVICE_TIERS_MODELS)):
+            service_tiers.append("ultrafast")
 
         return service_tiers
 

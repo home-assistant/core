@@ -27,6 +27,7 @@ from homeassistant.components.device_tracker import (
     DOMAIN,
     BaseScannerEntity,
     BaseTrackerEntity,
+    ConnectedDeviceData,
     ScannerEntity,
     SourceType,
     TrackerEntity,
@@ -2445,10 +2446,10 @@ async def test_connected_device_registered(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test dispatch on connected device being registered."""
-    dispatches: list[dict[str, Any]] = []
+    dispatches: list[ConnectedDeviceData] = []
 
     @callback
-    def _save_dispatch(msg: dict[str, Any]) -> None:
+    def _save_dispatch(msg: ConnectedDeviceData) -> None:
         """Save dispatched message."""
         dispatches.append(msg)
 
@@ -2495,7 +2496,9 @@ async def test_connected_device_registered(
     )
     unsub()
     assert dispatches == [
-        {"ip": "5.4.3.2", "mac": "aa:bb:cc:dd:ee:ff", "host_name": "connected"}
+        ConnectedDeviceData(
+            ip="5.4.3.2", mac="aa:bb:cc:dd:ee:ff", host_name="connected"
+        )
     ]
 
 
