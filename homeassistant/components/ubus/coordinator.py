@@ -392,7 +392,7 @@ class _UbusHostOutcome:
 
     @classmethod
     def fresh_from_host(cls, host: _UbusHost) -> _UbusHostUnpolled:
-        return _UbusHostUnpolled(cls(host, None))
+        return _UbusHostUnpolled(_UbusHostOutcome(host, None))
 
     def replace_host(self, host: _UbusHost) -> _UbusHostOutcome:
         """Replace the host.
@@ -405,7 +405,7 @@ class _UbusHostOutcome:
         that the outcome will see an entirely different view.
         """
         old = self.host
-        if self.host.host != old.host:
+        if host.host != old.host:
             # CONF_HOST changed.
             # This *new router* should not have any sightings and shall
             # be deemed as unpolled.  Otherwise we run the risk of the
