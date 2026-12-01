@@ -10,7 +10,7 @@ from switchbot import LockStatus, SwitchbotLockUltra, SwitchbotOperationError
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -71,7 +71,7 @@ async def test_lock_services(
         await hass.services.async_call(
             LOCK_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -124,7 +124,7 @@ async def test_lock_services_with_night_latch_enabled(
         await hass.services.async_call(
             LOCK_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -198,7 +198,7 @@ async def test_exception_handling_lock_service(
             await hass.services.async_call(
                 LOCK_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: entity_id},
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 

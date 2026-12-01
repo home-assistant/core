@@ -11,7 +11,7 @@ from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -80,7 +80,7 @@ async def test_lock_service_call(
     await hass.services.async_call(
         LOCK_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: DOOR_LOCK.entity_id},
+        {TargetKey.ENTITY_ID: DOOR_LOCK.entity_id},
         blocking=True,
     )
 
