@@ -2,13 +2,13 @@
 
 import asyncio
 from collections.abc import Generator
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from http import HTTPStatus
 from io import BytesIO
 import os
 from pathlib import Path
+import stat
 import threading
-import time
 from typing import Any
 from unittest.mock import patch
 
@@ -21,7 +21,6 @@ from pytest_homeassistant.common import (
     assert_setup_component,
     async_mock_restore_state_shutdown_restart,
     mock_restore_cache,
-    mock_restore_cache_with_extra_data,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 import respx
@@ -37,7 +36,7 @@ from homeassistant.components.input_text import (
 )
 from homeassistant.components.template import DOMAIN, image as template_image
 from homeassistant.components.template.const import TemplateService
-from homeassistant.components.template.image import DEFAULT_NAME, ImageExtraStoredData
+from homeassistant.components.template.image import DEFAULT_NAME
 from homeassistant.const import (
     ATTR_ENTITY_PICTURE,
     CONF_ENTITY_ID,
@@ -67,6 +66,9 @@ from .conftest import (
 _DEFAULT = sentinel("_DEFAULT")
 _TEST_IMAGE = "image.template_image"
 _URL_INPUT_TEXT = "input_text.url"
+_URL_TEMPLATE = (
+    "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}"
+)
 
 TEST_STATE_ENTITY_ID = "sensor.test_state"
 
@@ -75,6 +77,8 @@ TEST_IMAGE = TemplatePlatformSetup(
     "test_template_image",
     make_test_trigger(TEST_STATE_ENTITY_ID, _TEST_IMAGE, _URL_INPUT_TEXT),
 )
+
+_RESTORED_STATE = State(TEST_IMAGE.entity_id, "2021-07-13T00:00:00+00:00")
 
 
 @pytest.fixture(autouse=True)
@@ -133,6 +137,20 @@ def _write_cache(
     )
     (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").write_bytes(
         header.encode() + b"\n" + content
+    )
+
+
+def _header_only_cache(image_url: str | None, image_last_updated: str) -> bytes:
+    """Return a cache file of an image that was never fetched."""
+    return (
+        json_dumps(
+            {
+                "image_url": image_url,
+                "image_last_updated": image_last_updated,
+                "content_type": None,
+            }
+        ).encode()
+        + b"\n"
     )
 
 
@@ -789,25 +807,14 @@ async def test_restore_state(
     content_type: str,
     imgbytes_jpg: bytes,
 ) -> None:
-    """Test restoring trigger template image."""
+    """Test restoring the state and the cached image."""
     _write_cache(images_cache_dir, cached_image, content_type=content_type)
 
     respx.get("http://example.com").respond(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
 
-    saved_extra_data = {
-        "image_last_updated": {
-            "__type": "<class 'datetime.datetime'>",
-            "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-        },
-    }
-
-    fake_state = State(
-        TEST_IMAGE.entity_id,
-        "2021-07-13T00:00:00+00:00",
-    )
-    mock_restore_cache_with_extra_data(hass, ((fake_state, saved_extra_data),))
+    mock_restore_cache(hass, (_RESTORED_STATE,))
 
     await setup_entity(
         hass,
@@ -816,7 +823,7 @@ async def test_restore_state(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
 
@@ -845,10 +852,12 @@ async def test_restore_state(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
 @pytest.mark.parametrize(
-    ("saved_state", "initial_state"),
+    "saved_state",
     [
-        (STATE_UNAVAILABLE, STATE_UNKNOWN),
-        (STATE_UNKNOWN, STATE_UNKNOWN),
+        STATE_UNAVAILABLE,
+        STATE_UNKNOWN,
+        pytest.param("not a datetime", id="unparsable"),
+        pytest.param("2021-13-45T00:00:00+00:00", id="invalid_date"),
     ],
 )
 @respx.mock
@@ -857,26 +866,18 @@ async def test_restore_bad_state_does_not_restore(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     style: ConfigurationStyle,
+    images_cache_dir: Path,
     saved_state: str,
-    initial_state: str,
     imgbytes_jpg: bytes,
-    imgbytes2_jpg: bytes,
 ) -> None:
     """Test restore state does not restore."""
+    _write_cache(images_cache_dir, _CACHED_JPEG)
 
     respx.get("http://example.com").respond(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
 
-    saved_extra_data = {
-        "image_last_updated": {
-            "__type": "<class 'datetime.datetime'>",
-            "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-        },
-    }
-
-    fake_state = State(TEST_IMAGE.entity_id, saved_state)
-    mock_restore_cache_with_extra_data(hass, ((fake_state, saved_extra_data),))
+    mock_restore_cache(hass, (State(TEST_IMAGE.entity_id, saved_state),))
 
     await setup_entity(
         hass,
@@ -885,15 +886,11 @@ async def test_restore_bad_state_does_not_restore(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
 
-    assert_state_and_attributes(
-        hass,
-        TEST_IMAGE,
-        initial_state,
-    )
+    assert_state_and_attributes(hass, TEST_IMAGE, STATE_UNKNOWN)
 
     await async_trigger(hass, "sensor.test_state", "http://example.com")
 
@@ -926,13 +923,6 @@ async def test_saving_state(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
 
-    saved_extra_data = {
-        "image_last_updated": {
-            "__type": "<class 'datetime.datetime'>",
-            "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-        },
-    }
-
     await setup_entity(
         hass,
         TEST_IMAGE,
@@ -940,7 +930,7 @@ async def test_saving_state(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
 
@@ -961,185 +951,37 @@ async def test_saving_state(
     assert state["entity_id"] == TEST_IMAGE.entity_id
 
     extra_data = hass_storage[RESTORE_STATE_KEY]["data"][0]["extra_data"]
-    assert extra_data == saved_extra_data
+    # The state is the timestamp, it needs no extra data.
+    assert extra_data is None
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
 
-    header, _, content = (
-        (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").read_bytes().partition(b"\n")
-    )
+    cache_file = images_cache_dir / f"{TEST_IMAGE.entity_id}.bin"
+    header, _, content = cache_file.read_bytes().partition(b"\n")
     assert json_loads_object(header) == {
         "image_url": "http://example.com",
         "image_last_updated": "2021-07-13T00:00:00+00:00",
         "content_type": "image/jpeg",
     }
     assert content == imgbytes_jpg
+    # The URL can contain credentials.
+    assert stat.S_IMODE(cache_file.stat().st_mode) == 0o600
 
 
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
-)
-@pytest.mark.parametrize(
-    ("saved_extra_data"),
-    [
-        pytest.param(
-            {
-                "image_last_update": {
-                    "__type": "<class 'datetime.datetime'>",
-                    "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-                },
-            },
-            id="missing_image_last_updated",
-        ),
-        pytest.param(
-            {
-                "image_last_updated": {
-                    "__ty": "<class 'datetime.datetime'>",
-                    "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-                },
-            },
-            id="missing_type",
-        ),
-        pytest.param(
-            {
-                "image_last_updated": "2021-07-13T00:00:00+00:00",
-            },
-            id="image_last_updated_not_dict",
-        ),
-        pytest.param(
-            {
-                "image_last_updated": {
-                    "__type": "<class 'str'>",
-                    "isoformat": "2021-07-13T00:00:00+00:00",
-                },
-            },
-            id="unknown_type",
-        ),
-        pytest.param(
-            {
-                "image_last_updated": {
-                    "__type": "<class 'datetime.datetime'>",
-                    "isoformat": 123,
-                },
-            },
-            id="isoformat_not_str",
-        ),
-        pytest.param(
-            {
-                "image_last_updated": {
-                    "__type": "<class 'datetime.datetime'>",
-                    "isoformat": "not a datetime",
-                },
-            },
-            id="isoformat_unparsable",
-        ),
-        pytest.param(
-            {
-                "image_last_updated": {
-                    "__type": "<class 'datetime.datetime'>",
-                    "isoformat": "2021-13-45T00:00:00+00:00",
-                },
-            },
-            id="isoformat_invalid_date",
-        ),
-    ],
 )
 @respx.mock
 @pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
-async def test_restore_bad_extra_data_does_not_restore(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    style: ConfigurationStyle,
-    saved_extra_data: dict,
-    imgbytes_jpg: bytes,
-) -> None:
-    """Test restore state does not restore with bad extra data."""
-
-    respx.get("http://example.com").respond(
-        stream=imgbytes_jpg, content_type="image/jpeg"
-    )
-
-    fake_state = State(TEST_IMAGE.entity_id, "2021-07-13T00:00:00+00:00")
-    mock_restore_cache_with_extra_data(hass, ((fake_state, saved_extra_data),))
-
-    await setup_entity(
-        hass,
-        TEST_IMAGE,
-        style,
-        1,
-        config={
-            "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
-        },
-    )
-
-    assert_state_and_attributes(
-        hass,
-        TEST_IMAGE,
-        STATE_UNKNOWN,
-    )
-
-    await async_trigger(hass, "sensor.test_state", "http://example.com")
-
-    await _assert_state(
-        hass,
-        hass_client,
-        "2026-07-13T00:00:00+00:00",
-        imgbytes_jpg,
-        entity_id=TEST_IMAGE.entity_id,
-    )
-    assert respx.get("http://example.com").call_count == 1
-
-
-@pytest.mark.parametrize(
-    "extra_data",
-    [
-        pytest.param(
-            ImageExtraStoredData(image_last_updated=datetime(2021, 7, 13, tzinfo=UTC)),
-            id="populated",
-        ),
-        pytest.param(
-            ImageExtraStoredData(image_last_updated=None),
-            id="empty",
-        ),
-    ],
-)
-def test_extra_stored_data_round_trip(extra_data: ImageExtraStoredData) -> None:
-    """Test extra stored data survives serialization to restore state."""
-    assert (
-        ImageExtraStoredData.from_dict(
-            json_loads_object(json_dumps(extra_data.as_dict()))
-        )
-        == extra_data
-    )
-
-
-def test_extra_stored_data_ignores_stored_url() -> None:
-    """Test restore state saved with the image URL is still restored."""
-    assert ImageExtraStoredData.from_dict(
-        {
-            "image_last_updated": {
-                "__type": "<class 'datetime.datetime'>",
-                "isoformat": "2021-07-13T00:00:00+00:00",
-            },
-            "image_url": "http://user:pass@example.com",
-        }
-    ) == ImageExtraStoredData(image_last_updated=datetime(2021, 7, 13, tzinfo=UTC))
-
-
-@pytest.mark.parametrize(
-    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
-)
-@respx.mock
-async def test_stale_cache_removed_at_stop(
+async def test_unviewed_image_saved_without_content(
     hass: HomeAssistant,
     style: ConfigurationStyle,
     images_cache_dir: Path,
-    imgbytes_jpg: bytes,
 ) -> None:
-    """Test a previous image is not kept when the current image was never fetched."""
-    _write_cache(images_cache_dir, imgbytes_jpg)
+    """Test an image that was never fetched is saved with its URL only."""
+    # A previous image must not be restored with the newer URL.
+    _write_cache(images_cache_dir, _CACHED_JPEG)
     cache_file = images_cache_dir / f"{TEST_IMAGE.entity_id}.bin"
 
     await setup_entity(
@@ -1149,7 +991,7 @@ async def test_stale_cache_removed_at_stop(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
@@ -1157,7 +999,9 @@ async def test_stale_cache_removed_at_stop(
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
 
-    assert not cache_file.exists()
+    assert cache_file.read_bytes() == _header_only_cache(
+        "http://example.com", "2026-07-13T00:00:00+00:00"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1202,13 +1046,18 @@ async def test_stale_cache_removed_at_stop(
             b'"content_type":"image/jpeg"}\n',
             id="empty_content",
         ),
+        pytest.param(
+            b'{"image_url":null,'
+            b'"image_last_updated":"2021-07-13T00:00:00+00:00",'
+            b'"content_type":null}\n',
+            id="no_url_or_content",
+        ),
     ],
 )
 @respx.mock
 @pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
 async def test_restore_mismatched_cache_not_restored(
     hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
     style: ConfigurationStyle,
     images_cache_dir: Path,
     cache_file_content: bytes,
@@ -1217,14 +1066,7 @@ async def test_restore_mismatched_cache_not_restored(
     images_cache_dir.mkdir(parents=True)
     (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").write_bytes(cache_file_content)
 
-    saved_extra_data = {
-        "image_last_updated": {
-            "__type": "<class 'datetime.datetime'>",
-            "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-        },
-    }
-    fake_state = State(TEST_IMAGE.entity_id, "2021-07-13T00:00:00+00:00")
-    mock_restore_cache_with_extra_data(hass, ((fake_state, saved_extra_data),))
+    mock_restore_cache(hass, (_RESTORED_STATE,))
 
     await setup_entity(
         hass,
@@ -1233,7 +1075,7 @@ async def test_restore_mismatched_cache_not_restored(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
 
@@ -1265,7 +1107,7 @@ async def test_cache_cleared_while_saving(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
@@ -1332,7 +1174,7 @@ async def test_cache_write_error_does_not_block_removal(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
@@ -1366,11 +1208,9 @@ async def test_cache_write_error_does_not_block_removal(
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
-@respx.mock
 @pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
 async def test_cache_read_error_does_not_block_setup(
     hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
     style: ConfigurationStyle,
     images_cache_dir: Path,
     caplog: pytest.LogCaptureFixture,
@@ -1379,14 +1219,7 @@ async def test_cache_read_error_does_not_block_setup(
     # Opening a directory raises IsADirectoryError, an OSError.
     (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").mkdir(parents=True)
 
-    saved_extra_data = {
-        "image_last_updated": {
-            "__type": "<class 'datetime.datetime'>",
-            "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-        },
-    }
-    fake_state = State(TEST_IMAGE.entity_id, "2021-07-13T00:00:00+00:00")
-    mock_restore_cache_with_extra_data(hass, ((fake_state, saved_extra_data),))
+    mock_restore_cache(hass, (_RESTORED_STATE,))
 
     await setup_entity(
         hass,
@@ -1395,7 +1228,7 @@ async def test_cache_read_error_does_not_block_setup(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
 
@@ -1403,98 +1236,101 @@ async def test_cache_read_error_does_not_block_setup(
     assert "Unable to read image cache" in caplog.text
 
 
-@pytest.mark.parametrize(
-    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
-)
 @respx.mock
 @pytest.mark.freeze_time("2021-07-13 00:00:00+00:00")
 async def test_overlapping_cache_dumps(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
-    style: ConfigurationStyle,
+    entity_registry: er.EntityRegistry,
     images_cache_dir: Path,
     imgbytes_jpg: bytes,
     imgbytes2_jpg: bytes,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a second cache dump waits for the one in progress."""
+    """Test a removal during the shutdown save waits for it, and saves last."""
     respx.get("http://example.com").respond(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
-    await setup_entity(
-        hass,
-        TEST_IMAGE,
-        style,
-        1,
-        config={
-            "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
-        },
+    respx.get("http://example2.com").respond(
+        stream=imgbytes2_jpg, content_type="image/jpeg"
     )
-    await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
+    hass.states.async_set(TEST_STATE_ENTITY_ID, "http://example.com")
+    template_config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "image",
+            "url": _URL_TEMPLATE,
+        },
+        title="My template",
+    )
+    template_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(template_config_entry.entry_id)
+    await hass.async_block_till_done()
     await _assert_state(
         hass,
         hass_client,
         "2021-07-13T00:00:00+00:00",
         imgbytes_jpg,
-        entity_id=TEST_IMAGE.entity_id,
+        entity_id="image.my_template",
     )
 
-    respx.get("http://example2.com").respond(
-        stream=imgbytes2_jpg, content_type="image/jpeg"
-    )
     write_cache_file = template_image._write_cache_file
-    first_dump_started = threading.Event()
-    release_first_dump = threading.Event()
+    first_write_started = threading.Event()
+    release_first_write = threading.Event()
+    counter_lock = threading.Lock()
     write_calls = 0
+    active_writes = 0
+    max_active_writes = 0
 
     def _write(image_path: Path, payload: bytes) -> None:
-        nonlocal write_calls
-        write_calls += 1
-        if write_calls == 1:
-            first_dump_started.set()
-            release_first_dump.wait()
-        write_cache_file(image_path, payload)
+        nonlocal write_calls, active_writes, max_active_writes
+        with counter_lock:
+            write_calls += 1
+            first_write = write_calls == 1
+            active_writes += 1
+            max_active_writes = max(max_active_writes, active_writes)
+        try:
+            if first_write:
+                first_write_started.set()
+                release_first_write.wait()
+            write_cache_file(image_path, payload)
+        finally:
+            with counter_lock:
+                active_writes -= 1
 
-    with (
-        patch.object(template_image, "_write_cache_file", _write),
-        patch(
-            "homeassistant.config.load_yaml_config_file",
-            autospec=True,
-            return_value={"template": []},
-        ),
-    ):
+    with patch.object(template_image, "_write_cache_file", _write):
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         try:
-            await hass.async_add_executor_job(first_dump_started.wait)
+            await hass.async_add_executor_job(first_write_started.wait)
 
             # async_trigger would wait for the paused write.
             hass.states.async_set(TEST_STATE_ENTITY_ID, "http://example2.com")
             client = await hass_client()
-            resp = await client.get(f"/api/image_proxy/{TEST_IMAGE.entity_id}")
+            resp = await client.get("/api/image_proxy/image.my_template")
             assert await resp.read() == imgbytes2_jpg
 
-            # Removing the entity saves the image again.
-            reload = hass.async_create_task(
-                hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
+            # Disabling removes the entity, which saves the new image.
+            entity_registry.async_update_entity(
+                "image.my_template", disabled_by=er.RegistryEntryDisabler.USER
             )
-            # Real time, the loop clock is frozen.
-            await hass.async_add_executor_job(time.sleep, 0.2)
-            # The second dump must not touch the temp file while the first is writing.
-            assert not reload.done()
-            assert write_calls == 1
+            for _ in range(10):
+                await asyncio.sleep(0)
         finally:
             # A failed assertion must not leave the writer thread blocked.
-            release_first_dump.set()
-        await reload
+            release_first_write.set()
         await hass.async_block_till_done()
 
     assert write_calls == 2
-
-    cache_file = images_cache_dir / f"{TEST_IMAGE.entity_id}.bin"
+    assert max_active_writes == 1
+    cache_file = (
+        images_cache_dir / f"{entity_registry.async_get('image.my_template').id}.bin"
+    )
     assert list(images_cache_dir.iterdir()) == [cache_file]
     assert cache_file.read_bytes().partition(b"\n")[2] == imgbytes2_jpg
-    assert "Unable to save image cache" not in caplog.text
+    # The stop listener already removed itself when the entity is removed.
+    assert "Unable to remove unknown job listener" not in caplog.text
 
 
 @respx.mock
@@ -1517,7 +1353,7 @@ async def test_cache_follows_registry_id_across_rename(
         options={
             "name": "My template",
             "template_type": "image",
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
         title="My template",
     )
@@ -1619,10 +1455,15 @@ async def test_orphaned_cache_pruned_once_at_start(
         image.DOMAIN, DOMAIN, "registered_image"
     )
     deleted = entity_registry.async_get_or_create(image.DOMAIN, DOMAIN, "deleted_image")
+    # Disabled long enough for its stored state to expire.
+    expired_state = entity_registry.async_get_or_create(
+        image.DOMAIN, DOMAIN, "expired_state_image"
+    )
     mock_restore_cache(
         hass,
         (
             State("image.unregistered", "2026-01-01T00:00:00"),
+            State(registered.entity_id, "2026-01-01T00:00:00"),
             State(deleted.entity_id, "2026-01-01T00:00:00"),
         ),
     )
@@ -1643,7 +1484,9 @@ async def test_orphaned_cache_pruned_once_at_start(
         *kept,
         images_cache_dir / "0123456789abcdef0123456789abcdef.bin",
         images_cache_dir / "image.removed.bin",
-        images_cache_dir / "image.failed_write.tmp",
+        images_cache_dir / f"{expired_state.id}.bin",
+        images_cache_dir / f"{expired_state.entity_id}.bin",
+        images_cache_dir / "tmpk3j2_x9a",
     ):
         path.write_bytes(imgbytes_jpg)
         os.utime(path, (expired, expired))
@@ -1737,14 +1580,6 @@ async def test_cache_deleted_with_config_entry(
     # Unloading the entity saves the image.
     await hass.config_entries.async_reload(template_config_entry.entry_id)
     await hass.async_block_till_done()
-    # The reloaded entity renders a new image, it's saved when it's disabled.
-    await _assert_state(
-        hass,
-        hass_client,
-        "2021-07-13T00:00:00+00:00",
-        imgbytes_jpg,
-        entity_id="image.my_template",
-    )
     entity_registry.async_update_entity("image.my_template", disabled_by=disabled_by)
     await hass.async_block_till_done()
     assert list(images_cache_dir.iterdir()) == [
@@ -1788,7 +1623,7 @@ async def test_url_changed_during_download(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
@@ -1809,7 +1644,12 @@ async def test_url_changed_during_download(
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
-    assert not (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").exists()
+    # Only the URL is saved, the downloaded image belongs to the previous one.
+    assert (
+        images_cache_dir / f"{TEST_IMAGE.entity_id}.bin"
+    ).read_bytes() == _header_only_cache(
+        "http://example2.com", "2021-07-13T00:00:00+00:00"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1863,7 +1703,7 @@ async def test_outdated_download_keeps_current_image(
         1,
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
@@ -1907,14 +1747,7 @@ async def test_restore_cache_after_unique_id_added(
 ) -> None:
     """Test the cache saved under the entity_id is restored once a unique_id is set."""
     _write_cache(images_cache_dir, imgbytes2_jpg)
-    saved_extra_data = {
-        "image_last_updated": {
-            "__type": "<class 'datetime.datetime'>",
-            "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-        },
-    }
-    fake_state = State(TEST_IMAGE.entity_id, "2021-07-13T00:00:00+00:00")
-    mock_restore_cache_with_extra_data(hass, ((fake_state, saved_extra_data),))
+    mock_restore_cache(hass, (_RESTORED_STATE,))
 
     await setup_entity(
         hass,
@@ -1924,7 +1757,7 @@ async def test_restore_cache_after_unique_id_added(
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
             "unique_id": "now_registered",
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
     registry_entry = entity_registry.async_get(TEST_IMAGE.entity_id)
@@ -1948,60 +1781,22 @@ async def test_restore_cache_after_unique_id_added(
     assert list(images_cache_dir.iterdir()) == []
 
 
-@pytest.mark.parametrize(
-    (
-        "cached_url",
-        "expected_state",
-        "expected_image",
-        "expected_content_type",
-        "expected_downloads",
-    ),
-    [
-        pytest.param(
-            "http://example.com",
-            "2021-07-13T00:00:00+00:00",
-            _CACHED_JPEG,
-            "image/jpeg",
-            0,
-            id="same_url",
-        ),
-        pytest.param(
-            "http://example2.com",
-            "2026-07-13T00:00:00+00:00",
-            _DOWNLOADED_PNG,
-            "image/png",
-            1,
-            id="changed_url",
-        ),
-    ],
-)
 @respx.mock
 @pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
-async def test_restored_image_kept_at_start(
+async def test_render_at_start_refreshes_restored_image(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     images_cache_dir: Path,
-    cached_url: str,
-    expected_state: str,
-    expected_image: bytes,
-    expected_content_type: str,
-    expected_downloads: int,
 ) -> None:
-    """Test the render at start only replaces the restored image if the URL changed."""
-    _write_cache(images_cache_dir, _CACHED_JPEG, image_url=cached_url)
+    """Test the render at start fetches the image again, even for the same URL."""
+    _write_cache(images_cache_dir, _CACHED_JPEG, image_url="http://example.com")
     respx.get("http://example.com").respond(
         stream=_DOWNLOADED_PNG, content_type="image/png"
     )
-    saved_extra_data = {
-        "image_last_updated": {
-            "__type": "<class 'datetime.datetime'>",
-            "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-        },
-    }
-    fake_state = State(TEST_IMAGE.entity_id, "2021-07-13T00:00:00+00:00")
-    mock_restore_cache_with_extra_data(hass, ((fake_state, saved_extra_data),))
+    mock_restore_cache(hass, (_RESTORED_STATE,))
 
     hass.set_state(CoreState.not_running)
+    # Starts hass, which renders the template after the restore.
     await setup_entity(
         hass,
         TEST_IMAGE,
@@ -2012,18 +1807,17 @@ async def test_restored_image_kept_at_start(
             "url": "http://example.com",
         },
     )
-    await hass.async_start()
-    await hass.async_block_till_done()
 
+    # A static URL can serve a new image, such as a camera snapshot.
     await _assert_state(
         hass,
         hass_client,
-        expected_state,
-        expected_image,
+        "2026-07-13T00:00:00+00:00",
+        _DOWNLOADED_PNG,
         entity_id=TEST_IMAGE.entity_id,
-        expected_content_type=expected_content_type,
+        expected_content_type="image/png",
     )
-    assert respx.get("http://example.com").call_count == expected_downloads
+    assert respx.get("http://example.com").call_count == 1
 
 
 @pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
@@ -2039,14 +1833,7 @@ async def test_mismatched_legacy_cache_not_migrated(
         image_last_updated="2021-07-12T00:00:00+00:00",
     )
     legacy_cache_file = images_cache_dir / f"{TEST_IMAGE.entity_id}.bin"
-    saved_extra_data = {
-        "image_last_updated": {
-            "__type": "<class 'datetime.datetime'>",
-            "isoformat": datetime(2021, 7, 13, 0, 0, 0, tzinfo=UTC).isoformat(),
-        },
-    }
-    fake_state = State(TEST_IMAGE.entity_id, "2021-07-13T00:00:00+00:00")
-    mock_restore_cache_with_extra_data(hass, ((fake_state, saved_extra_data),))
+    mock_restore_cache(hass, (_RESTORED_STATE,))
 
     await setup_entity(
         hass,
@@ -2056,7 +1843,7 @@ async def test_mismatched_legacy_cache_not_migrated(
         config={
             "default_entity_id": TEST_IMAGE.entity_id,
             "unique_id": "now_registered",
-            "url": "{{ states('sensor.test_state') if 'sensor.test_state' | has_value else none }}",
+            "url": _URL_TEMPLATE,
         },
     )
     assert_state_and_attributes(hass, TEST_IMAGE, STATE_UNKNOWN)
@@ -2066,3 +1853,166 @@ async def test_mismatched_legacy_cache_not_migrated(
     await hass.async_block_till_done()
 
     assert list(images_cache_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@respx.mock
+@pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
+async def test_restore_unviewed_image(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    style: ConfigurationStyle,
+    images_cache_dir: Path,
+    imgbytes_jpg: bytes,
+) -> None:
+    """Test an image that was never fetched is fetched from the restored URL."""
+    images_cache_dir.mkdir(parents=True)
+    (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").write_bytes(
+        _header_only_cache("http://example.com", "2021-07-13T00:00:00+00:00")
+    )
+    respx.get("http://example.com").respond(
+        stream=imgbytes_jpg, content_type="image/jpeg"
+    )
+    mock_restore_cache(hass, (_RESTORED_STATE,))
+
+    await setup_entity(
+        hass,
+        TEST_IMAGE,
+        style,
+        1,
+        config={"default_entity_id": TEST_IMAGE.entity_id, "url": _URL_TEMPLATE},
+    )
+
+    await _assert_state(
+        hass,
+        hass_client,
+        "2021-07-13T00:00:00+00:00",
+        imgbytes_jpg,
+        entity_id=TEST_IMAGE.entity_id,
+    )
+    assert respx.get("http://example.com").call_count == 1
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@respx.mock
+@pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
+async def test_unchanged_cache_not_rewritten(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    style: ConfigurationStyle,
+    images_cache_dir: Path,
+    imgbytes_jpg: bytes,
+) -> None:
+    """Test the cache file is only written when the saved state changed."""
+    _write_cache(images_cache_dir, _CACHED_JPEG)
+    respx.get("http://example.com").respond(
+        stream=imgbytes_jpg, content_type="image/jpeg"
+    )
+    mock_restore_cache(hass, (_RESTORED_STATE,))
+    await setup_entity(
+        hass,
+        TEST_IMAGE,
+        style,
+        1,
+        config={"default_entity_id": TEST_IMAGE.entity_id, "url": _URL_TEMPLATE},
+    )
+
+    with (
+        patch.object(
+            template_image,
+            "_write_cache_file",
+            wraps=template_image._write_cache_file,
+        ) as write_cache_file,
+        patch(
+            "homeassistant.config.load_yaml_config_file",
+            autospec=True,
+            return_value={"template": []},
+        ),
+    ):
+        # The restored state is already in the file.
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        assert write_cache_file.call_count == 0
+
+        await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
+        await _assert_state(
+            hass,
+            hass_client,
+            "2026-07-13T00:00:00+00:00",
+            imgbytes_jpg,
+            entity_id=TEST_IMAGE.entity_id,
+        )
+        # Removing the entity saves the new image.
+        await hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
+        await hass.async_block_till_done()
+        assert write_cache_file.call_count == 1
+
+    header, _, content = (
+        (images_cache_dir / f"{TEST_IMAGE.entity_id}.bin").read_bytes().partition(b"\n")
+    )
+    assert json_loads_object(header)["image_last_updated"] == (
+        "2026-07-13T00:00:00+00:00"
+    )
+    assert content == imgbytes_jpg
+
+
+@respx.mock
+@pytest.mark.freeze_time("2026-07-13 00:00:00+00:00")
+async def test_trigger_during_cache_read_wins(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    images_cache_dir: Path,
+    imgbytes_jpg: bytes,
+) -> None:
+    """Test a trigger while the cache is read is not overwritten by the restore."""
+    _write_cache(images_cache_dir, _CACHED_JPEG)
+    respx.get("http://example.com").respond(
+        stream=imgbytes_jpg, content_type="image/jpeg"
+    )
+    mock_restore_cache(hass, (_RESTORED_STATE,))
+
+    read_cache_file = template_image._read_cache_file
+    read_started = threading.Event()
+    release_read = threading.Event()
+
+    def _paused_read(image_path: Path) -> bytes:
+        read_started.set()
+        release_read.wait()
+        return read_cache_file(image_path)
+
+    with patch.object(template_image, "_read_cache_file", _paused_read):
+        # Not tracked by hass, the setup waits for tracked tasks when it starts hass.
+        setup = asyncio.create_task(
+            setup_entity(
+                hass,
+                TEST_IMAGE,
+                ConfigurationStyle.TRIGGER,
+                1,
+                config={
+                    "default_entity_id": TEST_IMAGE.entity_id,
+                    "url": _URL_TEMPLATE,
+                },
+            )
+        )
+        try:
+            await hass.async_add_executor_job(read_started.wait)
+            # async_trigger would wait for the paused read.
+            hass.states.async_set(TEST_STATE_ENTITY_ID, "http://example.com")
+            for _ in range(10):
+                await asyncio.sleep(0)
+        finally:
+            # A failed assertion must not leave the reader thread blocked.
+            release_read.set()
+        await setup
+
+    await _assert_state(
+        hass,
+        hass_client,
+        "2026-07-13T00:00:00+00:00",
+        imgbytes_jpg,
+        entity_id=TEST_IMAGE.entity_id,
+    )

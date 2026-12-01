@@ -31,9 +31,8 @@ def _prune_image_cache(images_dir: pathlib.Path, keep: set[str]) -> None:
         return
 
     for path in paths:
-        if path.suffix not in (".bin", ".tmp") or (
-            path.suffix == ".bin" and path.stem in keep
-        ):
+        # Anything else is a leftover temp file of an interrupted write.
+        if path.suffix == ".bin" and path.stem in keep:
             continue
         try:
             path.unlink()
@@ -42,21 +41,20 @@ def _prune_image_cache(images_dir: pathlib.Path, keep: set[str]) -> None:
 
 
 async def async_prune_image_cache(hass: HomeAssistant) -> None:
-    """Delete cached images of entities that no longer exist.
+    """Delete cached images that can no longer be restored.
 
     Called once per start, before any template entity is added. Entities deleted
-    while not loaded have no removal hook, so a file is kept as long as restore
-    state could still restore its entity.
+    while not loaded have no removal hook, so a file is kept exactly as long as
+    restore state could still restore its entity.
     """
-    keep: set[str] = set()
-    for entry in er.async_get(hass).entities.values():
-        if entry.domain == Platform.IMAGE and entry.platform == DOMAIN:
-            # The entity_id file is migrated when a newly added unique_id restores it.
-            keep.update((entry.id, entry.entity_id))
     restore_state_data = restore_state.async_get(hass)
-    keep.update(restore_state_data.last_states_by_entity_id)
-    # A re-created registry entry keeps its id and restores the state stored by it.
-    keep.update(restore_state_data.last_states_by_entity_registry_id)
+    keep = set(restore_state_data.last_states_by_entity_id)
+    for (
+        registry_id,
+        stored_state,
+    ) in restore_state_data.last_states_by_entity_registry_id.items():
+        # The entity_id file is migrated when a newly added unique_id restores it.
+        keep.update((registry_id, stored_state.state.entity_id))
     await hass.async_add_executor_job(_prune_image_cache, image_cache_dir(hass), keep)
 
 

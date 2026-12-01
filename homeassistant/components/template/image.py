@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 import pathlib
-from typing import Any, Self, override
+from typing import Any, override
 
 import probatio
 
@@ -25,16 +25,17 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
 from homeassistant.helpers.json import json_bytes
-from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError, write_utf8_file
 from homeassistant.util.json import json_loads_object
 
 from . import validators as tcv
@@ -113,69 +114,18 @@ async def async_setup_entry(
     )
 
 
-@dataclass(kw_only=True)
-class ImageExtraStoredData(ExtraStoredData):
-    """Holds extra stored data for template image entities.
-
-    The URL is not stored, it can contain credentials and restore state is
-    included in backups.
-    """
-
-    image_last_updated: datetime | None
-
-    @override
-    def as_dict(self) -> dict[str, Any]:
-        """Return a dict representation of the image data."""
-        image_last_updated: datetime | dict[str, str] | None = self.image_last_updated
-        if isinstance(image_last_updated, datetime):
-            image_last_updated = {
-                "__type": str(type(image_last_updated)),
-                "isoformat": image_last_updated.isoformat(),
-            }
-
-        return {"image_last_updated": image_last_updated}
-
-    @classmethod
-    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
-        """Initialize a stored image state from a dict."""
-        try:
-            stored_last_updated = restored["image_last_updated"]
-        except KeyError:
-            return None
-
-        image_last_updated: datetime | None = None
-        if stored_last_updated is not None:
-            if (
-                not isinstance(stored_last_updated, dict)
-                or stored_last_updated.get("__type") != str(datetime)
-                or not isinstance(
-                    isoformat := stored_last_updated.get("isoformat"), str
-                )
-            ):
-                return None
-            try:
-                image_last_updated = dt_util.parse_datetime(isoformat)
-            except ValueError:
-                return None
-            if image_last_updated is None:
-                return None
-
-        return cls(image_last_updated=image_last_updated)
-
-
 @dataclass(frozen=True, slots=True)
 class CachedImage:
-    """An image restored from the cache with the URL it was fetched from."""
+    """The state of a template image saved in its cache file."""
 
-    image: Image
+    last_updated: datetime
     url: str | None
+    image: Image | None
 
 
-def _parse_cache_file(data: bytes) -> tuple[datetime, CachedImage] | None:
-    """Return the image of a cache file with the state timestamp it belongs to."""
+def _parse_cache_file(data: bytes) -> CachedImage | None:
+    """Return the state saved in a cache file."""
     header, _, content = data.partition(b"\n")
-    if not content:
-        return None
     try:
         metadata = json_loads_object(header)
         content_type = metadata["content_type"]
@@ -184,33 +134,45 @@ def _parse_cache_file(data: bytes) -> tuple[datetime, CachedImage] | None:
     except ValueError, KeyError:
         return None
 
-    if (
-        not isinstance(content_type, str)
-        or not isinstance(stored_last_updated, str)
-        or (image_url is not None and not isinstance(image_url, str))
+    if not isinstance(stored_last_updated, str) or (
+        image_url is not None and not isinstance(image_url, str)
     ):
         return None
-
     try:
-        content_type = valid_image_content_type(content_type)
         last_updated = dt_util.parse_datetime(stored_last_updated)
-    except ValueError, ImageContentTypeError:
+    except ValueError:
         return None
-
     if last_updated is None:
         return None
-    return last_updated, CachedImage(
-        image=Image(content_type=content_type, content=content), url=image_url
+
+    if not content:
+        # The image wasn't fetched before the save, it's fetched from the URL.
+        if content_type is not None or image_url is None:
+            return None
+        return CachedImage(last_updated=last_updated, url=image_url, image=None)
+
+    if not isinstance(content_type, str):
+        return None
+    try:
+        content_type = valid_image_content_type(content_type)
+    except ImageContentTypeError:
+        return None
+    return CachedImage(
+        last_updated=last_updated,
+        url=image_url,
+        image=Image(content_type=content_type, content=content),
     )
 
 
+def _read_cache_file(image_path: pathlib.Path) -> bytes:
+    """Read a cache file."""
+    return image_path.read_bytes()
+
+
 def _write_cache_file(image_path: pathlib.Path, payload: bytes) -> None:
-    """Write a cache file atomically."""
+    """Write a cache file only Home Assistant can read, the URL can hold credentials."""
     image_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = image_path.with_suffix(".tmp")
-    tmp_path.write_bytes(payload)
-    # An interrupted write must never leave a truncated cache file.
-    tmp_path.replace(image_path)
+    write_utf8_file(str(image_path), payload, private=True, mode="wb")
 
 
 class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
@@ -219,7 +181,6 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
     _entity_id_format = ENTITY_ID_FORMAT
     _attr_image_url: str | None = None
     _blocked_attributes = _BLOCKED_ATTRIBUTES
-    _restore_state_extra_data = ImageExtraStoredData
     _restore_state_properties = ("_attr_image_last_updated",)
 
     # The super init is not called because TemplateEntity
@@ -231,14 +192,16 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
         """Initialize the features."""
         ImageEntity.__init__(self, hass, config[CONF_VERIFY_SSL])
         self._has_picture_template = CONF_PICTURE in config
-        # Removal and shutdown can both dump the cache, and they share a temp file.
+        # Removal and shutdown can both save the cache, the last state must win.
         self._cache_lock = asyncio.Lock()
         self._cache_deleted = False
+        # What the cache file holds, an unchanged state isn't written again.
+        self._cache_saved: tuple[str | None, datetime, Image | None] | None = None
         # Counts URL updates, timestamps can repeat.
         self._url_generation = 0
-        # Only applied once the image it belongs to is read from the cache.
+        # Only applied once the cache file it belongs to is read.
         self._restored_last_updated: datetime | None = None
-        self._restored_url: str | None = None
+        self._unsub_stop: CALLBACK_TYPE | None = None
 
         self.setup_template(CONF_URL, "_url", None, self._update_url)
 
@@ -270,16 +233,17 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
         self._attr_content_type = image.content_type
         return image.content
 
-    @property
     @override
-    def extra_restore_state_data(self) -> ImageExtraStoredData:
-        """Return image specific state data to be restored."""
-        return ImageExtraStoredData(image_last_updated=self._attr_image_last_updated)
-
-    @override
-    def restore_extra_data(self, extra_data: ImageExtraStoredData) -> None:
-        """Restore the extra data."""
-        self._restored_last_updated = extra_data.image_last_updated
+    def restore_last_state_state(self, last_state: State) -> bool:
+        """Hold the restored timestamp until its cache file is read."""
+        try:
+            last_updated = dt_util.parse_datetime(last_state.state)
+        except ValueError:
+            return False
+        if last_updated is None:
+            return False
+        self._restored_last_updated = last_updated
+        return True
 
     @override
     async def async_restore_last_state(self) -> None:
@@ -294,28 +258,31 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
         ) is None or self._attr_image_last_updated is not None:
             return
         self._attr_image_last_updated = last_updated
-        self._cached_image = cached.image
-        self._attr_content_type = cached.image.content_type
-        self._attr_image_url = self._restored_url = cached.url
+        self._attr_image_url = cached.url
+        if (image := cached.image) is not None:
+            self._cached_image = image
+            self._attr_content_type = image.content_type
 
     @override
     async def async_added_to_hass(self) -> None:
         """Save the image at shutdown."""
         await super().async_added_to_hass()
-
-        async def _async_dump_cache_at_stop(_: Event) -> None:
-            await self._async_dump_cache_locked()
-
-        self.async_on_remove(
-            self.hass.bus.async_listen_once(
-                EVENT_HOMEASSISTANT_STOP, _async_dump_cache_at_stop
-            )
+        self._unsub_stop = self.hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._async_dump_cache_at_stop
         )
+
+    async def _async_dump_cache_at_stop(self, _: Event) -> None:
+        # A once listener removes itself, removing it again logs an error.
+        self._unsub_stop = None
+        await self._async_dump_cache_locked()
 
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Save the image when the entity is removed."""
         await super().async_will_remove_from_hass()
+        if self._unsub_stop is not None:
+            self._unsub_stop()
+            self._unsub_stop = None
         await self._async_dump_cache_locked()
 
     def _cache_path(self) -> pathlib.Path:
@@ -362,11 +329,16 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
             return
 
         image_path = self._cache_path()
-        if (image := self._cached_image) is None or (
-            last_updated := self._attr_image_last_updated
-        ) is None:
-            # Don't let a previous image be restored alongside a newer URL.
+        url = self._attr_image_url
+        image = self._cached_image
+        if (last_updated := self._attr_image_last_updated) is None or (
+            url is None and image is None
+        ):
             await self._async_remove_cache_file(image_path)
+            self._cache_saved = None
+            return
+
+        if (state := (url, last_updated, image)) == self._cache_saved:
             return
 
         # A single-line JSON header ties the bytes to the state they belong to.
@@ -374,22 +346,24 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
         payload = (
             json_bytes(
                 {
-                    "image_url": self._attr_image_url,
+                    "image_url": url,
                     "image_last_updated": last_updated.isoformat(),
-                    "content_type": image.content_type,
+                    "content_type": image.content_type if image else None,
                 }
             )
             + b"\n"
-            + image.content
+            + (image.content if image else b"")
         )
         try:
             await self.hass.async_add_executor_job(
                 _write_cache_file, image_path, payload
             )
-        except OSError as err:
+        except (OSError, WriteError) as err:
             _LOGGER.warning(
                 "%s: Unable to save image cache %s: %s", self.entity_id, image_path, err
             )
+            return
+        self._cache_saved = state
 
     async def _async_read_cache(self, last_updated: datetime) -> CachedImage | None:
         cache_path = self._cache_path()
@@ -399,7 +373,9 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
             paths.append(legacy_path)
         for image_path in paths:
             try:
-                data = await self.hass.async_add_executor_job(image_path.read_bytes)
+                data = await self.hass.async_add_executor_job(
+                    _read_cache_file, image_path
+                )
             except FileNotFoundError:
                 continue
             except OSError as err:
@@ -410,7 +386,9 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
                     err,
                 )
                 return None
-            if (parsed := _parse_cache_file(data)) is None or parsed[0] != last_updated:
+            if (
+                cached := _parse_cache_file(data)
+            ) is None or cached.last_updated != last_updated:
                 return None
             if image_path != cache_path:
                 # Migrate it, so removing the entity also removes the file.
@@ -425,7 +403,9 @@ class AbstractTemplateImage(AbstractTemplateEntity, ImageEntity, RestoreEntity):
                         image_path,
                         err,
                     )
-            return parsed[1]
+                    return cached
+            self._cache_saved = (cached.url, cached.last_updated, cached.image)
+            return cached
         return None
 
 
@@ -443,14 +423,6 @@ class StateImageEntity(TemplateEntity, AbstractTemplateImage):
         """Initialize the image."""
         TemplateEntity.__init__(self, hass, config, unique_id)
         AbstractTemplateImage.__init__(self, hass, config)
-
-    @override
-    def _update_url(self, result: Any) -> None:
-        # The render at start keeps an image restored for the same URL.
-        restored_url, self._restored_url = self._restored_url, None
-        if result is not None and result == restored_url:
-            return
-        super()._update_url(result)
 
     @property
     @override
