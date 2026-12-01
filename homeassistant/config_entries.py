@@ -56,6 +56,7 @@ from .helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
+    restore_state,
     storage,
 )
 from .helpers.debounce import Debouncer
@@ -2444,10 +2445,11 @@ class ConfigEntries:
 
     @callback
     def _async_clear_registries(self, entry_id: str, domain: str) -> None:
-        """Remove devices, entities and issues of a removed config entry."""
+        """Remove devices, entities, issues and restore data of a removed config entry."""
         dr.async_get(self.hass).async_clear_config_entry(entry_id, domain)
         er.async_get(self.hass).async_clear_config_entry(entry_id)
         ir.async_get(self.hass).async_clear_config_entry(entry_id)
+        restore_state.async_clear_config_entry(self.hass, entry_id)
 
     @callback
     def _async_clean_up(self, entry: ConfigEntry) -> None:

@@ -47,7 +47,7 @@ dependencies = [
   "fnv-hash-fast==2.0.3",
   # hass-nabucasa is imported by helpers which don't depend on the cloud
   # integration
-  "hass-nabucasa==2.9.0",
+  "hass-nabucasa==2.9.1",
   # When bumping httpx2, please check the version pins of
   # anyio and h11 in gen_requirements_all
   "httpx2==2.14.0",
@@ -445,7 +445,12 @@ max-line-length-suggestions = 72
 
 [tool.pytest.ini_options]
 ha_test_config_dir = "tests/testing_config"
-pythonpath = ["packages/pylint-home-assistant"]
+pythonpath = [
+  ".",
+  "packages/hassfest",
+  "packages/pylint-home-assistant",
+  "packages/pytest-homeassistant",
+]
 # The respx plugin imports httpx before tests/__init__.py can alias it to
 # httpx2 (see homeassistant/__init__.py). Tests use respx directly instead.
 addopts = "-p no:respx"

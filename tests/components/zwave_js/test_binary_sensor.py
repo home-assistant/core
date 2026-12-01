@@ -7,7 +7,11 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    load_json_object_fixture,
+)
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
@@ -472,6 +476,70 @@ async def test_battery_sensors(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == STATE_OFF
+
+
+@pytest.fixture(name="zooz_zse44_sensor_alarm")
+def zooz_zse44_sensor_alarm_fixture(client: MagicMock) -> Node:
+    """Load Zooz ZSE44 node with an added Sensor Alarm boolean value."""
+    node_state = load_json_object_fixture("zooz_zse44_state.json", DOMAIN)
+    node_state["values"].append(
+        {
+            "endpoint": 0,
+            "commandClass": 156,
+            "commandClassName": "Alarm Sensor",
+            "property": "state",
+            "propertyKey": 0,
+            "propertyName": "state",
+            "propertyKeyName": "General Purpose",
+            "ccVersion": 1,
+            "metadata": {
+                "type": "boolean",
+                "readable": True,
+                "writeable": False,
+                "label": "General Purpose state",
+                "stateful": True,
+                "secret": False,
+            },
+            "value": True,
+        }
+    )
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "expected_state"),
+    [
+        pytest.param(
+            "binary_sensor.2nd_floor_sensor_battery_temperature_is_low",
+            STATE_UNKNOWN,
+            id="battery",
+        ),
+        pytest.param(
+            "binary_sensor.2nd_floor_sensor_general_purpose_state",
+            STATE_ON,
+            id="sensor_alarm",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("zooz_zse44_sensor_alarm", "integration")
+async def test_generic_boolean_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entity_id: str,
+    expected_state: str,
+) -> None:
+    """Test generic Battery CC and Sensor Alarm CC boolean binary sensors."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+    assert ATTR_DEVICE_CLASS not in state.attributes
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
 
 
 async def test_enabled_legacy_sensor(
