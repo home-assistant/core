@@ -16952,6 +16952,15 @@
       "config_flow": true,
       "iot_class": "local_polling"
     },
+    "waviot_home": {
+      "name": "WAVIoT HOME",
+      "integration_type": "hub",
+      "categories": [
+        "energy"
+      ],
+      "config_flow": true,
+      "iot_class": "cloud_polling"
+    },
     "waze_travel_time": {
       "integration_type": "service",
       "categories": [

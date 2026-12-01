@@ -2220,6 +2220,8 @@ AGENTS.md @home-assistant/core
 /tests/components/watttime/ @bachya
 /homeassistant/components/wattwaechter/ @smartcircuits
 /tests/components/wattwaechter/ @smartcircuits
+/homeassistant/components/waviot_home/ @MaxDrattcev
+/tests/components/waviot_home/ @MaxDrattcev
 /homeassistant/components/waze_travel_time/ @eifinger
 /tests/components/waze_travel_time/ @eifinger
 /homeassistant/components/weather/ @home-assistant/core

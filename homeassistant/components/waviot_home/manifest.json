@@ -1,0 +1,13 @@
+{
+  "domain": "waviot_home",
+  "name": "WAVIoT HOME",
+  "categories": ["energy"],
+  "codeowners": ["@MaxDrattcev"],
+  "config_flow": true,
+  "documentation": "https://www.home-assistant.io/integrations/waviot_home",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "loggers": ["aiowaviot_home"],
+  "quality_scale": "bronze",
+  "requirements": ["aiowaviot-home==1.0.0"]
+}
