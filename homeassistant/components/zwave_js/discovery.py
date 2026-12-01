@@ -26,7 +26,6 @@ from zwave_js_server.const.command_class.lock import (
 )
 from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
-    VALUE_PROPERTY,
 )
 from zwave_js_server.const.command_class.protection import LOCAL_PROPERTY, RF_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import (
@@ -1049,19 +1048,6 @@ DISCOVERY_SCHEMAS = [
         data_template=NumericSensorDataTemplate(),
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-    ),
-    # Meter sensors for Meter CC
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="meter",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.METER,
-            },
-            type={ValueType.NUMBER},
-            property={VALUE_PROPERTY},
-        ),
-        data_template=NumericSensorDataTemplate(),
     ),
     # number for Indicator CC (exclude property keys 3-5)
     ZWaveDiscoverySchema(
