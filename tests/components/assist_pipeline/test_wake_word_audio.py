@@ -281,3 +281,40 @@ async def test_wake_word_audio_duplicate_does_not_wait(hass: HomeAssistant) -> N
         PipelineEventType.RUN_END,
     ]
     assert second_events[1].data["code"] == "duplicate_wake_up_detected"
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_wake_word_audio_split_within_chunk(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a chunk holding the end of the wake word and the start of the command."""
+    events = await _async_run_pipeline(
+        hass, _audio_stream(WAKE + COMMAND), MS_PER_CHUNK
+    )
+
+    assert events[1].type is PipelineEventType.WAKE_WORD_END
+    assert mock_stt_provider_entity.received == [COMMAND]
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_wake_word_audio_stream_ends_early(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a stream that ends before the wake word audio does."""
+    events = await _async_run_pipeline(hass, _audio_stream(WAKE), 2 * MS_PER_CHUNK)
+
+    assert events[1].type is PipelineEventType.WAKE_WORD_END
+    assert events[-1].type is PipelineEventType.RUN_END
+    assert not mock_stt_provider_entity.received
+
+
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_wake_word_audio_read_timeout(hass: HomeAssistant) -> None:
+    """Test a timeout while reading the wake word audio is not reported as an error."""
+
+    async def _timing_out_stream() -> AsyncGenerator[bytes]:
+        yield WAKE
+        raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        await _async_run_pipeline(hass, _timing_out_stream(), 2 * MS_PER_CHUNK)
