@@ -475,6 +475,40 @@ async def test_subentry_flow_entry_disabled(
     assert result["reason"] == "entry_disabled"
 
 
+@pytest.mark.parametrize(
+    "state",
+    [
+        ConfigEntryState.MIGRATION_ERROR,
+        ConfigEntryState.FAILED_UNLOAD,
+        ConfigEntryState.SETUP_IN_PROGRESS,
+        ConfigEntryState.UNLOAD_IN_PROGRESS,
+    ],
+)
+async def test_subentry_flow_entry_not_recoverable(
+    hass: HomeAssistant,
+    mock_subentries: list[ConfigSubentryDataWithId],
+    state: ConfigEntryState,
+) -> None:
+    """Test that the subentry flow aborts when the entry is not recoverable."""
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=DOMAIN,
+        data={CONF_API_KEY: "test-api-key", CONF_REFERRER: None},
+        entry_id="123456789",
+        subentries_data=mock_subentries,
+        state=state,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_ready"
+
+
 async def test_subentry_flow_entry_not_loaded(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -580,6 +614,60 @@ async def test_subentry_flow_location_in_other_entry(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Other Location"
+
+    entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
+    assert len(entry.subentries) == 2
+
+
+async def test_subentry_flow_name_in_other_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api: AsyncMock,
+) -> None:
+    """Test that a subentry name used in another entry is accepted."""
+    mock_config_entry.add_to_hass(hass)
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Other",
+        data={CONF_API_KEY: "other-api-key", CONF_REFERRER: None},
+        entry_id="other-entry-id",
+        subentries_data=[
+            ConfigSubentryDataWithId(
+                data={CONF_LATITUDE: 30.1, CONF_LONGITUDE: 40.1},
+                subentry_type="location",
+                title="Work",
+                subentry_id="other-subentry-id",
+                unique_id=None,
+            )
+        ],
+    )
+    other_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "location"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "location"
+
+    # The name is used by the other entry, but names are unique per entry.
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_NAME: "Work",
+            CONF_LOCATION: {
+                CONF_LATITUDE: 50.1,
+                CONF_LONGITUDE: 60.1,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Work"
 
     entry = hass.config_entries.async_get_entry(mock_config_entry.entry_id)
     assert len(entry.subentries) == 2

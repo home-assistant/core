@@ -264,6 +264,8 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
         entry = self._get_entry()
         if entry.disabled_by:
             return self.async_abort(reason="entry_disabled")
+        if not entry.state.recoverable:
+            return self.async_abort(reason="entry_not_ready")
 
         errors: dict[str, str] = {}
         description_placeholders: dict[str, str] = {

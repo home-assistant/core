@@ -61,6 +61,7 @@
     "location": {
       "abort": {
         "entry_disabled": "Cannot add things while the configuration is disabled.",
+        "entry_not_ready": "Cannot add locations while the configuration is not ready.",
         "unable_to_fetch": "[%key:component::google_air_quality::common::unable_to_fetch%]"
       },
       "entry_type": "Air quality location",
