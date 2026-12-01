@@ -54,6 +54,26 @@ class AerosmartSensorEntityDescription(
 
 SENSOR_DESCRIPTIONS: tuple[AerosmartSensorEntityDescription, ...] = (
     AerosmartSensorEntityDescription(
+        key="extract_air_fan_output",
+        translation_key="extract_air_fan_output",
+        component="fans",
+        attribute="drehzahl_abluftventilator",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    AerosmartSensorEntityDescription(
+        key="supply_air_fan_output",
+        translation_key="supply_air_fan_output",
+        component="fans",
+        attribute="drehzahl_zuluftventilator",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    AerosmartSensorEntityDescription(
         key="outdoor_air_temperature",
         translation_key="outdoor_air_temperature",
         component="outside_temperature",
