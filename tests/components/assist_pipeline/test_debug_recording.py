@@ -27,14 +27,13 @@ from homeassistant.components.assist_pipeline.const import (
 )
 from homeassistant.components.assist_pipeline.debug_recording import (
     ISSUE_LEFT_OVER,
-    ISSUE_STILL_ENABLED,
     STORAGE_KEY,
+    delete_debug_recordings,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
-from homeassistant.util import dt as dt_util
 
 from .conftest import make_10ms_chunk
 
@@ -67,9 +66,9 @@ async def _audio_stream(*chunks: bytes) -> AsyncGenerator[bytes]:
         yield chunk
 
 
-def _write_recordings(recording_dir: Path, days_old: int) -> None:
+def _write_recordings(recording_dir: Path) -> None:
     """Write recordings like the debug recording thread leaves behind."""
-    modified = time.time() - days_old * 86400
+    modified = time.time() - 86400
     for recording in RECORDINGS:
         path = recording_dir / recording
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -94,6 +93,16 @@ def _list_files(recording_dir: Path) -> list[Path]:
     return sorted(path.relative_to(recording_dir) for path in recording_dir.rglob("*"))
 
 
+def _set_previous_dirs(hass_storage: dict[str, Any], *recording_dirs: Path) -> None:
+    """Store directories that were used for debug recordings before."""
+    hass_storage[STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORAGE_KEY,
+        "data": {"recording_dirs": [str(path) for path in recording_dirs]},
+    }
+
+
 def _stored_dirs(hass_storage: dict[str, Any]) -> list[str]:
     """Return the stored recording directories."""
     return hass_storage[STORAGE_KEY]["data"]["recording_dirs"]
@@ -111,13 +120,8 @@ async def _async_setup(hass: HomeAssistant, recording_dir: Path | None) -> None:
 @pytest.fixture
 def left_over_dir(tmp_path: Path, hass_storage: dict[str, Any]) -> Path:
     """Return a directory that was used for debug recordings before."""
-    _write_recordings(tmp_path, days_old=1)
-    hass_storage[STORAGE_KEY] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": STORAGE_KEY,
-        "data": {"recording_dirs": [str(tmp_path)]},
-    }
+    _write_recordings(tmp_path)
+    _set_previous_dirs(hass_storage, tmp_path)
     return tmp_path
 
 
@@ -355,12 +359,10 @@ async def test_other_dir_unreadable(
 ) -> None:
     """Test the directories are checked again when another one can't be read."""
     new_dir = tmp_path_factory.mktemp("new")
-    await hass.async_add_executor_job(_write_recordings, new_dir, 8)
     with patch.object(Path, "stat", side_effect=PermissionError):
         await _async_setup(hass, new_dir)
 
     assert issue_registry.async_get_issue(DOMAIN, ISSUE_LEFT_OVER) is None
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED) is None
     assert _stored_dirs(hass_storage) == [str(left_over_dir), str(new_dir)]
 
     freezer.tick(timedelta(days=1, minutes=1))
@@ -368,59 +370,6 @@ async def test_other_dir_unreadable(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert issue_registry.async_get_issue(DOMAIN, ISSUE_LEFT_OVER) is not None
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED) is not None
-
-
-@pytest.mark.usefixtures("init_supporting_components")
-async def test_still_enabled_repair(
-    hass: HomeAssistant,
-    tmp_path: Path,
-    hass_client: ClientSessionGenerator,
-    hass_storage: dict[str, Any],
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test the issue for recording that was left on for more than 7 days."""
-    await hass.async_add_executor_job(_write_recordings, tmp_path, 8)
-    await _async_setup(hass, tmp_path)
-
-    assert _stored_dirs(hass_storage) == [str(tmp_path)]
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_LEFT_OVER) is None
-    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED)
-    assert issue is not None
-    assert issue.is_fixable
-    assert issue.translation_placeholders == {
-        "count": "5",
-        "size": "2.5",
-        "path": str(tmp_path),
-    }
-
-    assert await async_setup_component(hass, "repairs", {})
-    client = await hass_client()
-    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_STILL_ENABLED)
-    result = await process_repair_fix_flow(client, flow["flow_id"])
-    assert result["type"] == "create_entry"
-
-    assert await hass.async_add_executor_job(_list_files, tmp_path) == KEPT_FILES
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED) is None
-
-
-@pytest.mark.usefixtures("init_supporting_components")
-async def test_still_enabled_checked_daily(
-    hass: HomeAssistant,
-    tmp_path: Path,
-    freezer: FrozenDateTimeFactory,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test the recording age is checked again every day."""
-    await hass.async_add_executor_job(_write_recordings, tmp_path, 6)
-    await _async_setup(hass, tmp_path)
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED) is None
-
-    freezer.tick(timedelta(days=1, minutes=1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED) is not None
 
 
 @pytest.mark.usefixtures("init_supporting_components")
@@ -445,7 +394,7 @@ async def test_failed_save_retried(
 
 def _write_symlinked_recordings(recording_dir: Path, external_dir: Path) -> None:
     """Link a directory and a file with recordings outside the recording directory."""
-    _write_recordings(external_dir, days_old=8)
+    _write_recordings(external_dir)
     (recording_dir / "linked").symlink_to(external_dir, target_is_directory=True)
     run_dir = recording_dir / "Home Assistant" / "5"
     run_dir.mkdir(parents=True)
@@ -473,20 +422,14 @@ async def test_nested_directories(
     """Test recordings of a nested directory are not counted or deleted as another's."""
     current_dir = tmp_path / current
     previous_dir = tmp_path / previous
-    await hass.async_add_executor_job(_write_recordings, previous_dir, 8)
-    await hass.async_add_executor_job(_write_recordings, current_dir, 8)
-    hass_storage[STORAGE_KEY] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": STORAGE_KEY,
-        "data": {"recording_dirs": [str(previous_dir)]},
-    }
+    await hass.async_add_executor_job(_write_recordings, previous_dir)
+    await hass.async_add_executor_job(_write_recordings, current_dir)
+    _set_previous_dirs(hass_storage, previous_dir)
     await _async_setup(hass, current_dir)
 
-    for issue_id in (ISSUE_LEFT_OVER, ISSUE_STILL_ENABLED):
-        issue = issue_registry.async_get_issue(DOMAIN, issue_id)
-        assert issue is not None
-        assert issue.translation_placeholders["count"] == "5"
+    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_LEFT_OVER)
+    assert issue is not None
+    assert issue.translation_placeholders["count"] == "5"
 
     assert await async_setup_component(hass, "repairs", {})
     client = await hass_client()
@@ -504,6 +447,7 @@ async def test_symlinks_not_followed(
     hass: HomeAssistant,
     tmp_path_factory: pytest.TempPathFactory,
     hass_client: ClientSessionGenerator,
+    hass_storage: dict[str, Any],
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test recordings outside the directory are not counted or deleted."""
@@ -512,16 +456,17 @@ async def test_symlinks_not_followed(
     await hass.async_add_executor_job(
         _write_symlinked_recordings, recording_dir, external_dir
     )
-    await hass.async_add_executor_job(_write_recordings, recording_dir, 8)
-    await _async_setup(hass, recording_dir)
+    await hass.async_add_executor_job(_write_recordings, recording_dir)
+    _set_previous_dirs(hass_storage, recording_dir)
+    await _async_setup(hass, None)
 
-    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED)
+    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_LEFT_OVER)
     assert issue is not None
     assert issue.translation_placeholders["count"] == "5"
 
     assert await async_setup_component(hass, "repairs", {})
     client = await hass_client()
-    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_STILL_ENABLED)
+    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_LEFT_OVER)
     result = await process_repair_fix_flow(client, flow["flow_id"])
     assert result["type"] == "create_entry"
 
@@ -533,24 +478,23 @@ async def test_symlinks_not_followed(
 @pytest.mark.usefixtures("init_supporting_components")
 async def test_active_run_kept(
     hass: HomeAssistant,
-    tmp_path: Path,
+    left_over_dir: Path,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test the recordings of a run that is still recording are kept."""
-    await hass.async_add_executor_job(_write_recordings, tmp_path, 8)
-    active = tmp_path / "Home Assistant" / "9" / WAKE.name
+    active = left_over_dir / "Home Assistant" / "9" / WAKE.name
     await hass.async_add_executor_job(active.parent.mkdir)
     await hass.async_add_executor_job(active.write_bytes, b"\0")
-    await _async_setup(hass, tmp_path)
+    await _async_setup(hass, None)
 
-    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED)
+    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_LEFT_OVER)
     assert issue is not None
     assert issue.translation_placeholders["count"] == "5"
 
     assert await async_setup_component(hass, "repairs", {})
     client = await hass_client()
-    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_STILL_ENABLED)
+    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_LEFT_OVER)
     result = await process_repair_fix_flow(client, flow["flow_id"])
     assert result["type"] == "create_entry"
 
@@ -558,30 +502,22 @@ async def test_active_run_kept(
 
 
 @pytest.mark.usefixtures("init_supporting_components")
-async def test_unreadable_recordings_skipped(
-    hass: HomeAssistant, tmp_path: Path, issue_registry: ir.IssueRegistry
-) -> None:
-    """Test recordings that can't be read are skipped instead of failing the check."""
-    await hass.async_add_executor_job(_write_recordings, tmp_path, 8)
-    with patch.object(Path, "lstat", side_effect=PermissionError):
-        await _async_setup(hass, tmp_path)
-
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED) is None
-
-
-@pytest.mark.usefixtures("init_supporting_components")
 async def test_no_debug_recordings(
-    hass: HomeAssistant, tmp_path: Path, issue_registry: ir.IssueRegistry
+    hass: HomeAssistant,
+    tmp_path: Path,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test no issue is created for WAV files that aren't debug recordings."""
     path = tmp_path / "01_doorbell.wav"
     await hass.async_add_executor_job(path.write_bytes, b"")
     modified = time.time() - 30 * 86400
     await hass.async_add_executor_job(os.utime, path, (modified, modified))
-    await _async_setup(hass, tmp_path)
+    _set_previous_dirs(hass_storage, tmp_path)
+    await _async_setup(hass, None)
 
-    assert issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED) is None
     assert issue_registry.async_get_issue(DOMAIN, ISSUE_LEFT_OVER) is None
+    assert _stored_dirs(hass_storage) == []
 
 
 @pytest.mark.usefixtures("init_supporting_components")
@@ -596,14 +532,9 @@ async def test_never_configured(
 
 @pytest.mark.usefixtures("init_supporting_components")
 async def test_pipeline_recordings_deleted(
-    hass: HomeAssistant,
-    tmp_path: Path,
-    freezer: FrozenDateTimeFactory,
-    hass_client: ClientSessionGenerator,
-    issue_registry: ir.IssueRegistry,
+    hass: HomeAssistant, tmp_path: Path, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test the recordings of a pipeline run, with satellite wake word audio, are deleted."""
-    started = dt_util.utcnow()
     await _async_setup(hass, tmp_path)
     await assist_pipeline.async_pipeline_from_audio_stream(
         hass,
@@ -630,18 +561,8 @@ async def test_pipeline_recordings_deleted(
     )
     assert recordings == ["00_wake-okay_nabu.wav", "01_stt-stt.mock_stt.wav"]
 
-    freezer.tick(timedelta(days=8))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_STILL_ENABLED)
-    assert issue is not None
-    assert issue.translation_placeholders["count"] == "2"
+    # Past the time a run counts as still recording
+    freezer.tick(timedelta(minutes=2))
+    await hass.async_add_executor_job(delete_debug_recordings, tmp_path, [])
 
-    # Back to just after the run, so the access token for the fix flow is valid
-    freezer.move_to(started + timedelta(minutes=2))
-    assert await async_setup_component(hass, "repairs", {})
-    client = await hass_client()
-    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_STILL_ENABLED)
-    result = await process_repair_fix_flow(client, flow["flow_id"])
-    assert result["type"] == "create_entry"
     assert await hass.async_add_executor_job(_list_files, tmp_path) == []

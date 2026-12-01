@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import stat
 import time
-from typing import TYPE_CHECKING, NamedTuple, TypedDict
+from typing import NamedTuple, TypedDict
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
@@ -22,8 +22,6 @@ STORAGE_KEY = f"{DOMAIN}.debug_recordings"
 STORAGE_VERSION = 1
 
 ISSUE_LEFT_OVER = "debug_recordings_left_over"
-ISSUE_STILL_ENABLED = "debug_recording_still_enabled"
-MAX_RECORDING_AGE = timedelta(days=7)
 CHECK_INTERVAL = timedelta(days=1)
 # The recording thread stops after 5 seconds without audio.
 ACTIVE_RUN_TIME = timedelta(minutes=1)
@@ -130,13 +128,6 @@ def _scan_debug_recordings(
     return RecordingScan(recordings, active, failed)
 
 
-def find_debug_recordings(
-    recording_dir: Path, skip_dirs: Collection[Path]
-) -> dict[Path, os.stat_result]:
-    """Return the finished recordings the debug recording thread wrote."""
-    return _scan_debug_recordings(recording_dir, skip_dirs).recordings
-
-
 def scan_left_over_dirs(
     skip_dirs_per_dir: dict[Path, list[Path]],
 ) -> dict[Path, RecordingScan]:
@@ -204,9 +195,7 @@ class DebugRecordings:
         if self.recording_dir is None and not self.left_over_dirs:
             return
         await self.async_check_left_over()
-        if self.recording_dir is not None:
-            await self.async_check_still_enabled()
-        elif not self.left_over_dirs:
+        if self.recording_dir is None and not self.left_over_dirs:
             return
         async_track_time_interval(
             self.hass,
@@ -258,41 +247,11 @@ class DebugRecordings:
             ),
         )
 
-    async def async_check_still_enabled(self) -> None:
-        """Raise the issue when recording has been on for too long."""
-        if TYPE_CHECKING:
-            assert self.recording_dir is not None
-        recordings = await self.hass.async_add_executor_job(
-            find_debug_recordings,
-            self.recording_dir,
-            self.other_dirs(self.recording_dir),
-        )
-        oldest = min(
-            (recording_stat.st_mtime for recording_stat in recordings.values()),
-            default=None,
-        )
-        if oldest is None or time.time() - oldest < MAX_RECORDING_AGE.total_seconds():
-            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_STILL_ENABLED)
-            return
-        ir.async_create_issue(
-            self.hass,
-            DOMAIN,
-            ISSUE_STILL_ENABLED,
-            is_fixable=True,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_STILL_ENABLED,
-            translation_placeholders=_issue_placeholders(
-                [self.recording_dir], list(recordings.values())
-            ),
-        )
-
     async def _async_check_interval(self, now: datetime) -> None:
         """Check again once a day, also for recordings skipped as active."""
         if self.recording_dir is None and not self.left_over_dirs:
             return
         await self.async_check_left_over()
-        if self.recording_dir is not None:
-            await self.async_check_still_enabled()
 
     async def _async_save(self) -> None:
         """Store the directories that may hold recordings.
