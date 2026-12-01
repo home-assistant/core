@@ -98,7 +98,10 @@ def _preset_names(
     lowest handle when none is built in. Other presets of that scenario get
     their device name, which is unique per scenario, or their handle appended.
     A user-defined name that equals a scenario name or `none` gets its handle
-    appended, wherever the preset sorts.
+    appended, wherever the preset sorts. A nameless preset of a scenario Home
+    Assistant doesn't translate keeps the pre-existing `Preset{n}` fallback,
+    numbered by its position in the device's own list, so existing automations
+    referencing it keep working.
     """
     order = sorted(
         range(len(presets)),
@@ -133,7 +136,7 @@ def _preset_names(
             if index not in owners:
                 name = f"{translation} ({device_name or handle_suffix})"
         elif not device_name:
-            name = f"Preset ({handle_suffix})"
+            name = f"Preset{index + 1}"
         elif device_name in reserved_names:
             name = f"{device_name} ({handle_suffix})"
         else:

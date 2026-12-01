@@ -947,7 +947,9 @@ async def test_preset_mode_with_unnamed_preset(
 
     This tests the fallback preset naming case where a preset does not have
     a mapped presetScenario and also has no device-provided name, so it is
-    named after its handle.
+    named after its position in the device's list (`Preset8`, the eighth
+    preset here), matching the pre-existing naming so automations that
+    already reference it keep working.
     """
     entity_id = "climate.eve_thermo_20ecd1701"
 
@@ -979,10 +981,10 @@ async def test_preset_mode_with_unnamed_preset(
     # Trigger subscription callback to update entity
     await trigger_subscription_callback(hass, matter_client)
 
-    # Verify the preset was added with the fallback name based on its handle
+    # Verify the preset was added with the fallback name based on its position
     state = hass.states.get(entity_id)
     assert state
-    assert "Preset (ff)" in state.attributes["preset_modes"]
+    assert "Preset8" in state.attributes["preset_modes"]
 
     # Test that the unnamed preset can be set as active
     await hass.services.async_call(
@@ -990,13 +992,13 @@ async def test_preset_mode_with_unnamed_preset(
         "set_preset_mode",
         {
             "entity_id": entity_id,
-            "preset_mode": "Preset (ff)",
+            "preset_mode": "Preset8",
         },
         blocking=True,
     )
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes["preset_mode"] == "Preset (ff)"
+    assert state.attributes["preset_mode"] == "Preset8"
 
     # Test that preset_mode is PRESET_NONE when ActivePresetHandle is cleared
     set_node_attribute(
