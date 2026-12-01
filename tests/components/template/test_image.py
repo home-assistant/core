@@ -1288,17 +1288,20 @@ async def test_cache_cleared_while_saving(
 
     with patch.object(template_image, "_write_cache_file", _paused_write):
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
-        await hass.async_add_executor_job(write_started.wait)
+        try:
+            await hass.async_add_executor_job(write_started.wait)
 
-        freezer.tick(1)
-        # async_trigger would wait for the paused write.
-        hass.states.async_set(TEST_STATE_ENTITY_ID, "http://example2.com")
-        await asyncio.sleep(0)
-        assert (
-            hass.states.get(TEST_IMAGE.entity_id).state == "2021-07-13T00:00:01+00:00"
-        )
-
-        release_write.set()
+            freezer.tick(1)
+            # async_trigger would wait for the paused write.
+            hass.states.async_set(TEST_STATE_ENTITY_ID, "http://example2.com")
+            await asyncio.sleep(0)
+            assert (
+                hass.states.get(TEST_IMAGE.entity_id).state
+                == "2021-07-13T00:00:01+00:00"
+            )
+        finally:
+            # A failed assertion must not leave the writer thread blocked.
+            release_write.set()
         await hass.async_block_till_done()
 
     cache_file = images_cache_dir / f"{TEST_IMAGE.entity_id}.bin"
@@ -1462,25 +1465,27 @@ async def test_overlapping_cache_dumps(
         ),
     ):
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
-        await hass.async_add_executor_job(first_dump_started.wait)
+        try:
+            await hass.async_add_executor_job(first_dump_started.wait)
 
-        # async_trigger would wait for the paused write.
-        hass.states.async_set(TEST_STATE_ENTITY_ID, "http://example2.com")
-        client = await hass_client()
-        resp = await client.get(f"/api/image_proxy/{TEST_IMAGE.entity_id}")
-        assert await resp.read() == imgbytes2_jpg
+            # async_trigger would wait for the paused write.
+            hass.states.async_set(TEST_STATE_ENTITY_ID, "http://example2.com")
+            client = await hass_client()
+            resp = await client.get(f"/api/image_proxy/{TEST_IMAGE.entity_id}")
+            assert await resp.read() == imgbytes2_jpg
 
-        # Removing the entity saves the image again.
-        reload = hass.async_create_task(
-            hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
-        )
-        # Real time, the loop clock is frozen.
-        await hass.async_add_executor_job(time.sleep, 0.2)
-        # The second dump must not touch the temp file while the first is writing.
-        assert not reload.done()
-        assert write_calls == 1
-
-        release_first_dump.set()
+            # Removing the entity saves the image again.
+            reload = hass.async_create_task(
+                hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
+            )
+            # Real time, the loop clock is frozen.
+            await hass.async_add_executor_job(time.sleep, 0.2)
+            # The second dump must not touch the temp file while the first is writing.
+            assert not reload.done()
+            assert write_calls == 1
+        finally:
+            # A failed assertion must not leave the writer thread blocked.
+            release_first_dump.set()
         await reload
         await hass.async_block_till_done()
 
