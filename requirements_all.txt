@@ -3407,7 +3407,7 @@ total-connect-client==2026.9
 tplink-omada-client==1.5.14
 
 # homeassistant.components.tq_energymanager
-tqenergymanager300==0.0.3
+tqenergymanager300==1.0.0
 
 # homeassistant.components.transmission
 transmission-rpc==7.0.3

@@ -83,6 +83,4 @@ rules:
   inject-websession:
     status: exempt
     comment: The library uses its own requests session.
-  strict-typing:
-    status: todo
-    comment: The library does not ship a py.typed marker yet.
+  strict-typing: done
