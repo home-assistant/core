@@ -11708,12 +11708,12 @@ async def test_load_unique_id_collisions_backup_fails(
     await hass.async_block_till_done()
 
     assert manager.async_entry_ids() == ["a2"]
-    assert "Saving file failed" in caplog.text
     assert (
         "Config entry 'Title a1' (a1) of integration test was not loaded because "
         "config entry 'Title a2' (a2) has the same unique id 'uid'. It could not be "
         "backed up to"
     ) in caplog.text
+    assert "and is kept in storage: Saving file " in caplog.text
     assert not issue_registry.issues
     remove_entry.assert_not_called()
 
