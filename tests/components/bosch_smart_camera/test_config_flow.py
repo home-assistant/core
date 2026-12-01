@@ -197,11 +197,19 @@ async def test_invalid_token(
 
 
 @pytest.mark.parametrize(
-    ("error", "reason"),
+    ("error", "reason", "log_text"),
     [
-        (BoschCameraAuthError, "invalid_auth"),
-        (BoschCameraConnectionError, "cannot_connect"),
-        (BoschCameraInvalidResponseError, "cannot_connect"),
+        (BoschCameraAuthError, "invalid_auth", ""),
+        (
+            BoschCameraConnectionError,
+            "cannot_connect",
+            "Could not fetch the camera list",
+        ),
+        (
+            BoschCameraInvalidResponseError,
+            "cannot_connect",
+            "Could not fetch the camera list",
+        ),
     ],
 )
 async def test_api_access_checked_before_entry(
@@ -209,8 +217,10 @@ async def test_api_access_checked_before_entry(
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
     mock_list_cameras: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
     error: type[Exception],
     reason: str,
+    log_text: str,
 ) -> None:
     """Test the flow aborts when the camera API cannot be reached with the token."""
     mock_list_cameras.side_effect = error
@@ -237,6 +247,7 @@ async def test_api_access_checked_before_entry(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
+    assert log_text in caplog.text
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
