@@ -135,15 +135,6 @@ def test_something(caplog):
             """
 import logging
 
-caplog.set_level(logging.DEBUG)
-""",
-            "set_level",
-            id="module_level",
-        ),
-        pytest.param(
-            """
-import logging
-
 if True:
     def test_something(caplog):
         caplog.set_level(logging.DEBUG)
@@ -225,6 +216,18 @@ def test_something(caplog, thing):
 """,
             "set_level",
             id="after_unrelated_disable",
+        ),
+        pytest.param(
+            """
+import logging
+import pytest
+
+@pytest.fixture(name="restored")
+def restored_fixture(caplog):
+    caplog.set_level(logging.DEBUG)
+""",
+            "set_level",
+            id="fixture_with_arguments",
         ),
     ],
 )
@@ -510,6 +513,59 @@ def test_something(caplog):
         caplog.set_level(logging.DEBUG)
 """,
             id="after_stored_other_level_context",
+        ),
+        pytest.param(
+            """
+import logging
+
+caplog.set_level(logging.DEBUG)
+""",
+            id="module_level",
+        ),
+        pytest.param(
+            """
+import logging
+
+def restore_debug(caplog):
+    caplog.set_level(logging.DEBUG)
+
+def test_something(caplog):
+    caplog.set_level(logging.WARNING)
+    restore_debug(caplog)
+""",
+            id="module_level_helper",
+        ),
+        pytest.param(
+            """
+import logging
+
+async def _restore_debug(caplog):
+    with caplog.at_level(logging.DEBUG):
+        pass
+""",
+            id="async_module_level_helper",
+        ),
+        pytest.param(
+            """
+import logging
+
+class TestSomething:
+    def _restore_debug(self, caplog):
+        caplog.set_level(logging.DEBUG)
+""",
+            id="helper_method",
+        ),
+        pytest.param(
+            """
+import logging
+
+def restore_debug(caplog):
+    def inner():
+        caplog.set_level(logging.DEBUG)
+
+    inner()
+""",
+            id="nested_in_helper",
         ),
         pytest.param(
             """

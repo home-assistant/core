@@ -1413,6 +1413,8 @@ flagged, as some code sets the level of its own loggers. Other levels, like
 INFO or WARNING, raise the level and are not checked either.
 `caplog.at_level` is only checked when it is used directly in a `with`
 statement, as only then is the block it applies to visible.
+Only tests, fixtures and functions nested in them are checked. A helper
+function starts at whatever level its caller left, which is not visible.
 
 Both methods also set the level of the shared capture handler, even with a
 `logger`, and set the root logger level and undo `logging.disable`. A DEBUG

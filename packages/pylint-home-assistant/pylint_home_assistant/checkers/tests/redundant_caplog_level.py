@@ -13,6 +13,9 @@ or::
 
 without a ``logger`` argument therefore changes nothing.
 
+Only tests, fixtures and functions nested in them are checked. A helper
+function starts at whatever level its caller left, which is not visible.
+
 Calls that pass a ``logger``, or unpack their arguments, are not checked:
 some code sets the level of its own loggers, so lowering a named logger to
 DEBUG can be needed. ``caplog.at_level`` is only checked when it is used
@@ -24,7 +27,8 @@ DEBUG call is therefore not checked either when the level may be different
 at that point. A persistent change to another level is a
 ``caplog.set_level``, a ``caplog.at_level`` that is not used directly in a
 ``with`` statement, a ``setLevel`` on a logger that may be the root logger,
-or ``logging.disable``, however it is imported. The level may be different when the DEBUG call:
+or ``logging.disable``, however it is imported. The level may be different
+when the DEBUG call:
 
 * follows a persistent change in the same function,
 * is inside a ``with caplog.at_level(...)`` block with another level,
@@ -119,6 +123,36 @@ def _is_logging_disable(call: nodes.Call) -> bool:
     )
 
 
+def _is_fixture(function: nodes.FunctionDef) -> bool:
+    """Return True when *function* is decorated as a pytest fixture."""
+    for decorator in function.decorators.nodes if function.decorators else ():
+        if isinstance(decorator, nodes.Call):
+            decorator = decorator.func
+        if (
+            isinstance(decorator, nodes.Attribute) and decorator.attrname == "fixture"
+        ) or (isinstance(decorator, nodes.Name) and decorator.name == "fixture"):
+            return True
+    return False
+
+
+def _in_test_or_fixture(node: nodes.NodeNG) -> bool:
+    """Return True when the outermost function around *node* is a test or fixture.
+
+    Methods of a class count by their own name.
+    """
+    outermost: nodes.NodeNG | None = None
+    frame = node.frame()
+    while not isinstance(frame, nodes.Module):
+        if not isinstance(frame, nodes.ClassDef):
+            outermost = frame
+        if frame.parent is None:
+            break
+        frame = frame.parent.frame()
+    return isinstance(outermost, nodes.FunctionDef) and (
+        outermost.name.startswith("test") or _is_fixture(outermost)
+    )
+
+
 def _is_named_logger(node: nodes.NodeNG) -> bool:
     """Return True when *node* is ``logging.getLogger`` with a logger name."""
     if not (
@@ -200,6 +234,9 @@ class RedundantCaplogLevelChecker(BaseChecker):
         if call is None or not call.root_logger or not call.sets_debug:
             return
         if call.method == "at_level" and not _is_with_item(node):
+            return
+
+        if not _in_test_or_fixture(node):
             return
 
         if (
