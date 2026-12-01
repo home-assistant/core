@@ -6,6 +6,7 @@ from freezegun import freeze_time
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
+from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
@@ -19,6 +20,7 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.type_switches import (
     LawnMower,
+    MultiOutlet,
     Outlet,
     SelectSwitch,
     Switch,
@@ -109,6 +111,59 @@ async def test_outlet_set_state(
     assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
+
+
+async def test_multi_outlet(
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
+) -> None:
+    """Test a switch group shows one outlet per member and no outlet for itself."""
+    entity_id = "switch.strip"
+    members = ["switch.outlet_1", "switch.outlet_2", "switch.usb_1"]
+
+    hass.states.async_set("switch.outlet_1", STATE_ON, {"friendly_name": "Outlet 1"})
+    hass.states.async_set("switch.outlet_2", STATE_OFF, {"friendly_name": "Outlet 2"})
+    hass.states.async_set(
+        entity_id, STATE_ON, {GroupEntityStateAttribute.ENTITY_ID: members}
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", entity_id, 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+
+    assert acc.category == 7  # Outlet
+    outlets = [serv for serv in acc.services if serv.display_name == SERV_OUTLET]
+    assert [serv.get_characteristic(CHAR_NAME).value for serv in outlets] == [
+        "Outlet 1",
+        "Outlet 2",
+        "switch.usb 1",
+    ]
+    assert {member: char.value for member, char in acc.member_chars.items()} == {
+        "switch.outlet_1": True,
+        "switch.outlet_2": False,
+        "switch.usb_1": False,
+    }
+
+    # A member without a state at startup syncs once its state shows up
+    hass.states.async_set("switch.usb_1", STATE_ON)
+    hass.states.async_set("switch.outlet_1", STATE_OFF)
+    await hass.async_block_till_done()
+    assert {member: char.value for member, char in acc.member_chars.items()} == {
+        "switch.outlet_1": False,
+        "switch.outlet_2": False,
+        "switch.usb_1": True,
+    }
+
+    call_turn_on = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_ON)
+    call_turn_off = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_OFF)
+
+    acc.member_chars["switch.outlet_2"].client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data[ATTR_ENTITY_ID] for call in call_turn_on] == ["switch.outlet_2"]
+
+    acc.member_chars["switch.usb_1"].client_update_value(False)
+    await hass.async_block_till_done()
+    assert [call.data[ATTR_ENTITY_ID] for call in call_turn_off] == ["switch.usb_1"]
+    assert len(events) == 2
 
 
 @pytest.mark.parametrize(

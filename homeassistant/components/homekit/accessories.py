@@ -30,6 +30,7 @@ from homeassistant.components.cover import (
 )
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
+from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
 from homeassistant.components.input_boolean import DOMAIN as INPUT_BOOLEAN_DOMAIN
 from homeassistant.components.input_button import DOMAIN as INPUT_BUTTON_DOMAIN
@@ -129,6 +130,7 @@ from .const import (
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_OUTLET,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
@@ -153,6 +155,7 @@ from .util import (
 _LOGGER = logging.getLogger(__name__)
 SWITCH_TYPES = {
     TYPE_FAUCET: "ValveSwitch",
+    TYPE_MULTI_OUTLET: "MultiOutlet",
     TYPE_OUTLET: "Outlet",
     TYPE_SHOWER: "ValveSwitch",
     TYPE_SPRINKLER: "ValveSwitch",
@@ -416,6 +419,11 @@ def get_accessory(  # noqa: C901
     elif state.domain == SWITCH_DOMAIN:
         if switch_type := config.get(CONF_TYPE):
             a_type = SWITCH_TYPES[switch_type]
+            # Only a switch group has members to show as outlets
+            if a_type == "MultiOutlet" and not state.attributes.get(
+                GroupEntityStateAttribute.ENTITY_ID
+            ):
+                a_type = "Outlet"
         elif (
             state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
             == SwitchDeviceClass.OUTLET

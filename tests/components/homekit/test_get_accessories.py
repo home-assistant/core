@@ -6,6 +6,7 @@ import pytest
 
 from homeassistant.components.climate import ATTR_CURRENT_HUMIDITY, ClimateEntityFeature
 from homeassistant.components.cover import CoverEntityFeature
+from homeassistant.components.group.const import GroupEntityStateAttribute
 from homeassistant.components.homekit import TYPE_AIR_PURIFIER
 from homeassistant.components.homekit.accessories import (
     TYPES,
@@ -19,6 +20,7 @@ from homeassistant.components.homekit.const import (
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_OUTLET,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
@@ -427,6 +429,14 @@ def test_type_sensors(type_name, entity_id, state, attrs) -> None:
     ("type_name", "entity_id", "state", "attrs", "config"),
     [
         ("Outlet", "switch.test", "on", {}, {CONF_TYPE: TYPE_OUTLET}),
+        (
+            "MultiOutlet",
+            "switch.test",
+            "on",
+            {GroupEntityStateAttribute.ENTITY_ID: ["switch.a", "switch.b"]},
+            {CONF_TYPE: TYPE_MULTI_OUTLET},
+        ),
+        ("Outlet", "switch.test", "on", {}, {CONF_TYPE: TYPE_MULTI_OUTLET}),
         (
             "Outlet",
             "switch.test",
