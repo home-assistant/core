@@ -2222,6 +2222,48 @@ async def test_user_defined_preset_named_like_scenario(
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_added_preset_does_not_steal_computed_suffixed_label(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """A later preset can't take over a sibling's suffixed label either.
+
+    Handle 0x20's suffixed label ("home (20)") is itself just a string; a
+    new preset whose own device name happens to match it, at a lower
+    handle, must not become the one that label now refers to.
+    """
+    home_builtin = _preset(b"\x01", 1, "Home", built_in=True)
+    home_suffixed = _preset(b"\x20", 254, "home")
+    await _set_presets(hass, matter_client, matter_node, [home_builtin, home_suffixed])
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "home (20)" in state.attributes["preset_modes"]
+
+    literal = _preset(b"\x10", 254, "home (20)")
+    await _set_presets(
+        hass, matter_client, matter_node, [literal, home_builtin, home_suffixed]
+    )
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "home (20)" in state.attributes["preset_modes"]
+
+    await hass.services.async_call(
+        "climate",
+        "set_preset_mode",
+        {ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID, ATTR_PRESET_MODE: "home (20)"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.Thermostat.Commands.SetActivePresetRequest(
+            presetHandle=b"\x20"
+        ),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 @pytest.mark.parametrize("attributes", [_thermostat_on_endpoint_2()])
 async def test_set_thermostat_preset_targets_entity_endpoint(
     hass: HomeAssistant,
