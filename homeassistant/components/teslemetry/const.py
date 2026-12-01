@@ -75,6 +75,8 @@ VEHICLE_ISSUE_LEARN_MORE: dict[str, str | None] = {
     "streaming_toggle": None,
 }
 
+ISSUE_TYPE_BLE_KEY_REJECTED = "ble_key_rejected"
+
 
 class TeslemetryState(StrEnum):
     """Teslemetry Vehicle States."""
@@ -89,3 +91,7 @@ class TeslemetryClimateSide(StrEnum):
 
     DRIVER = "driver_temp"
     PASSENGER = "passenger_temp"
+
+
+# Pre-refresh Model S and X reject the steering wheel heat commands.
+STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES = ("models", "models2", "modelx")

@@ -127,6 +127,7 @@ Every check has a code following the
 | `R7404` | [`home-assistant-tests-registry-fixtures`](#r7404-home-assistant-tests-registry-fixtures) | Use the registry fixture instead of calling `<registry>.async_get(hass)` directly in tests |
 | `R7405` | [`home-assistant-tests-user-flow-no-data`](#r7405-home-assistant-tests-user-flow-no-data) | User config flow init in tests must not pass `data` |
 | `R7406` | [`home-assistant-tests-snapshot-enable-entities`](#r7406-home-assistant-tests-snapshot-enable-entities) | Use the `entity_registry_enabled_by_default` fixture instead of enabling entities before `snapshot_platform` |
+| `R7407` | [`home-assistant-tests-redundant-caplog-level`](#r7407-home-assistant-tests-redundant-caplog-level) | Do not set the root `caplog` level to DEBUG, the fixture already does |
 | `W7401` | [`home-assistant-deprecated-import`](#w7401-home-assistant-deprecated-import) | Import uses a deprecated path |
 | `W7402` | [`home-assistant-async-callback-decorator`](#w7402-home-assistant-async-callback-decorator) | Coroutine should not be decorated with `@callback` |
 | `W7403` | [`home-assistant-pytest-fixture-decorator`](#w7403-home-assistant-pytest-fixture-decorator) | Pytest fixture has invalid scope or autouse config |
@@ -1385,6 +1386,54 @@ Calls in nested helpers defined inside the test are checked too. Tests
 that enable an entity without calling `snapshot_platform` (for example,
 to test what happens when a user enables it) are not flagged. The checker
 is scoped to test modules.
+
+
+## `home_assistant_tests_redundant_caplog_level` checker
+
+Detects tests that set the root `caplog` level to DEBUG. The `caplog`
+fixture of `pytest_homeassistant` already calls
+`caplog.set_level(logging.DEBUG)`, so every test that uses `caplog` captures
+all log records at DEBUG and above.
+
+### `R7407`: `home-assistant-tests-redundant-caplog-level`
+
+A `caplog.set_level(...)` or `caplog.at_level(...)` call sets the level to
+DEBUG without a `logger` argument. The level is recognized as
+`logging.DEBUG`, `DEBUG` imported from `logging`, or the string `"DEBUG"`:
+
+```python
+async def test_something(hass: HomeAssistant, caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.DEBUG)  # <-- flagged
+    with caplog.at_level(logging.DEBUG):  # <-- flagged
+        ...
+```
+
+Calls with a `logger` argument, or with unpacked arguments, are not
+flagged, as some code sets the level of its own loggers. Other levels, like
+INFO or WARNING, raise the level and are not checked either.
+`caplog.at_level` is only checked when it is used directly in a `with`
+statement, as only then is the block it applies to visible.
+Only tests, fixtures and functions nested in them are checked. A helper
+function starts at whatever level its caller left, which is not visible.
+
+Both methods also set the level of the shared capture handler, even with a
+`logger`, and set the root logger level and undo `logging.disable`. A DEBUG
+call is not flagged when the level may be different at that point. A
+persistent change to another level is a `caplog.set_level`, a
+`caplog.at_level` that is not used directly in a `with` statement, a
+`setLevel` on a logger that may be the root logger, or `logging.disable`,
+however it is imported. The level may be different when the DEBUG call:
+
+* follows a persistent change in the same function,
+* is inside a `with caplog.at_level(...)` block with another level,
+* is in a loop whose body makes a persistent change,
+* is in a function nested in one that sets another level, or
+* is a `with caplog.at_level(logging.DEBUG)` block whose body makes a
+  persistent change, which the block undoes on exit.
+
+The checker cannot see what a fixture does to the level. Use a disable
+comment when a fixture raises it. The checker is scoped to test modules.
+
 
 ## `home_assistant_test_determinism` checker
 

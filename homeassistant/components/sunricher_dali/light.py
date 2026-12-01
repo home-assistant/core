@@ -11,7 +11,7 @@ from homeassistant.components.light import ColorMode, LightEntity, LightServiceA
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .entity import DaliDeviceEntity
+from .entity import DaliDeviceEntity, exception_handler
 from .types import DaliCenterConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,6 +63,7 @@ class DaliCenterLight(DaliDeviceEntity, LightEntity):
         supported_modes.add(self._attr_color_mode)
         self._attr_supported_color_modes = supported_modes
 
+    @exception_handler
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
@@ -73,17 +74,18 @@ class DaliCenterLight(DaliDeviceEntity, LightEntity):
         color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
         hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
         rgbw_color = kwargs.get(LightServiceArgument.RGBW_COLOR)
-        self._light.turn_on(
+        await self._light.async_turn_on(
             brightness=brightness,
             color_temp_kelvin=color_temp_kelvin,
             hs_color=hs_color,
             rgbw_color=rgbw_color,
         )
 
+    @exception_handler
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
-        self._light.turn_off()
+        await self._light.async_turn_off()
 
     @override
     async def async_added_to_hass(self) -> None:

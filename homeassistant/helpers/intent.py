@@ -589,8 +589,8 @@ def async_match_targets(  # noqa: C901
     filtered_by_domain = False
 
     if not states:
-        # Get all states and filter by domain
-        states = hass.states.async_all(constraints.domains)
+        # Get all states and filter by domain (an empty set is no filter, as below)
+        states = hass.states.async_all(constraints.domains or None)
         filtered_by_domain = True
         if not states:
             return MatchTargetsResult(False, MatchFailedReason.DOMAIN)
@@ -1110,8 +1110,9 @@ class DynamicServiceIntentHandler(IntentHandler):
         domains: set[str] | None = self.required_domains
         device_classes: set[str] | None = None
 
-        if "domain" in slots:
-            domains = set(slots["domain"]["value"])
+        # An empty list (some LLMs send "domain": []) keeps required_domains
+        if (domain_slot := slots.get("domain")) and domain_slot["value"]:
+            domains = set(domain_slot["value"])
 
         if "device_class" in slots:
             device_classes = set(slots["device_class"]["value"])

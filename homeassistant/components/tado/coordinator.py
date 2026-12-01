@@ -115,7 +115,11 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"Error during Tado setup: {err}") from err
 
         tado_home = tado_home_call["homes"][0]
-        if tado_home.get("generation", "").lower() == "line_x":
+        # /me usually has no generation, but Tado X homes return rooms
+        # (roomId) instead of zones.
+        if tado_home.get("generation", "").lower() == "line_x" or any(
+            "roomId" in zone for zone in self.zones
+        ):
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
                 translation_key="tado_x_unsupported",
