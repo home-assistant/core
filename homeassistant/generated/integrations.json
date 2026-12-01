@@ -2198,7 +2198,7 @@
       "iot_class": "local_polling"
     },
     "ceiling_fan_infrared": {
-      "name": "Ceiling Fan Infrared",
+      "name": "E27 Fan Light Infrared",
       "integration_type": "device",
       "categories": [
         "climate.fans_ventilation"

@@ -85,7 +85,11 @@ rules:
     status: exempt
     comment: |
       Each config entry creates a single device.
-  entity-category: done
+  entity-category:
+    status: exempt
+    comment: |
+      The fan entity is the primary entity of the integration and must not have
+      an entity category.
   entity-device-class:
     status: exempt
     comment: The fan platform does not support device classes.

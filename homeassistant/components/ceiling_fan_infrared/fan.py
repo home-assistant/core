@@ -1,18 +1,13 @@
-"""Fan platform for the Ceiling Fan Infrared integration."""
+"""Fan platform for the E27 Fan Light Infrared integration."""
 
 import math
 from typing import Any, Self, override
 
 from infrared_protocols.codes.generic.e27_fan_light import E27FanLightCode
 
-from homeassistant.components.fan import (
-    FanEntity,
-    FanEntityFeature,
-    FanEntityStateAttribute,
-)
+from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.components.infrared import InfraredEmitterConsumerEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
@@ -47,11 +42,7 @@ async def async_setup_entry(
 
 
 class CeilingFanIrRestoreData(ExtraStoredData):
-    """Assumed state of the fan, stored independently of its availability.
-
-    The state of the entity is ``unavailable`` while the emitter is, which
-    would otherwise be all that is left to restore after a reload.
-    """
+    """Assumed state of the fan, stored independently of availability."""
 
     def __init__(self, is_on: bool | None, percentage: int | None) -> None:
         """Initialize the stored state."""
@@ -81,10 +72,10 @@ class CeilingFanIrRestoreData(ExtraStoredData):
 class CeilingFanIrFanEntity(
     CeilingFanIrBaseEntity, InfraredEmitterConsumerEntity, FanEntity, RestoreEntity
 ):
-    """Represents a ceiling fan controlled through an infrared emitter.
+    """Represents an E27 screw-in fan light controlled through infrared.
 
-    The remote has a single key to toggle the fan on and off and dedicated keys
-    for the three speeds, so the speed is known but the on and off state is
+    The 14-key remote has a single key to toggle the fan on and off and dedicated
+    keys for the three speeds, so the speed is known but the on and off state is
     assumed. Until the first command is sent, the on and off state is unknown.
     """
 
@@ -109,35 +100,14 @@ class CeilingFanIrFanEntity(
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Restore the last known state.
-
-        The remote has no feedback, so the assumed state is what keeps
-        ``turn_on`` from sending a second toggle. It is restored across a
-        reload and a restart.
-
-        The state is read from the extra stored data first, because the entity
-        state itself is ``unavailable`` whenever the emitter is, and the
-        assumed state is still known in that case.
-        """
+        """Restore the assumed state from the extra restore data."""
         await super().async_added_to_hass()
         if (extra_data := await self.async_get_last_extra_data()) is not None:
-            restored = CeilingFanIrRestoreData.from_dict(extra_data.as_dict())
-            if restored is not None:
+            if (
+                restored := CeilingFanIrRestoreData.from_dict(extra_data.as_dict())
+            ) is not None:
                 self._attr_is_on = restored.is_on
                 self._attr_percentage = restored.percentage
-                return
-        if (last_state := await self.async_get_last_state()) is None:
-            return
-        if last_state.state not in (STATE_ON, STATE_OFF):
-            return
-        self._attr_is_on = last_state.state == STATE_ON
-        # The percentage stays unknown when the stored state has none, which is
-        # the case after a bare turn-on.
-        if isinstance(
-            percentage := last_state.attributes.get(FanEntityStateAttribute.PERCENTAGE),
-            int,
-        ):
-            self._attr_percentage = percentage
 
     @property
     @override
@@ -148,11 +118,7 @@ class CeilingFanIrFanEntity(
     @property
     @override
     def is_on(self) -> bool | None:
-        """Return true if the fan is on, or None if the state is unknown.
-
-        ``ToggleEntity.is_on`` is cached, which would keep the initial unknown
-        state after the first command, so it is overridden as a plain property.
-        """
+        """Return the assumed on/off state."""
         return self._attr_is_on
 
     @override
@@ -166,28 +132,15 @@ class CeilingFanIrFanEntity(
         if percentage is not None:
             await self.async_set_percentage(percentage)
             return
-        if self._attr_is_on is True:
-            # The remote only has a toggle key, so sending it again would turn
-            # the fan off while the entity keeps reporting it as on.
-            return
         await self._send_command(E27FanLightCode.FAN_TOGGLE.to_command())
         self._attr_is_on = True
-        if not self._attr_percentage:
-            # The speed is unknown until a speed key is pressed. Report it as
-            # unknown instead of 0 %, so restoring a scene captured in this
-            # state does not turn the fan off.
-            self._attr_percentage = None
         self.async_write_ha_state()
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the fan off."""
-        if self._attr_is_on is False:
-            # Already off, toggling again would turn the fan on.
-            return
         await self._send_command(E27FanLightCode.FAN_TOGGLE.to_command())
         self._attr_is_on = False
-        self._attr_percentage = 0
         self.async_write_ha_state()
 
     @override
@@ -198,7 +151,6 @@ class CeilingFanIrFanEntity(
             return
 
         speed = math.ceil(percentage_to_ranged_value(SPEED_RANGE, percentage))
-        speed = max(1, min(SPEED_COUNT, speed))
         await self._send_command(SPEED_CODES[speed].to_command())
         self._attr_percentage = ranged_value_to_percentage(SPEED_RANGE, speed)
         self._attr_is_on = True

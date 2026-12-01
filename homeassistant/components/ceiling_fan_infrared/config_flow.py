@@ -1,4 +1,4 @@
-"""Config flow for the Ceiling Fan Infrared integration."""
+"""Config flow for the E27 Fan Light Infrared integration."""
 
 from typing import Any, override
 
@@ -8,7 +8,7 @@ from .const import CONF_INFRARED_ENTITY_ID, DOMAIN
 
 
 class CeilingFanIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Ceiling Fan Infrared."""
+    """Handle a config flow for E27 Fan Light Infrared."""
 
     INFRARED_EMITTER_KEY = CONF_INFRARED_ENTITY_ID
 
@@ -18,4 +18,4 @@ class CeilingFanIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
         emitter_name = self._async_infrared_entity_name(
             user_input[CONF_INFRARED_ENTITY_ID]
         )
-        return f"Ceiling fan via {emitter_name}"
+        return f"E27 fan light via {emitter_name}"

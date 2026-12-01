@@ -1,4 +1,4 @@
-"""The Ceiling Fan Infrared integration."""
+"""The E27 Fan Light Infrared integration."""
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -8,7 +8,7 @@ PLATFORMS: list[Platform] = [Platform.FAN]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Set up Ceiling Fan Infrared from a config entry."""
+    """Set up E27 Fan Light Infrared from a config entry."""
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

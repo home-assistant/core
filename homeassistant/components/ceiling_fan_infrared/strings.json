@@ -1,7 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "This infrared emitter is already controlling a ceiling fan.",
+      "already_configured": "This infrared emitter is already controlling an E27 fan light.",
       "no_infrared_emitters": "[%key:component::infrared::common::no_infrared_emitters%]"
     },
     "step": {
@@ -12,8 +12,8 @@
         "data_description": {
           "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]"
         },
-        "description": "Change the infrared emitter that points at the ceiling fan.",
-        "title": "Reconfigure Ceiling Fan Infrared device"
+        "description": "Change the infrared emitter that points at your E27 screw-in fan light (14-key remote).",
+        "title": "Reconfigure E27 Fan Light Infrared device"
       },
       "user": {
         "data": {
@@ -22,8 +22,8 @@
         "data_description": {
           "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]"
         },
-        "description": "Select the infrared emitter that points at the ceiling fan.",
-        "title": "Set up Ceiling Fan Infrared device"
+        "description": "Select the infrared emitter that points at your E27 screw-in fan light (14-key remote).",
+        "title": "Set up E27 Fan Light Infrared device"
       }
     }
   }
