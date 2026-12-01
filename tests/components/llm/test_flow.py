@@ -7,6 +7,7 @@ import pytest
 
 from homeassistant import data_entry_flow
 from homeassistant.components.llm import flow as llm_flow
+from homeassistant.config_entries import FlowType
 from homeassistant.helpers.llm import ToolResult
 
 
@@ -120,6 +121,26 @@ def test_format_result_form_sections_and_errors() -> None:
                 "description": "Created entry.",
             },
             id="create_entry",
+        ),
+        pytest.param(
+            {
+                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
+                "flow_id": "flow1234",
+                "handler": "test",
+                "title": "Next flow",
+                "next_flow": (FlowType.CONFIG_FLOW, "flow2345"),
+            },
+            {"component.test.flow.create_entry.default": "Created entry."},
+            {},
+            {
+                "flow_id": "flow1234",
+                "type": "create_entry",
+                "title": "Next flow",
+                "description": "Created entry.",
+                "next_flow_type": "config_flow",
+                "next_flow_id": "flow2345",
+            },
+            id="create_entry_next_flow",
         ),
         pytest.param(
             {
