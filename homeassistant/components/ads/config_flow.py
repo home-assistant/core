@@ -235,6 +235,8 @@ class AdsDeviceSubentryFlow(ConfigSubentryFlow):
     # The steps still to ask before saving unchecked variables, with their
     # placeholders.
     _confirm_steps: list[tuple[str, dict[str, str]]]
+    # The variables of a wrong type in sections, named by the sections' error.
+    _wrong_types: list[str]
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -287,6 +289,7 @@ class AdsDeviceSubentryFlow(ConfigSubentryFlow):
         """Ask for the name and variables of an entity of the platform."""
         form = FORMS[platform]
         errors: dict[str, str] = {}
+        self._wrong_types = []
 
         if user_input is not None:
             values = form.flatten(user_input)
@@ -303,9 +306,12 @@ class AdsDeviceSubentryFlow(ConfigSubentryFlow):
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                # Report every problem of the form at once.
+                # Report a problem of every field and section at once.
                 if form.check is not None:
-                    errors |= form.check(values)
+                    errors = {
+                        form.error_key(key): error
+                        for key, error in form.check(values).items()
+                    } | errors
                 if not errors:
                     return self._async_confirm_or_finish()
 
@@ -323,6 +329,7 @@ class AdsDeviceSubentryFlow(ConfigSubentryFlow):
                 form.build_schema(suggested_values), suggested_values
             ),
             errors=errors,
+            description_placeholders={"variables": _join(self._wrong_types)},
         )
 
     async def _async_check_variables(
@@ -367,7 +374,11 @@ class AdsDeviceSubentryFlow(ConfigSubentryFlow):
             if base_type in SYMBOL_TYPES[field.kind]:
                 continue
             if base_type in ELEMENTARY_SYMBOL_TYPES:
-                errors[field.key] = f"not_{field.kind}"
+                if field.section is None:
+                    errors[field.key] = f"not_{field.kind}"
+                else:
+                    errors[field.section] = "wrong_types"
+                    self._wrong_types.append(ads_var)
             else:
                 unknown[ads_var] = symbol_type
         if not_found:

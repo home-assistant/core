@@ -89,6 +89,17 @@ class EntityForm:
             )
         return probatio.Schema(schema)
 
+    def error_key(self, key: str) -> str:
+        """Return where the error of a field is shown.
+
+        The frontend shows no errors inside a section, only on the section.
+        """
+        return next(
+            (field.section or field.key for field in self.fields if field.key == key),
+            # An error of the whole form.
+            key,
+        )
+
     def flatten(self, user_input: Mapping[str, Any]) -> dict[str, Any]:
         """Return the values of the form, without sections and empty fields."""
         values: dict[str, Any] = {}

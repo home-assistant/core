@@ -664,7 +664,8 @@ async def test_device_type_choice(
 def _check_inverted_state(values: Mapping[str, Any]) -> dict[str, str]:
     """Return an error for a state variable that is also inverted."""
     if "adsvar_state" in values and "invert" in values:
-        return {"invert": "unknown"}
+        # An error of a field, and one of the whole form.
+        return {"invert": "unknown", "base": "unknown"}
     return {}
 
 
@@ -742,10 +743,10 @@ async def test_section_with_only_a_zero_is_open(
 
 
 @pytest.mark.usefixtures("section_form")
-async def test_section_form_reports_every_error(
+async def test_section_form_reports_an_error_per_field_and_section(
     hass: HomeAssistant, loaded_entry: MockConfigEntry, mock_hub: MagicMock
 ) -> None:
-    """Test wrong types and a wrong combination are reported together."""
+    """Test errors are shown on fields outside sections and on sections."""
     mock_hub.get_symbol_type.return_value = "INT"
     result = await _async_start_switch_flow(hass, loaded_entry)
     user_input = {
@@ -757,13 +758,20 @@ async def test_section_form_reports_every_error(
         result["flow_id"], user_input
     )
     assert result["type"] is FlowResultType.FORM
+    # An error in a section is shown on the section, naming the variable.
     assert result["errors"] == {
         "adsvar": "not_bool",
-        "adsvar_state": "not_bool",
-        "invert": "unknown",
+        "advanced": "wrong_types",
+        "base": "unknown",
     }
+    assert result["description_placeholders"] == {"variables": "GVL.bState"}
 
     mock_hub.get_symbol_type.return_value = "BOOL"
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["errors"] == {"advanced": "unknown", "base": "unknown"}
+
     user_input["advanced"]["invert"] = False
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], user_input

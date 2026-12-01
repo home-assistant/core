@@ -32,7 +32,8 @@
       "entry_type": "Device",
       "error": {
         "not_bool": "The PLC reports a different type for this variable. This field needs a `BOOL`.",
-        "unknown": "[%key:common::config_flow::error::unknown%]"
+        "unknown": "[%key:common::config_flow::error::unknown%]",
+        "wrong_types": "The PLC reports a different type for `{variables}`. Check the type that the description of each field asks for."
       },
       "initiate_flow": {
         "reconfigure": "Reconfigure device",
