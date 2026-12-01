@@ -1,7 +1,7 @@
 """Teslemetry integration."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from functools import partial
 import logging
@@ -639,7 +639,7 @@ def _gateway_mismatch_issue_id(entry_id: str, site_id: int) -> str:
 def _async_check_gateway_din(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
-    subentry: ConfigSubentry,
+    subentry_id: str,
     client: PowerwallClient,
     site_id: int,
     expected_din: str | None,
@@ -655,13 +655,16 @@ def _async_check_gateway_din(
     if din == expected_din:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
         return True
+    # A subentry removed since setup is only dropped by the reload it schedules.
+    if (subentry := entry.subentries.get(subentry_id)) is None:
+        return False
     # Every command re-checks a mismatched gateway, so only the first is a warning.
     LOGGER.log(
         logging.DEBUG
         if ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
         else logging.WARNING,
         "Local gateway at %s for energy site %s reports DIN %s instead of %s; "
-        "commands will fall back to cloud control",
+        "local control will fall back to the cloud",
         client.host,
         site_id,
         din,
@@ -676,8 +679,41 @@ def _async_check_gateway_din(
         translation_key=ISSUE_GATEWAY_MISMATCH,
         translation_placeholders={"site": subentry.title, "host": client.host},
         config_entry_id=entry.entry_id,
+        config_subentry_id=subentry_id,
     )
     return False
+
+
+class GatewayMismatchError(PowerwallError):
+    """The saved address answers as another gateway than the energy site's own."""
+
+
+async def _async_verify_local_gateway(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    subentry_id: str,
+    client: PowerwallClient,
+    site_id: int,
+    expected_din: str | None,
+) -> None:
+    """Raise unless the gateway at the saved address is the energy site's own."""
+    din = await client.connect()
+    if not _async_check_gateway_din(
+        hass, entry, subentry_id, client, site_id, expected_din, din
+    ):
+        raise GatewayMismatchError(f"Gateway at {client.host} reports DIN {din}")
+
+
+async def _async_local_gateway_matches(
+    verify_gateway: Callable[[], Awaitable[None]],
+) -> bool:
+    """Check a gateway first connected by a command before sending it anything."""
+    try:
+        await verify_gateway()
+    except PowerwallError:
+        # The command would fail to connect too, so go straight to the cloud.
+        return False
+    return True
 
 
 async def _async_resolve_energy_site_api(
@@ -730,7 +766,7 @@ async def _async_resolve_energy_site_api(
     if not _async_check_gateway_din(
         hass,
         entry,
-        subentry,
+        subentry_id,
         powerwall_client,
         site_id,
         gateway_din,
@@ -738,20 +774,20 @@ async def _async_resolve_energy_site_api(
     ):
         return cloud_energy_site
 
-    async def _async_local_gateway_matches() -> bool:
-        """Check a gateway first connected by a command before sending it anything."""
-        try:
-            din = await powerwall_client.connect()
-        except PowerwallError:
-            # The command would fail to connect too, so go straight to the cloud.
-            return False
-        return _async_check_gateway_din(
-            hass, entry, subentry, powerwall_client, site_id, gateway_din, din
-        )
-
+    verify_gateway = partial(
+        _async_verify_local_gateway,
+        hass,
+        entry,
+        subentry_id,
+        powerwall_client,
+        site_id,
+        gateway_din,
+    )
     local_energy_site = PowerwallEnergySite(powerwall_client)
     return EnergySiteRouter(
-        local_energy_site, cloud_energy_site, health=_async_local_gateway_matches
+        local_energy_site,
+        cloud_energy_site,
+        health=partial(_async_local_gateway_matches, verify_gateway),
     )
 
 
@@ -1129,25 +1165,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
                 product.get("gateway_id"),
             )
 
+            local_status_coordinator = None
+            local_components_coordinator = None
             if isinstance(energy_site_api, EnergySiteRouter):
-                info_coordinator.enable_local_polling(energy_site_api.primary)
+                local = energy_site_api.primary
+                # Local reads must not publish another site's data either.
+                verify_gateway = partial(
+                    _async_verify_local_gateway,
+                    hass,
+                    entry,
+                    cast(str, subentry_id),
+                    local.powerwall,
+                    site_id,
+                    product.get("gateway_id"),
+                )
+                info_coordinator.enable_local_polling(local, verify_gateway)
                 if live_coordinator is not None:
-                    live_coordinator.enable_local_polling(energy_site_api.primary)
-
-            local_status_coordinator = (
-                TeslemetryLocalStatusCoordinator(
-                    hass, entry, energy_site_api.primary.powerwall, site_id
+                    live_coordinator.enable_local_polling(local, verify_gateway)
+                local_status_coordinator = TeslemetryLocalStatusCoordinator(
+                    hass, entry, local.powerwall, site_id, verify_gateway
                 )
-                if isinstance(energy_site_api, EnergySiteRouter)
-                else None
-            )
-            local_components_coordinator = (
-                TeslemetryLocalComponentsCoordinator(
-                    hass, entry, energy_site_api.primary.powerwall, site_id
+                local_components_coordinator = TeslemetryLocalComponentsCoordinator(
+                    hass, entry, local.powerwall, site_id, verify_gateway
                 )
-                if isinstance(energy_site_api, EnergySiteRouter)
-                else None
-            )
 
             energysites.append(
                 TeslemetryEnergyData(
