@@ -22,6 +22,7 @@ from homeassistant.util.network import is_ip_address
 
 from .const import (
     CONF_SIGNING_KEY,
+    CONF_USE_SIGNING_KEY,
     DEFAULT_NAME,
     DISCOVER_SCAN_TIMEOUT,
     DOMAIN,
@@ -61,6 +62,27 @@ def _entry_data(host: str, signing_key: str | None) -> dict[str, str]:
     if signing_key:
         data[CONF_SIGNING_KEY] = signing_key
     return data
+
+
+def _reconfigure_signing_key(
+    stored_key: str | None, user_input: dict[str, Any]
+) -> tuple[str | None, dict[str, str]]:
+    """Return the signing key to store after reconfigure, or the form errors.
+
+    A blank key keeps the stored one. Turning signing off removes it.
+    """
+    signing_key, errors = _validate_signing_key(user_input.get(CONF_SIGNING_KEY, ""))
+    if errors:
+        return None, errors
+    use_signing_key = user_input.get(CONF_USE_SIGNING_KEY)
+    if use_signing_key is False:
+        if signing_key:
+            return None, {CONF_SIGNING_KEY: "signing_key_unused"}
+        return None, {}
+    signing_key = signing_key or stored_key
+    if use_signing_key and not signing_key:
+        return None, {CONF_SIGNING_KEY: "signing_key_required"}
+    return signing_key, {}
 
 
 class WizConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -245,11 +267,9 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             bulb_info: tuple[BulbType, str] | None = None
-            signing_key, errors = _validate_signing_key(
-                user_input.get(CONF_SIGNING_KEY, "")
+            signing_key, errors = _reconfigure_signing_key(
+                reconfigure_entry.data.get(CONF_SIGNING_KEY), user_input
             )
-            # Leaving the field blank keeps the current key
-            signing_key = signing_key or reconfigure_entry.data.get(CONF_SIGNING_KEY)
             if not errors:
                 bulb_info, errors = await self._async_validate_host(
                     user_input[CONF_HOST], signing_key
@@ -263,19 +283,29 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
                     return self.async_update_and_abort(reconfigure_entry, data=data)
                 return self.async_update_reload_and_abort(reconfigure_entry, data=data)
 
+        current = user_input or {}
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(
                     {
                         probatio.Required(CONF_HOST): str,
+                        probatio.Optional(CONF_USE_SIGNING_KEY): bool,
                         probatio.Optional(
                             probatio.Secret(CONF_SIGNING_KEY)
                         ): SIGNING_KEY_SELECTOR,
                     }
                 ),
-                # The signing key is never suggested back to the user
-                {CONF_HOST: (user_input or reconfigure_entry.data)[CONF_HOST]},
+                # The signing key itself is never suggested back to the user
+                {
+                    CONF_HOST: current.get(
+                        CONF_HOST, reconfigure_entry.data[CONF_HOST]
+                    ),
+                    CONF_USE_SIGNING_KEY: current.get(
+                        CONF_USE_SIGNING_KEY,
+                        CONF_SIGNING_KEY in reconfigure_entry.data,
+                    ),
+                },
             ),
             errors=errors,
         )

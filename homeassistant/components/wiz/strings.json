@@ -12,6 +12,8 @@
       "invalid_signing_key": "The signing key must be 32 hexadecimal characters.",
       "no_ip": "Not a valid IP address.",
       "no_wiz_light": "The bulb cannot be connected via WiZ integration.",
+      "signing_key_required": "Enter the signing key, or turn off signing.",
+      "signing_key_unused": "Turn on signing to save this key.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "flow_title": "{name} ({host})",
@@ -27,10 +29,12 @@
       "reconfigure": {
         "data": {
           "host": "[%key:common::config_flow::data::ip%]",
-          "signing_key": "[%key:component::wiz::config::step::user::data::signing_key%]"
+          "signing_key": "[%key:component::wiz::config::step::user::data::signing_key%]",
+          "use_signing_key": "Sign commands"
         },
         "data_description": {
-          "signing_key": "Leave blank to keep the current key."
+          "signing_key": "Leave blank to keep the current key.",
+          "use_signing_key": "On when a signing key is stored. Turn off to remove the stored key."
         }
       },
       "user": {

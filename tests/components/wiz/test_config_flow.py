@@ -1,5 +1,6 @@
 """Test the WiZ Platform config flow."""
 
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -8,7 +9,11 @@ from pywizlight.exceptions import WizLightConnectionError, WizLightTimeOutError
 
 from homeassistant import config_entries
 from homeassistant.components import wiz
-from homeassistant.components.wiz.const import CONF_SIGNING_KEY, DOMAIN
+from homeassistant.components.wiz.const import (
+    CONF_SIGNING_KEY,
+    CONF_USE_SIGNING_KEY,
+    DOMAIN,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -861,6 +866,34 @@ OTHER_SIGNING_KEY = "ffeeddccbbaa99887766554433221100"
             {CONF_HOST: "1.1.1.1", CONF_SIGNING_KEY: OTHER_SIGNING_KEY},
             id="replace_key",
         ),
+        pytest.param(
+            TEST_CONNECTION,
+            {
+                CONF_HOST: "1.1.1.1",
+                CONF_USE_SIGNING_KEY: True,
+                CONF_SIGNING_KEY: SIGNING_KEY,
+            },
+            {CONF_HOST: "1.1.1.1", CONF_SIGNING_KEY: SIGNING_KEY},
+            id="turn_on_with_key",
+        ),
+        pytest.param(
+            {**TEST_CONNECTION, CONF_SIGNING_KEY: SIGNING_KEY},
+            {CONF_HOST: "1.1.1.2", CONF_USE_SIGNING_KEY: True},
+            {CONF_HOST: "1.1.1.2", CONF_SIGNING_KEY: SIGNING_KEY},
+            id="on_blank_keeps_key",
+        ),
+        pytest.param(
+            {**TEST_CONNECTION, CONF_SIGNING_KEY: SIGNING_KEY},
+            {CONF_HOST: "1.1.1.1", CONF_USE_SIGNING_KEY: False},
+            {CONF_HOST: "1.1.1.1"},
+            id="turn_off_removes_key",
+        ),
+        pytest.param(
+            TEST_CONNECTION,
+            {CONF_HOST: "1.1.1.2", CONF_USE_SIGNING_KEY: False},
+            {CONF_HOST: "1.1.1.2"},
+            id="stays_off",
+        ),
     ],
 )
 async def test_reconfigure_flow_signing_key(
@@ -877,9 +910,15 @@ async def test_reconfigure_flow_signing_key(
     schema = result["data_schema"].schema
     assert get_schema_suggested_value(schema, CONF_HOST) == initial_data[CONF_HOST]
     assert get_schema_suggested_value(schema, CONF_SIGNING_KEY) is None
+    assert get_schema_suggested_value(schema, CONF_USE_SIGNING_KEY) is (
+        CONF_SIGNING_KEY in initial_data
+    )
 
+    bulb = _mocked_wizlight(None, None, FAKE_DIMMABLE_BULB)
     with (
-        _patch_wizlight(),
+        patch(
+            "homeassistant.components.wiz.config_flow.wizlight", return_value=bulb
+        ) as mock_wizlight,
         patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
         patch("homeassistant.components.wiz.async_setup", return_value=True),
     ):
@@ -891,6 +930,9 @@ async def test_reconfigure_flow_signing_key(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.data == expected
+    mock_wizlight.assert_called_once_with(
+        user_input[CONF_HOST], signing_key=expected.get(CONF_SIGNING_KEY)
+    )
 
 
 async def test_discovery_with_signing_key(hass: HomeAssistant) -> None:
@@ -1022,3 +1064,71 @@ async def test_reconfigure_flow_invalid_signing_key(hass: HomeAssistant) -> None
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.data == {CONF_HOST: "1.1.1.1", CONF_SIGNING_KEY: SIGNING_KEY}
+
+
+@pytest.mark.parametrize(
+    ("initial_data", "user_input", "error"),
+    [
+        pytest.param(
+            TEST_CONNECTION,
+            {CONF_HOST: "1.1.1.1", CONF_USE_SIGNING_KEY: True},
+            "signing_key_required",
+            id="on_without_key",
+        ),
+        pytest.param(
+            {**TEST_CONNECTION, CONF_SIGNING_KEY: SIGNING_KEY},
+            {
+                CONF_HOST: "1.1.1.1",
+                CONF_USE_SIGNING_KEY: False,
+                CONF_SIGNING_KEY: OTHER_SIGNING_KEY,
+            },
+            "signing_key_unused",
+            id="off_with_key",
+        ),
+    ],
+)
+async def test_reconfigure_flow_signing_key_conflict(
+    hass: HomeAssistant,
+    initial_data: dict[str, str],
+    user_input: dict[str, Any],
+    error: str,
+) -> None:
+    """Test a signing toggle that contradicts the key field shows an error."""
+    entry = MockConfigEntry(domain=DOMAIN, data=initial_data, unique_id=FAKE_MAC)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {CONF_SIGNING_KEY: error}
+    # The submitted toggle is shown again, never the key
+    schema = result["data_schema"].schema
+    assert (
+        get_schema_suggested_value(schema, CONF_USE_SIGNING_KEY)
+        is user_input[CONF_USE_SIGNING_KEY]
+    )
+    assert get_schema_suggested_value(schema, CONF_SIGNING_KEY) is None
+    assert entry.data == initial_data
+
+    with (
+        _patch_wizlight(),
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_HOST: "1.1.1.1",
+                CONF_USE_SIGNING_KEY: True,
+                CONF_SIGNING_KEY: OTHER_SIGNING_KEY,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {CONF_HOST: "1.1.1.1", CONF_SIGNING_KEY: OTHER_SIGNING_KEY}
