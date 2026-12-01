@@ -1169,6 +1169,7 @@ class OvenProgramId(MieleEnum, missing_to_none=True):
     sheyang_rapid_steam_cooking = 3408
     round_grain_rice_general_steam_cooking = 3410
     round_grain_rice_general_rapid_steam_cooking = 3411
+    seed_bread = 15003
 
 
 class DishWarmerProgramId(MieleEnum, missing_to_none=True):

@@ -18,7 +18,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.vesync.const import DOMAIN
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -69,7 +69,7 @@ async def test_reset_filter(
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
-            {CommonServiceArgument.ENTITY_ID: ENTITY_RESET_FILTER},
+            {TargetKey.ENTITY_ID: ENTITY_RESET_FILTER},
             blocking=True,
         )
 
@@ -82,12 +82,19 @@ async def test_reset_filter(
 
 
 @pytest.mark.parametrize(
-    "reset_filter",
+    ("reset_filter", "message"),
     [
-        {"return_value": False},
-        {"side_effect": VeSyncAPIResponseError("API error")},
+        pytest.param(
+            {"return_value": False},
+            "Failed to send command to VeSync, no response received",
+            id="returns_false",
+        ),
+        pytest.param(
+            {"side_effect": VeSyncAPIResponseError("API error")},
+            "Invalid response from the VeSync API",
+            id="raises",
+        ),
     ],
-    ids=["returns_false", "raises"],
 )
 async def test_reset_filter_raises_error(
     hass: HomeAssistant,
@@ -95,6 +102,7 @@ async def test_reset_filter_raises_error(
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
     reset_filter: dict[str, Any],
+    message: str,
 ) -> None:
     """Test a failed filter reset raises HomeAssistantError and skips the refresh."""
 
@@ -107,13 +115,11 @@ async def test_reset_filter_raises_error(
         patch(RESET_FILTER, **reset_filter) as method_mock,
         patch(UPDATE_ALL_DEVICES) as update_mock,
     ):
-        with pytest.raises(
-            HomeAssistantError, match="Invalid response from the VeSync API"
-        ):
+        with pytest.raises(HomeAssistantError, match=message):
             await hass.services.async_call(
                 BUTTON_DOMAIN,
                 ButtonService.PRESS,
-                {CommonServiceArgument.ENTITY_ID: ENTITY_RESET_FILTER},
+                {TargetKey.ENTITY_ID: ENTITY_RESET_FILTER},
                 blocking=True,
             )
 
@@ -177,7 +183,7 @@ async def test_fryer_button_press(
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -203,16 +209,15 @@ async def test_fryer_button_press_fails(
 
     with (
         patch(f"{FRYER_CLASS}.end", return_value=False),
-        pytest.raises(HomeAssistantError, match="Invalid response from the VeSync API"),
+        pytest.raises(
+            HomeAssistantError,
+            match="Failed to send command to VeSync, no response received",
+        ),
     ):
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
-            {
-                CommonServiceArgument.ENTITY_ID: (
-                    "button.cs158_af_air_fryer_cooking_stop_cooking"
-                )
-            },
+            {TargetKey.ENTITY_ID: ("button.cs158_af_air_fryer_cooking_stop_cooking")},
             blocking=True,
         )
 
@@ -322,7 +327,7 @@ async def test_dual_fryer_button_press(
         await hass.services.async_call(
             BUTTON_DOMAIN,
             ButtonService.PRESS,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
