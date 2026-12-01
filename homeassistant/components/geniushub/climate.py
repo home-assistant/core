@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import GeniusHubConfigEntry
+from .const import DEFAULT_OVERRIDE_DURATION
 from .entity import GeniusHeatingZone
 
 # GeniusHub Zones support: Off, Timer, Override/Boost, Footprint & Linked modes
@@ -117,4 +118,7 @@ class GeniusClimateZone(GeniusHeatingZone, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set a new target temperature for this zone."""
-        await self._async_set_override(kwargs[ClimateServiceArgument.TEMPERATURE])
+        await self._zone.set_override(
+            kwargs[ClimateServiceArgument.TEMPERATURE],
+            int(DEFAULT_OVERRIDE_DURATION.total_seconds()),
+        )

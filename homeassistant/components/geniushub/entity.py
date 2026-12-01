@@ -175,9 +175,3 @@ class GeniusHeatingZone(GeniusZone):
     def native_temperature_unit(self) -> str:
         """Return the unit of measurement used by the zone."""
         return UnitOfTemperature.CELSIUS
-
-    async def _async_set_override(self, temperature: float) -> None:
-        """Override the target temperature of this zone for the default duration."""
-        await self._zone.set_override(
-            temperature, int(DEFAULT_OVERRIDE_DURATION.total_seconds())
-        )

@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import GeniusHubConfigEntry
+from .const import DEFAULT_OVERRIDE_DURATION
 from .entity import GeniusHeatingZone
 
 STATE_AUTO = "auto"
@@ -85,4 +86,7 @@ class GeniusWaterHeater(GeniusHeatingZone, WaterHeaterEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set a new target temperature for this zone."""
-        await self._async_set_override(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
+        await self._zone.set_override(
+            kwargs[WaterHeaterServiceArgument.TEMPERATURE],
+            int(DEFAULT_OVERRIDE_DURATION.total_seconds()),
+        )
