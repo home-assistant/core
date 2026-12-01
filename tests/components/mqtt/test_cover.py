@@ -4364,3 +4364,35 @@ async def test_deprecated_tilt_values_subentry_not_reported(
     assert len(hass.states.async_entity_ids(cover.DOMAIN)) == 1
     assert not issue_registry.issues
     assert "uses the deprecated" not in caplog.text
+
+
+async def test_discovery_update_unsubscribes_removed_state_topic(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test a state topic removed by a discovery update is unsubscribed."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/cover/bla/config",
+        json_dumps(
+            {
+                "name": "test",
+                "command_topic": "command-topic",
+                "state_topic": "state-topic",
+            }
+        ),
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "state-topic", STATE_OPEN)
+    assert hass.states.get("cover.test").state == CoverState.OPEN
+
+    # The update leaves no entity subscriptions
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/cover/bla/config",
+        json_dumps({"name": "test", "command_topic": "command-topic"}),
+    )
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "state-topic", STATE_CLOSED)
+    assert hass.states.get("cover.test").state == CoverState.OPEN

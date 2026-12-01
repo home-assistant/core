@@ -2051,12 +2051,12 @@ class MqttEntity(
         self.availability_prepare_discovery_update(config)
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        # Also when empty, to unsubscribe topics removed by the update
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
 
         # Finalize MQTT subscriptions
         await self.attributes_discovery_update(config)
