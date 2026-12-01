@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "description": "Enter the connection details of your TQ-Automation Energy Manager 300. The serial number and the password are printed on the device.",
+        "description": "Enter the connection details of your TQ-Automation Energy Manager 300. The serial number is used as the login name.",
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
           "serialnumber": "Serial number",
