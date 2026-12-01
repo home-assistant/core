@@ -795,9 +795,11 @@ def _unprefix_original_name(
     if device is None:
         return None
 
-    # The longer name goes first, as one name can be a prefix of the other
+    # The longer casefolded name goes first, as one can be a prefix of the other
     device_names = [name for name in (device.name_by_user, device.name) if name]
-    for device_name in sorted(device_names, key=len, reverse=True):
+    for device_name in sorted(
+        device_names, key=lambda name: len(name.casefold()), reverse=True
+    ):
         if (
             stripped := _async_strip_prefix_from_entity_name(original_name, device_name)
         ) is not None:
