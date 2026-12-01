@@ -101,7 +101,9 @@ def hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
     not drop a manager which already reserved a hub, or the next setup
     could reserve a second one.
     """
-    return hass.data.setdefault(DATA_UBUS, HubLifecycleManager(hass))
+    if (manager := hass.data.get(DATA_UBUS)) is None:
+        manager = hass.data[DATA_UBUS] = HubLifecycleManager(hass)
+    return manager
 
 
 class HubLifecycleManager:
