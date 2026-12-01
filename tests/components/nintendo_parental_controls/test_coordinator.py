@@ -9,14 +9,16 @@ from pynintendoauth.exceptions import (
     InvalidOAuthConfigurationException,
     InvalidSessionTokenException,
 )
+from pynintendoparental.device import Device
 from pynintendoparental.exceptions import NoDevicesFoundException
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.nintendo_parental_controls.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 
@@ -196,3 +198,115 @@ async def test_device_update_invalid_session_token(
 
     assert not mock_config_entry.runtime_data.last_update_success
     assert "Session token invalid, will renew on next update" in caplog.text
+
+
+def _second_device(device: Device) -> Device:
+    """Return a second console like the first, with its own id and name."""
+    second = AsyncMock(spec=Device)
+    for attr in (
+        "extra",
+        "limit_time",
+        "today_playing_time",
+        "today_time_remaining",
+        "bedtime_end",
+        "bedtime_alarm",
+        "timer_mode",
+        "extra_playing_time",
+        "last_sync",
+        "forced_termination_mode",
+        "model",
+        "generation",
+        "applications",
+        "players",
+        "get_player",
+    ):
+        setattr(second, attr, getattr(device, attr))
+    second.device_id = "testdevid2"
+    second.name = "Second Test"
+    return second
+
+
+def _states_for_device(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    device_id: str,
+) -> list[str]:
+    """Return the states of one console's entities."""
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device_id), entry.entry_id
+    )
+    assert device_entry
+    entries = er.async_entries_for_device(entity_registry, device_entry.id)
+    assert entries
+    return [hass.states.get(entry.entity_id).state for entry in entries]
+
+
+async def test_device_update_failure_isolated(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test one console failing leaves the other console's entities available."""
+    second = _second_device(mock_nintendo_device)
+    mock_nintendo_client.devices[second.device_id] = second
+    await setup_integration(hass, mock_config_entry)
+
+    for device_id in (mock_nintendo_device.device_id, second.device_id):
+        states = _states_for_device(hass, mock_config_entry, device_id)
+        assert STATE_UNAVAILABLE not in states
+
+    second.update.side_effect = TimeoutError()
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    states = _states_for_device(hass, mock_config_entry, mock_nintendo_device.device_id)
+    assert STATE_UNAVAILABLE not in states
+    states = _states_for_device(hass, mock_config_entry, second.device_id)
+    assert set(states) == {STATE_UNAVAILABLE}
+
+    second.update.side_effect = None
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for device_id in (mock_nintendo_device.device_id, second.device_id):
+        states = _states_for_device(hass, mock_config_entry, device_id)
+        assert STATE_UNAVAILABLE not in states
+
+
+async def test_device_failure_kept_when_poll_aborts(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failure is kept when a later console's token error aborts the poll."""
+    second = _second_device(mock_nintendo_device)
+    mock_nintendo_client.devices[second.device_id] = second
+    await setup_integration(hass, mock_config_entry)
+
+    mock_nintendo_device.update.side_effect = TimeoutError()
+    second.update.side_effect = InvalidSessionTokenException(
+        status_code=401, message="invalid_token"
+    )
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not mock_config_entry.runtime_data.last_update_success
+
+    second.update.side_effect = None
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_config_entry.runtime_data.last_update_success
+    assert not mock_config_entry.runtime_data.device_available(
+        mock_nintendo_device.device_id
+    )
+    assert caplog.text.count("Updating Nintendo device Home Assistant Test failed") == 1
