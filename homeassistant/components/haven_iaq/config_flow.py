@@ -103,20 +103,12 @@ class HavenConfigFlow(ConfigFlow, domain=DOMAIN):
         session = async_get_clientsession(self.hass)
         client = HavenClient(host, session=session)
         info = await client.get_info()
-        if not (
-            (
-                info.product_type
-                in (
-                    ProductType.ROOM_AIR_MONITOR,
-                    ProductType.CENTRAL_AIR_MONITOR,
-                )
-                and info.supports(Capability.AIR_QUALITY)
-            )
-            or (
-                info.product_type == ProductType.CENTRAL_AIR_CONTROLLER
-                and info.supports(Capability.RELAY_STATE)
-            )
-        ):
+        capability = (
+            Capability.RELAY_STATE
+            if info.product_type == ProductType.CENTRAL_AIR_CONTROLLER
+            else Capability.AIR_QUALITY
+        )
+        if not info.supports(capability):
             raise HavenUnsupportedProductError(
                 "The HAVEN device has no supported read-only capability"
             )

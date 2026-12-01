@@ -26,9 +26,25 @@ from . import (
 )
 
 
-@pytest.mark.usefixtures("mock_setup_entry", "mock_haven_client")
+@pytest.fixture(
+    params=[
+        pytest.param(TEST_INFO, id="monitor"),
+        pytest.param(TEST_CONTROLLER_INFO, id="controller"),
+    ]
+)
+def supported_device(
+    request: pytest.FixtureRequest, mock_haven_client: AsyncMock
+) -> DeviceInfo:
+    """Provide a supported device for both setup paths."""
+    info = DeviceInfo.from_dict(request.param)
+    mock_haven_client.get_info.return_value = info
+    return info
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_flow_success(
     hass: HomeAssistant,
+    supported_device: DeviceInfo,
 ) -> None:
     """Test manual setup."""
     result = await hass.config_entries.flow.async_init(
@@ -42,9 +58,11 @@ async def test_user_flow_success(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == f"Room Air Monitor {TEST_SERIAL}"
+    assert (
+        result["title"] == f"{supported_device.model} {supported_device.serial_number}"
+    )
     assert result["data"] == {CONF_HOST: TEST_HOST}
-    assert result["result"].unique_id == TEST_SERIAL
+    assert result["result"].unique_id == supported_device.serial_number
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -132,6 +150,7 @@ async def test_user_flow_aborts_duplicate(
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_zeroconf_flow_success(
     hass: HomeAssistant,
+    supported_device: DeviceInfo,
     mock_haven_client: AsyncMock,
 ) -> None:
     """Test zeroconf discovery."""
@@ -150,9 +169,11 @@ async def test_zeroconf_flow_success(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == f"Room Air Monitor {TEST_SERIAL}"
+    assert (
+        result["title"] == f"{supported_device.model} {supported_device.serial_number}"
+    )
     assert result["data"] == {CONF_HOST: TEST_HOST}
-    assert result["result"].unique_id == TEST_SERIAL
+    assert result["result"].unique_id == supported_device.serial_number
 
 
 async def test_zeroconf_updates_existing_entry(
@@ -212,37 +233,3 @@ async def test_zeroconf_aborts_on_device_errors(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == expected
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_controller_user_flow(
-    hass: HomeAssistant, mock_haven_client: AsyncMock
-) -> None:
-    """A Controller advertising relay state can be set up manually."""
-    info = DeviceInfo.from_dict(TEST_CONTROLLER_INFO)
-    mock_haven_client.get_info.return_value = info
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: TEST_HOST}
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == info.serial_number
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_controller_discovery_flow(
-    hass: HomeAssistant, mock_haven_client: AsyncMock
-) -> None:
-    """A Controller advertising relay state can be discovered."""
-    info = DeviceInfo.from_dict(TEST_CONTROLLER_INFO)
-    mock_haven_client.get_info.return_value = info
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_DISCOVERY
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "discovery_confirm"
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == info.serial_number

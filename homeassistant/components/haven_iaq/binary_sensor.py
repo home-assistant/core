@@ -4,10 +4,7 @@ from typing import cast, override
 
 from haveniaq import ControllerData, ProductType
 
-from homeassistant.components.binary_sensor import (
-    BinarySensorDeviceClass,
-    BinarySensorEntity,
-)
+from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -33,7 +30,6 @@ async def async_setup_entry(
 class HavenRelayState(HavenEntity, BinarySensorEntity):
     """Represent the observed relay output, without control actions."""
 
-    _attr_device_class = BinarySensorDeviceClass.RUNNING
     _attr_translation_key = "relay"
 
     def __init__(self, coordinator: HavenDataUpdateCoordinator, relay_id: int) -> None:

@@ -14,6 +14,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -40,24 +41,25 @@ async def test_controller_relay_states(
     mock_haven_client.get_controller.assert_awaited_once()
     mock_haven_client.get_sensors.assert_not_awaited()
     relay1 = entity_registry.async_get_entity_id(
-        "binary_sensor", DOMAIN, f"{info.serial_number}_relay_1_state"
+        Platform.BINARY_SENSOR, DOMAIN, f"{info.serial_number}_relay_1_state"
     )
     relay2 = entity_registry.async_get_entity_id(
-        "binary_sensor", DOMAIN, f"{info.serial_number}_relay_2_state"
+        Platform.BINARY_SENSOR, DOMAIN, f"{info.serial_number}_relay_2_state"
     )
     assert hass.states.get(relay1).state == STATE_ON
     assert hass.states.get(relay2).state == STATE_OFF
     assert all(
-        item.domain == "binary_sensor"
+        item.domain == Platform.BINARY_SENSOR
         for item in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     )
     mock_haven_client.get_controller.return_value = ControllerData.from_dict(
-        {"relays": []}
+        {"relays": [{"id": 2, "state": True}]}
     )
     freezer.tick(UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(relay1).state == STATE_UNKNOWN
+    assert hass.states.get(relay2).state == STATE_ON
     mock_haven_client.get_controller.side_effect = HavenApiError("unreachable")
     freezer.tick(UPDATE_INTERVAL)
     async_fire_time_changed(hass)
