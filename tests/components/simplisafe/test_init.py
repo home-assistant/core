@@ -28,14 +28,12 @@ from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 
 async def test_base_station_migration(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     api: Mock,
-    config: dict[str, str],
     config_entry: MockConfigEntry,
     patch_simplisafe_api,
 ) -> None:
@@ -49,7 +47,7 @@ async def test_base_station_migration(
         name="old",
     )
 
-    assert await async_setup_component(hass, DOMAIN, config)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert (

@@ -2,13 +2,13 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast, override
 
 from aioshelly.ble import async_ensure_ble_enabled, async_stop_scanner
 from aioshelly.block_device import BlockDevice, BlockUpdateType
-from aioshelly.const import DEFAULT_HTTPS_PORT, MODEL_VALVE
+from aioshelly.const import MODEL_VALVE
 from aioshelly.exceptions import (
     DeviceConnectionError,
     InvalidAuthError,
@@ -20,11 +20,13 @@ from aioshelly.rpc_device.models import ShellyLedStripEffect
 from aioshelly.rpc_device.utils import bluetooth_mac_from_primary_mac
 from propcache.api import cached_property
 
-from homeassistant.components.bluetooth import async_remove_scanner
+from homeassistant.components.bluetooth import (
+    async_remote_scanner_enabled,
+    async_remove_scanner,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_ID,
-    CONF_HOST,
     CONF_MODEL,
     EVENT_HOMEASSISTANT_STOP,
     Platform,
@@ -78,8 +80,7 @@ from .utils import (
     async_manage_coiot_issues_task,
     get_block_device_sleep_period,
     get_device_entry_gen,
-    get_host,
-    get_http_port,
+    get_device_url,
     get_rpc_device_wakeup_period,
     get_rpc_key,
     get_rpc_ws_url,
@@ -88,6 +89,9 @@ from .utils import (
     is_rpc_ble_scanner_supported,
     update_device_fw_info,
 )
+
+# The camera accepts 6 connections, leave room for Home Assistant's own calls.
+MAX_STORAGE_REQUESTS = 4
 
 
 @dataclass
@@ -106,6 +110,9 @@ class ShellyEntryData:
     rpc_supports_scripts: bool | None = None
     rpc_zigbee_firmware: bool | None = None
     unsupported_firmware: bool = False
+    storage_semaphore: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(MAX_STORAGE_REQUESTS)
+    )
 
 
 type ShellyConfigEntry = ConfigEntry[ShellyEntryData]
@@ -119,6 +126,7 @@ RPC_CONFIG_STATE_KEYS: dict[str, frozenset[str] | None] = {
     "ui": None,
     "switch": frozenset({"in_locked"}),
     "cover": frozenset({"in_locked"}),
+    "thermostat": frozenset({"enable", "target_C"}),
 }
 
 
@@ -172,9 +180,7 @@ class ShellyCoordinatorBase[_DeviceT: BlockDevice | RpcDevice](
     @cached_property
     def configuration_url(self) -> str:
         """Return the configuration URL for the device."""
-        port = get_http_port(self.config_entry.data)
-        scheme = "https" if port == DEFAULT_HTTPS_PORT else "http"
-        return f"{scheme}://{get_host(self.config_entry.data[CONF_HOST])}:{port}"
+        return get_device_url(self.config_entry.data)
 
     @cached_property
     def model(self) -> str:
@@ -879,6 +885,10 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             if ble_scanner_mode == BLEScannerMode.DISABLED and self.connected:
                 await async_stop_scanner(self.device)
                 async_remove_scanner(self.hass, self.bluetooth_source)
+                return
+            if not async_remote_scanner_enabled(
+                self.hass, self.bluetooth_source, self.config_entry.entry_id
+            ):
                 return
             if await async_ensure_ble_enabled(self.device):
                 # BLE enable required a reboot, don't bother connecting
