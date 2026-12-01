@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from PyTado.http import Http
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, load_json_array_fixture
 
 from homeassistant.components.tado import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -93,11 +93,14 @@ async def test_tado_x_home_is_rejected_error(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a Tado X (LINE_X generation) home aborts setup with a clear error."""
-    mock_tado_api.get_me.return_value = {
-        "homes": [{"name": "x home", "id": 1, "generation": "LINE_X"}]
-    }
+    mock_tado_api.get_zones.return_value = load_json_array_fixture(
+        "tadox_rooms.json", DOMAIN
+    )
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert "Tado X" in mock_config_entry.reason
+    mock_tado_api.get_heating_circuits.assert_not_called()
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)

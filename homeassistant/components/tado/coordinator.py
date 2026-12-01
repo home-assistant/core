@@ -35,6 +35,16 @@ SCAN_INTERVAL = timedelta(minutes=5)
 type TadoConfigEntry = ConfigEntry[TadoDataUpdateCoordinator]
 
 
+def is_tado_x(zones: list[dict[str, Any]]) -> bool:
+    """Return True if the zones come from a Tado X (LINE_X) home.
+
+    The generation is not part of the /me response, but PyTado switches to the
+    Tado X API for these homes, which returns rooms keyed by roomId instead of
+    zones.
+    """
+    return any("roomId" in zone for zone in zones)
+
+
 class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Class to manage API calls from and to Tado via PyTado."""
 
@@ -115,7 +125,7 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"Error during Tado setup: {err}") from err
 
         tado_home = tado_home_call["homes"][0]
-        if tado_home.get("generation", "").lower() == "line_x":
+        if is_tado_x(self.zones):
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
                 translation_key="tado_x_unsupported",
