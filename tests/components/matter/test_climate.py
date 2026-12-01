@@ -133,40 +133,11 @@ def _eve_thermo_presets() -> list[clusters.Thermostat.Structs.PresetStruct]:
 _SUPPORTS_NAMES = clusters.Thermostat.Bitmaps.PresetTypeFeaturesBitmap.kSupportsNames
 
 
-@pytest.mark.parametrize(
-    ("presets", "supports_names", "scenario", "name", "exclude_handle", "raises_key"),
-    [
-        # Duplicate name in the same scenario.
-        ([(1, "Home")], True, 1, "Home", None, "preset_name_not_unique"),
-        # Same name in a different scenario.
-        ([(2, "Home")], True, 1, "Home", None, None),
-        # Null names clash in a scenario that supports names.
-        ([(1, None)], True, 1, None, None, "preset_name_missing"),
-        # Null names clash in a scenario that does not support names.
-        ([(1, None)], False, 1, None, None, "preset_scenario_names_unsupported"),
-        # The preset being edited must be excluded.
-        ([(1, "Home", b"\x01")], True, 1, "Home", b"\x01", None),
-        # Another preset with the same name must still be detected.
-        (
-            [(1, "Home", b"\x01"), (1, "Away", b"\x02")],
-            True,
-            1,
-            "Away",
-            b"\x01",
-            "preset_name_not_unique",
-        ),
-    ],
-)
-def test_validate_unique_preset_name(
+def _unique_preset_name_presets(
     presets: list[tuple],
-    supports_names: bool,
-    scenario: int,
-    name: str | None,
-    exclude_handle: bytes | None,
-    raises_key: str | None,
-) -> None:
-    """Validate preset name uniqueness within a scenario."""
-    current_presets = [
+) -> list[clusters.Thermostat.Structs.PresetStruct]:
+    """Build PresetStructs for `test_validate_unique_preset_name*` cases."""
+    return [
         clusters.Thermostat.Structs.PresetStruct(
             presetHandle=(preset[2] if len(preset) == 3 else bytes([index + 1])),
             presetScenario=preset[0],
@@ -177,7 +148,13 @@ def test_validate_unique_preset_name(
         )
         for index, preset in enumerate(presets)
     ]
-    preset_types = [
+
+
+def _unique_preset_name_types(
+    scenario: int, *, supports_names: bool
+) -> list[clusters.Thermostat.Structs.PresetTypeStruct]:
+    """Build the PresetTypes for `test_validate_unique_preset_name*` cases."""
+    return [
         clusters.Thermostat.Structs.PresetTypeStruct(
             presetScenario=scenario,
             numberOfPresets=2,
@@ -185,16 +162,95 @@ def test_validate_unique_preset_name(
         )
     ]
 
-    if raises_key is not None:
-        with pytest.raises(InvalidPresetDataError) as err:
-            _validate_unique_preset_name(
-                current_presets, preset_types, scenario, name, exclude_handle
-            )
-        assert err.value.translation_key == raises_key
-    else:
+
+@pytest.mark.parametrize(
+    ("presets", "supports_names", "scenario", "name", "exclude_handle", "raises_key"),
+    [
+        pytest.param(
+            [(1, "Home")],
+            True,
+            1,
+            "Home",
+            None,
+            "preset_name_not_unique",
+            id="duplicate_name_same_scenario",
+        ),
+        pytest.param(
+            [(1, None)],
+            True,
+            1,
+            None,
+            None,
+            "preset_name_missing",
+            id="null_names_clash_supports_names",
+        ),
+        pytest.param(
+            [(1, None)],
+            False,
+            1,
+            None,
+            None,
+            "preset_scenario_names_unsupported",
+            id="null_names_clash_no_supports_names",
+        ),
+        pytest.param(
+            [(1, "Home", b"\x01"), (1, "Away", b"\x02")],
+            True,
+            1,
+            "Away",
+            b"\x01",
+            "preset_name_not_unique",
+            id="another_preset_with_same_name",
+        ),
+    ],
+)
+def test_validate_unique_preset_name_raises(
+    presets: list[tuple],
+    supports_names: bool,
+    scenario: int,
+    name: str | None,
+    exclude_handle: bytes | None,
+    raises_key: str,
+) -> None:
+    """Validate preset name uniqueness rejects a clashing name."""
+    with pytest.raises(InvalidPresetDataError) as err:
         _validate_unique_preset_name(
-            current_presets, preset_types, scenario, name, exclude_handle
+            _unique_preset_name_presets(presets),
+            _unique_preset_name_types(scenario, supports_names=supports_names),
+            scenario,
+            name,
+            exclude_handle,
         )
+    assert err.value.translation_key == raises_key
+
+
+@pytest.mark.parametrize(
+    ("presets", "scenario", "name", "exclude_handle"),
+    [
+        pytest.param([(2, "Home")], 1, "Home", None, id="same_name_different_scenario"),
+        pytest.param(
+            [(1, "Home", b"\x01")],
+            1,
+            "Home",
+            b"\x01",
+            id="edited_preset_is_excluded",
+        ),
+    ],
+)
+def test_validate_unique_preset_name_allowed(
+    presets: list[tuple],
+    scenario: int,
+    name: str | None,
+    exclude_handle: bytes | None,
+) -> None:
+    """Validate preset name uniqueness allows a non-clashing name."""
+    _validate_unique_preset_name(
+        _unique_preset_name_presets(presets),
+        _unique_preset_name_types(scenario, supports_names=True),
+        scenario,
+        name,
+        exclude_handle,
+    )
 
 
 def _wire_presets(

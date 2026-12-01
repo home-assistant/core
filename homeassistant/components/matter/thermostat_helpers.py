@@ -3,8 +3,12 @@
 Currently covers preset management: creating, editing and removing entries in
 the Thermostat cluster's Presets attribute, which may only be written inside
 an atomic write (Matter 1.4 spec §7.15 "Atomic Request"). The server runs that
-handshake, and the device's own write rules (§4.3.11.50), behind
-`write_atomic_attribute`.
+handshake behind `write_atomic_attribute`. The device still applies its own
+write rules (§4.3.11.50) on commit, and this module checks what it can of
+them beforehand (scenario support, required name/setpoints, preset and
+per-scenario limits, name uniqueness, and the setpoint limits) so a
+conforming device's refusal shows as a clear, translated error instead of a
+bare status number.
 """
 
 from collections.abc import Callable
