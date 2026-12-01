@@ -5132,6 +5132,59 @@ async def test_has_entity_name_false_device_name_changes(
     assert updated4.original_name_unprefixed is None
 
 
+async def test_has_entity_name_false_entity_added_after_user_renamed_device(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a legacy entity added after a user device rename gets one device name.
+
+    The integration builds the legacy entity name from its own device name,
+    so the registry must strip that name, not only the user-set one.
+    """
+    config_entry = MockConfigEntry(domain="sensor")
+    config_entry.add_to_hass(hass)
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+        name="Kitchen Plug",
+    )
+
+    entry_before = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "power",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=False,
+        object_id_base="Kitchen Plug Power",
+        original_name="Kitchen Plug Power",
+    )
+    assert entry_before.entity_id == "sensor.kitchen_plug_power"
+    assert entry_before.original_name_unprefixed == "Power"
+
+    device_registry.async_update_device(device_entry.id, name_by_user="Espresso")
+    await hass.async_block_till_done()
+
+    entry_before = entity_registry.async_get(entry_before.entity_id)
+    assert er.async_get_full_entity_name(hass, entry_before) == "Espresso Power"
+
+    entry_after = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "frequency",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=False,
+        object_id_base="Kitchen Plug Frequency",
+        original_name="Kitchen Plug Frequency",
+    )
+    assert entry_after.original_name_unprefixed == "Frequency"
+    assert er.async_get_full_entity_name(hass, entry_after) == "Espresso Frequency"
+    assert entry_after.entity_id == "sensor.espresso_frequency"
+
+
 async def test_disable_device_disables_entities(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
