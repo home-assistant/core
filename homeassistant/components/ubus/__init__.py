@@ -75,9 +75,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     # a full interval for the periodic tick.
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
-    # The platforms listen for the first refresh's partial publications,
-    # so a hanging router does not delay the healthy routers' presence
-    # by the full request timeout.
+    # The platforms set up before the first refresh, so the trackers
+    # are created from its publication.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # A router whose first poll fails does not fail entry setup: it is
     # marked unhealthy and polling continues until it recovers.
