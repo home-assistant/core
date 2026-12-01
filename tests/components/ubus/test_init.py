@@ -16,7 +16,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.device_tracker.const import DEFAULT_CONSIDER_HOME
-from homeassistant.components.ubus import async_unload_entry
+from homeassistant.components.ubus import async_unload_entry, hub as ubus_hub
 from homeassistant.components.ubus.const import (
     DATA_UBUS,
     DOMAIN,
@@ -1019,6 +1019,91 @@ async def test_consolidation_skips_disabled_entry_in_unload_race(
     assert candidate.state is ConfigEntryState.NOT_LOADED
     assert {subentry.title for subentry in hub.subentries.values()} == {MOCK_HOST}
     assert issue_registry.issues == {}
+
+
+async def test_consolidation_retries_disabled_entry_after_hub_claim(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the consolidation re-runs for a candidate which settles after the claim.
+
+    If a new hub takes over while the old hub is UNLOAD_IN_PROGRESS,
+    the consolidation skips it, as waiting on its setup lock from the
+    hub's setup could wait on the hub in turn; without a re-run the old
+    entry would keep the shared tracker unique ids, preventing the new
+    hub from reporting those clients until a reload or restart. The
+    skip schedules the re-run, which consolidates the entry once its
+    unload settles.
+    """
+    _mock, _ubus = mock_ubus_by_host
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_HOST_CONFIG_B,
+        title=MOCK_HOST_B,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    # The startup migration made the legacy entry the hub, so its router
+    # is its own subentry and its reservation is what the next setup
+    # must take over.
+    assert legacy.state is ConfigEntryState.LOADED
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+
+    original_unload = hass.config_entries.async_unload
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold_unload(entry_id: str, _lock: bool = True) -> bool:
+        if entry_id == legacy.entry_id:
+            held.set()
+            await release.wait()
+        return await original_unload(entry_id, _lock=_lock)
+
+    with (
+        patch.object(hass.config_entries, "async_unload", hold_unload),
+        patch.object(ubus_hub, "_CONSOLIDATION_RETRY_DELAY", 0.05),
+    ):
+        disable_task = asyncio.create_task(
+            hass.config_entries.async_set_disabled_by(
+                legacy.entry_id, ConfigEntryDisabler.USER
+            )
+        )
+        async with asyncio.timeout(10):
+            await held.wait()
+        # The old hub is mid-unload: setting up the new hub claims it,
+        # skips the candidate, and the skip schedules the re-run.
+        assert await hass.config_entries.async_setup(hub.entry_id)
+        release.set()
+        await disable_task
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The re-run consolidated the settled candidate: its router is on
+    # the hub, the entry is gone, and the disabled-entry warning is the
+    # only record of its previous off state.
+    assert hub.state is ConfigEntryState.LOADED
+    assert {subentry.title for subentry in hub.subentries.values()} == {
+        MOCK_HOST,
+        MOCK_HOST_B,
+    }
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is None
+    moved = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.title == MOCK_HOST_B
+    )
+    assert set(issue_registry.issues) == {
+        (DOMAIN, f"migration_disabled_entry_{moved.subentry_id}")
+    }
 
 
 async def test_hub_property_excludes_merging_entries(

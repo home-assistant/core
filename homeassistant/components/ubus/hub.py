@@ -36,6 +36,7 @@ setup runs in a task, which waits on it from outside the setup. No two
 setups can ever wait on each other.
 """
 
+import asyncio
 from collections.abc import Mapping, Sequence
 import contextlib
 import logging
@@ -77,6 +78,10 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Seconds to wait before re-running a consolidation pass which skipped
+# a candidate mid-unload, as the entry's unload notifies no one.
+_CONSOLIDATION_RETRY_DELAY = 5.0
 
 # The user-facing name of each router setting a host collision can differ on.
 _COLLISION_FIELDS: dict[str, str] = {
@@ -340,9 +345,11 @@ class HubLifecycleManager:
         merged only while quiescent, re-checked immediately before the
         public unload which waits on its setup lock, and its removal is
         deferred to a task, as awaiting it would wait on the
-        candidate's lock, which a re-enable waits on the hub in turn.
+        candidate's lock, which a re-enable waits on the hub in turn. A
+        skip of a transient candidate schedules a re-run of this pass.
         """
         hass = self._hass
+        retry = False
         for other in sorted(
             (
                 candidate
@@ -357,19 +364,41 @@ class HubLifecycleManager:
             key=lambda candidate: candidate.entry_id,
         ):
             # The candidates were listed before the loop ran, so one which
-            # is re-enabled, removed, merging into the hub, or in a
-            # transient state meanwhile must be skipped; a transient
-            # candidate would hold its setup lock, and waiting on it from
-            # a setup could wait on the hub in turn. A quiescent
-            # NOT_LOADED candidate self-heals on the next pass.
+            # is re-enabled, removed, or merging into the hub meanwhile
+            # must be skipped: each settles on its own. A candidate in a
+            # transient state would hold its setup lock, and waiting on
+            # it from a setup could wait on the hub in turn, so it is
+            # skipped too, with a re-run scheduled for when it settles.
             if (
                 other.disabled_by is None
-                or other.state is not ConfigEntryState.NOT_LOADED
                 or other.entry_id in self._merging
                 or hass.config_entries.async_get_entry(other.entry_id) is not other
             ):
                 continue
+            if other.state is not ConfigEntryState.NOT_LOADED:
+                retry = True
+                continue
             await self._async_consolidate_other(hub, other)
+        if retry:
+            hass.async_create_task(self._async_consolidation_retry(hub))
+
+    async def _async_consolidation_retry(self, hub: ConfigEntry) -> None:
+        """Re-run the disabled consolidation once a transient entry settles.
+
+        A pass which skipped a candidate mid-unload schedules this, as
+        the entry's unload notifies no one and a stable install gets no
+        other pass; without it the entry would keep its routers and
+        tracker ids until a reload or restart. The re-run is the same
+        pass, so a still-transient candidate schedules its own retry.
+        """
+        await asyncio.sleep(_CONSOLIDATION_RETRY_DELAY)
+        if (
+            self._hub_entry_id is not hub.entry_id
+            or self._hass.config_entries.async_get_entry(hub.entry_id) is not hub
+            or hub.disabled_by is not None
+        ):
+            return
+        await self._async_consolidate_disabled(hub)
 
     async def _async_migrate_other(
         self,
