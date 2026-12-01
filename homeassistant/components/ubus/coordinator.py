@@ -391,11 +391,13 @@ class _UbusHostOutcome:
         self.result: ClientView | None = result
 
     @classmethod
-    def from_host(cls, host: _UbusHost) -> _UbusHostUnpolled:
+    def fresh_from_host(cls, host: _UbusHost) -> _UbusHostUnpolled:
         return _UbusHostUnpolled(cls(host, None))
 
-    def replace_host(self, host: _UbusHost):
-        """Replace the host in-place.
+    def replace_host(self, host: _UbusHost) -> _UbusHostOutcome:
+        """Replace the host.
+
+        Callers should discard the prior outcome, use the returned one.
 
         If the host name differs between old and new, clear sightings.
         It is not reasonable to hold onto old sightings if the CONF_HOST
@@ -404,7 +406,14 @@ class _UbusHostOutcome:
         """
         old, self.host = self.host, host
         if self.host.host != old.host:
-            self.result = None
+            # CONF_HOST changed.
+            # This *new router* should not have any sightings and shall
+            # be deemed as unpolled.  Otherwise we run the risk of the
+            # sightings from the old router be reused to mark clients as
+            # not_home instead of unavailable (incorrectly).
+            return self.fresh_from_host(host)
+        self.host = host
+        return self
 
 
 class _UbusHostUnpolled(_UbusHostOutcome):
@@ -823,16 +832,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if outcome is None:
                 # New router!  Let's add it.
                 outcomes[subentry_id] = _UbusHostUnpolled(
-                    _UbusHostOutcome.from_host(_UbusHost(subentry))
+                    _UbusHostOutcome.fresh_from_host(_UbusHost(subentry))
                 )
             elif subentry_signature(subentry) != outcome.host.signature:
-                # New router config!  Let's replace it in-place.
-                new_host = _UbusHost(subentry)
-                # This used to say "the old host's view must not stand
-                # for the new one", but Copilot raised a good argument as
-                # to why we should in fact preserve the state in some
-                # cases — that decision is best made in replace_host.
-                outcome.replace_host(new_host)
+                # New router config!
+                outcomes[subentry_id] = outcome.replace_host(_UbusHost(subentry))
                 self._async_delete_credentials_issue(subentry_id)
 
         # Restore routers that were lame and their poll finished finally.
