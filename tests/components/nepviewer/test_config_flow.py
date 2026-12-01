@@ -2,7 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
-from aionepviewer import AuthData, NepAuthError, NepConnectionError
+from aionepviewer import NepAuthError, NepConnectionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -95,81 +95,3 @@ async def test_duplicate_entry_aborts(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-
-
-@pytest.mark.usefixtures("mock_nepviewer")
-async def test_reauth_flow_success(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test that the reauth flow succeeds with a valid new password."""
-    mock_config_entry.add_to_hass(hass)
-
-    result = await mock_config_entry.start_reauth_flow(hass)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reauth_confirm"
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: "new_password"}
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert mock_config_entry.data[CONF_PASSWORD] == "new_password"
-
-
-@pytest.mark.parametrize(
-    ("side_effect", "expected_error"),
-    [
-        pytest.param(NepAuthError, "invalid_auth", id="invalid_auth"),
-        pytest.param(NepConnectionError, "cannot_connect", id="cannot_connect"),
-        pytest.param(Exception, "unknown", id="unknown"),
-    ],
-)
-async def test_reauth_flow_errors(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_nepviewer: MagicMock,
-    side_effect: type[Exception],
-    expected_error: str,
-) -> None:
-    """Test that the reauth form shows errors and recovers."""
-    mock_config_entry.add_to_hass(hass)
-    mock_nepviewer.authenticate.side_effect = side_effect
-
-    result = await mock_config_entry.start_reauth_flow(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: "bad_password"}
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": expected_error}
-
-    mock_nepviewer.authenticate.side_effect = None
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: "new_password"}
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert mock_config_entry.data[CONF_PASSWORD] == "new_password"
-
-
-async def test_reauth_flow_wrong_account(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_nepviewer: MagicMock,
-) -> None:
-    """Test that reauth is rejected for a different account."""
-    mock_config_entry.add_to_hass(hass)
-    mock_nepviewer.authenticate.return_value = AuthData(
-        {"userInfo": {"uid": "other_uid"}}
-    )
-
-    result = await mock_config_entry.start_reauth_flow(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: "new_password"}
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "wrong_account"
-    assert mock_config_entry.data[CONF_PASSWORD] == "test_password"

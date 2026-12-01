@@ -21,7 +21,6 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.nepviewer.coordinator import SCAN_INTERVAL
-from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -123,13 +122,13 @@ async def test_missing_panel(
     assert hass.states.get(SITE_ENTITY_ID).state == "1500.0"
 
 
-async def test_reauth_started(
+async def test_auth_failed(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_nepviewer: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test that rejected credentials start a reauth flow."""
+    """Test that sensors become unavailable when the credentials are rejected."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -140,8 +139,6 @@ async def test_reauth_started(
     await hass.async_block_till_done()
 
     assert hass.states.get(SITE_ENTITY_ID).state == STATE_UNAVAILABLE
-    (flow,) = hass.config_entries.flow.async_progress()
-    assert flow["context"]["source"] == SOURCE_REAUTH
 
 
 @pytest.mark.parametrize(
