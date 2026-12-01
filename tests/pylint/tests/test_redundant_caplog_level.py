@@ -192,6 +192,29 @@ def test_something(caplog, items):
             "set_level",
             id="loop_else_runs_once",
         ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog):
+    logging.getLogger("homeassistant.components.hue").setLevel(logging.WARNING)
+    logging.getLogger().setLevel(logging.DEBUG)
+    caplog.set_level(logging.DEBUG)
+""",
+            "set_level",
+            id="after_named_logger_or_debug_set_level",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog):
+    caplog.set_level(logging.DEBUG)
+    logging.getLogger().setLevel(logging.WARNING)
+""",
+            "set_level",
+            id="before_root_logger_set_level",
+        ),
     ],
 )
 def test_redundant_debug_level(
@@ -359,6 +382,80 @@ def test_something(caplog, items):
         caplog.set_level(logging.WARNING)
 """,
             id="while_loop_sets_other_level_later",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog):
+    context = caplog.at_level(logging.DEBUG)
+    with context:
+        caplog.set_level(logging.WARNING)
+""",
+            id="stored_at_level_context",
+        ),
+        pytest.param(
+            """
+import contextlib
+import logging
+
+def test_something(caplog):
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(caplog.at_level(logging.DEBUG))
+        caplog.set_level(logging.WARNING)
+""",
+            id="exit_stack_at_level_context",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog):
+    logging.getLogger().setLevel(logging.WARNING)
+    caplog.set_level(logging.DEBUG)
+""",
+            id="after_root_logger_set_level",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog):
+    logging.root.setLevel(logging.WARNING)
+    caplog.set_level(logging.DEBUG)
+""",
+            id="after_logging_root_set_level",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog):
+    logging.disable(logging.INFO)
+    caplog.set_level(logging.DEBUG)
+""",
+            id="after_logging_disable",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog):
+    with caplog.at_level(logging.DEBUG):
+        logging.getLogger().setLevel(logging.WARNING)
+""",
+            id="block_undoes_root_logger_set_level",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog, items):
+    for item in items:
+        caplog.set_level(logging.DEBUG)
+        logging.getLogger().setLevel(logging.WARNING)
+""",
+            id="loop_sets_root_logger_level_later",
         ),
         pytest.param(
             """

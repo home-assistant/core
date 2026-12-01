@@ -1411,17 +1411,22 @@ async def test_something(hass: HomeAssistant, caplog: pytest.LogCaptureFixture):
 Calls with a `logger` argument, or with unpacked arguments, are not
 flagged, as some code sets the level of its own loggers. Other levels, like
 INFO or WARNING, raise the level and are not checked either.
+`caplog.at_level` is only checked when it is used directly in a `with`
+statement, as only then is the block it applies to visible.
 
 Both methods also set the level of the shared capture handler, even with a
-`logger`. A DEBUG call is not flagged when the level may be different at
-that point, which is the case when it:
+`logger`, and set the root logger level and undo `logging.disable`. A DEBUG
+call is not flagged when the level may be different at that point. A
+persistent change to another level is a `caplog.set_level`, a `setLevel` on
+a logger that may be the root logger, or `logging.disable`. The level may be
+different when the DEBUG call:
 
-* follows `caplog.set_level` with another level in the same function,
+* follows a persistent change in the same function,
 * is inside a `with caplog.at_level(...)` block with another level,
-* is in a loop whose body calls `caplog.set_level` with another level,
+* is in a loop whose body makes a persistent change,
 * is in a function nested in one that sets another level, or
-* is a `with caplog.at_level(logging.DEBUG)` block whose body calls
-  `caplog.set_level` with another level, which the block undoes on exit.
+* is a `with caplog.at_level(logging.DEBUG)` block whose body makes a
+  persistent change, which the block undoes on exit.
 
 The checker cannot see what a fixture does to the level. Use a disable
 comment when a fixture raises it. The checker is scoped to test modules.

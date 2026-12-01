@@ -15,18 +15,22 @@ without a ``logger`` argument therefore changes nothing.
 
 Calls that pass a ``logger``, or unpack their arguments, are not checked:
 some code sets the level of its own loggers, so lowering a named logger to
-DEBUG can be needed.
+DEBUG can be needed. ``caplog.at_level`` is only checked when it is used
+directly in a ``with`` statement, as only then is the block visible.
 
 Both methods also set the level of the shared capture handler, even with a
-``logger``. A DEBUG call is therefore not checked either when the level may
-be different at that point, which is the case when it:
+``logger``, and set the root logger level and undo ``logging.disable``. A
+DEBUG call is therefore not checked either when the level may be different
+at that point. A persistent change to another level is a
+``caplog.set_level``, a ``setLevel`` on a logger that may be the root logger,
+or ``logging.disable``. The level may be different when the DEBUG call:
 
-* follows ``caplog.set_level`` with another level in the same function,
+* follows a persistent change in the same function,
 * is inside a ``with caplog.at_level(...)`` block with another level,
-* is in a loop whose body calls ``caplog.set_level`` with another level,
+* is in a loop whose body makes a persistent change,
 * is in a function nested in one that sets another level, or
-* is a ``with caplog.at_level(logging.DEBUG)`` block whose body calls
-  ``caplog.set_level`` with another level, which the block undoes on exit.
+* is a ``with caplog.at_level(logging.DEBUG)`` block whose body makes a
+  persistent change, which the block undoes on exit.
 """
 
 from dataclasses import dataclass
@@ -97,6 +101,44 @@ def _is_debug_level(level: nodes.NodeNG | None) -> bool:
     return isinstance(inferred, nodes.Const) and inferred.value in _DEBUG_LEVELS
 
 
+def _is_named_logger(node: nodes.NodeNG) -> bool:
+    """Return True when *node* is ``logging.getLogger`` with a logger name."""
+    if not (
+        isinstance(node, nodes.Call)
+        and isinstance(node.func, nodes.Attribute)
+        and node.func.attrname == "getLogger"
+        and node.args
+        and isinstance(node.args[0], nodes.Const)
+    ):
+        return False
+    name = node.args[0].value
+    return isinstance(name, str) and name not in ("", "root")
+
+
+def _sets_other_level(call: nodes.Call) -> bool:
+    """Return True when *call* persistently sets a level other than DEBUG.
+
+    That is ``caplog.set_level``, ``setLevel`` on a logger that may be the
+    root logger, or ``logging.disable``.
+    """
+    if (parsed := _parse_level_call(call)) is not None:
+        return parsed.method == "set_level" and not parsed.sets_debug
+    func = call.func
+    if not isinstance(func, nodes.Attribute):
+        return False
+    if func.attrname == "disable":
+        return isinstance(func.expr, nodes.Name) and func.expr.name == "logging"
+    if func.attrname != "setLevel" or _is_named_logger(func.expr):
+        return False
+    level = call.args[0] if call.args else None
+    return not _is_debug_level(level)
+
+
+def _sets_other_level_in(node: nodes.NodeNG) -> bool:
+    """Return True when *node* contains a call that sets another level."""
+    return any(_sets_other_level(call) for call in node.nodes_of_class(nodes.Call))
+
+
 def _level_calls(node: nodes.NodeNG) -> list[tuple[nodes.Call, _LevelCall]]:
     """Return the caplog level calls in *node*, including *node* itself."""
     return [
@@ -136,6 +178,11 @@ class RedundantCaplogLevelChecker(BaseChecker):
         call = _parse_level_call(node)
         if call is None or not call.root_logger or not call.sets_debug:
             return
+        if call.method == "at_level" and not (
+            isinstance(node.parent, nodes.With)
+            and any(item is node for item, _ in node.parent.items)
+        ):
+            return
 
         if (
             self._follows_other_level(node)
@@ -155,27 +202,33 @@ class RedundantCaplogLevelChecker(BaseChecker):
     def _follows_other_level(node: nodes.Call) -> bool:
         """Return True when an earlier call in the function sets another level.
 
-        That is an earlier ``caplog.set_level``, or an enclosing
-        ``with caplog.at_level(...)``, for any logger, as both also set the
+        That is an earlier persistent change, or an enclosing
+        ``with caplog.at_level(...)`` for any logger, as it also sets the
         level of the shared capture handler.
         """
         ancestors = set(node.node_ancestors())
         position = (node.lineno, node.col_offset)
-        for other, parsed in _level_calls(node.frame()):
-            if other is node or parsed.sets_debug:
+        for other in node.frame().nodes_of_class(nodes.Call):
+            if other is node or (other.lineno, other.col_offset) >= position:
                 continue
-            if (other.lineno, other.col_offset) >= position:
-                continue
-            if parsed.method == "set_level" or other.parent in ancestors:
+            if _sets_other_level(other):
+                return True
+            parsed = _parse_level_call(other)
+            if (
+                parsed is not None
+                and parsed.method == "at_level"
+                and not parsed.sets_debug
+                and other.parent in ancestors
+            ):
                 return True
         return False
 
     @staticmethod
     def _loop_sets_other_level(node: nodes.Call) -> bool:
-        """Return True when an enclosing loop body calls ``set_level``.
+        """Return True when an enclosing loop body sets another level.
 
-        A ``set_level`` with another level later in the loop body is still in
-        effect when the next iteration reaches the DEBUG call.
+        A persistent change later in the loop body is still in effect when the
+        next iteration reaches the DEBUG call.
         """
         frame = node.frame()
         child: nodes.NodeNG = node
@@ -185,11 +238,7 @@ class RedundantCaplogLevelChecker(BaseChecker):
             if (
                 isinstance(ancestor, (nodes.For, nodes.While))
                 and child in ancestor.body
-                and any(
-                    parsed.method == "set_level" and not parsed.sets_debug
-                    for statement in ancestor.body
-                    for _, parsed in _level_calls(statement)
-                )
+                and any(_sets_other_level_in(statement) for statement in ancestor.body)
             ):
                 return True
             child = ancestor
@@ -210,25 +259,22 @@ class RedundantCaplogLevelChecker(BaseChecker):
             # The other methods of a class do not run before this one
             if isinstance(frame, nodes.ClassDef):
                 continue
-            if any(not parsed.sets_debug for _, parsed in _level_calls(frame)):
+            if _sets_other_level_in(frame) or any(
+                not parsed.sets_debug for _, parsed in _level_calls(frame)
+            ):
                 return True
         return False
 
     @staticmethod
     def _block_sets_other_level(node: nodes.Call, call: _LevelCall) -> bool:
-        """Return True when a DEBUG block's body calls ``set_level``.
+        """Return True when a DEBUG block's body sets another level.
 
         ``at_level`` restores the level on exit, so without the block a
-        ``set_level`` with another level in its body would stay in effect
-        after it.
+        persistent change in its body would stay in effect after it.
         """
-        if call.method != "at_level" or not isinstance(node.parent, nodes.With):
+        if call.method != "at_level":
             return False
-        return any(
-            parsed.method == "set_level" and not parsed.sets_debug
-            for statement in node.parent.body
-            for _, parsed in _level_calls(statement)
-        )
+        return any(_sets_other_level_in(statement) for statement in node.parent.body)
 
 
 def register(linter: PyLinter) -> None:
