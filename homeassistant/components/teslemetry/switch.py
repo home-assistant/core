@@ -20,8 +20,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import StateType
 
-from . import TeslemetryConfigEntry
-from .const import CHARGE_ON_SOLAR_SWITCH_KEY
+from .const import CHARGE_ON_SOLAR_SWITCH_KEY, STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES
 from .entity import (
     TeslemetryChargeOnSolarEntity,
     TeslemetryEnergyInfoEntity,
@@ -30,7 +29,7 @@ from .entity import (
     TeslemetryVehicleStreamEntity,
 )
 from .helpers import async_set_charge_on_solar, handle_command, handle_vehicle_command
-from .models import TeslemetryEnergyData, TeslemetryVehicleData
+from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 PARALLEL_UPDATES = 0
 
@@ -49,6 +48,7 @@ class TeslemetrySwitchEntityDescription(SwitchEntityDescription):
         Callable[[], None],
     ]
     streaming_firmware: str = "2024.26"
+    supported_fn: Callable[[dict], bool] = lambda _: True
     unique_id: str | None = None
 
 
@@ -114,6 +114,10 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetrySwitchEntityDescription, ...] = (
         off_func=lambda api: api.remote_auto_steering_wheel_heat_climate_request(
             on=False
         ),
+        # Older Model S and X reject the auto steering wheel heat command.
+        supported_fn=lambda data: (
+            data.get("car_type") not in STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES
+        ),
         scopes=[Scope.VEHICLE_CMDS],
     ),
     TeslemetrySwitchEntityDescription(
@@ -167,10 +171,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Teslemetry Switch platform from a config entry."""
 
+    vehicles_metadata = entry.runtime_data.metadata_coordinator.data.get("vehicles", {})
     entities: list[SwitchEntity] = []
 
     for vehicle in entry.runtime_data.vehicles:
         for description in VEHICLE_DESCRIPTIONS:
+            if not description.supported_fn(
+                vehicles_metadata.get(vehicle.vin, {}).get("config", {})
+            ):
+                continue
             if vehicle.poll or not firmware_at_least(
                 vehicle.firmware, description.streaming_firmware
             ):

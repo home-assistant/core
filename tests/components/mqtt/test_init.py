@@ -6,7 +6,6 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from functools import partial
 import json
-import logging
 import time
 from typing import Any, TypedDict
 from unittest.mock import ANY, MagicMock, Mock, mock_open, patch
@@ -36,7 +35,13 @@ from pytest_homeassistant.typing import (
 from homeassistant import core as ha
 from homeassistant.components import binary_sensor, mqtt, sensor
 from homeassistant.components.mqtt import debug_info
-from homeassistant.components.mqtt.const import DOMAIN, MqttService, MqttServiceArgument
+from homeassistant.components.mqtt.client import MQTT
+from homeassistant.components.mqtt.const import (
+    DOMAIN,
+    INVALID_PLATFORM_CONFIG_ISSUE_PREFIX,
+    MqttService,
+    MqttServiceArgument,
+)
 from homeassistant.components.mqtt.models import (
     MessageCallbackType,
     MqttCommandTemplateException,
@@ -48,8 +53,6 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
-    CONF_PORT,
-    CONF_PROTOCOL,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     __version__ as HA_VERSION,
@@ -747,6 +750,34 @@ def test_validate_publish_topic() -> None:
     mqtt.valid_publish_topic("$SYS/")
 
 
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        pytest.param("utf-8", id="utf-8"),
+        pytest.param("UTF8", id="alias"),
+        pytest.param("latin-1", id="latin-1"),
+        pytest.param("", id="raw"),
+    ],
+)
+def test_validate_encoding(encoding: str) -> None:
+    """Test valid payload encodings are passed through."""
+    assert mqtt.util.valid_encoding(encoding) == encoding
+
+
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        pytest.param("unknown-encoding", id="unknown"),
+        pytest.param("rot13", id="not_a_text_encoding"),
+        pytest.param(None, id="none"),
+    ],
+)
+def test_validate_invalid_encoding(encoding: str | None) -> None:
+    """Test invalid payload encodings are rejected."""
+    with pytest.raises(probatio.Invalid):
+        mqtt.util.valid_encoding(encoding)
+
+
 def test_entity_device_info_schema() -> None:
     """Test MQTT entity device info validation."""
     # just identifier
@@ -899,6 +930,30 @@ async def test_receiving_non_utf8_message_gets_logged(
     )
 
 
+async def test_receiving_message_with_unknown_encoding_gets_logged(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    record_calls: MessageCallbackType,
+    recorded_calls: list[ReceiveMessage],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a subscription with an unknown encoding does not block other subscribers."""
+    await mqtt_mock_entry()
+    await mqtt.async_subscribe(hass, "#", record_calls, encoding="unknown-encoding")
+    # A wildcard keeps registration order, so this subscriber is served after "#"
+    await mqtt.async_subscribe(hass, "+", record_calls)
+
+    async_fire_mqtt_message(hass, "test-topic", b"payload")
+
+    await hass.async_block_till_done()
+    assert (
+        "Can't decode payload b'payload' on test-topic with encoding unknown-encoding"
+        in caplog.text
+    )
+    assert len(recorded_calls) == 1
+    assert recorded_calls[0].payload == "payload"
+
+
 async def test_receiving_message_with_non_utf8_topic_gets_logged(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
@@ -1002,6 +1057,174 @@ async def test_reload_entry_with_restored_subscriptions(
     assert recorded_calls[1].payload == "wild-card-payload3"
 
 
+@pytest.mark.parametrize(
+    ("topic", "message_topic"),
+    [
+        pytest.param("test-topic", "test-topic", id="simple"),
+        pytest.param("wild/+/card", "wild/any/card", id="wildcard"),
+    ],
+)
+@patch("homeassistant.components.mqtt.client.INITIAL_SUBSCRIBE_COOLDOWN", 0.0)
+@patch("homeassistant.components.mqtt.client.SUBSCRIBE_COOLDOWN", 0.0)
+@patch("homeassistant.components.mqtt.client.UNSUBSCRIBE_COOLDOWN", 0.0)
+async def test_unsubscribe_after_reload(
+    hass: HomeAssistant,
+    mqtt_client_mock: MqttMockPahoClient,
+    mock_debouncer: asyncio.Event,
+    record_calls: MessageCallbackType,
+    recorded_calls: list[ReceiveMessage],
+    topic: str,
+    message_topic: str,
+) -> None:
+    """Test unsubscribing a subscription that was restored after a reload."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={mqtt.CONF_BROKER: "test-broker"},
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    entry.add_to_hass(hass)
+    hass.config.components.add(DOMAIN)
+    with patch("homeassistant.config.load_yaml_config_file", return_value={}):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+    mock_debouncer.clear()
+    unsub = await mqtt.async_subscribe(hass, topic, record_calls)
+    await mock_debouncer.wait()
+    original_client = hass.data[mqtt.DATA_MQTT].client
+
+    # Reload twice, so the subscription is restored from a restored subscription
+    for _ in range(2):
+        with patch("homeassistant.config.load_yaml_config_file", return_value={}):
+            mock_debouncer.clear()
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            await mock_debouncer.wait()
+
+    # The paho mock does not call on_disconnect when the client disconnects
+    original_client.connected = False
+
+    async_fire_mqtt_message(hass, message_topic, "before-unsub")
+    assert len(recorded_calls) == 1
+
+    mqtt_client_mock.unsubscribe.reset_mock()
+    mock_debouncer.clear()
+    unsub()
+    await mock_debouncer.wait()
+    mqtt_client_mock.unsubscribe.assert_called_once_with([topic])
+
+    async_fire_mqtt_message(hass, message_topic, "after-unsub")
+    assert len(recorded_calls) == 1
+
+    with pytest.raises(HomeAssistantError, match="twice"):
+        unsub()
+
+
+@pytest.mark.parametrize(
+    ("topic", "message_topic"),
+    [
+        pytest.param("test-topic", "test-topic", id="simple"),
+        pytest.param("wild/+/card", "wild/any/card", id="wildcard"),
+    ],
+)
+@pytest.mark.usefixtures("mqtt_client_mock")
+@patch("homeassistant.components.mqtt.client.INITIAL_SUBSCRIBE_COOLDOWN", 0.0)
+@patch("homeassistant.components.mqtt.client.SUBSCRIBE_COOLDOWN", 0.0)
+async def test_unsubscribe_while_entry_unloaded(
+    hass: HomeAssistant,
+    mock_debouncer: asyncio.Event,
+    record_calls: MessageCallbackType,
+    recorded_calls: list[ReceiveMessage],
+    topic: str,
+    message_topic: str,
+) -> None:
+    """Test a subscription removed while the entry is unloaded is not restored."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={mqtt.CONF_BROKER: "test-broker"},
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    entry.add_to_hass(hass)
+    hass.config.components.add(DOMAIN)
+    with patch("homeassistant.config.load_yaml_config_file", return_value={}):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+    mock_debouncer.clear()
+    unsub = await mqtt.async_subscribe(hass, topic, record_calls)
+    await mock_debouncer.wait()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    unsub()
+
+    with patch("homeassistant.config.load_yaml_config_file", return_value={}):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, message_topic, "after-unsub")
+    assert not recorded_calls
+
+
+@pytest.mark.parametrize(
+    ("topic", "message_topic"),
+    [
+        pytest.param("test-topic", "test-topic", id="simple"),
+        pytest.param("wild/+/card", "wild/any/card", id="wildcard"),
+    ],
+)
+@pytest.mark.usefixtures("mqtt_client_mock")
+@patch("homeassistant.components.mqtt.client.INITIAL_SUBSCRIBE_COOLDOWN", 0.0)
+@patch("homeassistant.components.mqtt.client.SUBSCRIBE_COOLDOWN", 0.0)
+async def test_unsubscribe_before_subscriptions_are_restored(
+    hass: HomeAssistant,
+    mock_debouncer: asyncio.Event,
+    record_calls: MessageCallbackType,
+    recorded_calls: list[ReceiveMessage],
+    topic: str,
+    message_topic: str,
+) -> None:
+    """Test unsubscribing while the reloaded client is not started yet."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={mqtt.CONF_BROKER: "test-broker"},
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    entry.add_to_hass(hass)
+    hass.config.components.add(DOMAIN)
+    with patch("homeassistant.config.load_yaml_config_file", return_value={}):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+    mock_debouncer.clear()
+    unsub = await mqtt.async_subscribe(hass, topic, record_calls)
+    await mock_debouncer.wait()
+
+    original_init_client = MQTT.async_init_client
+    init_started = asyncio.Event()
+    resume_init = asyncio.Event()
+
+    async def _paused_init_client(self: MQTT) -> None:
+        init_started.set()
+        await resume_init.wait()
+        await original_init_client(self)
+
+    with (
+        patch("homeassistant.config.load_yaml_config_file", return_value={}),
+        patch.object(MQTT, "async_init_client", _paused_init_client),
+    ):
+        reload_task = hass.async_create_task(
+            hass.config_entries.async_reload(entry.entry_id)
+        )
+        await init_started.wait()
+        # The new client is set, but the saved subscriptions are not restored yet
+        unsub()
+        resume_init.set()
+        assert await reload_task
+        await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, message_topic, "after-unsub")
+    assert not recorded_calls
+
+
 @pytest.mark.usefixtures("mqtt_client_mock")
 async def test_reload_without_entry(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
@@ -1010,8 +1233,7 @@ async def test_reload_without_entry(
     # Setup the MQTT integration without entry
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
-    with caplog.at_level(logging.DEBUG):
-        await hass.services.async_call(DOMAIN, MqttService.RELOAD, {}, blocking=True)
+    await hass.services.async_call(DOMAIN, MqttService.RELOAD, {}, blocking=True)
     assert (
         "Skipped reloading MQTT integration, the MQTT config entry is not enabled"
         in caplog.text
@@ -2012,7 +2234,7 @@ async def test_unload_config_entry(
     """Test unloading the MQTT entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={mqtt.CONF_BROKER: "test-broker", CONF_PROTOCOL: "5"},
+        data={mqtt.CONF_BROKER: "test-broker"},
         version=mqtt.CONFIG_ENTRY_VERSION,
         minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
     )
@@ -2464,6 +2686,51 @@ async def test_reload_config_entry(
     assert state.state is STATE_UNAVAILABLE
 
 
+async def test_reload_config_entry_with_tag_and_device_trigger(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test reloading the entry with a discovered tag and device trigger."""
+    # The tag and device_automation integrations are normally loaded by
+    # default_config, they do not support unloading a forwarded config entry
+    assert await async_setup_component(hass, "tag", {})
+    assert await async_setup_component(hass, "device_automation", {})
+    await mqtt_mock_entry()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    device = {"identifiers": ["0AFFD2"]}
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/tag/0AFFD2/config",
+        json.dumps({"topic": "test-topic/tag_scanned", "device": device}),
+    )
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device_automation/0AFFD2/action/config",
+        json.dumps(
+            {
+                "automation_type": "trigger",
+                "topic": "test-topic/action",
+                "type": "action",
+                "subtype": "click",
+                "device": device,
+            }
+        ),
+    )
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/sensor/0AFFD2/config",
+        json.dumps({"state_topic": "test-topic/sensor", "device": device}),
+    )
+    await hass.async_block_till_done()
+    assert {"tag", "device_automation", "sensor"} <= hass.data[
+        mqtt.DATA_MQTT
+    ].platforms_loaded
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+
 @pytest.mark.parametrize(
     "hass_config",
     [
@@ -2724,128 +2991,6 @@ async def test_yaml_config_with_active_mqtt_config_entry(
     assert issue is None
 
 
-@pytest.mark.parametrize(
-    "mqtt_config_entry_data",
-    [
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-        },
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PORT: 1883,
-        },
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "3.1.1",
-            CONF_PORT: 1883,
-        },
-        {
-            mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "3.1",
-            CONF_PORT: 1883,
-        },
-    ],
-    ids=[
-        "entry_without_protocol_without_port",
-        "entry_without_protocol_with_port",
-        "entry_with_protocol_3.1.1",
-        "entry_with_protocol_3.1",
-    ],
-)
-async def test_mqtt_protocol_successful_migration_to_v5(
-    hass: HomeAssistant,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test the silent MQTT protocol migration is successful."""
-    assert await async_setup_component(hass, "repairs", {})
-
-    events = async_capture_events(hass, ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED)
-
-    with caplog.at_level(logging.INFO):
-        await mqtt_mock_entry()
-        assert len(events) == 0
-        assert (
-            "The MQTT protocol version was successfully updated to version 5"
-            in caplog.text
-        )
-        entry = hass.config_entries.async_entries(DOMAIN)[0]
-        assert entry.data[mqtt.CONF_PROTOCOL] == mqtt.PROTOCOL_5
-
-
-@pytest.mark.parametrize("mock_v5_protocol_check", [False])
-@pytest.mark.parametrize(
-    ("mqtt_config_entry_data", "current_protocol"),
-    [
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-            },
-            "3.1.1",
-        ),
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PORT: 1883,
-            },
-            "3.1.1",
-        ),
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "3.1.1",
-                CONF_PORT: 1883,
-            },
-            "3.1.1",
-        ),
-        (
-            {
-                mqtt.CONF_BROKER: "mock-broker",
-                CONF_PROTOCOL: "3.1",
-                CONF_PORT: 1883,
-            },
-            "3.1",
-        ),
-    ],
-    ids=[
-        "entry_without_protocol_without_port",
-        "entry_without_protocol_with_port",
-        "entry_with_protocol_3.1.1",
-        "entry_with_protocol_3.1",
-    ],
-)
-async def test_mqtt_protocol_failed_migration_to_v5(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mqtt_mock_entry: MqttMockHAClientGenerator,
-    caplog: pytest.LogCaptureFixture,
-    current_protocol: str,
-) -> None:
-    """Test failed silent MQTT protocol migration creates a repair issue."""
-    assert await async_setup_component(hass, "repairs", {})
-
-    events = async_capture_events(hass, ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED)
-
-    await mqtt_mock_entry()
-    assert len(events) == 1
-    assert events[0].data["issue_id"] == "protocol_5_migration"
-
-    assert len(issue_registry.issues) == 1
-    issue = issue_registry.async_get_issue(DOMAIN, "protocol_5_migration")
-    assert issue is not None
-    assert issue.translation_key == "protocol_5_migration"
-    assert issue.translation_placeholders == {
-        "broker": "mock-broker",
-        "protocol": current_protocol,
-    }
-    assert (
-        "The MQTT protocol version was successfully updated to version 5"
-        not in caplog.text
-    )
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert entry.data.get(mqtt.CONF_PROTOCOL, mqtt.PROTOCOL_311) == current_protocol
-
-
 INVALID_SENSOR_1 = {
     "name": "test_1",
     "state_topic": "test-topic",
@@ -3013,3 +3158,57 @@ async def test_invalid_platform_config_issues_on_entry_disable_or_remove(
     assert {
         key: issue.dismissed_version for key, issue in issue_registry.issues.items()
     } == expected_dismissed_versions
+
+
+async def _reload_config_entry(hass: HomeAssistant) -> None:
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def _call_reload_service(hass: HomeAssistant) -> None:
+    await hass.services.async_call(DOMAIN, MqttService.RELOAD, {}, blocking=True)
+
+
+@pytest.mark.parametrize("hass_config", [{DOMAIN: {"sensor": VALID_SENSOR_2}}])
+@pytest.mark.parametrize(
+    "reload",
+    [
+        pytest.param(_reload_config_entry, id="entry_reload"),
+        pytest.param(_call_reload_service, id="reload_service"),
+    ],
+)
+async def test_yaml_issue_prefixes_are_refreshed(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+    reload: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+) -> None:
+    """Test issues with a YAML issue prefix are deleted when a reload does not re-create them."""
+    await mqtt_mock_entry()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    _create_other_mqtt_issue(hass)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "test_yaml_issue_stale",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="subentry_migration_yaml",
+        translation_placeholders={"name": "test"},
+    )
+
+    with (
+        patch(
+            "homeassistant.components.mqtt.util.YAML_ISSUE_PREFIXES",
+            (INVALID_PLATFORM_CONFIG_ISSUE_PREFIX, "test_yaml_issue_"),
+        ),
+        patch(
+            "homeassistant.config.load_yaml_config_file",
+            return_value={DOMAIN: {"sensor": [VALID_SENSOR_2]}},
+        ),
+    ):
+        await reload(hass)
+        await hass.async_block_till_done()
+
+    assert set(issue_registry.issues) == {(DOMAIN, OTHER_ISSUE_ID)}

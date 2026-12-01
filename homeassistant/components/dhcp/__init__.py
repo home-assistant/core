@@ -23,12 +23,11 @@ from cached_ipaddress import cached_ip_addresses
 from homeassistant import config_entries
 from homeassistant.components import network
 from homeassistant.components.device_tracker import (
-    ATTR_HOST_NAME,
-    ATTR_IP,
-    ATTR_MAC,
-    ATTR_SOURCE_TYPE,
     CONNECTED_DEVICE_REGISTERED,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
+    ConnectedDeviceData,
+    DeviceTrackerEntityStateAttribute,
+    ScannerEntityStateAttribute,
     SourceType,
 )
 from homeassistant.const import (
@@ -372,12 +371,15 @@ class DeviceTrackerWatcher(WatcherBase):
 
         attributes = state.attributes
 
-        if attributes.get(ATTR_SOURCE_TYPE) != SourceType.ROUTER:
+        if (
+            attributes.get(DeviceTrackerEntityStateAttribute.SOURCE_TYPE)
+            != SourceType.ROUTER
+        ):
             return
 
-        ip_address = attributes.get(ATTR_IP)
-        hostname = attributes.get(ATTR_HOST_NAME, "")
-        mac_address = attributes.get(ATTR_MAC)
+        ip_address = attributes.get(ScannerEntityStateAttribute.IP)
+        hostname = attributes.get(ScannerEntityStateAttribute.HOST_NAME, "")
+        mac_address = attributes.get(ScannerEntityStateAttribute.MAC)
 
         if ip_address is None or mac_address is None:
             return
@@ -396,11 +398,11 @@ class DeviceTrackerRegisteredWatcher(WatcherBase):
         )
 
     @callback
-    def _async_process_device_data(self, data: dict[str, str | None]) -> None:
+    def _async_process_device_data(self, data: ConnectedDeviceData) -> None:
         """Process a device tracker state."""
-        ip_address = data[ATTR_IP]
-        hostname = data[ATTR_HOST_NAME] or ""
-        mac_address = data[ATTR_MAC]
+        ip_address = data.ip
+        hostname = data.host_name or ""
+        mac_address = data.mac
 
         if ip_address is None or mac_address is None:
             return

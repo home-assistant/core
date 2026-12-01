@@ -54,6 +54,8 @@ from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+ALL_SERVICE_TIERS = ["auto", "flex", "default", "priority", "ultrafast"]
+
 
 async def test_form(hass: HomeAssistant) -> None:
     """Test we get the form."""
@@ -512,6 +514,13 @@ async def test_subentry_reasoning_summary_default_sanitized_on_model_switch(
 @pytest.mark.parametrize(
     ("model", "service_tier_options"),
     [
+        pytest.param("gpt-6.2-astra", ALL_SERVICE_TIERS, id="gpt-6.2-astra"),
+        pytest.param("gpt-6.2-sol", ALL_SERVICE_TIERS, id="gpt-6.2-sol"),
+        pytest.param("gpt-6-astra", ALL_SERVICE_TIERS, id="gpt-6-astra"),
+        pytest.param("gpt-6.1-sol", ALL_SERVICE_TIERS, id="gpt-6.1-sol"),
+        pytest.param(
+            "gpt-6.1-terra", ["auto", "flex", "default", "priority"], id="terra"
+        ),
         ("gpt-5.6", ["auto", "flex", "default", "priority"]),
         ("gpt-5.5", ["auto", "flex", "default", "priority"]),
         ("gpt-5.4", ["auto", "flex", "default", "priority"]),
@@ -538,12 +547,12 @@ async def test_subentry_reasoning_summary_default_sanitized_on_model_switch(
         ("o3-mini", []),
     ],
 )
+@pytest.mark.usefixtures("mock_init_component")
 async def test_subentry_service_tier_list(
     hass: HomeAssistant,
-    mock_config_entry,
-    mock_init_component,
-    model,
-    service_tier_options,
+    mock_config_entry: MockConfigEntry,
+    model: str,
+    service_tier_options: list[str],
 ) -> None:
     """Test the list of service tier options."""
     subentry = next(iter(mock_config_entry.subentries.values()))
@@ -629,20 +638,31 @@ async def test_subentry_unsupported_reasoning_effort(
 @pytest.mark.parametrize(
     ("side_effect", "error"),
     [
-        (APIConnectionError(request=None), "cannot_connect"),
+        (
+            APIConnectionError(
+                request=httpx2.Request("GET", "https://api.openai.com/v1/models")
+            ),
+            "cannot_connect",
+        ),
         (
             AuthenticationError(
-                response=httpx2.Response(status_code=None, request=""),
+                response=httpx2.Response(
+                    401,
+                    request=httpx2.Request("GET", "https://api.openai.com/v1/models"),
+                ),
                 body=None,
-                message=None,
+                message="Invalid API key",
             ),
             "invalid_auth",
         ),
         (
             BadRequestError(
-                response=httpx2.Response(status_code=None, request=""),
+                response=httpx2.Response(
+                    400,
+                    request=httpx2.Request("GET", "https://api.openai.com/v1/models"),
+                ),
                 body=None,
-                message=None,
+                message="Bad request",
             ),
             "unknown",
         ),
@@ -793,6 +813,10 @@ async def test_form_invalid_auth(
                 CONF_TOP_P: RECOMMENDED_TOP_P,
                 CONF_MAX_TOKENS: RECOMMENDED_MAX_TOKENS,
                 CONF_STORE_RESPONSES: False,
+                CONF_REASONING_EFFORT: "low",
+                CONF_REASONING_SUMMARY: RECOMMENDED_REASONING_SUMMARY,
+                CONF_PRO_MODE: False,
+                CONF_VERBOSITY: "medium",
                 CONF_SERVICE_TIER: "auto",
                 CONF_WEB_SEARCH: True,
                 CONF_WEB_SEARCH_CONTEXT_SIZE: "low",
@@ -1133,6 +1157,7 @@ async def test_form_invalid_auth(
                     CONF_REASONING_SUMMARY: "detailed",
                     CONF_PRO_MODE: True,
                     CONF_VERBOSITY: "low",
+                    CONF_SERVICE_TIER: "ultrafast",
                 },
             ),
             {
@@ -1147,7 +1172,7 @@ async def test_form_invalid_auth(
                 CONF_REASONING_SUMMARY: "detailed",
                 CONF_PRO_MODE: True,
                 CONF_VERBOSITY: "low",
-                CONF_SERVICE_TIER: "auto",
+                CONF_SERVICE_TIER: "ultrafast",
                 CONF_WEB_SEARCH: False,
                 CONF_WEB_SEARCH_CONTEXT_SIZE: "medium",
                 CONF_WEB_SEARCH_USER_LOCATION: False,
@@ -1311,6 +1336,10 @@ async def test_subentry_web_search_user_location(
         CONF_WEB_SEARCH_TIMEZONE: "America/Los_Angeles",
         CONF_WEB_SEARCH_INLINE_CITATIONS: False,
         CONF_CODE_INTERPRETER: False,
+        CONF_REASONING_EFFORT: "low",
+        CONF_REASONING_SUMMARY: RECOMMENDED_REASONING_SUMMARY,
+        CONF_PRO_MODE: False,
+        CONF_VERBOSITY: "medium",
     }
 
 
@@ -1375,7 +1404,17 @@ async def test_ai_task_subentry_not_loaded(
 @pytest.mark.parametrize(
     ("image_options", "image_model"),
     [
-        ({}, "gpt-image-2.5-flare"),
+        ({}, "gpt-image-2.6-flare"),
+        pytest.param(
+            {CONF_IMAGE_MODEL: "gpt-image-2.6-sunburst"},
+            "gpt-image-2.6-sunburst",
+            id="gpt-image-2.6-sunburst",
+        ),
+        pytest.param(
+            {CONF_IMAGE_MODEL: "gpt-image-2.6-flare"},
+            "gpt-image-2.6-flare",
+            id="gpt-image-2.6-flare",
+        ),
         (
             {CONF_IMAGE_MODEL: "gpt-image-2.5-sunburst"},
             "gpt-image-2.5-sunburst",
@@ -1778,9 +1817,11 @@ async def test_reconfigure_invalid_auth(
         "homeassistant.components.openai_conversation.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         side_effect=AuthenticationError(
-            response=httpx2.Response(status_code=None, request=""),
+            response=httpx2.Response(
+                401, request=httpx2.Request("GET", "https://api.openai.com/v1/models")
+            ),
             body=None,
-            message=None,
+            message="Invalid API key",
         ),
     ):
         result = await hass.config_entries.flow.async_configure(

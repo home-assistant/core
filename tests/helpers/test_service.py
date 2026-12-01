@@ -146,6 +146,7 @@ def floor_area_mock(hass: HomeAssistant) -> None:
         picture=None,
         temperature_entity_id=None,
         humidity_entity_id=None,
+        occupancy_entity_id=None,
     )
     area_in_floor_a = ar.AreaEntry(
         id="area-a",
@@ -156,6 +157,7 @@ def floor_area_mock(hass: HomeAssistant) -> None:
         picture=None,
         temperature_entity_id=None,
         humidity_entity_id=None,
+        occupancy_entity_id=None,
     )
     mock_area_registry(
         hass,
@@ -320,6 +322,7 @@ def label_mock(hass: HomeAssistant) -> None:
         picture=None,
         temperature_entity_id=None,
         humidity_entity_id=None,
+        occupancy_entity_id=None,
     )
     area_without_labels = ar.AreaEntry(
         id="area-no-labels",
@@ -331,6 +334,7 @@ def label_mock(hass: HomeAssistant) -> None:
         picture=None,
         temperature_entity_id=None,
         humidity_entity_id=None,
+        occupancy_entity_id=None,
     )
     mock_area_registry(
         hass,
@@ -2023,6 +2027,41 @@ async def test_service_call_exclude_invalid(
         )
 
 
+@pytest.mark.parametrize(
+    ("data", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            "{{ 100 }}",
+            "service_data_template_not_dict",
+            None,
+            id="not_dict",
+        ),
+        pytest.param(
+            {"value": "{{ 1 / 0 }}"},
+            "service_data_template_error",
+            {"error": "ZeroDivisionError: division by zero"},
+            id="render_error",
+        ),
+    ],
+)
+async def test_service_call_data_template_error(
+    hass: HomeAssistant,
+    data: dict[str, Any] | str,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
+) -> None:
+    """Test errors rendering the service data are translated."""
+    with pytest.raises(exceptions.HomeAssistantError) as err:
+        service.async_prepare_call_from_config(
+            hass,
+            {"action": "test_domain.test_service", "data": data},
+            validate_config=True,
+        )
+    assert err.value.translation_domain == "homeassistant"
+    assert err.value.translation_key == translation_key
+    assert err.value.translation_placeholders == translation_placeholders
+
+
 async def test_call_single_entity_uses_parallel_updates(
     hass: HomeAssistant,
     mock_entities: dict[str, MockEntity],
@@ -2841,6 +2880,49 @@ async def test_async_extract_config_entry_ids(hass: HomeAssistant) -> None:
     )
 
     assert await service.async_extract_config_entry_ids(call) == {"abc"}
+
+
+@pytest.mark.parametrize(
+    "cancelled_caller",
+    [pytest.param(0, id="active"), pytest.param(1, id="waiting")],
+)
+async def test_reload_service_helper_cancellation(
+    hass: HomeAssistant, cancelled_caller: int
+) -> None:
+    """Cancelling active or waiting callers preserves serialized reloads."""
+    finish = asyncio.Event()
+    reloaded: list[str] = []
+
+    async def reload_service_handler(service_call: ServiceCall) -> None:
+        await finish.wait()
+        reloaded.append(service_call.data["target"])
+
+    handler = AsyncMock(side_effect=reload_service_handler)
+    reloader = service.ReloadServiceHelper(handler, lambda call: {call.data["target"]})
+    callers = [
+        hass.async_create_task(
+            reloader.execute_service(
+                ServiceCall(hass, "test", "reload", {"target": target})
+            ),
+            eager_start=True,
+        )
+        for target in ("first", "second")
+    ]
+    callers[cancelled_caller].cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await callers[cancelled_caller]
+
+    assert handler.await_count == 1
+    assert not reloaded
+    finish.set()
+    await asyncio.gather(*callers, return_exceptions=True)
+    await hass.async_block_till_done()
+    assert reloaded == ["first", "second"]
+
+    await reloader.execute_service(
+        ServiceCall(hass, "test", "reload", {"target": "third"})
+    )
+    assert reloaded == ["first", "second", "third"]
 
 
 async def test_reload_service_helper(hass: HomeAssistant) -> None:
