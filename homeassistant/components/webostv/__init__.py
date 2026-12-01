@@ -1,8 +1,10 @@
 """The LG webOS TV integration."""
 
+from urllib.parse import urlparse
+
 from aiowebostv import WebOsClient
 
-from homeassistant.components import notify as hass_notify
+from homeassistant.components import notify as hass_notify, ssdp
 from homeassistant.const import (
     ATTR_CONFIG_ENTRY_ID,
     CONF_CLIENT_SECRET,
@@ -11,9 +13,10 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, discovery
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, PLATFORMS
@@ -39,6 +42,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> N
     entry.runtime_data = coordinator = WebOsTvDataUpdateCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
     await client.register_state_update_callback(coordinator.async_handle_update)
+
+    @callback
+    def _async_ssdp_update(
+        discovery_info: SsdpServiceInfo, change: ssdp.SsdpChange
+    ) -> None:
+        """Update the host when the TV announces a new address."""
+        if change is ssdp.SsdpChange.BYEBYE or not discovery_info.ssdp_location:
+            return
+        host = urlparse(discovery_info.ssdp_location).hostname
+        if not host or host == entry.data[CONF_HOST]:
+            return
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_HOST: host}
+        )
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    # Match on the UDN, as the discovery flow only sees the location change
+    # if the TV first announces it for the webOS service type.
+    entry.async_on_unload(
+        await ssdp.async_register_callback(
+            hass, _async_ssdp_update, {"_udn": f"uuid:{entry.unique_id}"}
+        )
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

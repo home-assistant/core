@@ -1,15 +1,32 @@
 """The tests for the LG webOS TV platform."""
 
+from unittest.mock import MagicMock
+
 from aiowebostv import WebOsTvPairError
+import pytest
 
 from homeassistant.components.media_player import ATTR_INPUT_SOURCE_LIST
+from homeassistant.components.ssdp import SsdpChange
 from homeassistant.components.webostv.const import CONF_SOURCES, DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_CLIENT_SECRET, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_CLIENT_SECRET, CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_UDN, SsdpServiceInfo
 
 from . import setup_webostv
-from .const import ENTITY_ID
+from .const import ENTITY_ID, FAKE_UUID, HOST
+
+NEW_HOST = "1.2.3.5"
+
+
+def _ssdp_info(location: str | None) -> SsdpServiceInfo:
+    """Return SSDP discovery info for the TV."""
+    return SsdpServiceInfo(
+        ssdp_usn=f"uuid:{FAKE_UUID}::upnp:rootdevice",
+        ssdp_st="upnp:rootdevice",
+        ssdp_location=location,
+        upnp={ATTR_UPNP_UDN: f"uuid:{FAKE_UUID}"},
+    )
 
 
 async def test_reauth_setup_entry(hass: HomeAssistant, client) -> None:
@@ -77,3 +94,58 @@ async def test_disconnect_on_stop(hass: HomeAssistant, client) -> None:
     assert client.disconnect.call_count == 1
     assert client.clear_state_update_callbacks.call_count == 1
     assert config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("change", [SsdpChange.ALIVE, SsdpChange.UPDATE])
+async def test_ssdp_host_update(
+    hass: HomeAssistant,
+    client: MagicMock,
+    ssdp_scanner_mock: MagicMock,
+    change: SsdpChange,
+) -> None:
+    """Test the host is updated and the entry reloaded on a new SSDP location."""
+    entry = await setup_webostv(hass)
+
+    register_callback = ssdp_scanner_mock.async_register_callback
+    register_callback.assert_awaited_once()
+    assert register_callback.call_args.args[1] == {"_udn": f"uuid:{FAKE_UUID}"}
+
+    register_callback.call_args.args[0].target(
+        _ssdp_info(f"http://{NEW_HOST}:1026/"), change
+    )
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_HOST] == NEW_HOST
+    assert client.disconnect.call_count == 1
+    # Reload registered a new callback and unregistered the old one
+    assert register_callback.await_count == 2
+    assert register_callback.return_value.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("location", "change"),
+    [
+        pytest.param(f"http://{HOST}:1026/", SsdpChange.ALIVE, id="same_host"),
+        pytest.param(f"http://{NEW_HOST}:1026/", SsdpChange.BYEBYE, id="byebye"),
+        pytest.param(None, SsdpChange.ALIVE, id="no_location"),
+    ],
+)
+async def test_ssdp_host_not_updated(
+    hass: HomeAssistant,
+    client: MagicMock,
+    ssdp_scanner_mock: MagicMock,
+    location: str | None,
+    change: SsdpChange,
+) -> None:
+    """Test SSDP messages that must not update the host."""
+    entry = await setup_webostv(hass)
+
+    register_callback = ssdp_scanner_mock.async_register_callback
+    register_callback.call_args.args[0].target(_ssdp_info(location), change)
+    await hass.async_block_till_done()
+
+    assert entry.data[CONF_HOST] == HOST
+    assert client.disconnect.call_count == 0
+    assert register_callback.await_count == 1
+    assert register_callback.return_value.call_count == 0
