@@ -1,14 +1,21 @@
 """Test wake word audio from satellites in Assist pipelines."""
 
 from collections.abc import AsyncGenerator, AsyncIterable
+from pathlib import Path
 from unittest.mock import patch
+import wave
 
 import pytest
 
 from homeassistant.components import assist_pipeline, stt, tts
 from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
-from homeassistant.components.assist_pipeline.const import MS_PER_CHUNK
+from homeassistant.components.assist_pipeline.const import (
+    CONF_DEBUG_RECORDING_DIR,
+    DOMAIN,
+    MS_PER_CHUNK,
+)
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.setup import async_setup_component
 
 from .conftest import MockSTTProviderEntity, make_10ms_chunk
 
@@ -196,3 +203,32 @@ async def test_wake_word_audio_timestamps(
     assert [
         event.data for event in events if event.type is PipelineEventType.STT_VAD_END
     ] == [{"timestamp": 2 * MS_PER_CHUNK}]
+
+
+@pytest.mark.usefixtures("init_supporting_components", "mock_stt_provider_entity")
+async def test_wake_word_audio_debug_recording(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test the wake word audio is saved to its own debug recording."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {CONF_DEBUG_RECORDING_DIR: str(tmp_path)}}
+    )
+
+    await _async_run_pipeline(
+        hass, _audio_stream(WAKE, WORD, COMMAND), 2 * MS_PER_CHUNK
+    )
+    await hass.async_block_till_done()
+
+    # <debug_recording_dir>/<pipeline name>/<run id>/<file>
+    run_dirs = [run_dir for p in tmp_path.iterdir() for run_dir in p.iterdir()]
+    assert len(run_dirs) == 1
+    files = {path.name: path for path in run_dirs[0].iterdir()}
+    wake_name = "00_wake-okay_nabu.wav"
+    stt_names = [name for name in files if name.startswith("01_stt-")]
+    assert wake_name in files
+    assert len(stt_names) == 1
+
+    with wave.open(str(files[wake_name]), "rb") as wake_wav:
+        assert wake_wav.readframes(wake_wav.getnframes()) == WAKE + WORD
+    with wave.open(str(files[stt_names[0]]), "rb") as stt_wav:
+        assert stt_wav.readframes(stt_wav.getnframes()) == COMMAND

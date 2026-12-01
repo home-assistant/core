@@ -29,6 +29,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     intent,
 )
+from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
 from .audio_enhancer import AudioEnhancer, EnhancedAudioChunk, MicroVadSpeexEnhancer
@@ -77,17 +78,30 @@ RUN_COMMAND_TIMEOUT_MS = 15_000
 """The segmenter's cap, kept while a run says where the command ends."""
 
 
-async def _skip_audio(
+async def _take_audio(
     audio_stream: AsyncIterable[bytes], num_bytes: int
-) -> AsyncGenerator[bytes]:
-    """Yield the audio after the first num_bytes."""
-    async for chunk in audio_stream:
-        if num_bytes > 0:
-            skipped = min(num_bytes, len(chunk))
-            chunk = chunk[skipped:]
-            num_bytes -= skipped
-        if chunk:
-            yield chunk
+) -> tuple[bytes, AsyncIterable[bytes]]:
+    """Read the first num_bytes of a stream now; return them and the rest."""
+    stream = aiter(audio_stream)
+    taken = bytearray()
+    rest = b""
+    while len(taken) < num_bytes:
+        try:
+            chunk = await anext(stream)
+        except StopAsyncIteration:
+            break
+        needed = num_bytes - len(taken)
+        taken += chunk[:needed]
+        rest = chunk[needed:]
+
+    async def _rest_of_stream() -> AsyncGenerator[bytes]:
+        if rest:
+            yield rest
+        async for chunk in stream:
+            if chunk:
+                yield chunk
+
+    return bytes(taken), _rest_of_stream()
 
 
 @callback
@@ -1297,9 +1311,16 @@ class _DefaultPipelineProcessor:
             if wake_word_audio_ms is not None:
                 # Whole chunks only, since the partial chunk at the end is dropped
                 skipped_ms = (wake_word_audio_ms // MS_PER_CHUNK) * MS_PER_CHUNK
-                stt_stream = _skip_audio(
+                # Read the wake word audio now, so it is captured (and saved to
+                # its own debug recording) as when the pipeline detects the
+                # wake word itself
+                wake_word_audio, stt_stream = await _take_audio(
                     stt_stream, skipped_ms * BYTES_PER_CHUNK // MS_PER_CHUNK
                 )
+                self.host.start_debug_recording(
+                    f"00_wake-{slugify(request.wake_word_phrase or 'satellite')}"
+                )
+                self.host.capture_audio(wake_word_audio)
 
         if stt_stream is not None:
             # Timestamps count from the start of the stream, as when the
