@@ -103,6 +103,8 @@ def hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
     """
     if (manager := hass.data.get(DATA_UBUS)) is None:
         manager = hass.data[DATA_UBUS] = HubLifecycleManager(hass)
+        # So the constructor doesn't add the listener.
+        manager.activate()
     return manager
 
 
@@ -122,8 +124,14 @@ class HubLifecycleManager:
         self._hub_entry_id: str | None = None
         self._merging: set[str] = set()
         self._retry_tasks: set[asyncio.Task[None]] = set()
+
+    def activate(self) -> None:
+        """Start the actual lifecycle of the manager.
+
+        When the manager begins to be used, call this once.
+        """
         # A pending consolidation retry must not hold up the stop.
-        hass.bus.async_listen_once(
+        self._hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, self._async_cancel_consolidation_retries
         )
 
