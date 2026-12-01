@@ -1526,6 +1526,85 @@ async def test_options_climate_sections(hass: HomeAssistant) -> None:
     assert state.attributes["min_temp"] == 7.0
 
 
+async def test_options_climate_temperature_limits_migrated(
+    hass: HomeAssistant,
+) -> None:
+    """Test v2 climate temperature limits move to the temperature section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "climate",
+            "hvac_modes": "{{ ['off', 'heat'] }}",
+            "set_hvac_mode": [],
+            "additional_options": {
+                "availability": "{{ True }}",
+                "min_temperature": 5.0,
+                "max_temperature": 30.0,
+            },
+        },
+        title="My template",
+        version=2,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (config_entry.version, config_entry.minor_version) == (3, 1)
+    state = hass.states.get("climate.my_template")
+    assert state.attributes["min_temp"] == 5.0
+    assert state.attributes["max_temp"] == 30.0
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    temperature_section = result["data_schema"].schema["temperature_options"]
+    additional_section = result["data_schema"].schema["additional_options"]
+    assert (
+        get_schema_suggested_value(temperature_section.schema.schema, "min_temperature")
+        == 5.0
+    )
+    assert (
+        get_schema_suggested_value(temperature_section.schema.schema, "max_temperature")
+        == 30.0
+    )
+    assert (
+        get_schema_suggested_value(additional_section.schema.schema, "availability")
+        == "{{ True }}"
+    )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "hvac_mode_options": {
+                "hvac_modes": "{{ ['off', 'heat'] }}",
+                "set_hvac_mode": [],
+            },
+            "temperature_options": {
+                "min_temperature": 5.0,
+                "max_temperature": 25.0,
+            },
+            "additional_options": {"availability": "{{ True }}"},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "climate",
+        "hvac_modes": "{{ ['off', 'heat'] }}",
+        "set_hvac_mode": [],
+        "availability": "{{ True }}",
+        "min_temperature": 5.0,
+        "max_temperature": 25.0,
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("climate.my_template")
+    assert state.attributes["min_temp"] == 5.0
+    assert state.attributes["max_temp"] == 25.0
+
+
 LIGHT_OPTIONS = {
     "name": "My template",
     "template_type": "light",
