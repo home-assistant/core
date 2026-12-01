@@ -374,7 +374,7 @@ aiolyric==2.2.1
 aiomealie==2.1.5
 
 # homeassistant.components.melcloud_home
-aiomelcloudhome==0.3.2
+aiomelcloudhome==0.3.3
 
 # homeassistant.components.modern_forms
 aiomodernforms==0.3.1
@@ -862,7 +862,7 @@ cookidoo-api==0.18.4
 
 # homeassistant.components.backup
 # homeassistant.components.utility_meter
-cronsim==2.8
+cronsim==2.9
 
 # homeassistant.components.data_grand_lyon
 data-grand-lyon-ha==0.9.0
@@ -2513,7 +2513,7 @@ pymeteoclimatic==0.1.1
 pymicro-vad==1.0.1
 
 # homeassistant.components.miele
-pymiele==0.6.3
+pymiele==0.6.4
 
 # homeassistant.components.xiaomi_tv
 pymitv==1.4.3
@@ -3198,7 +3198,7 @@ simplisafe-python==2026.09.0
 sisyphus-control==3.1.4
 
 # homeassistant.components.skoda
-skoda-public-api==1.4.0
+skoda-public-api==1.5.0
 
 # homeassistant.components.sky_remote
 skyboxremote==0.0.6
