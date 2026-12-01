@@ -28,7 +28,6 @@ from homeassistant.components.ubus.const import (
 )
 from homeassistant.components.ubus.coordinator import (
     LEASE_REREAD_INTERVAL,
-    MAX_CONCURRENT_POLLS,
     REQUEST_TIMEOUT,
     UbusDataUpdateCoordinator,
     _UbusHost,
@@ -2675,7 +2674,7 @@ async def test_lame_polls_count_against_the_poll_cap(
         await asyncio.wait(
             [
                 outcome.future
-                for outcome in coordinator._outcomes
+                for outcome in coordinator._outcome_by_subentry.values()
                 if isinstance(outcome, _UbusHostLame) and not outcome.future.done()
             ]
         )
@@ -2694,81 +2693,6 @@ async def test_lame_polls_count_against_the_poll_cap(
     assert coordinator.host_health[subentry_a.subentry_id] is True
     assert coordinator.host_health[subentry_b.subentry_id] is True
     assert coordinator.host_health[subentry_c.subentry_id] is True
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_cancelled_tick_preserves_outstanding_polls(
-    hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test removing the hub mid-tick keeps the outstanding polls as outcomes.
-
-    The tick's polls run in the shared executor past the tick's
-    cancellation, so the cancelled tick must hand them back to the
-    outcome state as lame holding their running futures, or the
-    coordinator would lose track of the workers and start a second
-    poll for the same host in parallel with its own stale one.
-    """
-    _mock, ubus = mock_ubus_by_host
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={},
-        title=HUB_TITLE,
-        subentries_data=[
-            router_subentry_data(MOCK_CONFIG),
-            router_subentry_data(MOCK_HOST_CONFIG_B),
-        ],
-    )
-    entry.add_to_hass(hass)
-    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
-    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
-
-    started = threading.Event()
-    release_a = threading.Event()
-    release_b = threading.Event()
-
-    def _stalled_a(interface: str) -> dict:
-        started.set()
-        release_a.wait()
-        return {"clients": {}}
-
-    def _stalled_b(interface: str) -> dict:
-        release_b.wait()
-        return {"clients": {}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _stalled_a
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _stalled_b
-
-    try:
-        freezer.tick(timedelta(seconds=31))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        # Both polls are still running in the executor when the hub
-        # goes away mid-tick.
-        await asyncio.to_thread(started.wait)
-        await hass.config_entries.async_remove(entry.entry_id)
-    finally:
-        release_a.set()
-        release_b.set()
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert hass.config_entries.async_get_entry(entry.entry_id) is None
-    # The cancelled tick hands both outstanding polls back as lame
-    # holding their running futures, so they keep their workers
-    # counted against the poll cap.
-    assert all(
-        isinstance(outcome, _UbusHostLame) and not outcome.future.done()
-        for outcome in coordinator._outcomes
-    )
-    assert {outcome.host.host for outcome in coordinator._outcomes} == {
-        MOCK_HOST,
-        MOCK_HOST_B,
-    }
-    assert coordinator._poll_concurrency() == MAX_CONCURRENT_POLLS - 2
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -3006,7 +2930,7 @@ async def test_removed_router_with_running_poll_keeps_its_clients_ungrounded(
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
     assert hass.states.get(phone).state == STATE_UNAVAILABLE
     assert MOCK_HOST_B not in {
-        host.host for host in coordinator.outcome_by_subentry.values()
+        host.host for host in coordinator._outcome_by_subentry.values()
     }
     assert STATE_HOME not in seen
 

@@ -604,8 +604,16 @@ class HubLifecycleManager:
                 ),
             },
             data={
-                **{f"kept {key}": kept.data.get(key) for key in differing},
-                **{f"discarded {key}": duplicate_data.get(key) for key in differing},
+                **{
+                    f"kept {key}": kept.data.get(key)
+                    for key in differing
+                    if key != CONF_PASSWORD
+                },
+                **{
+                    f"discarded {key}": duplicate_data.get(key)
+                    for key in differing
+                    if key != CONF_PASSWORD
+                },
             },
         )
 

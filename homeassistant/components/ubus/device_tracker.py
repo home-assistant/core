@@ -45,7 +45,7 @@ from .const import (
     DOMAIN,
     SIGNAL_CLIENTS_UPDATED,
 )
-from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator
+from .coordinator import ClientPresence, UbusConfigEntry, UbusDataUpdateCoordinator
 from .hub import _async_trackers_for_entry
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
@@ -127,14 +127,19 @@ def _async_rename_devices(
     A scoped signal names the clients whose hostname can have changed;
     the rest are left alone.
     """
-    data = coordinator.data_or_none or {}
+    presence = coordinator.data_or_none
+    if presence is None:
+        return
+    macs: set[str] | ClientPresence
     if changed is not None:
-        data = {mac: stamp for mac, stamp in data.items() if mac in changed}
-    for mac in data:
-        if not coordinator.has_reportable_stamp(mac):
+        macs = {mac for mac in presence if mac in changed}
+    else:
+        macs = presence
+    for mac in macs:
+        if not presence.has_reportable_stamp(mac, coordinator.consider_home()):
             continue
         if (
-            (hostname := coordinator.known_hostname(mac))
+            (hostname := presence.known_hostname(mac))
             and (
                 device_entry := device_registry.async_get_device_by_connection(
                     (dr.CONNECTION_NETWORK_MAC, mac), config_entry_id
@@ -174,11 +179,12 @@ async def async_setup_entry(
         # A failed poll sees nothing new, and neither does an expired
         # sighting: a deleted tracker must not be resurrected from a view
         # the keep-home window no longer counts.
-        seen: set[str] = set()
-        for clients in coordinator.latest_views.values():
-            seen.update(
-                mac for mac in clients if coordinator.latest_stamp(mac) is not None
-            )
+        presence = coordinator.data_or_none
+        seen = (
+            presence.reportable_macs(coordinator.consider_home())
+            if presence is not None
+            else set()
+        )
         # Trackers this entry holds in the registry must stay live even
         # when no router sees their client, as a restored registry entry
         # cannot report the absence on its own.
@@ -338,7 +344,8 @@ class UbusScannerEntity(ScannerEntity):
         self._mac = mac
         connection = (dr.CONNECTION_NETWORK_MAC, mac)
         coordinator: UbusDataUpdateCoordinator = config_entry.runtime_data
-        hostname = coordinator.known_hostname(mac)
+        presence = coordinator.data_or_none
+        hostname = presence.known_hostname(mac) if presence is not None else None
         if hostname:
             self._attr_device_info = dr.DeviceInfo(
                 connections={connection}, name=hostname
@@ -362,25 +369,36 @@ class UbusScannerEntity(ScannerEntity):
     def is_connected(self) -> bool:
         """Return whether the device is connected to any ubus router."""
         coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
-        return coordinator.has_reportable_stamp(self._mac)
+        presence = coordinator.data_or_none
+        return presence is not None and presence.has_reportable_stamp(
+            self._mac, coordinator.consider_home()
+        )
 
     @property
     @override
     def hostname(self) -> str | None:
         """Return the hostname of the device."""
         coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
-        if not coordinator.has_reportable_stamp(self._mac):
+        presence = coordinator.data_or_none
+        if presence is None or not presence.has_reportable_stamp(
+            self._mac, coordinator.consider_home()
+        ):
             return None
-        return coordinator.known_hostname(self._mac)
+        return presence.known_hostname(self._mac)
 
     @property
     @override
     def available(self) -> bool:
         """Return whether the device's state is grounded on a reachable router."""
         coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
-        return super().available and (
-            coordinator.has_reportable_stamp(self._mac)
-            or coordinator.known_away(self._mac)
+        presence = coordinator.data_or_none
+        return (
+            super().available
+            and presence is not None
+            and (
+                presence.has_reportable_stamp(self._mac, coordinator.consider_home())
+                or presence.known_away()
+            )
         )
 
     @property
@@ -388,7 +406,12 @@ class UbusScannerEntity(ScannerEntity):
     def extra_state_attributes(self) -> dict[str, str] | None:
         """Return the source attribute identifying the reporting router."""
         coordinator: UbusDataUpdateCoordinator = self._config_entry.runtime_data
-        if (stamp := coordinator.latest_stamp(self._mac)) is None:
+        presence = coordinator.data_or_none
+        if presence is None:
+            return None
+        if (
+            stamp := presence.latest_stamp(self._mac, coordinator.consider_home())
+        ) is None:
             return None
         subentry = self._config_entry.subentries.get(stamp[0])
         if subentry is None:

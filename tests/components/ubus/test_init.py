@@ -2091,10 +2091,8 @@ async def test_late_stale_sighting_loses_to_fresh_one(
             freezer.tick(timedelta(seconds=1))
             fast_read_allowed.set()
             # Wait for the fast router's sighting to merge before
-            # releasing the slow one, so the slow sighting settles in
-            # its own batch and holds the higher sequence: both
-            # results settling in one batch would be sequenced by
-            # observation time, with the stale sighting first.
+            # releasing the slow one, so the slow sighting settles
+            # after the fresh one.
             fresh_seen = dt_util.utcnow()
             async with asyncio.timeout(10):
                 stamp = coordinator.data.get(MAC_PHONE, {}).get(
@@ -2109,18 +2107,16 @@ async def test_late_stale_sighting_loses_to_fresh_one(
             slow_lease_release.set()
         await hass.async_block_till_done(wait_background_tasks=True)
 
-        # The slow router's sighting settled after the fast router's, so
-        # it holds the higher sequence despite the older observation.
-        assert coordinator.data[MAC_PHONE][subentry_slow.subentry_id].seq > (
-            coordinator.data[MAC_PHONE][subentry_fast.subentry_id].seq
-        )
         assert (
             coordinator.data[MAC_PHONE][subentry_slow.subentry_id].last_seen
             < coordinator.data[MAC_PHONE][subentry_fast.subentry_id].last_seen
         )
         # The fresh sighting reports the client and its hostname.
-        assert coordinator.latest_stamp(MAC_PHONE)[0] == subentry_fast.subentry_id
-        assert coordinator.known_hostname(MAC_PHONE) == "new-name"
+        assert (
+            coordinator.data.latest_stamp(MAC_PHONE, coordinator.consider_home())[0]
+            == subentry_fast.subentry_id
+        )
+        assert coordinator.data.known_hostname(MAC_PHONE) == "new-name"
 
         entity_id = entity_registry.async_get_entity_id(
             DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -2310,7 +2306,10 @@ async def test_midtick_subentry_removal_keeps_client_ungrounded(
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert coordinator.latest_stamp(MAC_PHONE)[0] == subentry_b.subentry_id
+    assert (
+        coordinator.data.latest_stamp(MAC_PHONE, coordinator.consider_home())[0]
+        == subentry_b.subentry_id
+    )
 
     # Start the next tick; both routers read in parallel. Remove the
     # second router while its result is still held, so the result
