@@ -971,17 +971,6 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_registry_enabled_default=False,
     ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.BATTERY,
-                CommandClass.SENSOR_ALARM,
-            },
-            type={ValueType.BOOLEAN},
-        ),
-    ),
     # binary sensor for Indicator CC
     ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
@@ -1732,6 +1721,15 @@ def check_value(
         and not any(
             str(key) in value.metadata.states
             for key in schema.any_available_states_keys
+        )
+    ):
+        return False
+    if (
+        schema.not_available_states_keys is not None
+        and value.metadata.states is not None
+        and any(
+            str(key) in value.metadata.states
+            for key in schema.not_available_states_keys
         )
     ):
         return False

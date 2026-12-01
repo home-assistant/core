@@ -25,7 +25,6 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFl
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
-from homeassistant.setup import async_setup_component
 
 from .conftest import (
     CLIENT_ID,
@@ -238,8 +237,6 @@ async def test_full_oauth_flow(
     mock_access_token_auth_mgr: MagicMock,
 ) -> None:
     """Test the OAuth2 flow reached through the menu."""
-    assert await async_setup_component(hass, DOMAIN, {})
-
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
