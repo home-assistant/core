@@ -404,7 +404,7 @@ class _UbusHostOutcome:
         has changed; a new CONF_HOST strongly hints towards the chance
         that the outcome will see an entirely different view.
         """
-        old, self.host = self.host, host
+        old = self.host
         if self.host.host != old.host:
             # CONF_HOST changed.
             # This *new router* should not have any sightings and shall
