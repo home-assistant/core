@@ -532,6 +532,35 @@ async def test_route_not_found(
         assert "Route calculation failed: Couldn't find a route." in caplog.text
 
 
+async def test_restored_reading_unavailable_after_failed_refresh(
+    hass: HomeAssistant,
+) -> None:
+    """Test that a failed first refresh marks the restored reading unavailable."""
+    entity_id = "sensor.test_distance"
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(entity_id, "123"),
+                {
+                    "native_value": 123,
+                    "native_unit_of_measurement": UnitOfLength.KILOMETERS,
+                },
+            )
+        ],
+    )
+
+    with patch(
+        "here_routing.HERERoutingApi.route",
+        side_effect=HERERoutingError("Couldn't find a route."),
+    ):
+        await _setup_and_start(hass)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "unavailable"
+
+
 @pytest.mark.usefixtures("valid_response")
 async def test_restore_state(hass: HomeAssistant) -> None:
     """Test sensor restore state."""
