@@ -290,7 +290,7 @@ class SonosDiscoveryManager:
             err,
         )
 
-    async def async_subscribe_to_zone_updates(self, ip_address: str) -> None:
+    async def async_subscribe_to_zone_updates(self, uid: str, ip_address: str) -> None:
         """Test subscriptions and create SonosSpeakers based on results."""
         try:
             _ = IPv4Address(ip_address)
@@ -364,7 +364,7 @@ class SonosDiscoveryManager:
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
-                SUB_FAIL_ISSUE_ID,
+                f"{SUB_FAIL_ISSUE_ID}_{uid}",
                 config_entry_id=self.entry.entry_id,
                 is_fixable=False,
                 severity=ir.IssueSeverity.ERROR,
@@ -405,11 +405,7 @@ class SonosDiscoveryManager:
             """Create SonosSpeakers when subscription callbacks successfully arrive."""
             _LOGGER.debug("Subscription to %s succeeded", ip_address)
             cancel_failure_callback()
-            ir.async_delete_issue(
-                self.hass,
-                DOMAIN,
-                SUB_FAIL_ISSUE_ID,
-            )
+            ir.async_delete_issue(self.hass, DOMAIN, f"{SUB_FAIL_ISSUE_ID}_{uid}")
             _async_add_visible_zones(subscription_succeeded=True)
 
         sub.callback = _async_subscription_succeeded
@@ -684,7 +680,7 @@ class SonosDiscoveryManager:
         async with self.discovery_lock:
             if not self.data.discovered:
                 # Initial discovery, attempt to add all visible zones
-                await self.async_subscribe_to_zone_updates(discovered_ip)
+                await self.async_subscribe_to_zone_updates(uid, discovered_ip)
             elif uid not in self.data.discovered:
                 if self.is_device_invisible(discovered_ip):
                     return
@@ -696,7 +692,7 @@ class SonosDiscoveryManager:
                         discovered_ip,
                     )
                     return
-                await self.async_subscribe_to_zone_updates(discovered_ip)
+                await self.async_subscribe_to_zone_updates(uid, discovered_ip)
             elif boot_seqnum and boot_seqnum > self.data.boot_counts[uid]:
                 self.data.boot_counts[uid] = boot_seqnum
                 async_dispatcher_send(self.hass, f"{SONOS_REBOOTED}-{uid}")
