@@ -341,7 +341,7 @@ aioimmich==0.18.0
 aioindiallsky==0.1.8
 
 # homeassistant.components.ipp
-aioipp==0.21.2
+aioipp==0.22.0
 
 # homeassistant.components.apache_kafka
 aiokafka==0.10.0
@@ -1369,7 +1369,7 @@ holidays==0.109
 home-assistant-frontend==20261125.2
 
 # homeassistant.components.conversation
-home-assistant-intents==2026.11.25
+home-assistant-intents==2026.12.1
 
 # homeassistant.components.homekit
 homekit-audio-proxy==1.2.1
@@ -3496,7 +3496,7 @@ viaggiatreno_ha==0.2.4
 victron-ble-ha-parser==0.8.0
 
 # homeassistant.components.victron_gx
-victron-mqtt==2026.11.6
+victron-mqtt==2026.12.0
 
 # homeassistant.components.victron_remote_monitoring
 victron-vrm==0.1.14
