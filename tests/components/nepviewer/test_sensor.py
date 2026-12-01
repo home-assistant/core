@@ -178,10 +178,12 @@ async def test_not_reporting(
     mock_config_entry: MockConfigEntry,
     mock_nepviewer: MagicMock,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     power: float,
     timeout: timedelta,
 ) -> None:
     """Test that sensors are unavailable while the inverter does not report."""
+    caplog.set_level(logging.INFO)
     overview = mock_nepviewer.get_device_statistics_overview.return_value
     overview.raw_data["totalNow"] = power
     mock_config_entry.add_to_hass(hass)
@@ -195,13 +197,15 @@ async def test_not_reporting(
     assert hass.states.get(DEVICE_ENTITY_ID).state == str(power)
     assert hass.states.get(PANEL_ENTITY_ID).state == "750.0"
 
-    freezer.tick(SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    for _ in range(2):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
     assert hass.states.get(SITE_ENTITY_ID).state == STATE_UNAVAILABLE
     assert hass.states.get(DEVICE_ENTITY_ID).state == STATE_UNAVAILABLE
     assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNAVAILABLE
     assert hass.states.get(LAST_REPORTED_ENTITY_ID).state == LAST_REPORTED.isoformat()
+    assert caplog.text.count("Test Device stopped reporting to NEPViewer") == 1
 
     overview.raw_data["lastUpdateTime"] = api_timestamp(dt_util.utcnow())
     freezer.tick(SCAN_INTERVAL)
@@ -210,6 +214,7 @@ async def test_not_reporting(
     assert hass.states.get(SITE_ENTITY_ID).state == "1500.0"
     assert hass.states.get(DEVICE_ENTITY_ID).state == str(power)
     assert hass.states.get(PANEL_ENTITY_ID).state == "750.0"
+    assert caplog.text.count("Test Device is reporting to NEPViewer again") == 1
 
 
 async def test_one_device_not_reporting(

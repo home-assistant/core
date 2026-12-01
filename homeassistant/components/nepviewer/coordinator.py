@@ -100,6 +100,7 @@ class NepViewerCoordinator(DataUpdateCoordinator[NepViewerData]):
         self.sites: list[Site] = []
         self.devices: list[Device] = []
         self._time_zones: dict[str, tzinfo | None] = {}
+        self._not_reporting: set[str] = set()
 
     @override
     async def _async_setup(self) -> None:
@@ -140,28 +141,47 @@ class NepViewerCoordinator(DataUpdateCoordinator[NepViewerData]):
                         module.plc_sn: module for module in device_entry.modules
                     }
 
+        for device in self.devices:
+            reporting = self._is_reporting(device, device_overviews[device.sn])
+            if not reporting and device.sn not in self._not_reporting:
+                _LOGGER.info(
+                    "%s stopped reporting to NEPViewer", device.alias or device.sn
+                )
+                self._not_reporting.add(device.sn)
+            elif reporting and device.sn in self._not_reporting:
+                _LOGGER.info(
+                    "%s is reporting to NEPViewer again", device.alias or device.sn
+                )
+                self._not_reporting.remove(device.sn)
+
         return NepViewerData(
             site_overviews=site_overviews,
             device_overviews=device_overviews,
             device_modules=device_modules,
         )
 
-    def last_reported(self, device: Device) -> datetime | None:
-        """Return when the device last reported to the cloud."""
+    def _last_reported(
+        self, device: Device, overview: DeviceStatisticsOverview
+    ) -> datetime | None:
+        """Return when the device last reported, according to the overview."""
         if (time_zone := self._time_zones.get(device.sid)) is None:
             return None
-        return self.data.device_overviews[device.sn].last_update_datetime(time_zone)
+        return overview.last_update_datetime(time_zone)
+
+    def _is_reporting(self, device: Device, overview: DeviceStatisticsOverview) -> bool:
+        """Return if the overview is recent enough to be trusted."""
+        if (reported := self._last_reported(device, overview)) is None:
+            return True
+        timeout = REPORT_TIMEOUT if overview.total_now else IDLE_REPORT_TIMEOUT
+        return dt_util.utcnow() - reported <= timeout
+
+    def last_reported(self, device: Device) -> datetime | None:
+        """Return when the device last reported to the cloud."""
+        return self._last_reported(device, self.data.device_overviews[device.sn])
 
     def is_device_reporting(self, device: Device) -> bool:
         """Return if the values of the device are recent enough to be trusted."""
-        if (reported := self.last_reported(device)) is None:
-            return True
-        timeout = (
-            REPORT_TIMEOUT
-            if self.data.device_overviews[device.sn].total_now
-            else IDLE_REPORT_TIMEOUT
-        )
-        return dt_util.utcnow() - reported <= timeout
+        return device.sn not in self._not_reporting
 
     def is_site_reporting(self, sid: str) -> bool:
         """Return if any device of the site is reporting."""
