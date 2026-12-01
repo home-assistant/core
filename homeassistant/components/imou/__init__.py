@@ -64,6 +64,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ImouConfigEntry) -> None
 
 async def async_unload_entry(hass: HomeAssistant, entry: ImouConfigEntry) -> None:
     """Handle removal of an entry."""
+    entry.runtime_data.countdown.async_unload()
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
