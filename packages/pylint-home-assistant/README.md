@@ -127,6 +127,7 @@ Every check has a code following the
 | `R7404` | [`home-assistant-tests-registry-fixtures`](#r7404-home-assistant-tests-registry-fixtures) | Use the registry fixture instead of calling `<registry>.async_get(hass)` directly in tests |
 | `R7405` | [`home-assistant-tests-user-flow-no-data`](#r7405-home-assistant-tests-user-flow-no-data) | User config flow init in tests must not pass `data` |
 | `R7406` | [`home-assistant-tests-snapshot-enable-entities`](#r7406-home-assistant-tests-snapshot-enable-entities) | Use the `entity_registry_enabled_by_default` fixture instead of enabling entities before `snapshot_platform` |
+| `R7407` | [`home-assistant-tests-redundant-caplog-level`](#r7407-home-assistant-tests-redundant-caplog-level) | Do not set the root `caplog` level to DEBUG, the fixture already does |
 | `W7401` | [`home-assistant-deprecated-import`](#w7401-home-assistant-deprecated-import) | Import uses a deprecated path |
 | `W7402` | [`home-assistant-async-callback-decorator`](#w7402-home-assistant-async-callback-decorator) | Coroutine should not be decorated with `@callback` |
 | `W7403` | [`home-assistant-pytest-fixture-decorator`](#w7403-home-assistant-pytest-fixture-decorator) | Pytest fixture has invalid scope or autouse config |
@@ -372,8 +373,7 @@ event loop, where it must not do blocking I/O:
 ```python
 class MyEntity(CoordinatorEntity[MyCoordinator]):
     @callback
-    def _handle_coordinator_update(self) -> None:
-        ...
+    def _handle_coordinator_update(self) -> None: ...
 ```
 
 
@@ -463,8 +463,7 @@ it for the `config_entry` class annotation and `__init__` argument, so
 class MyCoordinator(DataUpdateCoordinator[MyData]):
     config_entry: MyConfigEntry
 
-    def __init__(self, hass: HomeAssistant, config_entry: MyConfigEntry) -> None:
-        ...
+    def __init__(self, hass: HomeAssistant, config_entry: MyConfigEntry) -> None: ...
 ```
 
 When the alias lives in `__init__.py`, import it in the coordinator under
@@ -839,9 +838,7 @@ cause and finish the flow, so the test proves the flow recovers:
 assert result["errors"] == {"base": "cannot_connect"}
 
 mock_client.connect.side_effect = None
-result = await hass.config_entries.flow.async_configure(
-    result["flow_id"], USER_INPUT
-)
+result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
 assert result["type"] is FlowResultType.CREATE_ENTRY
 ```
 
@@ -1198,10 +1195,10 @@ such as `CONF_USERNAME`. Integrations that need a constant can use a dedicated
 
 ```python
 # Bad
-description_placeholders={CONF_USERNAME: entry.data[CONF_USERNAME]}
+description_placeholders = {CONF_USERNAME: entry.data[CONF_USERNAME]}
 
 # Good
-description_placeholders={"username": entry.data[CONF_USERNAME]}
+description_placeholders = {"username": entry.data[CONF_USERNAME]}
 
 # Bad
 self.context["title_placeholders"] = {CONF_HOST: discovery_info.host}
@@ -1213,13 +1210,19 @@ self.context["title_placeholders"] = {"host": discovery_info.host}
 ## `home_assistant_target_key` checker
 
 Checks the target keys of `hass.services.async_call` calls: the keys of a
-`target=` dict literal, including the keys of its `exclude` dict literal.
+`target=` dict literal, including the keys of its `exclude` dict literal, and the
+`entity_id` key of a data dict literal.
 
 ### `C7465`: `home-assistant-action-target-key`
 
 Target keys select what the action applies to, so they use `TargetKey`: every
 constant key of the `target=` dict, such as `ATTR_ENTITY_ID`, `ATTR_AREA_ID` or
 `CommonServiceArgument.DEVICE_ID`, should be the matching `TargetKey` member.
+
+This also applies to the `entity_id` key of the data, when the action is a
+`<Prefix>Service` enum member which declares a `target` in its `services.yaml`.
+`CommonServiceArgument.ENTITY_ID` is for actions with their own `entity_id`
+field.
 
 ```python
 # Bad
@@ -1230,6 +1233,16 @@ await hass.services.async_call(
 # Good
 await hass.services.async_call(
     LIGHT_DOMAIN, LightService.TURN_ON, target={TargetKey.AREA_ID: "kitchen"}
+)
+
+# Bad
+await hass.services.async_call(
+    LIGHT_DOMAIN, LightService.TURN_ON, {ATTR_ENTITY_ID: "light.kitchen"}
+)
+
+# Good
+await hass.services.async_call(
+    LIGHT_DOMAIN, LightService.TURN_ON, {TargetKey.ENTITY_ID: "light.kitchen"}
 )
 ```
 
@@ -1352,9 +1365,7 @@ async def test_all_entities(
             entry.entity_id, disabled_by=None
         )
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await snapshot_platform(
-        hass, entity_registry, snapshot, mock_config_entry.entry_id
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 ```
 
 Use the fixture instead:
@@ -1368,15 +1379,61 @@ async def test_all_entities(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     await setup_integration(hass, mock_config_entry)
-    await snapshot_platform(
-        hass, entity_registry, snapshot, mock_config_entry.entry_id
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 ```
 
 Calls in nested helpers defined inside the test are checked too. Tests
 that enable an entity without calling `snapshot_platform` (for example,
 to test what happens when a user enables it) are not flagged. The checker
 is scoped to test modules.
+
+
+## `home_assistant_tests_redundant_caplog_level` checker
+
+Detects tests that set the root `caplog` level to DEBUG. The `caplog`
+fixture of `pytest_homeassistant` already calls
+`caplog.set_level(logging.DEBUG)`, so every test that uses `caplog` captures
+all log records at DEBUG and above.
+
+### `R7407`: `home-assistant-tests-redundant-caplog-level`
+
+A `caplog.set_level(...)` or `caplog.at_level(...)` call sets the level to
+DEBUG without a `logger` argument. The level is recognized as
+`logging.DEBUG`, `DEBUG` imported from `logging`, or the string `"DEBUG"`:
+
+```python
+async def test_something(hass: HomeAssistant, caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.DEBUG)  # <-- flagged
+    with caplog.at_level(logging.DEBUG):  # <-- flagged
+        ...
+```
+
+Calls with a `logger` argument, or with unpacked arguments, are not
+flagged, as some code sets the level of its own loggers. Other levels, like
+INFO or WARNING, raise the level and are not checked either.
+`caplog.at_level` is only checked when it is used directly in a `with`
+statement, as only then is the block it applies to visible.
+Only tests, fixtures and functions nested in them are checked. A helper
+function starts at whatever level its caller left, which is not visible.
+
+Both methods also set the level of the shared capture handler, even with a
+`logger`, and set the root logger level and undo `logging.disable`. A DEBUG
+call is not flagged when the level may be different at that point. A
+persistent change to another level is a `caplog.set_level`, a
+`caplog.at_level` that is not used directly in a `with` statement, a
+`setLevel` on a logger that may be the root logger, or `logging.disable`,
+however it is imported. The level may be different when the DEBUG call:
+
+* follows a persistent change in the same function,
+* is inside a `with caplog.at_level(...)` block with another level,
+* is in a loop whose body makes a persistent change,
+* is in a function nested in one that sets another level, or
+* is a `with caplog.at_level(logging.DEBUG)` block whose body makes a
+  persistent change, which the block undoes on exit.
+
+The checker cannot see what a fixture does to the level. Use a disable
+comment when a fixture raises it. The checker is scoped to test modules.
+
 
 ## `home_assistant_test_determinism` checker
 

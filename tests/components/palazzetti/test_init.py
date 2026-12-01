@@ -8,11 +8,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.palazzetti.const import SCAN_INTERVAL
+from homeassistant.components.palazzetti.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import setup_integration
 
@@ -69,6 +70,8 @@ async def test_setup_entry_failure(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_domain == DOMAIN
+    assert mock_config_entry.error_reason_translation_key == "cannot_connect"
 
 
 async def test_setup_entry_connect_false(
@@ -82,6 +85,8 @@ async def test_setup_entry_connect_false(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_domain == DOMAIN
+    assert mock_config_entry.error_reason_translation_key == "cannot_connect"
 
 
 async def test_setup_entry_update_false(
@@ -95,6 +100,8 @@ async def test_setup_entry_update_false(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_domain == DOMAIN
+    assert mock_config_entry.error_reason_translation_key == "cannot_connect"
 
 
 @pytest.mark.parametrize(
@@ -121,6 +128,11 @@ async def test_update_failure(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("climate.stove").state == STATE_UNAVAILABLE
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.last_update_success is False
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_domain == DOMAIN
+    assert coordinator.last_exception.translation_key == "cannot_connect"
 
 
 async def test_update_state_false(
@@ -139,3 +151,8 @@ async def test_update_state_false(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("climate.stove").state == STATE_UNAVAILABLE
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.last_update_success is False
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_domain == DOMAIN
+    assert coordinator.last_exception.translation_key == "cannot_connect"
