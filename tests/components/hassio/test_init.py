@@ -368,8 +368,28 @@ async def test_setup_onboarding_supervisor_no_update(
     assert is_hassio(hass)
     entry = hass.config_entries.async_entries("hassio")[0]
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.options[OPTION_CORE_AUTO_UPDATE] is True
     supervisor_client.supervisor.update.assert_called_once()
+
+
+async def test_setup_onboarding_enables_auto_update_by_default(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+) -> None:
+    """Test a new installation enables automatic updates during onboarding."""
+    entry = MockConfigEntry(domain=DOMAIN, data={}, options={}, unique_id=DOMAIN)
+    entry.add_to_hass(hass)
+    supervisor_client.supervisor.update.side_effect = SupervisorBadRequestError
+
+    with (
+        patch.dict(os.environ, MOCK_ENVIRON),
+        patch("homeassistant.components.hassio.async_is_onboarded", return_value=False),
+    ):
+        result = await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+
+    assert result
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.options[OPTION_CORE_AUTO_UPDATE] is True
 
 
 async def test_setup_onboarding_does_not_enable_auto_update_on_beta_channel(
