@@ -43,7 +43,6 @@ class RehlkoMessageType(StrEnum):
     ALERTS = "alerts"
     EVENTS = "events"
     NOTIFICATIONS = "notifications"
-    MAINTENANCE_NOTES = "maintenance_notes"
 
 
 SERVICE_GET_MESSAGES_SCHEMA: Final = probatio.Schema(
@@ -87,8 +86,6 @@ async def _async_fetch_messages(
         return await rehlko.get_alerts(generator_id)
     if message_type is RehlkoMessageType.EVENTS:
         return await rehlko.get_events(generator_id)
-    if message_type is RehlkoMessageType.MAINTENANCE_NOTES:
-        return await rehlko.get_maintenance_notes(generator_id)
     # Notifications are per account
     return [
         notification

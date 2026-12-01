@@ -88,9 +88,6 @@ async def mock_rehlko(
         client.get_notifications = AsyncMock(
             return_value=load_json_value_fixture("notifications.json", DOMAIN)
         )
-        client.get_maintenance_notes = AsyncMock(
-            return_value=load_json_value_fixture("maintenance_notes.json", DOMAIN)
-        )
         client.authenticate = AsyncMock(return_value=None)
         client.get_token_subject = Mock(return_value=TEST_SUBJECT)
         client.get_refresh_token = AsyncMock(return_value=TEST_REFRESH_TOKEN)

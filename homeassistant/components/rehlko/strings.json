@@ -138,14 +138,13 @@
       "options": {
         "alerts": "Alerts",
         "events": "Events",
-        "maintenance_notes": "Maintenance notes",
         "notifications": "Notifications"
       }
     }
   },
   "services": {
     "get_messages": {
-      "description": "Gets the alerts, events, notifications or maintenance notes of a generator, newest first.",
+      "description": "Gets the alerts, events or notifications of a generator, newest first.",
       "fields": {
         "device_id": {
           "description": "The generator to get the messages of.",

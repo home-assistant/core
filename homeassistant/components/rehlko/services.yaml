@@ -14,7 +14,6 @@ get_messages:
             - alerts
             - events
             - notifications
-            - maintenance_notes
     last_message_id:
       selector:
         number:
