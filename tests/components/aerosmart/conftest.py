@@ -35,6 +35,8 @@ VENTILATION_HOLDING: dict[int, list[int]] = {
     202: [0, 123],  # outside_temperature.temp_aussenluft (scale 0.001 -> 0.123)
     5002: [0, 4],  # ventilation.betriebsart: Automatikbetrieb
     5016: [0, 21000],  # room_temperature.temp_raumluft_soll (-> 21.0)
+    5210: [76, 31290],  # controller date: 05012026
+    5212: [0, 10509],  # controller time: 010509
 }
 HEAT_PUMP_HOLDING: dict[int, list[int]] = {
     910: [0, 60],  # compressor runtime in minutes (1 h)
