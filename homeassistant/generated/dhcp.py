@@ -541,6 +541,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "002674*",
     },
     {
+        "domain": "hydrawise",
+        "hostname": "hydrawise-*",
+    },
+    {
         "domain": "iaqualink",
         "hostname": "iaqualink-*",
     },
