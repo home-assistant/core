@@ -184,9 +184,15 @@ class MusicAssistantQueuePlaybackSpeed(MusicAssistantEntity, NumberEntity):
             self.async_write_ha_state()
 
     @property
-    def _queue(self) -> PlayerQueue | None:
+    def _queue_id(self) -> str:
         # a player playing along with another one plays from that player's queue
-        return self.mass.player_queues.get(self.player.active_source or self.player_id)
+        if (active_source := self.player.active_source) is None:
+            return self.player_id
+        return active_source
+
+    @property
+    def _queue(self) -> PlayerQueue | None:
+        return self.mass.player_queues.get(self._queue_id)
 
     @property
     @override
@@ -217,6 +223,4 @@ class MusicAssistantQueuePlaybackSpeed(MusicAssistantEntity, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Set the playback speed of the playing item."""
-        if (queue := self._queue) is None:
-            return
-        await self.mass.player_queues.set_playback_speed(queue.queue_id, value)
+        await self.mass.player_queues.set_playback_speed(self._queue_id, value)
