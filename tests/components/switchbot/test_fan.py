@@ -14,7 +14,7 @@ from homeassistant.components.fan import (
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -90,7 +90,7 @@ async def test_circulator_fan_controlling(
         await hass.services.async_call(
             FAN_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -161,7 +161,7 @@ async def test_air_purifier_controlling(
         await hass.services.async_call(
             FAN_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -230,7 +230,7 @@ async def test_exception_handling_air_purifier_service(
             await hass.services.async_call(
                 FAN_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -289,7 +289,7 @@ async def test_circulator_fan_pro_controlling(
         await hass.services.async_call(
             FAN_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -349,7 +349,7 @@ async def test_standing_fan_controlling(
         await hass.services.async_call(
             FAN_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -412,7 +412,7 @@ async def test_exception_handling_standing_fan_service(
             await hass.services.async_call(
                 FAN_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -468,6 +468,6 @@ async def test_standing_fan_command_failure(
             await hass.services.async_call(
                 FAN_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
