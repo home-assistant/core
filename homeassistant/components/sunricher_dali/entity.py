@@ -1,11 +1,15 @@
 """Base entity for Sunricher DALI integration."""
 
+from collections.abc import Callable, Coroutine
+from functools import wraps
 import logging
-from typing import override
+from typing import Any, Concatenate, override
 
 from PySrDaliGateway import CallbackEventType, DaliObjectBase, Device
+from PySrDaliGateway.exceptions import DaliGatewayError
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -72,3 +76,21 @@ class DaliDeviceEntity(DaliCenterEntity):
                 hass, (DOMAIN, device.gw_sn), config_entry_id=entry.entry_id
             ),
         )
+
+
+def exception_handler[_EntityT: DaliCenterEntity, **_P](
+    func: Callable[Concatenate[_EntityT, _P], Coroutine[Any, Any, Any]],
+) -> Callable[Concatenate[_EntityT, _P], Coroutine[Any, Any, None]]:
+    """Decorate Sunricher DALI entity actions to handle gateway exceptions."""
+
+    @wraps(func)
+    async def handler(self: _EntityT, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        try:
+            await func(self, *args, **kwargs)
+        except DaliGatewayError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+            ) from err
+
+    return handler

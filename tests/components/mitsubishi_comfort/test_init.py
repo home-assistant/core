@@ -180,6 +180,29 @@ async def test_setup_entry_success(
     assert entity_registry.async_get_entity_id("climate", DOMAIN, "SERIAL001")
 
 
+async def test_setup_entry_device_owns_session(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_cloud_account: AsyncMock,
+    mock_indoor_unit: MagicMock,
+) -> None:
+    """Test LAN devices get no shared session.
+
+    The adapters have room for very few connections; only a session the
+    library owns is closed after each poll.
+    """
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.mitsubishi_comfort.IndoorUnit",
+        return_value=mock_indoor_unit,
+    ) as mock_indoor_unit_cls:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_indoor_unit_cls.call_args.kwargs.get("session") is None
+
+
 @pytest.mark.parametrize(
     ("exception", "expected_state"),
     [
