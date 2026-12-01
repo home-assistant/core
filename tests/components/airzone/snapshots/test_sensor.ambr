@@ -1801,7 +1801,7 @@
     'state': '21.1',
   })
 # ---
-# name: test_airzone_create_sensors[sensor.local_api-entry]
+# name: test_airzone_create_sensors[sensor.local_api_local_api_version-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1815,7 +1815,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.local_api',
+    'entity_id': 'sensor.local_api_local_api_version',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1823,12 +1823,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': None,
+    'object_id_base': 'Local API version',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': None,
+    'original_name': 'Local API version',
     'platform': 'airzone',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1838,13 +1838,13 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_airzone_create_sensors[sensor.local_api-state]
+# name: test_airzone_create_sensors[sensor.local_api_local_api_version-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Local API',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Local API Local API version',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.local_api',
+    'entity_id': 'sensor.local_api_local_api_version',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
