@@ -395,6 +395,46 @@ async def test_rpc_ircode_button_unique_id_migration(
     assert len(ircode_entries) == 4
 
 
+async def test_rpc_ircode_button_stale_uid_removed(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test IR code button with an outdated uid is removed."""
+    monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
+    monkeypatch.setattr(mock_rpc_device, "status", IRCODE_STATUS)
+
+    config_entry = await init_integration(hass, 4, skip_setup=True)
+    device_entry = register_device(device_registry, config_entry)
+    register_entity(
+        hass,
+        BUTTON_DOMAIN,
+        "test_name_fan_speed_1_old",
+        "ircode:200-ircode-olduid",
+        config_entry,
+        device_id=device_entry.id,
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN, DOMAIN, "123456789ABC-ircode:200-ircode-olduid"
+        )
+        is None
+    )
+    assert entity_registry.async_get_entity_id(
+        BUTTON_DOMAIN, DOMAIN, "123456789ABC-ircode:200-ircode-uid200"
+    )
+    ircode_entries = [
+        e for e in entity_registry.entities.values() if "-ircode:" in e.unique_id
+    ]
+    assert len(ircode_entries) == 4
+
+
 async def test_wall_display_virtual_button(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,

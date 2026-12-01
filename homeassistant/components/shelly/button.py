@@ -16,6 +16,7 @@ from homeassistant.components.button import (
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -188,6 +189,26 @@ async def async_setup_entry(
                 *get_rpc_key_instances(coordinator.device.status, "ledstrip"),
             ],
         )
+
+        # A deleted IR code's id can be given to a new code. If that happens
+        # while Home Assistant is not connected, there is no reload to remove
+        # the old entity, so remove entities whose uid is no longer on the device.
+        status = coordinator.device.status
+        current_ir_unique_ids = {
+            f"{coordinator.mac}-{key}-ircode-{status[key]['uid']}"
+            if status[key]["uid"] is not None
+            else f"{coordinator.mac}-{key}-ircode"
+            for key in get_rpc_key_instances(status, "ircode")
+        }
+        for entry in er.async_entries_for_config_entry(
+            er.async_get(hass), config_entry.entry_id
+        ):
+            if (
+                entry.domain == BUTTON_DOMAIN
+                and entry.unique_id.startswith(f"{coordinator.mac}-ircode:")
+                and entry.unique_id not in current_ir_unique_ids
+            ):
+                async_remove_shelly_entity(hass, BUTTON_DOMAIN, entry.unique_id)
 
 
 class ShellyBaseButton(
