@@ -1,5 +1,6 @@
 """Tests for Imou number platform."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -195,3 +196,133 @@ async def test_countdown_unavailable_when_device_offline(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
+@pytest.mark.parametrize("imou_mock_devices", [number_mock_devices], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_countdown_ticks_down_locally(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_imou_ha_device_manager: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Remaining minutes decrease on this Home Assistant between cloud polls."""
+    mock_imou_ha_device_manager.async_set_text_value.side_effect = _apply_set_text_value
+    entity_id = entity_registry.async_get_entity_id(
+        NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
+    )
+    assert entity_id is not None
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 3},
+        blocking=True,
+    )
+    assert hass.states.get(entity_id).state == "3.0"
+
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "2.0"
+
+    # Keep cloud at 0 so a status poll cannot revive the timer after it expires.
+    mock_config_entry.runtime_data.devices_by_key["d1"].texts[PARAM_COUNT_DOWN_SWITCH][
+        PARAM_STATE
+    ] = "0"
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).state == "0.0"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
+@pytest.mark.parametrize("imou_mock_devices", [number_mock_devices], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_countdown_cancel_via_service(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_imou_ha_device_manager: MagicMock,
+) -> None:
+    """Setting 0 clears the local countdown."""
+    mock_imou_ha_device_manager.async_set_text_value.side_effect = _apply_set_text_value
+    entity_id = entity_registry.async_get_entity_id(
+        NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
+    )
+    assert entity_id is not None
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 10},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 0},
+        blocking=True,
+    )
+    assert hass.states.get(entity_id).state == "0.0"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
+@pytest.mark.parametrize("imou_mock_devices", [number_mock_devices], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_write_during_poll_keeps_local_countdown(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_imou_ha_device_manager: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A write during an in-flight status poll must not be overwritten by stale data."""
+    entity_id = entity_registry.async_get_entity_id(
+        NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
+    )
+    assert entity_id is not None
+    coordinator = mock_config_entry.runtime_data
+    device = coordinator.devices_by_key["d1"]
+
+    async def write_then_return_stale(devices: list[ImouHaDevice]) -> set[str]:
+        # Poll already captured write revisions; a set_value bumps the revision.
+        coordinator.countdown.start_minutes(hass, coordinator, "d1", 30)
+        device.texts[PARAM_COUNT_DOWN_SWITCH][PARAM_STATE] = "0"
+        return set()
+
+    mock_imou_ha_device_manager.async_update_devices_status.side_effect = (
+        write_then_return_stale
+    )
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == "30.0"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
+@pytest.mark.parametrize("imou_mock_devices", [number_mock_devices], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_unload_clears_countdown_timers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_imou_ha_device_manager: MagicMock,
+) -> None:
+    """Unloading the entry cancels local countdown timers."""
+    mock_imou_ha_device_manager.async_set_text_value.side_effect = _apply_set_text_value
+    entity_id = hass.states.async_all("number")[0].entity_id
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 20},
+        blocking=True,
+    )
+    tracker = mock_config_entry.runtime_data.countdown
+    assert tracker.tracks("d1")
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert not tracker.tracks("d1")

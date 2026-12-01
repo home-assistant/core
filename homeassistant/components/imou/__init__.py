@@ -47,6 +47,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ImouConfigEntry) -> None
     device_manager = ImouDeviceManager(imou_client)
     imou_device_manager = ImouHaDeviceManager(device_manager)
     imou_coordinator = ImouDataUpdateCoordinator(hass, imou_device_manager, entry)
+    # First refresh can arm countdown timers; register cleanup before that so a
+    # failed setup still cancels them (async_unload_entry is not called then).
+    entry.async_on_unload(imou_coordinator.countdown.async_unload)
     await imou_coordinator.async_config_entry_first_refresh()
     entry.runtime_data = imou_coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -64,7 +67,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ImouConfigEntry) -> None
 
 async def async_unload_entry(hass: HomeAssistant, entry: ImouConfigEntry) -> None:
     """Handle removal of an entry."""
-    entry.runtime_data.countdown.async_unload()
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 

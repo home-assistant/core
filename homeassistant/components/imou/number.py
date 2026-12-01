@@ -92,6 +92,7 @@ class ImouCountdownNumber(ImouEntity, NumberEntity):
         """Write minutes to the device and start the local remaining clock."""
         await self._async_set_countdown(int(value))
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Continue a countdown that the last status refresh already reported."""
         await super().async_added_to_hass()
