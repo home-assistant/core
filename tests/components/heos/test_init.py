@@ -143,6 +143,9 @@ async def test_auth_failure_sign_in_error_keeps_entry_loaded(
     await hass.async_block_till_done()
 
     controller.sign_in.assert_awaited_once_with("user", "pass")
+    assert controller.current_credentials is not None
+    assert controller.current_credentials.username == "user"
+    assert controller.current_credentials.password == "pass"
     assert config_entry_options.state is ConfigEntryState.LOADED
     assert not any(
         config_entry_options.async_get_active_flows(hass, sources={SOURCE_REAUTH})
