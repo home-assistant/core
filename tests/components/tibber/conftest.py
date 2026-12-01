@@ -162,7 +162,8 @@ def create_tibber_home(
     home.prices = prices or []
     home.current_price_interval = current_price_interval
     home.has_active_subscription = True
-    home.has_real_time_consumption = False
+    home.live_event_devices = []
+    home.rt_subscribe = AsyncMock()
     home.last_data_timestamp = None
     home.update_prices = AsyncMock(return_value=None)
     home.get_prices = AsyncMock(return_value=[])
@@ -266,9 +267,8 @@ def tibber_mock(tibber_client_cls: MagicMock) -> MagicMock:
 def realtime_home(tibber_mock: MagicMock) -> MagicMock:
     """Return a home with a running realtime subscription."""
     home = create_tibber_home()
-    home.has_real_time_consumption = True
+    home.live_event_devices = [tibber.LiveEventDevice(id="pulse", type="pulse")]
     home.rt_subscription_running = True
-    home.rt_subscribe = AsyncMock()
     tibber_mock.get_homes.return_value = [home]
     return home
 

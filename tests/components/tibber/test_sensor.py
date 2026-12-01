@@ -5,10 +5,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from tibber import LiveMeasurement, RealTimeConsumptionDisabledError
 from tibber.data_api import PriceDetails, PriceInterval
 
 from homeassistant.components.recorder import Recorder
-from homeassistant.components.tibber.const import DOMAIN
+from homeassistant.components.tibber.const import DATA_API_PRICES_SCOPE, DOMAIN
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
@@ -53,7 +54,7 @@ async def test_realtime_error_recovery(
     await hass.async_block_till_done()
     assert hass.states.get(RT_POWER_ENTITY_ID) is None
 
-    on_update({"data": {"liveMeasurement": {"power": 100}}})
+    on_update(LiveMeasurement(device_id="pulse", power=100))
     await hass.async_block_till_done()
     state = hass.states.get(RT_POWER_ENTITY_ID)
     assert state is not None
@@ -65,21 +66,25 @@ async def test_realtime_error_recovery(
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
 
-    on_update({"data": {"liveMeasurement": {"power": 200}}})
+    on_update(LiveMeasurement(device_id="pulse", power=200))
     await hass.async_block_till_done()
     state = hass.states.get(RT_POWER_ENTITY_ID)
     assert state is not None
     assert state.state == "200"
 
+    on_update(LiveMeasurement(device_id="other", power=750))
+    await hass.async_block_till_done()
+    assert hass.states.get(RT_POWER_ENTITY_ID).state == "200"
+
     caplog.clear()
-    on_update({"errors": ["Realtime measurement failed"]})
+    on_error(TimeoutError("Realtime measurement failed"))
     await hass.async_block_till_done()
     state = hass.states.get(RT_POWER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert caplog.messages.count("Realtime measurement failed") == 1
+    assert "Realtime measurement failed" in caplog.text
 
-    on_update({"data": {"liveMeasurement": {"voltagePhase1": 230}}})
+    on_update(LiveMeasurement(device_id="pulse", voltage_l1=230))
     await hass.async_block_till_done()
     state = hass.states.get(RT_POWER_ENTITY_ID)
     assert state is not None
@@ -87,39 +92,72 @@ async def test_realtime_error_recovery(
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
-@pytest.mark.parametrize(
-    "data",
-    [
-        pytest.param({}, id="missing"),
-        pytest.param({"liveMeasurement": None}, id="null"),
-        pytest.param({"liveMeasurement": {}}, id="empty"),
-    ],
-)
 async def test_realtime_missing_measurement_recovery(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     realtime_home: MagicMock,
-    data: dict[str, dict[str, int] | None],
 ) -> None:
     """An existing sensor recovers when valid measurements resume."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     on_update = realtime_home.rt_subscribe.call_args.args[0]
 
-    on_update({"data": {"liveMeasurement": {"power": 100}}})
+    on_update(LiveMeasurement(device_id="pulse", power=100))
     await hass.async_block_till_done()
     assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
     assert state.state == "100"
 
-    on_update({"data": data})
+    on_update(LiveMeasurement(device_id="pulse"))
     await hass.async_block_till_done()
     assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
     assert state.state == STATE_UNAVAILABLE
 
-    on_update({"data": {"liveMeasurement": {"power": 200}}})
+    on_update(LiveMeasurement(device_id="pulse", power=200))
     await hass.async_block_till_done()
     assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
     assert state.state == "200"
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_no_live_devices(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A home can receive its first live measurement after initial discovery."""
+    realtime_home.live_event_devices = []
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    subscribe = realtime_home.rt_subscribe.call_args
+    subscribe.kwargs["on_error"](RealTimeConsumptionDisabledError("No live devices"))
+    await hass.async_block_till_done()
+    assert "No live devices" not in caplog.text
+    assert hass.states.get(RT_POWER_ENTITY_ID) is None
+
+    subscribe.args[0](LiveMeasurement(device_id="pulse", power=0.0))
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
+    assert float(state.state) == 0.0
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_meter_scope_missing(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+) -> None:
+    """Price setup succeeds with a known prices-only token."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={
+            **config_entry.data,
+            "token": {**config_entry.data["token"], "scope": DATA_API_PRICES_SCOPE},
+        },
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    realtime_home.rt_subscribe.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
@@ -140,7 +178,7 @@ async def test_realtime_listener_cleanup_on_unload(
     # The entry registers stop listeners for the connection and realtime coordinator.
     assert hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP] == stop_listeners - 2
 
-    on_update({"data": {"liveMeasurement": {"power": 100}}})
+    on_update(LiveMeasurement(device_id="pulse", power=100))
     await hass.async_block_till_done()
     assert entity_registry.async_get(RT_POWER_ENTITY_ID) is None
 
@@ -160,7 +198,7 @@ async def test_realtime_listener_cleanup_on_stop_then_unload(
     hass.bus.async_fire_internal(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
 
-    on_update({"data": {"liveMeasurement": {"power": 100}}})
+    on_update(LiveMeasurement(device_id="pulse", power=100))
     await hass.async_block_till_done()
     assert entity_registry.async_get(RT_POWER_ENTITY_ID) is None
 
