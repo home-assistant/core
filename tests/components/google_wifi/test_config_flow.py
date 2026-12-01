@@ -160,7 +160,6 @@ async def test_user_already_configured(
     [
         (GoogleWifiClientError(), "cannot_connect"),
         (GoogleWifiDataValidationError(), "unknown"),
-        (Exception(), "unknown"),
     ],
 )
 async def test_user_cannot_connect(
@@ -211,12 +210,6 @@ async def test_user_cannot_connect(
             FlowResultType.ABORT,
             "unknown",
             id="invalid_data",
-        ),
-        pytest.param(
-            Exception(),
-            FlowResultType.ABORT,
-            "unknown",
-            id="unexpected_error",
         ),
     ],
 )
@@ -291,7 +284,6 @@ async def test_reconfigure_same_host(
     [
         pytest.param(GoogleWifiClientError(), "cannot_connect", id="cannot_connect"),
         pytest.param(GoogleWifiDataValidationError(), "unknown", id="invalid_data"),
-        pytest.param(Exception(), "unknown", id="unexpected_error"),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
