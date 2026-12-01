@@ -112,11 +112,8 @@ from .const import (
     ENTITY_DESC_KEY_HUMIDITY,
     ENTITY_DESC_KEY_ILLUMINANCE,
     ENTITY_DESC_KEY_MEASUREMENT,
-    ENTITY_DESC_KEY_POWER,
-    ENTITY_DESC_KEY_POWER_FACTOR,
     ENTITY_DESC_KEY_SIGNAL_STRENGTH,
     ENTITY_DESC_KEY_TOTAL_INCREASING,
-    ENTITY_DESC_KEY_VOLTAGE,
     LOGGER,
 )
 from .discovery_data_template import (
@@ -159,12 +156,6 @@ ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] 
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         entity_registry_enabled_default=False,
     ),
-    (ENTITY_DESC_KEY_VOLTAGE, UnitOfElectricPotential.VOLT): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_VOLTAGE,
-        device_class=SensorDeviceClass.VOLTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
-    ),
     (
         ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING,
         UnitOfEnergy.KILO_WATT_HOUR,
@@ -173,18 +164,6 @@ ENTITY_DESCRIPTION_KEY_UNIT_MAP: dict[tuple[str, str], SensorEntityDescription] 
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-    ),
-    (ENTITY_DESC_KEY_POWER, UnitOfPower.WATT): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_POWER,
-        device_class=SensorDeviceClass.POWER,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPower.WATT,
-    ),
-    (ENTITY_DESC_KEY_POWER_FACTOR, UnitOfRatio.PERCENTAGE): SensorEntityDescription(
-        key=ENTITY_DESC_KEY_POWER_FACTOR,
-        device_class=SensorDeviceClass.POWER_FACTOR,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
     ),
     (
         ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME,
@@ -244,10 +223,6 @@ ENTITY_DESCRIPTION_KEY_MAP = {
     ),
     ENTITY_DESC_KEY_ILLUMINANCE: SensorEntityDescription(
         key=ENTITY_DESC_KEY_ILLUMINANCE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    ENTITY_DESC_KEY_POWER_FACTOR: SensorEntityDescription(
-        key=ENTITY_DESC_KEY_POWER_FACTOR,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     ENTITY_DESC_KEY_SIGNAL_STRENGTH: SensorEntityDescription(
@@ -1479,6 +1454,80 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             device_class=SensorDeviceClass.CURRENT,
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.KILOWATT_HOUR),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.WATT),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_power",
+            device_class=SensorDeviceClass.POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfPower.WATT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.VOLT),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_voltage",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.METER},
+            type={ValueType.NUMBER},
+            property={VALUE_PROPERTY},
+            all_available_cc_specific={
+                (CC_SPECIFIC_METER_TYPE, MeterType.ELECTRIC),
+                (METER_CC_SPECIFIC_SCALE, ElectricScale.POWER_FACTOR),
+            },
+        ),
+        entity_class=NewZWaveMeterSensor,
+        entity_description=SensorEntityDescription(
+            key="meter_power_factor",
+            state_class=SensorStateClass.MEASUREMENT,
         ),
     ),
     NewZWaveDiscoverySchema(
