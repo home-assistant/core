@@ -23,7 +23,7 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.service_info.mqtt import ReceivePayloadType
 from homeassistant.helpers.typing import ConfigType, VolSchemaType
@@ -31,10 +31,12 @@ from homeassistant.helpers.typing import ConfigType, VolSchemaType
 from . import subscription
 from .config import MQTT_BASE_SCHEMA
 from .const import (
+    ATTR_DISCOVERY_TOPIC,
     CONF_JSON_ATTRS_TEMPLATE,
     CONF_JSON_ATTRS_TOPIC,
     CONF_PAYLOAD_RESET,
     CONF_STATE_TOPIC,
+    DOMAIN,
 )
 from .entity import MqttEntity, async_setup_entity_entry_helper
 from .models import MqttValueTemplate, ReceiveMessage
@@ -56,6 +58,13 @@ DOCS_URL_IN_ZONES = (
     "https://www.home-assistant.io/integrations/device_tracker.mqtt/#in_zones"
 )
 STATE_TOPIC_BREAKS_IN_HA_VERSION = "2027.7.0"
+DEPRECATED_STATE_TOPIC_OPTIONS = (
+    CONF_STATE_TOPIC,
+    CONF_VALUE_TEMPLATE,
+    CONF_PAYLOAD_HOME,
+    CONF_PAYLOAD_NOT_HOME,
+    CONF_PAYLOAD_RESET,
+)
 
 
 def valid_config(config: ConfigType) -> ConfigType:
@@ -66,30 +75,7 @@ def valid_config(config: ConfigType) -> ConfigType:
             f" {CONF_STATE_TOPIC} or"
             f" {CONF_JSON_ATTRS_TOPIC}, got: {config}"
         )
-    if CONF_STATE_TOPIC in config:
-        _LOGGER.warning(
-            "The 'state_topic' option for MQTT device tracker is deprecated and "
-            "will be removed in Home Assistant %s, please use the `in_zones` "
-            "attribute via `json_attributes_topic` instead, see %s. Got %s",
-            STATE_TOPIC_BREAKS_IN_HA_VERSION,
-            DOCS_URL_IN_ZONES,
-            config,
-        )
     return config
-
-
-# The state_topic option is logged by valid_config with a link to the docs
-DEPRECATED_STATE_TOPIC_OPTIONS = probatio.All(
-    *(
-        cv.deprecated(option, breaks_in_ha_version=STATE_TOPIC_BREAKS_IN_HA_VERSION)
-        for option in (
-            CONF_VALUE_TEMPLATE,
-            CONF_PAYLOAD_HOME,
-            CONF_PAYLOAD_NOT_HOME,
-            CONF_PAYLOAD_RESET,
-        )
-    )
-)
 
 
 PLATFORM_SCHEMA_MODERN_BASE = MQTT_BASE_SCHEMA.extend(
@@ -106,14 +92,10 @@ PLATFORM_SCHEMA_MODERN_BASE = MQTT_BASE_SCHEMA.extend(
     },
 ).extend(MQTT_ENTITY_COMMON_SCHEMA.schema)
 
-PLATFORM_SCHEMA_MODERN = probatio.All(
-    PLATFORM_SCHEMA_MODERN_BASE, valid_config, DEPRECATED_STATE_TOPIC_OPTIONS
-)
+PLATFORM_SCHEMA_MODERN = probatio.All(PLATFORM_SCHEMA_MODERN_BASE, valid_config)
 
 DISCOVERY_SCHEMA = probatio.All(
-    PLATFORM_SCHEMA_MODERN_BASE.extend({}, extra=probatio.REMOVE_EXTRA),
-    valid_config,
-    DEPRECATED_STATE_TOPIC_OPTIONS,
+    PLATFORM_SCHEMA_MODERN_BASE.extend({}, extra=probatio.REMOVE_EXTRA), valid_config
 )
 
 
@@ -161,6 +143,53 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
             config.get(CONF_VALUE_TEMPLATE), entity=self
         ).async_render_with_possible_json_value
         self._attr_source_type = config[CONF_SOURCE_TYPE]
+        if CONF_STATE_TOPIC not in config:
+            # Do not keep a location received on a removed state topic
+            self._attr_location_name = None
+
+    @override
+    async def mqtt_async_added_to_hass(self) -> None:
+        """Report the use of the deprecated state topic options."""
+        deprecated_options = [
+            option
+            for option in DEPRECATED_STATE_TOPIC_OPTIONS
+            if option in self._config
+        ]
+        if (discovery_data := self._discovery_data) is not None:
+            if deprecated_options:
+                _LOGGER.warning(
+                    "The MQTT device tracker %s, discovered on topic %s, uses the"
+                    " deprecated option(s) %s, which will stop working in Home"
+                    " Assistant %s. Update the discovery payload to publish the"
+                    " `in_zones` attribute via `json_attributes_topic` instead,"
+                    " see %s",
+                    self.entity_id,
+                    discovery_data[ATTR_DISCOVERY_TOPIC],
+                    ", ".join(deprecated_options),
+                    STATE_TOPIC_BREAKS_IN_HA_VERSION,
+                    DOCS_URL_IN_ZONES,
+                )
+            return
+        issue_id = f"deprecated_device_tracker_state_topic_{self.entity_id}"
+        if not deprecated_options:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            breaks_in_ha_version=STATE_TOPIC_BREAKS_IN_HA_VERSION,
+            is_fixable=False,
+            issue_domain=device_tracker.DOMAIN,
+            learn_more_url=DOCS_URL_IN_ZONES,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="deprecated_device_tracker_state_topic",
+            translation_placeholders={
+                "entity_id": self.entity_id,
+                "options": ", ".join(f"`{option}`" for option in deprecated_options),
+                "breaks_in_ha_version": STATE_TOPIC_BREAKS_IN_HA_VERSION,
+            },
+        )
 
     @callback
     def _tracker_message_received(self, msg: ReceiveMessage) -> None:
@@ -255,10 +284,14 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
             else:
                 self._attr_location_accuracy = 0
         elif DeviceTrackerEntityStateAttribute.IN_ZONES in extra_state_attributes:
+            self._attr_latitude = None
+            self._attr_longitude = None
             attr_in_zones: list[str] | Any = extra_state_attributes[
                 DeviceTrackerEntityStateAttribute.IN_ZONES
             ]
             if not isinstance(attr_in_zones, list):
+                # Invalid zones, reset location
+                self._attr_in_zones = None
                 _LOGGER.warning(
                     "Extra state attributes received at %s and template %s "
                     "contains invalid in_zones attribute, "
@@ -267,15 +300,28 @@ class MqttDeviceTracker(MqttEntity, TrackerEntity):
                     self._config.get(CONF_JSON_ATTRS_TEMPLATE),
                     extra_state_attributes,
                 )
-                return
-            self._attr_latitude = None
-            self._attr_longitude = None
-            zone_entity_ids = set(self.hass.states.async_entity_ids(ZONE_DOMAIN))
-            self._attr_in_zones = [
-                zone_id
-                for zone_id in dict.fromkeys(str(zone) for zone in attr_in_zones)
-                if zone_id in zone_entity_ids
-            ]
+            else:
+                zone_ids = list(dict.fromkeys(str(zone) for zone in attr_in_zones))
+                # Zones that do not exist yet are skipped by TrackerEntity
+                self._attr_in_zones = [
+                    zone_id
+                    for zone_id in zone_ids
+                    if zone_id.startswith(f"{ZONE_DOMAIN}.")
+                ]
+                if unknown_zones := [
+                    zone_id
+                    for zone_id in zone_ids
+                    if zone_id not in self._attr_in_zones
+                    or self.hass.states.get(zone_id) is None
+                ]:
+                    _LOGGER.debug(
+                        "Extra state attributes received at %s and template %s "
+                        "contain in_zones that do not match an existing zone "
+                        "entity ID: %s",
+                        self._config.get(CONF_JSON_ATTRS_TOPIC),
+                        self._config.get(CONF_JSON_ATTRS_TEMPLATE),
+                        unknown_zones,
+                    )
 
         self._attr_extra_state_attributes = {
             attribute: value

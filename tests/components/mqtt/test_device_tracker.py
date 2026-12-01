@@ -1,6 +1,7 @@
 """The tests for the MQTT device_tracker platform."""
 
 from datetime import UTC, datetime
+import logging
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -21,7 +22,11 @@ from homeassistant.components import device_tracker
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 
 DEFAULT_CONFIG = {
@@ -336,41 +341,149 @@ async def test_setting_device_tracker_value_via_mqtt_message(
     assert state.state == STATE_NOT_HOME
 
 
-async def test_deprecated_state_topic_options(
+@pytest.mark.parametrize(
+    ("discovery_payload", "warning_expected"),
+    [
+        pytest.param(
+            '{"name": "test", "state_topic": "test-topic", '
+            '"value_template": "{{ value }}", "payload_home": "home", '
+            '"payload_not_home": "not_home", "payload_reset": "None"}',
+            True,
+            id="state_topic",
+        ),
+        pytest.param(
+            '{"name": "test", "json_attributes_topic": "attributes-topic"}',
+            False,
+            id="json_attributes_topic",
+        ),
+    ],
+)
+async def test_deprecated_state_topic_discovery_warning(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
     caplog: pytest.LogCaptureFixture,
+    discovery_payload: str,
+    warning_expected: bool,
 ) -> None:
-    """Test a deprecation warning is logged for each deprecated option."""
+    """Test discovered deprecated options are logged, without a repair issue."""
     await mqtt_mock_entry()
     async_fire_mqtt_message(
-        hass,
-        "homeassistant/device_tracker/bla/config",
-        '{"name": "test", "state_topic": "test-topic", '
-        '"value_template": "{{ value }}", "payload_home": "home", '
-        '"payload_not_home": "not_home", "payload_reset": "None"}',
+        hass, "homeassistant/device_tracker/bla/config", discovery_payload
     )
     await hass.async_block_till_done()
 
     assert hass.states.get("device_tracker.test") is not None
     assert (
-        "The 'state_topic' option for MQTT device tracker is deprecated and will "
-        "be removed in Home Assistant 2027.7.0, please use the `in_zones` attribute "
-        "via `json_attributes_topic` instead, see "
+        "The MQTT device tracker device_tracker.test, discovered on topic "
+        "homeassistant/device_tracker/bla/config, uses the deprecated option(s) "
+        "state_topic, value_template, payload_home, payload_not_home, "
+        "payload_reset, which will stop working in Home Assistant 2027.7.0"
+        in caplog.text
+    ) is warning_expected
+    assert not issue_registry.issues
+
+
+@pytest.mark.parametrize(
+    ("hass_config", "issue_expected"),
+    [
+        pytest.param(
+            {
+                DOMAIN: {
+                    device_tracker.DOMAIN: {
+                        "name": "test",
+                        "state_topic": "test-topic",
+                        "payload_home": "home",
+                    }
+                }
+            },
+            True,
+            id="state_topic",
+        ),
+        pytest.param(DEFAULT_CONFIG, False, id="json_attributes_topic"),
+    ],
+)
+async def test_deprecated_state_topic_yaml_issue(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+    issue_expected: bool,
+) -> None:
+    """Test a repair issue is raised for deprecated options in YAML."""
+    await mqtt_mock_entry()
+
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "deprecated_device_tracker_state_topic_device_tracker.test"
+    )
+    assert (issue is not None) is issue_expected
+
+
+@pytest.mark.parametrize(
+    "hass_config",
+    [
+        {
+            DOMAIN: {
+                device_tracker.DOMAIN: {
+                    "name": "test",
+                    "state_topic": "test-topic",
+                    "payload_home": "home",
+                }
+            }
+        }
+    ],
+)
+async def test_deprecated_state_topic_yaml_issue_details(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the repair issue for deprecated options in YAML."""
+    await mqtt_mock_entry()
+
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "deprecated_device_tracker_state_topic_device_tracker.test"
+    )
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.issue_domain == device_tracker.DOMAIN
+    assert issue.learn_more_url == (
         "https://www.home-assistant.io/integrations/device_tracker.mqtt/#in_zones"
-    ) in caplog.text
-    # state_topic is only logged once, with a link to the docs
-    assert "The 'state_topic' option is deprecated" not in caplog.text
-    for option in (
-        "value_template",
-        "payload_home",
-        "payload_not_home",
-        "payload_reset",
-    ):
-        assert (
-            f"The '{option}' option is deprecated and will be removed in "
-            "Home Assistant 2027.7.0, please remove it from your configuration"
-        ) in caplog.text
+    )
+    assert issue.translation_key == "deprecated_device_tracker_state_topic"
+    assert issue.translation_placeholders == {
+        "entity_id": "device_tracker.test",
+        "options": "`state_topic`, `payload_home`",
+        "breaks_in_ha_version": "2027.7.0",
+    }
+
+
+async def test_discovery_update_from_state_topic_to_in_zones(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test the location is reset when the state topic is removed."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device_tracker/bla/config",
+        '{"name": "test", "state_topic": "test-topic"}',
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "test-topic", "work")
+    assert hass.states.get("device_tracker.test").state == "work"
+
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/device_tracker/bla/config",
+        '{"name": "test", "json_attributes_topic": "attributes-topic"}',
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.test").state == STATE_UNKNOWN
+
+    async_fire_mqtt_message(hass, "attributes-topic", '{"in_zones": ["zone.home"]}')
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.home"]
+    assert state.state == STATE_HOME
 
 
 async def test_setting_device_tracker_value_via_mqtt_message_and_template(
@@ -597,16 +710,6 @@ async def test_setting_device_tracker_location_via_in_zones_message(
 
     assert state.state == STATE_UNKNOWN
 
-    # Test validation of in_zones attribute
-    async_fire_mqtt_message(
-        hass,
-        "attributes-topic",
-        '{"in_zones": "home","source_type": "router"}',
-    )
-    assert (
-        "Extra state attributes received at attributes-topic and template "
-        "None contains invalid in_zones attribute" in caplog.text
-    )
     # Test in_zones with known `home` zone entity_id
     async_fire_mqtt_message(
         hass,
@@ -621,6 +724,38 @@ async def test_setting_device_tracker_location_via_in_zones_message(
     # assert source_type is overridden with the update
     assert state.attributes["source_type"] == "router"
     assert state.state == STATE_HOME
+
+    # An invalid in_zones attribute resets the location,
+    # other attributes are still updated
+    async_fire_mqtt_message(
+        hass,
+        "attributes-topic",
+        '{"in_zones": "zone.home", "source_type": "gps", "battery": 70}',
+    )
+    assert (
+        "Extra state attributes received at attributes-topic and template "
+        "None contains invalid in_zones attribute" in caplog.text
+    )
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == []
+    assert state.attributes["source_type"] == "gps"
+    assert state.attributes["battery"] == 70
+    assert state.state == STATE_UNKNOWN
+
+    # Non zone entity IDs are ignored and logged
+    caplog.set_level(logging.DEBUG)
+    async_fire_mqtt_message(
+        hass,
+        "attributes-topic",
+        '{"in_zones": ["sensor.foo", "zone.home"],"source_type": "router"}',
+    )
+    state = hass.states.get("device_tracker.test")
+    assert state.attributes["in_zones"] == ["zone.home"]
+    assert state.state == STATE_HOME
+    assert (
+        "contain in_zones that do not match an existing zone entity ID: "
+        "['sensor.foo']" in caplog.text
+    )
 
     async_fire_mqtt_message(
         hass,
