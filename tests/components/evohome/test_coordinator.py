@@ -298,7 +298,7 @@ async def test_high_precision_temps_bad_credentials(
     caplog: pytest.LogCaptureFixture,
     zone_id: str,
 ) -> None:
-    """Test the v1 API refusing the credentials starts a reauth, and drops the temps."""
+    """Test the v1 API refusing the credentials drops the high-precision temps."""
 
     with (
         patch("evohomeasync.EvohomeClient.get_status"),
@@ -318,9 +318,6 @@ async def test_high_precision_temps_bad_credentials(
 
     assert "The feature will be disabled until the next reload" in caplog.text
     assert get_evo_data(hass).account.client_v1 is None
-
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
 
     # there is no grace period, the zone uses its v2 temperature straight away
     state = hass.states.get(zone_id)

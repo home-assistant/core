@@ -250,7 +250,6 @@ class EvoAccountCoordinator(DataUpdateCoordinator[_HighPrecisionTemps]):
                 ),
                 err,
             )
-            self.config_entry.async_start_reauth(self.hass)
             self.client_v1 = None
             return {}
 
