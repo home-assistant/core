@@ -514,7 +514,7 @@ async def test_play_media_duplicate_channel_number_selects_first(
 
 
 async def test_play_media_channel_id(hass: HomeAssistant, client: MagicMock) -> None:
-    """Test channel id takes precedence over name matching."""
+    """Test name matching takes precedence over channel id."""
     await setup_webostv(hass)
     await client.mock_state_update()
 
@@ -534,8 +534,7 @@ async def test_play_media_channel_id(hass: HomeAssistant, client: MagicMock) -> 
     }
     await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
 
-    # this refers to the id, i.e. Ch 2 above, not Ch 1.
-    client.set_channel.assert_called_once_with("ambiguous_name_id")
+    client.set_channel.assert_called_once_with("id_1")
 
 
 RADIO_CHANNEL = {
@@ -621,7 +620,7 @@ async def test_browse_media_not_found(
 async def test_play_media_partial_match_list_order(
     hass: HomeAssistant, client: MagicMock
 ) -> None:
-    """Test that the first partial name match in channel list order is played."""
+    """Test that the last partial name match in channel list order is played."""
     await setup_webostv(hass)
     await client.mock_state_update()
 
@@ -638,7 +637,7 @@ async def test_play_media_partial_match_list_order(
     }
     await hass.services.async_call(MP_DOMAIN, MediaPlayerService.PLAY_MEDIA, data, True)
 
-    client.set_channel.assert_called_once_with("ch_first")
+    client.set_channel.assert_called_once_with("ch_last")
 
 
 @pytest.mark.parametrize(

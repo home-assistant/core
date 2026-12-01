@@ -405,21 +405,27 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
     def _match_channels(self, query: str) -> list[Channel]:
         """Return the channels matching a query, best match first.
 
-        Matches by exact id, exact name, number, then partial name, each in
-        order of first appearance in channel list.
+        Matches by
+            - exact name, (first matching)
+            - then exact number, (first matching)
+            - then partial name, (LAST matching)
+            - then id
+        .
         """
         lookup = ChannelLookup.from_channels(self._client.tv_state.channels or [])
         query_lower = query.lower()
         matches = [
-            *([lookup.by_id[query]] if query in lookup.by_id else []),
             *lookup.by_name[query_lower],
             *lookup.by_number[query],
             *(
                 channel
-                for candidate_name, channels in lookup.by_name.items()
-                if query_lower in candidate_name
-                for channel in channels
+                # do partial matches in reversed unindexed order to maintain exact current behaviour
+                for channel in reversed(self._client.tv_state.channels or [])
+                if query_lower in channel["channelName"].lower()
+                and not (self._hide_skipped_channels and channel.get("skipped"))
             ),
+            # match against id with lowest priority to maintain exact current behaviour
+            *([lookup.by_id[query]] if query in lookup.by_id else []),
         ]
         return list({channel["channelId"]: channel for channel in matches}.values())
 
