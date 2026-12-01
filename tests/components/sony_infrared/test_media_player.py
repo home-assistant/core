@@ -1,5 +1,10 @@
 """Tests for the Sony Infrared media player platform."""
 
+from infrared_protocols.codes.sony.bluray import (
+    SONY_BLURAY_ADDRESS,
+    SONY_BLURAY_ADDRESS_BITS,
+    SonyBlurayCode,
+)
 from infrared_protocols.codes.sony.tv import (
     SONY_TV_ADDRESS,
     SONY_TV_ADDRESS_BITS,
@@ -18,20 +23,41 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     SERVICE_MEDIA_NEXT_TRACK,
+    SERVICE_MEDIA_PAUSE,
+    SERVICE_MEDIA_PLAY,
     SERVICE_MEDIA_PREVIOUS_TRACK,
+    SERVICE_MEDIA_STOP,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     SERVICE_VOLUME_DOWN,
     SERVICE_VOLUME_MUTE,
     SERVICE_VOLUME_UP,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.sony_infrared.const import (
+    DEFAULT_SIRC_REPEAT_COUNT,
+    SonyDeviceType,
+)
+from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-MEDIA_PLAYER_ENTITY_ID = "media_player.sony_tv"
+TV_ENTITY_ID = "media_player.sony_tv"
+BLURAY_ENTITY_ID = "media_player.sony_blu_ray"
 
 
+@pytest.fixture
+def platforms() -> list[Platform]:
+    """Return platforms to set up."""
+    return [Platform.MEDIA_PLAYER]
+
+
+@pytest.mark.parametrize(
+    "device_type",
+    [
+        pytest.param(SonyDeviceType.TV, id="tv"),
+        pytest.param(SonyDeviceType.BLURAY, id="bluray"),
+    ],
+)
 @pytest.mark.usefixtures("init_integration")
 async def test_entities(
     hass: HomeAssistant,
@@ -63,18 +89,18 @@ async def test_entities(
     ],
 )
 @pytest.mark.usefixtures("init_integration")
-async def test_media_player_action_sends_correct_code(
+async def test_tv_action_sends_correct_code(
     hass: HomeAssistant,
     mock_infrared_emitter_entity: MockInfraredEmitterEntity,
     service: str,
     service_data: dict[str, bool],
     expected_code: SonyTVCode,
 ) -> None:
-    """Test each media player action sends a three-frame key press."""
+    """Test each TV media player action sends a three-frame key press."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {ATTR_ENTITY_ID: TV_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -84,14 +110,56 @@ async def test_media_player_action_sends_correct_code(
     assert command.address == SONY_TV_ADDRESS
     assert command.address_bits == SONY_TV_ADDRESS_BITS
     assert command.command == expected_code
-    assert command.repeat_count == 2
+    assert command.repeat_count == DEFAULT_SIRC_REPEAT_COUNT
 
 
+@pytest.mark.parametrize("device_type", [SonyDeviceType.BLURAY])
+@pytest.mark.parametrize(
+    ("service", "expected_code"),
+    [
+        (SERVICE_MEDIA_PLAY, SonyBlurayCode.PLAY),
+        (SERVICE_MEDIA_PAUSE, SonyBlurayCode.PAUSE),
+        (SERVICE_MEDIA_STOP, SonyBlurayCode.STOP),
+        (SERVICE_MEDIA_NEXT_TRACK, SonyBlurayCode.NEXT),
+        (SERVICE_MEDIA_PREVIOUS_TRACK, SonyBlurayCode.PREVIOUS),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_bluray_action_sends_correct_code(
+    hass: HomeAssistant,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    service: str,
+    expected_code: SonyBlurayCode,
+) -> None:
+    """Test each Blu-ray media player action sends a three-frame key press."""
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        service,
+        {ATTR_ENTITY_ID: BLURAY_ENTITY_ID},
+        blocking=True,
+    )
+
+    assert len(mock_infrared_emitter_entity.send_command_calls) == 1
+    command = mock_infrared_emitter_entity.send_command_calls[0]
+    assert isinstance(command, SonyCommand)
+    assert command.address == SONY_BLURAY_ADDRESS
+    assert command.address_bits == SONY_BLURAY_ADDRESS_BITS
+    assert command.command == expected_code
+    assert command.repeat_count == DEFAULT_SIRC_REPEAT_COUNT
+
+
+@pytest.mark.parametrize(
+    ("device_type", "entity_id"),
+    [
+        pytest.param(SonyDeviceType.TV, TV_ENTITY_ID, id="tv"),
+        pytest.param(SonyDeviceType.BLURAY, BLURAY_ENTITY_ID, id="bluray"),
+    ],
+)
 @pytest.mark.usefixtures("init_integration")
 async def test_media_player_availability_follows_ir_entity(
-    hass: HomeAssistant,
+    hass: HomeAssistant, entity_id: str
 ) -> None:
     """Test the media player becomes unavailable when the emitter is unavailable."""
     await assert_availability_follows_source_entity(
-        hass, MEDIA_PLAYER_ENTITY_ID, [EMITTER_ENTITY_ID]
+        hass, entity_id, [EMITTER_ENTITY_ID]
     )
