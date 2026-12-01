@@ -49,3 +49,5 @@ pause_protection:
       example: "00:30:00"
       selector:
         duration:
+
+clear_cache:

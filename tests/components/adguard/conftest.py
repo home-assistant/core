@@ -16,6 +16,7 @@ from adguardhome import (
     TimeUnit,
 )
 from adguardhome.dhcp import AdGuardHomeDhcp
+from adguardhome.dns import AdGuardHomeDns
 from adguardhome.filtering import AdGuardHomeFiltering, FilterLists
 from adguardhome.querylog import AdGuardHomeQueryLog
 from adguardhome.safesearch import AdGuardHomeSafeSearch
@@ -63,6 +64,7 @@ def mock_adguard() -> Generator[AsyncMock]:
     """Return a mocked AdGuard Home client."""
     adguard_mock = AsyncMock(spec=AdGuardHome)
     adguard_mock.dhcp = AsyncMock(spec=AdGuardHomeDhcp)
+    adguard_mock.dns = AsyncMock(spec=AdGuardHomeDns)
     adguard_mock.filtering = AsyncMock(spec=AdGuardHomeFiltering)
     adguard_mock.filtering.blocklists = AsyncMock(spec=FilterLists)
     adguard_mock.parental = AsyncMock(spec=Toggle)
