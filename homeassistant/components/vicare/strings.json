@@ -99,6 +99,28 @@
         "name": "Heating"
       }
     },
+    "event": {
+      "error": {
+        "name": "Error",
+        "state_attributes": {
+          "error_code": {
+            "name": "Error code"
+          },
+          "error_description": {
+            "name": "Error description"
+          },
+          "error_time": {
+            "name": "Error time"
+          },
+          "event_type": {
+            "state": {
+              "cleared": "Cleared",
+              "raised": "Raised"
+            }
+          }
+        }
+      }
+    },
     "fan": {
       "ventilation": {
         "name": "Ventilation",

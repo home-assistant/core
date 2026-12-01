@@ -4,11 +4,13 @@ from collections.abc import AsyncGenerator, Generator
 from dataclasses import dataclass
 import re
 import time
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 from PyViCare.PyViCareDeviceConfig import PyViCareDeviceConfig
+from PyViCare.PyViCareEvent import ViCareEventPage
 from PyViCare.PyViCareService import ViCareDeviceAccessor, readFeature
 
 from homeassistant.components.application_credentials import (
@@ -31,6 +33,8 @@ class Fixture:
     # Opt-in shared gateway serial; defaults to a per-fixture gateway when unset.
     gateway_id: str | None = None
     online: bool = True
+    # Event history of the device, a saved events-history response.
+    error_events: str | None = None
 
 
 class MockPyViCare:
@@ -96,7 +100,10 @@ class MockViCareService:
     def __init__(self, roles: set[str]) -> None:
         """Initialize an empty gateway service."""
         self._features: dict[str, list] = {}
+        # Newest first, like the events-history API returns them.
+        self.events: list[dict[str, Any]] = []
         self.fetch_all_features = Mock(side_effect=self._fetch_all_features)
+        self.fetch_events = Mock(side_effect=self._fetch_events)
         self.setProperty = Mock()
         self.clear_cache = Mock()
         self.roles = roles
@@ -112,6 +119,55 @@ class MockViCareService:
                     r"/devices/[^/]+/", f"/devices/{device_id}/", feature["uri"]
                 )
         self._features[device_id] = features
+        if fixture.error_events:
+            for event in load_json_object_fixture(fixture.error_events)["data"]:
+                event["body"]["deviceId"] = device_id
+                self.events.append(event)
+
+    def add_error_event(
+        self, device_id: str, error_code: str, active: bool, timestamp: str
+    ) -> None:
+        """Record a device error event, as the API would on a raise or clear."""
+        self.events.insert(
+            0,
+            {
+                "eventType": "device-error",
+                "body": {
+                    "errorCode": error_code,
+                    "deviceId": device_id,
+                    "active": active,
+                    "errorEventType": "Error",
+                    "errorDescription": f"Description of {error_code}",
+                },
+                "createdAt": timestamp,
+                "eventTimestamp": timestamp,
+            },
+        )
+
+    def _fetch_events(
+        self,
+        accessor: ViCareDeviceAccessor,
+        event_type: str | None = None,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+        **kwargs: Any,
+    ) -> ViCareEventPage:
+        """Return a page of the gateway's events, filtered by type, newest first.
+
+        The cursor is the offset of the next page, like an opaque one would be.
+        """
+        events = [
+            event
+            for event in self.events
+            if event_type is None or event["eventType"] == event_type
+        ]
+        start = int(cursor or 0)
+        end = len(events) if limit is None else start + limit
+        next_cursor = str(end) if end < len(events) else ""
+        return ViCareEventPage.from_payload(
+            {"cursor": {"next": next_cursor}, "data": events[start:end]}
+        )
 
     def _fetch_all_features(self, accessor: ViCareDeviceAccessor):
         """Return the features of every device on the gateway."""
@@ -175,6 +231,49 @@ async def mock_vicare_gas_boiler(
         await setup_integration(hass, mock_config_entry)
 
         yield mock_config_entry
+
+
+def error_events_pyvicare() -> MockPyViCare:
+    """Return a heat pump without errors.raw, whose errors come from the history.
+
+    The history holds three F.380 faults, the last one cleared.
+    """
+    return MockPyViCare(
+        [
+            Fixture(
+                {"type:heatpump"},
+                "vicare/Vitocal250A.json",
+                error_events="vicare/Vitodens100_error_events.json",
+            )
+        ]
+    )
+
+
+async def async_setup_error_events(
+    hass: HomeAssistant, config_entry: MockConfigEntry, vicare: MockPyViCare
+) -> MockViCareService:
+    """Set up the heat pump of error_events_pyvicare() and return its service."""
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=vicare),
+    ):
+        await setup_integration(hass, config_entry)
+    return vicare.services["gateway0"]
+
+
+@pytest.fixture
+async def mock_vicare_error_events(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> MockViCareService:
+    """Set up a heat pump whose errors come from the history.
+
+    Returns the gateway service, whose event history the test can add to.
+    """
+    return await async_setup_error_events(
+        hass, mock_config_entry, error_events_pyvicare()
+    )
 
 
 @pytest.fixture
