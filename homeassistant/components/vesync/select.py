@@ -3,19 +3,22 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import logging
-from typing import override
+from typing import Any, override
 
 from pyvesync.base_devices import VeSyncBaseDevice
+from pyvesync.const import PurifierAutoPreference
 from pyvesync.device_container import DeviceContainer
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .common import is_humidifier, is_outlet, is_purifier
+from .common import is_humidifier, is_outlet, is_purifier, rgetattr
 from .const import (
+    DOMAIN,
     HUMIDIFIER_NIGHT_LIGHT_LEVEL_BRIGHT,
     HUMIDIFIER_NIGHT_LIGHT_LEVEL_DIM,
     HUMIDIFIER_NIGHT_LIGHT_LEVEL_OFF,
@@ -46,25 +49,47 @@ HA_TO_VS_HUMIDIFIER_NIGHT_LIGHT_LEVEL_MAP = {
 PARALLEL_UPDATES = 1
 
 
-def _set_humidifier_nightlight(device: VeSyncBaseDevice, *args) -> Awaitable[bool]:
+def _set_humidifier_nightlight(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
     """Toggle humidifier nightlight on."""
     if is_humidifier(device):
         return device.set_nightlight_brightness(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
 
 
-def _toggle_purifier_nightlight(device: VeSyncBaseDevice, *args) -> Awaitable[bool]:
+def _toggle_purifier_nightlight(
+    device: VeSyncBaseDevice, *args: Any
+) -> Awaitable[bool]:
     """Toggle air purifier nightlight on."""
     if is_purifier(device):
         return device.set_nightlight_mode(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
 
 
-def _toggle_outlet_nightlight(device: VeSyncBaseDevice, *args) -> Awaitable[bool]:
+def _toggle_outlet_nightlight(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
     """Toggle outlet nightlight on."""
     if is_outlet(device) and device.supports_nightlight:
         return device.set_nightlight_state(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
+
+
+def _set_purifier_auto_preference(
+    device: VeSyncBaseDevice, preference: str
+) -> Awaitable[bool]:
+    """Set the auto mode preference of a purifier."""
+    if is_purifier(device):
+        # pyvesync sends a default room size unless one is passed
+        if room_size := device.state.auto_room_size:
+            return device.set_auto_preference(preference, room_size)
+        return device.set_auto_preference(preference)
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="auto_preference_not_supported"
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -82,7 +107,7 @@ SELECT_DESCRIPTIONS: list[VeSyncSelectEntityDescription] = [
         key="night_light_level",
         translation_key="night_light_level",
         options=list(VS_TO_HA_HUMIDIFIER_NIGHT_LIGHT_LEVEL_MAP.values()),
-        icon="mdi:brightness-6",
+        entity_category=EntityCategory.CONFIG,
         exists_fn=lambda device: is_humidifier(device) and device.supports_nightlight,
         # The select_option service framework ensures that only options specified are
         # accepted. ServiceValidationError gets raised for invalid value.
@@ -102,10 +127,30 @@ SELECT_DESCRIPTIONS: list[VeSyncSelectEntityDescription] = [
             PURIFIER_NIGHT_LIGHT_LEVEL_DIM,
             PURIFIER_NIGHT_LIGHT_LEVEL_ON,
         ],
-        icon="mdi:brightness-6",
+        entity_category=EntityCategory.CONFIG,
         exists_fn=lambda device: is_purifier(device) and device.supports_nightlight,
         select_option_fn=_toggle_purifier_nightlight,
         current_option_fn=lambda device: device.state.nightlight_status,
+    ),
+    # auto_preference for air purifiers
+    VeSyncSelectEntityDescription(
+        key="auto_preference",
+        translation_key="auto_preference",
+        options=[
+            PurifierAutoPreference.DEFAULT,
+            PurifierAutoPreference.EFFICIENT,
+            PurifierAutoPreference.QUIET,
+        ],
+        entity_category=EntityCategory.CONFIG,
+        exists_fn=(
+            lambda device: (
+                is_purifier(device)
+                and bool(getattr(device, "auto_preferences", None))
+                and rgetattr(device, "state.auto_preference_type") is not None
+            )
+        ),
+        select_option_fn=_set_purifier_auto_preference,
+        current_option_fn=lambda device: device.state.auto_preference_type,
     ),
     # night_light for outlets
     VeSyncSelectEntityDescription(
@@ -116,7 +161,7 @@ SELECT_DESCRIPTIONS: list[VeSyncSelectEntityDescription] = [
             OUTLET_NIGHT_LIGHT_LEVEL_ON,
             OUTLET_NIGHT_LIGHT_LEVEL_AUTO,
         ],
-        icon="mdi:brightness-6",
+        entity_category=EntityCategory.CONFIG,
         exists_fn=lambda device: is_outlet(device) and device.supports_nightlight,
         select_option_fn=_toggle_outlet_nightlight,
         current_option_fn=lambda device: device.state.nightlight_status,
@@ -163,7 +208,7 @@ def _setup_entities(
     )
 
 
-class VeSyncSelectEntity(VeSyncBaseEntity, SelectEntity):
+class VeSyncSelectEntity(VeSyncBaseEntity[VeSyncBaseDevice], SelectEntity):
     """A class to set numeric options on Vesync device."""
 
     entity_description: VeSyncSelectEntityDescription
@@ -188,6 +233,7 @@ class VeSyncSelectEntity(VeSyncBaseEntity, SelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Set an option."""
-        if not await self.entity_description.select_option_fn(self.device, option):
-            raise HomeAssistantError(self.device.last_response.message)
+        await self._async_send_command(
+            self.entity_description.select_option_fn(self.device, option)
+        )
         self.async_write_ha_state()
