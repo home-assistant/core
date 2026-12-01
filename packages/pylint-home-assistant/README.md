@@ -1418,6 +1418,7 @@ that point, which is the case when it:
 
 * follows `caplog.set_level` with another level in the same function,
 * is inside a `with caplog.at_level(...)` block with another level,
+* is in a loop whose body calls `caplog.set_level` with another level,
 * is in a function nested in one that sets another level, or
 * is a `with caplog.at_level(logging.DEBUG)` block whose body calls
   `caplog.set_level` with another level, which the block undoes on exit.

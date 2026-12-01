@@ -165,6 +165,33 @@ class TestSomething:
             "set_level",
             id="other_method_sets_other_level",
         ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog, items):
+    for item in items:
+        caplog.set_level(logging.DEBUG)
+        with caplog.at_level(logging.WARNING):
+            pass
+""",
+            "set_level",
+            id="loop_with_restored_other_level",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog, items):
+    for item in items:
+        pass
+    else:
+        caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.WARNING)
+""",
+            "set_level",
+            id="loop_else_runs_once",
+        ),
     ],
 )
 def test_redundant_debug_level(
@@ -309,6 +336,29 @@ def test_something(caplog):
     Helper().restore()
 """,
             id="class_method_after_other_level",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog, items):
+    for item in items:
+        caplog.set_level(logging.DEBUG)
+        caplog.set_level(logging.WARNING)
+""",
+            id="for_loop_sets_other_level_later",
+        ),
+        pytest.param(
+            """
+import logging
+
+def test_something(caplog, items):
+    while items:
+        with caplog.at_level(logging.DEBUG):
+            pass
+        caplog.set_level(logging.WARNING)
+""",
+            id="while_loop_sets_other_level_later",
         ),
         pytest.param(
             """

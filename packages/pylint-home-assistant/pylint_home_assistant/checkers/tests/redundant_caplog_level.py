@@ -23,6 +23,7 @@ be different at that point, which is the case when it:
 
 * follows ``caplog.set_level`` with another level in the same function,
 * is inside a ``with caplog.at_level(...)`` block with another level,
+* is in a loop whose body calls ``caplog.set_level`` with another level,
 * is in a function nested in one that sets another level, or
 * is a ``with caplog.at_level(logging.DEBUG)`` block whose body calls
   ``caplog.set_level`` with another level, which the block undoes on exit.
@@ -138,6 +139,7 @@ class RedundantCaplogLevelChecker(BaseChecker):
 
         if (
             self._follows_other_level(node)
+            or self._loop_sets_other_level(node)
             or self._nested_in_other_level(node)
             or self._block_sets_other_level(node, call)
         ):
@@ -166,6 +168,31 @@ class RedundantCaplogLevelChecker(BaseChecker):
                 continue
             if parsed.method == "set_level" or other.parent in ancestors:
                 return True
+        return False
+
+    @staticmethod
+    def _loop_sets_other_level(node: nodes.Call) -> bool:
+        """Return True when an enclosing loop body calls ``set_level``.
+
+        A ``set_level`` with another level later in the loop body is still in
+        effect when the next iteration reaches the DEBUG call.
+        """
+        frame = node.frame()
+        child: nodes.NodeNG = node
+        for ancestor in node.node_ancestors():
+            if ancestor is frame:
+                break
+            if (
+                isinstance(ancestor, (nodes.For, nodes.While))
+                and child in ancestor.body
+                and any(
+                    parsed.method == "set_level" and not parsed.sets_debug
+                    for statement in ancestor.body
+                    for _, parsed in _level_calls(statement)
+                )
+            ):
+                return True
+            child = ancestor
         return False
 
     @staticmethod
