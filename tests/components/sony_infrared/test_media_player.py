@@ -32,6 +32,7 @@ from homeassistant.components.media_player import (
     SERVICE_VOLUME_DOWN,
     SERVICE_VOLUME_MUTE,
     SERVICE_VOLUME_UP,
+    MediaPlayerState,
 )
 from homeassistant.components.sony_infrared.const import (
     DEFAULT_SIRC_REPEAT_COUNT,
@@ -146,6 +147,31 @@ async def test_bluray_action_sends_correct_code(
     assert command.address_bits == SONY_BLURAY_ADDRESS_BITS
     assert command.command == expected_code
     assert command.repeat_count == DEFAULT_SIRC_REPEAT_COUNT
+
+
+@pytest.mark.parametrize("device_type", [SonyDeviceType.BLURAY])
+@pytest.mark.parametrize(
+    ("service", "expected_state"),
+    [
+        (SERVICE_MEDIA_PLAY, MediaPlayerState.PLAYING),
+        (SERVICE_MEDIA_PAUSE, MediaPlayerState.PAUSED),
+        (SERVICE_MEDIA_STOP, MediaPlayerState.IDLE),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_bluray_state_change(
+    hass: HomeAssistant, service: str, expected_state: MediaPlayerState
+) -> None:
+    """Test playback actions change the assumed state of the device."""
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        service,
+        {ATTR_ENTITY_ID: BLURAY_ENTITY_ID},
+        blocking=True,
+    )
+
+    assert (states := hass.states.get(BLURAY_ENTITY_ID))
+    assert states.state == expected_state
 
 
 @pytest.mark.parametrize(

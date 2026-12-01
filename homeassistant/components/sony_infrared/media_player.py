@@ -131,6 +131,11 @@ class SonyIrBlurayMediaPlayer(
         self._infrared_emitter_entity_id = infrared_entity_id
         self._attr_state = MediaPlayerState.ON
 
+    def update_state(self, state: MediaPlayerState) -> None:
+        """Update assumed-state of Blu-ray media player."""
+        self._attr_state = state
+        self.async_write_ha_state()
+
     async def _send_code(self, code: SonyBlurayCode) -> None:
         """Send a key press of a Sony Bluray code."""
         command = code.to_command()
@@ -141,16 +146,19 @@ class SonyIrBlurayMediaPlayer(
     async def async_media_play(self) -> None:
         """Send play command."""
         await self._send_code(SonyBlurayCode.PLAY)
+        self.update_state(MediaPlayerState.PLAYING)
 
     @override
     async def async_media_pause(self) -> None:
         """Send pause command."""
         await self._send_code(SonyBlurayCode.PAUSE)
+        self.update_state(MediaPlayerState.PAUSED)
 
     @override
     async def async_media_stop(self) -> None:
         """Send stop command."""
         await self._send_code(SonyBlurayCode.STOP)
+        self.update_state(MediaPlayerState.IDLE)
 
     @override
     async def async_media_next_track(self) -> None:
