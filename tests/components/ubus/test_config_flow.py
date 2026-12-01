@@ -1013,9 +1013,10 @@ async def test_options_flow_consider_home(
 ) -> None:
     """Test the options flow applies consider_home in place without a reload.
 
-    A client last seen 200 s ago is not home under the default window,
-    home under a raised one, and not home again under a lowered one; an
-    unset option keeps the default semantics.
+    The window is raised before the stamp ages out, so it still holds
+    the client home past the default window; the client reports not
+    home under a lowered window and under the default window once the
+    option is unset.
     """
     _mock, ubus = mock_ubus_by_host
     mock_config_entry.add_to_hass(hass)
@@ -1034,19 +1035,20 @@ async def test_options_flow_consider_home(
     )
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
-    # After 200 s the stamp is older than the default 180 s window.
-    freezer.tick(timedelta(seconds=200))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(entity_id).state == STATE_NOT_HOME
-
+    # The window is raised while the stamp is still fresh.
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_CONSIDER_HOME: 300}
     )
     await hass.async_block_till_done()
-    # The entry was not reloaded; the stamp is now within the 300 s window.
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    # After 200 s the stamp is older than the default 180 s window, but
+    # the entry was not reloaded and the raised window still holds it.
+    freezer.tick(timedelta(seconds=200))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(entity_id).state == STATE_HOME
 
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)

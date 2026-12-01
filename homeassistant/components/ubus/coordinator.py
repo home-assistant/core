@@ -98,6 +98,16 @@ class ClientView(dict[str, ClientStamp]):
                 merged[mac] = stamp
         return merged
 
+    def prune_older_than(self, now: datetime, keep: timedelta) -> None:
+        """Drop, in place, the sightings that have left the `keep` window from `now`.
+
+        A pruned sighting could no longer be reported anyway; the
+        hostname fallback of ClientPresence.known_hostname is bounded
+        by the same window, on purpose.
+        """
+        for mac in [mac for mac, stamp in self.items() if stamp.last_seen + keep < now]:
+            del self[mac]
+
 
 class ClientPresence(dict[str, dict[str, ClientStamp]]):
     """The merged presence: MAC -> subentry id -> stamp.
@@ -423,6 +433,11 @@ class _UbusHostOutcome:
         self.host = host
         return self
 
+    def prune_older_than(self, now: datetime, keep: timedelta) -> None:
+        """Drop the sightings that have left the keep-home window."""
+        if self.result is not None:
+            self.result.prune_older_than(now, keep)
+
 
 class _UbusHostUnpolled(_UbusHostOutcome):
     """The router did not get a fresh poll on the last tick.
@@ -443,12 +458,8 @@ class _UbusHostSucceeded(_UbusHostOutcome):
     from devices not seen in the freshest poll.  We need to keep
     stale results around because a device tracker isn't "not_home"
     the instant a device signs off from the router — it's only "not_home"
-    when consider_home has elapsed.
-
-    FIXME: at the moment we are not pruning sightings older than consider_home,
-    but we plan to do so in the future.  Even without pruning, this isn't exactly
-    an unbounded memory hog — it's only all the client devices the router has
-    seen since HA start.
+    when consider_home has elapsed.  Sightings which leave the window
+    are pruned from the result at the tick's publication.
     """
 
     __slots__ = ()
@@ -727,6 +738,18 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 presence.setdefault(mac.lower(), {})[outcome.host.subentry_id] = stamp
         return presence
 
+    def _prune_stale_sightings(self) -> None:
+        """Bound the retained sightings to the keep-home window.
+
+        A successful poll merges its result into the previous one, so
+        without pruning the retained sightings grow with every MAC
+        seen since start, and so do the per-tick presence scans.
+        """
+        now = dt_util.utcnow()
+        horizon = self.consider_home()
+        for outcome in self._outcome_by_subentry.values():
+            outcome.prune_older_than(now, horizon)
+
     @override
     async def _async_update_data(self) -> ClientPresence:
         """Poll every router and merge the client views as they settle.
@@ -809,6 +832,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # tick polled; reconcile against the live subentries before
         # publishing.
         self._outcome_by_subentry = self._reconcile_outcomes(outcomes)
+        self._prune_stale_sightings()
         return self._compute_presence()
 
     def _reconcile_outcomes(

@@ -1527,6 +1527,61 @@ async def test_dropped_client_goes_not_home_after_consider_home(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sightings_older_than_consider_home_are_pruned(
+    hass: HomeAssistant,
+    mock_ubus: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a client's sightings are pruned once they leave the window.
+
+    The pruning changes no state — the tracker moves not home when the
+    stamp ages out and home again on a fresh sighting — it only keeps
+    the retained sightings, and with them the per-tick presence scans,
+    bounded.
+    """
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data
+
+    # The client leaves the router; its stamp still stands, within the
+    # window, so it is retained.
+    mock_ubus.return_value.get_hostapd_clients.side_effect = lambda interface: {
+        "clients": {}
+    }
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).state == STATE_HOME
+    assert MAC_PHONE in coordinator.data
+
+    # Once the stamp leaves the window, it is pruned with it.
+    freezer.tick(DEFAULT_CONSIDER_HOME + timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+    assert MAC_PHONE not in coordinator.data
+
+    # A fresh sighting grounds the client again.
+    mock_ubus.return_value.get_hostapd_clients.side_effect = lambda interface: {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_slow_router_does_not_stretch_sighting_times(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
@@ -2909,8 +2964,8 @@ async def test_slow_interface_does_not_stretch_earlier_sightings(
         mock_config_entry, options={CONF_CONSIDER_HOME: 15}
     )
     for mac in (MAC_PHONE, MAC_LAPTOP):
-        # Trackers for both clients exist before the tick, so the merge
-        # keeps their stamps whatever the window says.
+        # Trackers for both clients exist before the tick, so their
+        # entities exist whatever the window says.
         device = device_registry.async_get_or_create(
             config_entry_id=mock_config_entry.entry_id,
             connections={(dr.CONNECTION_NETWORK_MAC, mac)},
@@ -2948,15 +3003,14 @@ async def test_slow_interface_does_not_stretch_earlier_sightings(
 
     coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data
     subentry = next(iter(mock_config_entry.subentries.values()))
-    # The phone was sighted at the first interface's read, not stretched
-    # by the slow second read; the laptop was sighted at the second read.
-    assert coordinator.data[MAC_PHONE][subentry.subentry_id].last_seen == tick_started
+    # The laptop was sighted at the second read. The phone's sighting
+    # is past the 15 s window at the publish, so it is pruned with it;
+    # a shared timestamp at the slow read would report the phone
+    # home still.
     assert coordinator.data[MAC_LAPTOP][
         subentry.subentry_id
     ].last_seen == tick_started + timedelta(seconds=20)
-    # The phone's sighting is past the keep-home window; the laptop's is
-    # not. A shared timestamp at the slow read would report the phone
-    # home still.
+    assert MAC_PHONE not in coordinator.data
     phone_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
     )
