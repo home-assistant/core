@@ -678,7 +678,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         if not model.startswith(tuple(UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS)):
             service_tiers.append("priority")
 
-        if model in ULTRAFAST_SERVICE_TIERS_MODELS:
+        if model.startswith(tuple(ULTRAFAST_SERVICE_TIERS_MODELS)):
             service_tiers.append("ultrafast")
 
         return service_tiers
