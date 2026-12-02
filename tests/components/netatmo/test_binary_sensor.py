@@ -20,8 +20,8 @@ from .common import (
     POLLING_INTERVAL,
     advance_time,
     fake_post_request,
-    selected_platforms,
     payload_modifier,
+    selected_platforms,
     simulate_webhook,
     snapshot_platform_entities,
 )
@@ -347,9 +347,6 @@ async def test_boiler_status_change(
 
     boiler_status = True
     # Poll several times so the coordinator's API throttling does not hide the update
-    for _ in range(11):
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, **POLLING_INTERVAL)
 
     assert hass.states.get(entity_id).state == "on"
