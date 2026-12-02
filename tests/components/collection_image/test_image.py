@@ -93,6 +93,32 @@ async def test_image_from_media_image(
 
 
 @pytest.mark.usefixtures("mock_media_source")
+async def test_image_from_media_image_error(hass: HomeAssistant) -> None:
+    """Test a failed snapshot clears the image and moves to the picked image."""
+    camera_id = "media-source://camera/camera.front"
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Random Image",
+        data={
+            "media": [
+                {"media_content_id": camera_id, "media_content_type": "image/jpeg"}
+            ]
+        },
+    )
+    config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.collection_image.image.async_get_media_image",
+        side_effect=HomeAssistantError("Unable to get image"),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.state == STATE_UNKNOWN
+    assert state.attributes["current_media_id"] == camera_id
+
+
+@pytest.mark.usefixtures("mock_media_source")
 async def test_image(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,

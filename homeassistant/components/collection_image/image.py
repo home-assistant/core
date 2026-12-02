@@ -18,7 +18,6 @@ from homeassistant.components.media_player import (
     async_process_play_media_url,
 )
 from homeassistant.components.media_source import (
-    Unresolvable,
     async_browse_media,
     async_get_media_image,
     async_resolve_media,
@@ -236,7 +235,7 @@ class CollectionImageImageEntity(ImageEntity):
                 resolved = await async_resolve_media(
                     self.hass, image_id, self.entity_id
                 )
-        except Unresolvable as err:
+        except HomeAssistantError as err:
             self._current_image_id = image_id
             self._clear_image()
             raise HomeAssistantError(
