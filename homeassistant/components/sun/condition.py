@@ -19,7 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.automation import (
     DomainSpec,
-    move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.condition import (
     ATTR_BEHAVIOR,
@@ -50,7 +50,7 @@ from .const import (
     ELEVATION_GOLDEN_HOUR_LOW,
     ELEVATION_HORIZON,
     ELEVATION_NAUTICAL,
-    STATE_ATTR_ELEVATION,
+    SunEntityStateAttribute,
 )
 
 # Names of the solar noon/midnight events in the astral.sun module.
@@ -169,10 +169,10 @@ class SunCondition(Condition):
         cls, hass: HomeAssistant, complete_config: ConfigType
     ) -> ConfigType:
         """Validate complete config."""
-        complete_config = move_top_level_schema_fields_to_options(
+        with validate_top_level_schema_fields_in_options(
             complete_config, _OPTIONS_SCHEMA_DICT
-        )
-        return await super().async_validate_complete_config(hass, complete_config)
+        ) as config:
+            return await super().async_validate_complete_config(hass, config)
 
     @classmethod
     @override
@@ -212,7 +212,9 @@ _STATE_CONDITION_SCHEMA = probatio.Schema(
 # The sun is a singleton, so the elevation condition always targets sun.sun
 # instead of asking the user to pick an entity.
 _SUN_ENTITY_ID = f"{DOMAIN}.{DOMAIN}"
-_ELEVATION_DOMAIN_SPECS = {DOMAIN: DomainSpec(value_source=STATE_ATTR_ELEVATION)}
+_ELEVATION_DOMAIN_SPECS = {
+    DOMAIN: DomainSpec(value_source=SunEntityStateAttribute.ELEVATION)
+}
 
 
 def _solar_position(hass: HomeAssistant) -> tuple[float, bool]:

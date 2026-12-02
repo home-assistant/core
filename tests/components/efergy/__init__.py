@@ -9,7 +9,6 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from homeassistant.components.efergy.const import DOMAIN
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 TOKEN = "9p6QGJ7dpZfO3fqPTBk1fyEmjV1cGoLT"
 MULTI_SENSOR_TOKEN = "9r6QGF7dpZfO3fqPTBl1fyRmjV1cGoLT"
@@ -142,9 +141,5 @@ async def setup_platform(
     error: bool = False,
 ):
     """Set up the platform."""
-    entry = await init_integration(hass, aioclient_mock, token=token, error=error)
-
     with patch("homeassistant.components.efergy.PLATFORMS", [platform]):
-        assert await async_setup_component(hass, DOMAIN, {})
-
-    return entry
+        return await init_integration(hass, aioclient_mock, token=token, error=error)

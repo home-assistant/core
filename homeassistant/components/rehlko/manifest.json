@@ -4,6 +4,7 @@
   "categories": ["energy.backup_power"],
   "codeowners": ["@bdraco", "@peterager"],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "dhcp": [
     {
       "hostname": "kohlergen*",
@@ -15,5 +16,5 @@
   "iot_class": "cloud_polling",
   "loggers": ["aiokem"],
   "quality_scale": "silver",
-  "requirements": ["aiokem==1.0.1"]
+  "requirements": ["aiokem==1.1.4"]
 }

@@ -1,14 +1,16 @@
 """Provides device automations for Cover."""
 
+from typing import Any
+
 import probatio
 
 from homeassistant.components.device_automation import async_validate_entity_schema
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_TYPE,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
@@ -124,23 +126,23 @@ async def async_call_action_from_config(
     context: Context | None,
 ) -> None:
     """Execute a device action."""
-    service_data = {ATTR_ENTITY_ID: config[CONF_ENTITY_ID]}
+    service_data: dict[str, Any] = {TargetKey.ENTITY_ID: config[CONF_ENTITY_ID]}
 
     if config[CONF_TYPE] == "open":
-        service = CoverService.OPEN_COVER
+        service = CoverService.OPEN
     elif config[CONF_TYPE] == "close":
-        service = CoverService.CLOSE_COVER
+        service = CoverService.CLOSE
     elif config[CONF_TYPE] == "stop":
-        service = CoverService.STOP_COVER
+        service = CoverService.STOP
     elif config[CONF_TYPE] == "open_tilt":
-        service = CoverService.OPEN_COVER_TILT
+        service = CoverService.OPEN_TILT
     elif config[CONF_TYPE] == "close_tilt":
-        service = CoverService.CLOSE_COVER_TILT
+        service = CoverService.CLOSE_TILT
     elif config[CONF_TYPE] == "set_position":
-        service = CoverService.SET_COVER_POSITION
+        service = CoverService.SET_POSITION
         service_data[CoverServiceArgument.POSITION] = config["position"]
     elif config[CONF_TYPE] == "set_tilt_position":
-        service = CoverService.SET_COVER_TILT_POSITION
+        service = CoverService.SET_TILT_POSITION
         service_data[CoverServiceArgument.TILT_POSITION] = config["position"]
 
     await hass.services.async_call(
