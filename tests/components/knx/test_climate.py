@@ -31,6 +31,11 @@ RAW_FLOAT_20_0 = (0x07, 0xD0)
 RAW_FLOAT_21_0 = (0x0C, 0x1A)
 RAW_FLOAT_22_0 = (0x0C, 0x4C)
 
+BINARY_COMFORT_NIGHT = {
+    ClimateSchema.CONF_OPERATION_MODE_COMFORT_ADDRESS: "1/2/6",
+    ClimateSchema.CONF_OPERATION_MODE_NIGHT_ADDRESS: "1/2/7",
+}
+
 
 async def test_climate_basic_temperature_set(
     hass: HomeAssistant, knx: KNXTestKit
@@ -980,17 +985,28 @@ async def test_climate_restore_preset_mode(
 
 
 @pytest.mark.parametrize(
-    ("extra_config", "restored_preset", "responses"),
+    ("mode_config", "restored_preset", "responses"),
     [
         # standby is reported as all zero, which can't update a restored preset
-        ({}, "standby", [("1/2/6", False), ("1/2/7", False)]),
+        (BINARY_COMFORT_NIGHT, "standby", [("1/2/6", False), ("1/2/7", False)]),
+        # a standby address may only be a command input that doesn't answer
         (
-            {ClimateSchema.CONF_OPERATION_MODE_STANDBY_ADDRESS: "1/2/8"},
-            "comfort",
+            BINARY_COMFORT_NIGHT
+            | {ClimateSchema.CONF_OPERATION_MODE_STANDBY_ADDRESS: "1/2/8"},
+            "standby",
             [("1/2/6", False), ("1/2/7", False), ("1/2/8", True)],
         ),
         (
-            {ClimateSchema.CONF_CONTROLLER_STATUS_STATE_ADDRESS: "1/2/10"},
+            {
+                ClimateSchema.CONF_OPERATION_MODE_ADDRESS: "1/2/11",
+                ClimateSchema.CONF_OPERATION_MODE_STANDBY_ADDRESS: "1/2/8",
+            },
+            "standby",
+            [("1/2/8", False)],
+        ),
+        (
+            BINARY_COMFORT_NIGHT
+            | {ClimateSchema.CONF_CONTROLLER_STATUS_STATE_ADDRESS: "1/2/10"},
             "comfort",
             [
                 ("1/2/10", (0x22,)),  # standby, heat
@@ -999,7 +1015,8 @@ async def test_climate_restore_preset_mode(
             ],
         ),
         (
-            {ClimateSchema.CONF_OPERATION_MODE_STATE_ADDRESS: "1/2/11"},
+            BINARY_COMFORT_NIGHT
+            | {ClimateSchema.CONF_OPERATION_MODE_STATE_ADDRESS: "1/2/11"},
             "comfort",
             [
                 ("1/2/11", (0x02,)),  # standby
@@ -1009,7 +1026,8 @@ async def test_climate_restore_preset_mode(
         ),
         # a write-only operation mode address doesn't report standby
         (
-            {ClimateSchema.CONF_OPERATION_MODE_ADDRESS: "1/2/11"},
+            BINARY_COMFORT_NIGHT
+            | {ClimateSchema.CONF_OPERATION_MODE_ADDRESS: "1/2/11"},
             "standby",
             [("1/2/6", False), ("1/2/7", False)],
         ),
@@ -1018,7 +1036,7 @@ async def test_climate_restore_preset_mode(
 async def test_climate_restore_preset_mode_binary(
     hass: HomeAssistant,
     knx: KNXTestKit,
-    extra_config: dict[str, str],
+    mode_config: dict[str, str],
     restored_preset: str,
     responses: list[tuple[str, bool | tuple[int]]],
 ) -> None:
@@ -1034,10 +1052,8 @@ async def test_climate_restore_preset_mode_binary(
                 ClimateSchema.CONF_TEMPERATURE_ADDRESS: "1/2/3",
                 ClimateSchema.CONF_TARGET_TEMPERATURE_ADDRESS: "1/2/4",
                 ClimateSchema.CONF_TARGET_TEMPERATURE_STATE_ADDRESS: "1/2/5",
-                ClimateSchema.CONF_OPERATION_MODE_COMFORT_ADDRESS: "1/2/6",
-                ClimateSchema.CONF_OPERATION_MODE_NIGHT_ADDRESS: "1/2/7",
             }
-            | extra_config
+            | mode_config
         }
     )
     knx.assert_state("climate.test", HVACMode.HEAT, preset_mode=restored_preset)

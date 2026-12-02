@@ -678,18 +678,18 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
         if (
             operation_mode is not None
             and operation_mode in mode.gather_operation_modes(only_writable=False)
-            # binary operation mode addresses report standby as all zero, which xknx
-            # ignores - without other standby feedback the preset would never update
+            # binary operation mode addresses can answer all zero (eg. standby without
+            # standby address), which xknx ignores - the preset would never update
             and (
                 mode.remote_value_operation_mode.readable
                 or mode.remote_value_controller_status.readable
-                or mode.remote_value_operation_mode_standby.initialized
                 or not any(
                     remote_value.initialized
                     for remote_value in (
                         mode.remote_value_operation_mode_comfort,
                         mode.remote_value_operation_mode_economy,
                         mode.remote_value_operation_mode_protection,
+                        mode.remote_value_operation_mode_standby,
                     )
                 )
             )
