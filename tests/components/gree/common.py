@@ -14,7 +14,6 @@ from homeassistant.components.gree.discovery import (
     normalize_identifier,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 
 class FakeDiscovery:
@@ -135,7 +134,6 @@ async def async_setup_gree(
         title=info.name,
         data=device_info_to_data(info),
     )
-    await async_setup_component(hass, DOMAIN, {})
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()

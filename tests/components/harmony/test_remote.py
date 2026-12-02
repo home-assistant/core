@@ -6,8 +6,7 @@ from typing import Any
 from aioharmony.const import SendCommandDevice
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.harmony.const import DOMAIN
-from homeassistant.components.harmony.remote import ATTR_DELAY_SECS
+from homeassistant.components.harmony.const import CONF_DELAY_SECS, DOMAIN
 from homeassistant.components.harmony.services import (
     HarmonyService,
     HarmonyServiceArgument,
@@ -304,7 +303,7 @@ async def test_async_send_command_custom_delay(
         data={
             CONF_HOST: "192.0.2.0",
             CONF_NAME: HUB_NAME,
-            ATTR_DELAY_SECS: DEFAULT_DELAY_SECS + 2,
+            CONF_DELAY_SECS: DEFAULT_DELAY_SECS + 2,
         },
     )
 

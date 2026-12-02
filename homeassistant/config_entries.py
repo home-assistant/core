@@ -56,6 +56,7 @@ from .helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
+    restore_state,
     storage,
 )
 from .helpers.debounce import Debouncer
@@ -77,7 +78,9 @@ from .helpers.json import (
     cached_json_fragment,
     cached_json_fragment_sorted,
     json_fragment,
+    save_json,
 )
+from .helpers.start import async_at_started
 from .helpers.typing import ConfigType, DiscoveryInfoType, NoEventData, Undefined
 from .loader import async_suggest_report_issue
 from .setup import (
@@ -147,6 +150,7 @@ SETUP_RETRY_MAX_WAIT = 600  # 10 minutes
 SETUP_RETRY_AFTER_MAX_WAIT = 86400  # 1 day
 
 ISSUE_UNIQUE_ID_COLLISION = "config_entry_unique_id_collision"
+ISSUE_UNIQUE_ID_COLLISIONS_REMOVED = "config_entry_unique_id_collisions_removed"
 UNIQUE_ID_COLLISION_TITLE_LIMIT = 5
 
 
@@ -1755,6 +1759,11 @@ class ConfigEntriesFlowManager(
         self._async_add_flow_progress(flow)
         try:
             result = await self._async_handle_step(flow, flow.init_step, data)
+        except BaseException:
+            # The caller never gets the flow id of a flow that fails to start.
+            if flow.flow_id in self._progress:
+                self._async_remove_flow_progress(flow.flow_id)
+            raise
         finally:
             self._set_pending_import_done(flow)
         return flow, result
@@ -2292,6 +2301,9 @@ class ConfigEntries:
         self._hass_config = hass_config
         self._entries = ConfigEntryItems(hass)
         self._store = ConfigEntryStore(hass)
+        # Colliding entries which were not loaded, kept in the store until they
+        # are backed up and cleaned up after
+        self._unloaded_colliding_entries: list[dict[str, Any]] = []
         self._initialized = asyncio.Event()
         EntityRegistryDisabledHandler(hass).async_setup()
 
@@ -2432,16 +2444,19 @@ class ConfigEntries:
         return (unload_success, entry)
 
     @callback
+    def _async_clear_registries(self, entry_id: str, domain: str) -> None:
+        """Remove devices, entities, issues and restore data of a removed config entry."""
+        dr.async_get(self.hass).async_clear_config_entry(entry_id, domain)
+        er.async_get(self.hass).async_clear_config_entry(entry_id)
+        ir.async_get(self.hass).async_clear_config_entry(entry_id)
+        restore_state.async_clear_config_entry(self.hass, entry_id)
+
+    @callback
     def _async_clean_up(self, entry: ConfigEntry) -> None:
         """Clean up after an entry."""
         entry_id = entry.entry_id
 
-        dev_reg = dr.async_get(self.hass)
-        ent_reg = er.async_get(self.hass)
-
-        dev_reg.async_clear_config_entry(entry_id, entry.domain)
-        ent_reg.async_clear_config_entry(entry_id)
-        ir.async_get(self.hass).async_clear_config_entry(entry_id)
+        self._async_clear_registries(entry_id, entry.domain)
 
         # If the configuration entry is removed during reauth, it should
         # abort any reauth flow that is active for the removed entry.
@@ -2469,9 +2484,16 @@ class ConfigEntries:
 
         entries: ConfigEntryItems = ConfigEntryItems(self.hass)
         migrated_domains: set[str] = set()
+        remove_collisions = (
+            not self.hass.config.recovery_mode and not self.hass.config.safe_mode
+        )
+        stored_entries: dict[str, dict[str, Any]] = {}
+        # Removed entry, and its domain after migrating taken over integrations
+        removed: list[tuple[dict[str, Any], str]] = []
         for entry in config["entries"]:
             entry_id = entry["entry_id"]
             entry_domain = entry["domain"]
+            stored_entries[entry_id] = entry
 
             # A custom integration that a built-in integration took over keeps its
             # entries, they belong to the built-in domain from now on. Recovery
@@ -2485,32 +2507,50 @@ class ConfigEntries:
                 migrated_domains.add(entry_domain)
                 entry_domain = replacement
 
-            config_entry = ConfigEntry(
-                created_at=datetime.fromisoformat(entry["created_at"]),
-                data=entry["data"],
-                disabled_by=try_parse_enum(ConfigEntryDisabler, entry["disabled_by"]),
-                discovery_keys=MappingProxyType(
-                    {
-                        domain: tuple(DiscoveryKey.from_json_dict(key) for key in keys)
-                        for domain, keys in entry["discovery_keys"].items()
-                    }
-                ),
-                domain=entry_domain,
-                entry_id=entry_id,
-                minor_version=entry["minor_version"],
-                modified_at=datetime.fromisoformat(entry["modified_at"]),
-                options=entry["options"],
-                pref_disable_new_entities=entry["pref_disable_new_entities"],
-                pref_disable_polling=entry["pref_disable_polling"],
-                source=entry["source"],
-                subentries_data=entry["subentries"],
-                title=entry["title"],
-                unique_id=entry["unique_id"],
-                version=entry["version"],
-            )
-            entries[entry_id] = config_entry
+            if (
+                remove_collisions
+                and (unique_id := entry["unique_id"]) is not None
+                and (
+                    existing_entry := entries.get_entry_by_domain_and_unique_id(
+                        entry_domain, unique_id
+                    )
+                )
+                is not None
+            ):
+                if _colliding_entry_rank(entry) < _colliding_entry_rank(
+                    stored_entries[existing_entry.entry_id]
+                ):
+                    removed.append((entry, entry_domain))
+                    continue
+                del entries[existing_entry.entry_id]
+                removed.append((stored_entries[existing_entry.entry_id], entry_domain))
+
+            entries[entry_id] = _config_entry_from_storage(entry, entry_domain)
 
         self._entries = entries
+
+        if removed:
+            removed_entries = [
+                (
+                    entry,
+                    cast(
+                        ConfigEntry,
+                        entries.get_entry_by_domain_and_unique_id(
+                            domain, entry["unique_id"]
+                        ),
+                    ),
+                )
+                for entry, domain in removed
+            ]
+            self._unloaded_colliding_entries = [entry for entry, _ in removed_entries]
+
+            # Remove once started, when the registries have loaded and save
+            # without the long startup delay; scripts such as check_config load
+            # config entries but never start
+            async def _async_remove_collisions(hass: HomeAssistant) -> None:
+                await self._async_remove_unique_id_collisions(removed_entries)
+
+            async_at_started(self.hass, _async_remove_collisions)
 
         if migrated_domains:
             _LOGGER.info(
@@ -3122,6 +3162,98 @@ class ConfigEntries:
 
         return await entry.async_unload(self.hass, integration=integration)
 
+    async def _async_remove_unique_id_collisions(
+        self, removed_entries: list[tuple[dict[str, Any], ConfigEntry]]
+    ) -> None:
+        """Back up and remove stored entries which were not loaded.
+
+        The entries have the same domain and unique id as an entry which was
+        loaded. They stay in the store until they are backed up and their
+        devices, entities and issues are removed.
+        """
+        timestamp = f"{utcnow():%Y%m%d%H%M%S}"
+        path = self.hass.config.path(
+            storage.STORAGE_DIR,
+            f"{STORAGE_KEY}.unique_id_collisions.{timestamp}.json",
+        )
+        try:
+            await self.hass.async_add_executor_job(
+                functools.partial(
+                    save_json,
+                    path,
+                    {"entries": [entry for entry, _ in removed_entries]},
+                    private=True,
+                    atomic_writes=True,
+                )
+            )
+        except HomeAssistantError:
+            # The backup is retried on next start
+            for entry, kept_entry in removed_entries:
+                _LOGGER.error(
+                    (
+                        "Config entry '%s' (%s) of integration %s was not loaded"
+                        " because config entry '%s' (%s) has the same unique id"
+                        " '%s'. It could not be backed up to %s and is kept in"
+                        " storage"
+                    ),
+                    entry["title"],
+                    entry["entry_id"],
+                    kept_entry.domain,
+                    kept_entry.title,
+                    kept_entry.entry_id,
+                    kept_entry.unique_id,
+                    path,
+                )
+            return
+
+        for entry, kept_entry in removed_entries:
+            removed_entry = _config_entry_from_storage(entry, kept_entry.domain)
+            async with removed_entry.setup_lock:
+                try:
+                    await removed_entry.async_remove(self.hass)
+                except Exception:
+                    _LOGGER.exception(
+                        "Error removing config entry '%s' (%s) of integration %s",
+                        entry["title"],
+                        entry["entry_id"],
+                        kept_entry.domain,
+                    )
+        for entry, kept_entry in removed_entries:
+            self._async_clear_registries(entry["entry_id"], kept_entry.domain)
+        ir.async_create_issue(
+            self.hass,
+            HOMEASSISTANT_DOMAIN,
+            f"{ISSUE_UNIQUE_ID_COLLISIONS_REMOVED}_{timestamp}",
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_UNIQUE_ID_COLLISIONS_REMOVED,
+            translation_placeholders={
+                "backup_path": path,
+                "entries": "\n".join(
+                    f"- '{entry['title']}' ({kept_entry.domain})"
+                    for entry, kept_entry in removed_entries
+                ),
+            },
+        )
+        for entry, kept_entry in removed_entries:
+            _LOGGER.warning(
+                (
+                    "Config entry '%s' (%s) of integration %s was removed because"
+                    " config entry '%s' (%s) has the same unique id '%s'. It was"
+                    " backed up to %s"
+                ),
+                entry["title"],
+                entry["entry_id"],
+                kept_entry.domain,
+                kept_entry.title,
+                kept_entry.entry_id,
+                kept_entry.unique_id,
+                path,
+            )
+        self._unloaded_colliding_entries = []
+        self._async_schedule_save()
+
     @callback
     def _async_schedule_save(self) -> None:
         """Save the entity registry to a file."""
@@ -3132,7 +3264,10 @@ class ConfigEntries:
         """Return data to save."""
         # typing does not know that the storage fragment will serialize to a dict
         return {
-            "entries": [entry.as_storage_fragment for entry in self._entries.values()]  # type: ignore[misc]
+            "entries": [
+                *self._unloaded_colliding_entries,
+                *(entry.as_storage_fragment for entry in self._entries.values()),  # type: ignore[list-item]
+            ]
         }
 
     async def async_wait_component(self, entry: ConfigEntry) -> bool:
@@ -3211,6 +3346,44 @@ class ConfigEntries:
                     )
 
                     break  # Only create one issue per domain
+
+
+def _config_entry_from_storage(entry: dict[str, Any], domain: str) -> ConfigEntry:
+    """Create a config entry from a stored entry."""
+    return ConfigEntry(
+        created_at=datetime.fromisoformat(entry["created_at"]),
+        data=entry["data"],
+        disabled_by=try_parse_enum(ConfigEntryDisabler, entry["disabled_by"]),
+        discovery_keys=MappingProxyType(
+            {
+                discovery_domain: tuple(
+                    DiscoveryKey.from_json_dict(key) for key in keys
+                )
+                for discovery_domain, keys in entry["discovery_keys"].items()
+            }
+        ),
+        domain=domain,
+        entry_id=entry["entry_id"],
+        minor_version=entry["minor_version"],
+        modified_at=datetime.fromisoformat(entry["modified_at"]),
+        options=entry["options"],
+        pref_disable_new_entities=entry["pref_disable_new_entities"],
+        pref_disable_polling=entry["pref_disable_polling"],
+        source=entry["source"],
+        subentries_data=entry["subentries"],
+        title=entry["title"],
+        unique_id=entry["unique_id"],
+        version=entry["version"],
+    )
+
+
+def _colliding_entry_rank(entry: dict[str, Any]) -> tuple[bool, bool, datetime]:
+    """Rank a stored entry, the highest ranked of entries with a colliding unique id is kept."""
+    return (
+        entry["source"] != SOURCE_IGNORE,
+        entry["disabled_by"] is None,
+        datetime.fromisoformat(entry["modified_at"]),
+    )
 
 
 @callback

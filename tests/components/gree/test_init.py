@@ -112,7 +112,7 @@ async def test_background_discovery_requires_confirmation(
 ) -> None:
     """Background observations offer one confirmation without creating entities."""
     await hass.async_start()
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(discovery_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
@@ -153,7 +153,7 @@ async def test_empty_scan_keeps_discovery_entry(
     """An empty observation does not remove the persistent discovery owner."""
     discovery.mock_devices.clear()
     await hass.async_start()
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(discovery_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert discovery_entry.state is ConfigEntryState.LOADED
     assert hass.config_entries.async_entries(DOMAIN) == [discovery_entry]
@@ -195,7 +195,7 @@ async def test_discovery_unload_cancels_periodic_scan_and_timer(
         FakeDiscovery(mock_devices=discovery.mock_devices),
     ]
     await hass.async_start()
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(discovery_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     freezer.tick(timedelta(seconds=DISCOVERY_SCAN_INTERVAL))
     async_fire_time_changed(hass)
@@ -413,7 +413,7 @@ async def test_stop_during_endpoint_creation_closes_late_transport(
             side_effect=delayed_endpoint,
         ),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(discovery_entry.entry_id)
         await started.wait()
         scanner = async_get_discovery(hass)
         scanner.async_stop()
@@ -442,7 +442,7 @@ async def test_background_scan_network_error_retries(
         "homeassistant.components.gree.discovery.async_get_ipv4_broadcast_addresses",
         side_effect=OSError("network down"),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(discovery_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     assert "Unable to discover Gree devices" in caplog.text
     assert not hass.config_entries.flow.async_progress()
@@ -475,7 +475,7 @@ async def test_background_scan_cannot_create_flows_after_stop(
     active = Mock(scan=AsyncMock(side_effect=late_scan), close=Mock())
     discovery.side_effect = [active]
     await hass.async_start()
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(discovery_entry.entry_id)
     await started.wait()
     await hass.async_stop()
     active.close.assert_called()
