@@ -3,6 +3,7 @@
 import pytest
 
 from homeassistant.components.media_player import (
+    ATTR_INPUT_SOURCE,
     ATTR_MEDIA_VOLUME_LEVEL,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -12,7 +13,6 @@ from homeassistant.components.media_player import (
     SERVICE_VOLUME_DOWN,
     SERVICE_VOLUME_MUTE,
     SERVICE_VOLUME_UP,
-    ATTR_INPUT_SOURCE,
 )
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -90,9 +90,9 @@ async def test_volume_up_and_down(
         {ATTR_ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_LEVEL] == pytest.approx(
-        (-28 + 90) / 90
-    )
+    assert hass.states.get(ENTITY_ID).attributes[
+        ATTR_MEDIA_VOLUME_LEVEL
+    ] == pytest.approx((-28 + 90) / 90)
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
@@ -100,9 +100,9 @@ async def test_volume_up_and_down(
         {ATTR_ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_LEVEL] == pytest.approx(
-        (-30 + 90) / 90
-    )
+    assert hass.states.get(ENTITY_ID).attributes[
+        ATTR_MEDIA_VOLUME_LEVEL
+    ] == pytest.approx((-30 + 90) / 90)
 
 
 @pytest.mark.usefixtures("init_components")
@@ -119,6 +119,18 @@ async def test_mute(hass: HomeAssistant, mock_receiver: MockReceiver) -> None:
 
     assert "1,11,01" in mock_receiver.sent
     assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_MUTED] is True
+
+    mock_receiver.replies["1,11,00"] = "06,11,0"
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_VOLUME_MUTE,
+        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: False},
+        blocking=True,
+    )
+
+    assert "1,11,00" in mock_receiver.sent
+    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_MUTED] is False
 
 
 @pytest.mark.usefixtures("init_components")

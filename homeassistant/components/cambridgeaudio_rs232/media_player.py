@@ -1,7 +1,6 @@
 """Media player platform for the Cambridge Audio RS-232 integration."""
 
-from __future__ import annotations
-
+import contextlib
 from typing import override
 
 from cambridgeaudio_rs232 import AzurReceiver, AzurState, InputSource
@@ -115,20 +114,18 @@ class CambridgeAudioRS232MediaPlayer(MediaPlayerEntity):
         }
 
     def _async_refresh_modes_in_background(self) -> None:
-        """Best-effort, non-blocking refresh of the read-only mode
-        attributes. Never runs inline in a service-call path -- a slow or
-        failing mode query must never block or fail a user-visible action,
-        and there's no polling primitive to refresh these on a timer."""
+        """Best-effort, non-blocking refresh of the read-only mode attributes.
+
+        Never runs inline in a service-call path -- a slow or failing mode
+        query must never block or fail a user-visible action, and there's no
+        polling primitive to refresh these on a timer.
+        """
 
         async def _refresh() -> None:
-            try:
+            with contextlib.suppress(Exception):
                 await self._receiver.get_surround_mode()
-            except Exception:  # noqa: BLE001
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 await self._receiver.get_dd_dts_mode()
-            except Exception:  # noqa: BLE001
-                pass
 
         self.hass.async_create_background_task(
             _refresh(), f"cambridgeaudio_rs232_refresh_modes_{self.unique_id}"

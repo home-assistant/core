@@ -3,14 +3,13 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cambridgeaudio_rs232.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-
-from tests.common import MockConfigEntry
 
 from . import MOCK_DEVICE
 
@@ -96,9 +95,7 @@ async def test_user_duplicate_device_aborts(
     hass: HomeAssistant, mock_setup_entry: AsyncMock
 ) -> None:
     """Configuring the same device twice aborts the second flow."""
-    MockConfigEntry(
-        domain=DOMAIN, data={CONF_DEVICE: MOCK_DEVICE}
-    ).add_to_hass(hass)
+    MockConfigEntry(domain=DOMAIN, data={CONF_DEVICE: MOCK_DEVICE}).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}

@@ -14,7 +14,7 @@ PLATFORMS = [Platform.MEDIA_PLAYER]
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: CambridgeAudioRS232ConfigEntry
-) -> bool:
+) -> None:
     """Set up Cambridge Audio RS-232 from a config entry."""
     port = entry.data[CONF_DEVICE]
     receiver = AzurReceiver(port)
@@ -46,14 +46,11 @@ async def async_setup_entry(
     entry.async_on_unload(receiver.subscribe(_on_disconnect))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    return True
 
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: CambridgeAudioRS232ConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if unloaded:
-        await entry.runtime_data.disconnect()
-    return unloaded
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await entry.runtime_data.disconnect()

@@ -2,15 +2,13 @@
 
 from unittest.mock import patch
 
-import pytest
-
 from cambridgeaudio_rs232 import AzurState
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry
 
 from .conftest import MockReceiver
 
@@ -35,8 +33,11 @@ async def test_setup_and_unload(
 async def test_setup_retry_hides_device_secret(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """A connect failure retries setup, and never leaks a secret that may be
-    embedded in an ESPHome proxy URL's query string."""
+    """A connect failure retries setup.
+
+    Never leaks a secret that may be embedded in an ESPHome proxy URL's
+    query string.
+    """
     mock_config_entry.add_to_hass(hass)
     proxy_url = "esphome-hass://proxy.local:6053/?port_name=RS-232+Port+1&key=SECRET"
     hass.config_entries.async_update_entry(
@@ -63,8 +64,10 @@ async def test_remove_entry_while_loaded_does_not_reload(
     mock_config_entry: MockConfigEntry,
     init_components: None,
 ) -> None:
-    """Removing a loaded entry disconnects cleanly without the disconnect
-    callback triggering a spurious reload."""
+    """Removing a loaded entry disconnects cleanly.
+
+    The disconnect callback must not trigger a spurious reload.
+    """
     with patch(
         "homeassistant.config_entries.ConfigEntries.async_schedule_reload"
     ) as mock_reload:

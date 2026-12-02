@@ -5,26 +5,27 @@ from __future__ import annotations
 from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
 from cambridgeaudio_rs232 import AzurReceiver, AzurState
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cambridgeaudio_rs232.const import DOMAIN
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 
-from tests.common import MockConfigEntry
-
 from . import MOCK_DEVICE
 
 
 class MockReceiver(AzurReceiver):
-    """An `AzurReceiver` whose wire transport is entirely mocked, so the
-    real state-parsing logic in each public method (`power_on`,
+    """An `AzurReceiver` whose wire transport is entirely mocked.
+
+    The real state-parsing logic in each public method (`power_on`,
     `volume_up`, `select_source`, ...) still runs against scripted replies
-    instead of a real serial connection."""
+    instead of a real serial connection.
+    """
 
     def __init__(self, initial_state: AzurState) -> None:
+        """Initialize the mock receiver with a scripted initial state."""
         super().__init__(MOCK_DEVICE)
         self._state = initial_state
         self.sent: list[str] = []
@@ -70,11 +71,13 @@ def initial_receiver_state() -> AzurState:
 
 @pytest.fixture
 def mock_receiver(initial_receiver_state: AzurState) -> MockReceiver:
+    """A fully mocked receiver."""
     return MockReceiver(initial_receiver_state)
 
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
+    """A config entry for the mock receiver."""
     return MockConfigEntry(
         domain=DOMAIN,
         data={CONF_DEVICE: MOCK_DEVICE},
@@ -95,8 +98,10 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 @pytest.fixture(autouse=True)
 def mock_usb_component(hass: HomeAssistant) -> None:
-    """Satisfy the manifest's ``dependencies: ["usb"]`` without loading the
-    real usb integration."""
+    """Satisfy the manifest's ``dependencies: ["usb"]``.
+
+    This avoids loading the real usb integration.
+    """
     hass.config.components.add("usb")
 
 
