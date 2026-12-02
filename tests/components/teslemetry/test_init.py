@@ -53,7 +53,7 @@ from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
 from tesla_fleet_api.tesla.vehicle.stream_glue import BleBroadcastStreamGlue
 from tesla_fleet_api.teslemetry import EnergySite, Teslemetry, Vehicle
 from tesla_protocol.command import vcsec_pb2
-from teslemetry_stream import TeslemetryStreamAuthenticationError
+from teslemetry_stream import TeslemetryStream, TeslemetryStreamAuthenticationError
 
 from homeassistant.components.bluetooth import BluetoothReachabilityIntent
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
@@ -1641,13 +1641,6 @@ STREAM_TOKEN_REFRESH_CASES = [
         id="refresh_rejected",
     ),
     pytest.param(
-        {"status": HTTPStatus.INTERNAL_SERVER_ERROR},
-        None,
-        False,
-        id="refresh_unavailable",
-    ),
-    pytest.param({"exc": TimeoutError()}, None, False, id="refresh_timeout"),
-    pytest.param(
         {"status": HTTPStatus.OK},
         TeslemetryStreamAuthenticationError,
         True,
@@ -1696,6 +1689,47 @@ async def test_stream_rejected_token_refreshes_before_reauth(
     assert aioclient_mock.call_count == 1
     assert _reauth_started(hass) is reauth
     assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    "failed_reply",
+    [
+        pytest.param(
+            {"status": HTTPStatus.INTERNAL_SERVER_ERROR}, id="refresh_unavailable"
+        ),
+        pytest.param({"exc": TimeoutError()}, id="refresh_timeout"),
+    ],
+)
+async def test_stream_recovers_after_temporary_refresh_failure(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_token_response: dict[str, Any],
+    failed_reply: dict[str, HTTPStatus | Exception],
+) -> None:
+    """Test the stream reconnect refreshes the token after a temporary failure."""
+    aioclient_mock.post(TOKEN_URL, json=mock_token_response, **failed_reply)
+
+    async def reject(stream: TeslemetryStream) -> None:
+        raise TeslemetryStreamAuthenticationError
+
+    async def reconnect(stream: TeslemetryStream) -> None:
+        aioclient_mock.clear_requests()
+        aioclient_mock.post(TOKEN_URL, json=mock_token_response)
+        # Connecting fetches a token, which refreshes the expired one.
+        await stream.headers()
+
+    listens = iter([reject, reconnect])
+
+    async def listen(stream: TeslemetryStream) -> None:
+        await next(listens)(stream)
+
+    with patch.object(TeslemetryStream, "listen", listen):
+        entry = await setup_platform(hass)
+        await hass.async_block_till_done()
+
+    assert aioclient_mock.call_count == 1
+    assert entry.data["token"]["access_token"] == mock_token_response["access_token"]
+    assert not _reauth_started(hass)
 
 
 async def test_stream_token_rejected_after_reconnect_refreshes_again(

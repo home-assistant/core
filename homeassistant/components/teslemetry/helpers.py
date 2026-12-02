@@ -23,7 +23,6 @@ from tesla_fleet_api.teslemetry import EnergySite, Vehicle
 from tesla_fleet_api.teslemetry.energysite import TeslemetryEnergySite
 from teslemetry_stream.const import CreditsEvent
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -61,7 +60,7 @@ class PowerwallKeyRejectedError(Exception):
 
 
 @callback
-def async_expire_token(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def async_expire_token(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
     """Mark the stored access token expired so the next request refreshes it.
 
     Used when the server rejects a token that HA's clock still thinks is valid,
@@ -74,7 +73,9 @@ def async_expire_token(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_call_with_token_refresh[_T](
-    hass: HomeAssistant, entry: ConfigEntry, call: Callable[[], Awaitable[_T]]
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    call: Callable[[], Awaitable[_T]],
 ) -> _T:
     """Await an API call, retrying once with a refreshed token if it is rejected."""
     try:
