@@ -10,6 +10,7 @@ from pytest_homeassistant.common import async_mock_service
 from homeassistant.components.alarm_control_panel import (
     DOMAIN as ALARM_CONTROL_PANEL_DOMAIN,
     AlarmControlPanelEntityFeature,
+    AlarmControlPanelServiceArgument,
     AlarmControlPanelState,
 )
 from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
@@ -95,7 +96,7 @@ async def test_switch_set_state(
     await hass.async_block_till_done()
     assert call_arm_home
     assert call_arm_home[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_arm_home[0].data[ATTR_CODE] == code
+    assert call_arm_home[0].data[AlarmControlPanelServiceArgument.CODE] == code
     assert acc.char_target_state.value == 0
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
@@ -104,7 +105,7 @@ async def test_switch_set_state(
     await hass.async_block_till_done()
     assert call_arm_away
     assert call_arm_away[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_arm_away[0].data[ATTR_CODE] == code
+    assert call_arm_away[0].data[AlarmControlPanelServiceArgument.CODE] == code
     assert acc.char_target_state.value == 1
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
@@ -113,7 +114,7 @@ async def test_switch_set_state(
     await hass.async_block_till_done()
     assert call_arm_night
     assert call_arm_night[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_arm_night[0].data[ATTR_CODE] == code
+    assert call_arm_night[0].data[AlarmControlPanelServiceArgument.CODE] == code
     assert acc.char_target_state.value == 2
     assert len(events) == 3
     assert events[-1].data[ATTR_VALUE] is None
@@ -122,7 +123,7 @@ async def test_switch_set_state(
     await hass.async_block_till_done()
     assert call_disarm
     assert call_disarm[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_disarm[0].data[ATTR_CODE] == code
+    assert call_disarm[0].data[AlarmControlPanelServiceArgument.CODE] == code
     assert acc.char_target_state.value == 3
     assert len(events) == 4
     assert events[-1].data[ATTR_VALUE] is None
@@ -148,7 +149,7 @@ async def test_no_alarm_code(
     await hass.async_block_till_done()
     assert call_arm_home
     assert call_arm_home[0].data[ATTR_ENTITY_ID] == entity_id
-    assert ATTR_CODE not in call_arm_home[0].data
+    assert AlarmControlPanelServiceArgument.CODE not in call_arm_home[0].data
     assert acc.char_target_state.value == 0
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
