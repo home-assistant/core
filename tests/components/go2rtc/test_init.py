@@ -27,8 +27,11 @@ from go2rtc_client.ws import (
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    MockModule,
     async_fire_time_changed,
     load_fixture_bytes,
+    mock_integration,
+    mock_platform,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from webrtc_models import RTCIceCandidateInit
@@ -62,12 +65,18 @@ from homeassistant.components.go2rtc.util import (
 )
 from homeassistant.components.stream import Orientation
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_URL, CONF_USERNAME, TargetKey
+from homeassistant.const import (
+    CONF_PASSWORD,
+    CONF_URL,
+    CONF_USERNAME,
+    EVENT_COMPONENT_LOADED,
+    TargetKey,
+)
 from homeassistant.core import EVENT_HOMEASSISTANT_STOP
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.setup import async_setup_component
+from homeassistant.setup import ATTR_COMPONENT, async_setup_component
 
 from . import MockCamera
 
@@ -1196,39 +1205,34 @@ async def test_generic_workaround(
 
 
 @pytest.mark.usefixtures("init_integration")
-@pytest.mark.parametrize(
-    ("source_url", "expected_source"),
-    [
-        (
-            "rtsps://192.168.0.1:7441/token",
-            "rtsps://192.168.0.1:7441/token#keyframe=resetup",
-        ),
-        (
-            "rtsp://192.168.0.1:7447/token",
-            "rtsp://192.168.0.1:7447/token#keyframe=resetup",
-        ),
-        (
-            "rtsps://192.168.0.1:7441/token#keyframe=replay",
-            "rtsps://192.168.0.1:7441/token#keyframe=replay",
-        ),
-    ],
-)
-async def test_unifiprotect_keyframe_resetup(
+async def test_integration_platform_modify_stream_source(
     hass: HomeAssistant,
     init_test_integration: MockCamera,
     rest_client: AsyncMock,
-    source_url: str,
-    expected_source: str,
 ) -> None:
-    """Test UniFi Protect RTSP streams append #keyframe=resetup."""
+    """Test integration go2rtc platform can modify stream sources."""
     camera = init_test_integration
     assert isinstance(camera.webrtc_provider, WebRTCProvider)
 
     image_bytes = load_fixture_bytes("snapshot.jpg", DOMAIN)
     rest_client.get_jpeg_snapshot.return_value = image_bytes
-    camera.set_stream_source(source_url)
+    camera.set_stream_source("rtsps://192.168.0.1:7441/token")
 
-    with patch.object(camera.platform.platform_data, "platform_name", "unifiprotect"):
+    mock_go2rtc_platform = Mock()
+    mock_go2rtc_platform.async_modify_stream_source.side_effect = (
+        lambda _hass, _cam, src: (
+            f"{src}#keyframe=resetup" if src.startswith("rtsps://") else src
+        )
+    )
+    mock_integration(hass, MockModule("custom_cam"))
+    mock_platform(hass, "custom_cam.go2rtc", mock_go2rtc_platform)
+    hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "custom_cam"})
+    mock_integration(hass, MockModule("other_cam"))
+    mock_platform(hass, "other_cam.go2rtc", Mock(spec=[]))
+    hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "other_cam"})
+    await hass.async_block_till_done()
+
+    with patch.object(camera.platform.platform_data, "platform_name", "custom_cam"):
         image = await async_get_image(hass, camera.entity_id)
         assert image.content == image_bytes
 
@@ -1236,19 +1240,19 @@ async def test_unifiprotect_keyframe_resetup(
         rest_client.streams.add.assert_called_once_with(
             identifier,
             [
-                expected_source,
+                "rtsps://192.168.0.1:7441/token#keyframe=resetup",
                 f"ffmpeg:{identifier}#audio=opus#query=log_level=debug",
             ],
         )
 
 
 @pytest.mark.usefixtures("init_integration")
-async def test_unifiprotect_keyframe_resetup_skipped_with_orientation(
+async def test_integration_platform_sees_orientation_wrapped_source(
     hass: HomeAssistant,
     init_test_integration: MockCamera,
     rest_client: AsyncMock,
 ) -> None:
-    """Test #keyframe=resetup is not appended when wrapped in ffmpeg for orientation."""
+    """Test integration go2rtc platform runs after orientation ffmpeg wrapping."""
     camera = init_test_integration
     assert isinstance(camera.webrtc_provider, WebRTCProvider)
 
@@ -1262,7 +1266,18 @@ async def test_unifiprotect_keyframe_resetup_skipped_with_orientation(
         ),
     )
 
-    with patch.object(camera.platform.platform_data, "platform_name", "unifiprotect"):
+    mock_go2rtc_platform = Mock()
+    mock_go2rtc_platform.async_modify_stream_source.side_effect = (
+        lambda _hass, _cam, src: (
+            f"{src}#keyframe=resetup" if src.startswith("rtsps://") else src
+        )
+    )
+    mock_integration(hass, MockModule("custom_cam"))
+    mock_platform(hass, "custom_cam.go2rtc", mock_go2rtc_platform)
+    hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "custom_cam"})
+    await hass.async_block_till_done()
+
+    with patch.object(camera.platform.platform_data, "platform_name", "custom_cam"):
         await async_get_image(hass, camera.entity_id)
 
         identifier = get_camera_identifier(camera)
@@ -1276,11 +1291,12 @@ async def test_unifiprotect_keyframe_resetup_skipped_with_orientation(
 
 
 @pytest.mark.usefixtures("init_integration")
-async def test_unifiprotect_active_producer_not_added_again(
+async def test_active_producer_with_fragment_not_added_again(
+    hass: HomeAssistant,
     init_test_integration: MockCamera,
     rest_client: AsyncMock,
 ) -> None:
-    """Test an active RTSP producer reporting its URL without #keyframe is not re-added."""
+    """Test an active RTSP producer reporting its URL without #fragment is not re-added."""
     camera = init_test_integration
     assert isinstance(camera.webrtc_provider, WebRTCProvider)
     server_streams: dict[str, Stream] = {}
@@ -1294,7 +1310,16 @@ async def test_unifiprotect_active_producer_not_added_again(
     rest_client.streams.add.side_effect = add_stream
     rest_client.streams.list.side_effect = lambda: server_streams
 
-    with patch.object(camera.platform.platform_data, "platform_name", "unifiprotect"):
+    mock_go2rtc_platform = Mock()
+    mock_go2rtc_platform.async_modify_stream_source.side_effect = (
+        lambda _hass, _cam, src: f"{src}#keyframe=resetup"
+    )
+    mock_integration(hass, MockModule("custom_cam"))
+    mock_platform(hass, "custom_cam.go2rtc", mock_go2rtc_platform)
+    hass.bus.async_fire(EVENT_COMPONENT_LOADED, {ATTR_COMPONENT: "custom_cam"})
+    await hass.async_block_till_done()
+
+    with patch.object(camera.platform.platform_data, "platform_name", "custom_cam"):
         camera.set_stream_source("rtsps://192.168.0.1:7441/token1")
         await camera.webrtc_provider.async_get_image(camera)
         assert rest_client.streams.add.call_count == 1

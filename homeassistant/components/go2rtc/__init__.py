@@ -6,7 +6,7 @@ import re
 from secrets import token_hex
 import shutil
 from tempfile import mkdtemp
-from typing import override
+from typing import Protocol, override
 
 from aiohttp import ClientSession, UnixConnector, encode_basic_auth
 from aiohttp.client_exceptions import ClientConnectionError, ServerConnectionError
@@ -53,6 +53,7 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import (
     config_validation as cv,
     discovery_flow,
+    integration_platform,
     issue_registry as ir,
 )
 from homeassistant.helpers.aiohttp_client import (
@@ -124,8 +125,28 @@ CONFIG_SCHEMA = probatio.Schema(
 )
 
 _DATA_GO2RTC: HassKey[Go2RtcConfig] = HassKey(DOMAIN)
+_DATA_PLATFORMS: HassKey[dict[str, Go2RtcPlatform]] = HassKey(f"{DOMAIN}_platforms")
 _RETRYABLE_ERRORS = (ClientConnectionError, ServerConnectionError)
 type Go2RtcConfigEntry = ConfigEntry[WebRTCProvider]
+
+
+class Go2RtcPlatform(Protocol):
+    """Define the format that go2rtc platforms can have."""
+
+    @callback
+    def async_modify_stream_source(
+        self, hass: HomeAssistant, camera: Camera, stream_source: str
+    ) -> str:
+        """Return a modified go2rtc stream source for a camera."""
+
+
+@callback
+def _register_go2rtc_platform(
+    hass: HomeAssistant, integration_domain: str, platform: Go2RtcPlatform
+) -> None:
+    """Register a go2rtc platform."""
+    if hasattr(platform, "async_modify_stream_source"):
+        hass.data[_DATA_PLATFORMS][integration_domain] = platform
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -201,6 +222,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         session = async_get_clientsession(hass)
 
     hass.data[_DATA_GO2RTC] = Go2RtcConfig(url, session)
+    hass.data[_DATA_PLATFORMS] = {}
+    await integration_platform.async_process_integration_platforms(
+        hass, DOMAIN, _register_go2rtc_platform
+    )
     discovery_flow.async_create_flow(
         hass, DOMAIN, context={"source": SOURCE_SYSTEM}, data={}
     )
@@ -457,16 +482,12 @@ class WebRTCProvider(CameraWebRTCProvider):
                 case Orientation.ROTATE_RIGHT:
                     stream_source += "#rotate=90"
 
-        if (
-            camera.platform.platform_name == "unifiprotect"
-            and stream_source.startswith(("rtsp://", "rtsps://"))
-            and "#keyframe=" not in stream_source
+        if (platforms := self._hass.data.get(_DATA_PLATFORMS)) and (
+            platform := platforms.get(camera.platform.platform_name)
         ):
-            # UniFi Protect ignores RTCP PLI/FIR and can omit the initial video
-            # keyframe on multi-track (audio+video) RTSP sessions; go2rtc
-            # 1.10.0+ #keyframe=resetup forces a fresh IDR on PLI/FIR and when
-            # new consumers join an active stream.
-            stream_source += "#keyframe=resetup"
+            stream_source = platform.async_modify_stream_source(
+                self._hass, camera, stream_source
+            )
 
         streams = await self._rest_client.streams.list()
         identifier = get_camera_identifier(camera)
