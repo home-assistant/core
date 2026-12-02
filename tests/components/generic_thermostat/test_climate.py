@@ -2668,8 +2668,10 @@ async def test_tolerance_band_limits_are_inclusive(
 ) -> None:
     """Test that the switch toggles exactly at the tolerance limits."""
     _setup_sensor(hass, target)
-    await _setup_thermostat_with_tolerances(hass, hvac_mode, target, cold, hot)
     calls = _setup_switch(hass, is_on)
+    await _setup_thermostat_with_tolerances(hass, hvac_mode, target, cold, hot)
+    # At the target the thermostat may already switch, as the target is a limit
+    calls.clear()
     _setup_sensor(hass, temp)
     await hass.async_block_till_done()
     assert [call.service for call in calls] == services
