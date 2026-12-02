@@ -1,6 +1,7 @@
 """Tests for Shelly coordinator."""
 
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call, patch
 
@@ -58,7 +59,8 @@ from . import (
     register_entity,
 )
 
-RECONNECT_ERROR = "An error occurred while reconnecting to Test name"
+RECONNECT_ERROR = "The device could not be reconnected"
+SHELLY_LOGGER = "homeassistant.components.shelly"
 RELAY_BLOCK_ID = 0
 LIGHT_BLOCK_ID = 2
 SENSOR_BLOCK_ID = 3
@@ -257,6 +259,7 @@ async def test_block_polling_connection_error(
     freezer: FrozenDateTimeFactory,
     mock_block_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test block device polling connection error."""
     monkeypatch.setattr(
@@ -278,15 +281,36 @@ async def test_block_polling_connection_error(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
+    assert (
+        SHELLY_LOGGER,
+        logging.INFO,
+        "Test name is unavailable: The device cannot be reached",
+    ) in caplog.record_tuples
 
 
-@pytest.mark.parametrize("exc", [DeviceConnectionError, MacAddressMismatchError])
+@pytest.mark.parametrize(
+    ("exc", "message"),
+    [
+        pytest.param(
+            DeviceConnectionError,
+            "Test name is unavailable: The device cannot be reached",
+            id="unreachable",
+        ),
+        pytest.param(
+            MacAddressMismatchError,
+            "Test name is unavailable: A different device responded at 10.10.10.11",
+            id="mac_mismatch",
+        ),
+    ],
+)
 async def test_block_rest_update_connection_error(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_block_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     exc: Exception,
+    message: str,
 ) -> None:
     """Test block REST update connection error."""
     entity_id = register_entity(hass, BINARY_SENSOR_DOMAIN, "test_name_cloud", "cloud")
@@ -303,6 +327,7 @@ async def test_block_rest_update_connection_error(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
+    assert (SHELLY_LOGGER, logging.INFO, message) in caplog.record_tuples
 
 
 async def test_block_sleeping_device_no_periodic_updates(
@@ -475,12 +500,17 @@ def _inject_config_changed(
     [
         pytest.param("plugs_ui", {"leds"}, 0, id="plugs_ui"),
         pytest.param("powerstrip_ui", {"leds"}, 0, id="powerstrip_ui"),
+        pytest.param("ui", {"brightness"}, 0, id="wall_display_ui"),
         pytest.param("switch:0", {"in_locked"}, 0, id="switch_state_key"),
         pytest.param("switch:0", set(), 0, id="switch_no_change"),
         pytest.param("switch:0", {"name"}, 1, id="switch_other_key"),
         pytest.param("switch:0", {"in_locked", "name"}, 1, id="switch_mixed_keys"),
         pytest.param("cover:0", {"in_locked"}, 0, id="cover_state_key"),
         pytest.param("cover:0", {"name"}, 1, id="cover_other_key"),
+        pytest.param(
+            "thermostat:0", {"enable", "target_C"}, 0, id="thermostat_state_keys"
+        ),
+        pytest.param("thermostat:0", {"type"}, 1, id="thermostat_other_key"),
     ],
 )
 async def test_rpc_cfg_change_refresh(
@@ -660,6 +690,26 @@ async def test_rpc_connection_error_during_unload(
 
     assert "Error during shutdown for device" in caplog.text
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_rpc_call_error_stopping_scanner_during_unload(
+    hass: HomeAssistant, mock_rpc_device: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test RPC call error stopping the BLE scanner does not fail the unload."""
+    entry = await init_integration(hass, 2)
+
+    assert entry.state is ConfigEntryState.LOADED
+
+    with patch(
+        "homeassistant.components.shelly.coordinator.async_stop_scanner",
+        side_effect=RpcCallError(-109, "shutting down in 935 ms"),
+    ):
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert "Error stopping BLE scanner for device" in caplog.text
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    mock_rpc_device.shutdown.assert_called_once()
 
 
 async def test_block_shutdown_on_ha_stop(
@@ -939,6 +989,7 @@ async def test_rpc_reconnect_error(
     freezer: FrozenDateTimeFactory,
     mock_rpc_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     exc: Exception,
 ) -> None:
     """Test RPC reconnect error."""
@@ -960,6 +1011,11 @@ async def test_rpc_reconnect_error(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
+    assert (
+        SHELLY_LOGGER,
+        logging.INFO,
+        f"Test name is unavailable: {RECONNECT_ERROR}",
+    ) in caplog.record_tuples
 
 
 def _inject_ota_event(
@@ -1054,12 +1110,20 @@ async def test_rpc_reconnect_error_after_ota_reboot_completed(
     assert RECONNECT_ERROR in caplog.text
 
 
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(DeviceConnectionError, id="device_connection_error"),
+        pytest.param(RpcCallError(-109, "shutting down"), id="rpc_call_error"),
+    ],
+)
 async def test_rpc_error_running_connected_events(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_rpc_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    exc: Exception,
 ) -> None:
     """Test RPC error while running connected events."""
     entity_id = "switch.test_name_test_switch_0"
@@ -1067,7 +1131,7 @@ async def test_rpc_error_running_connected_events(
     monkeypatch.setitem(mock_rpc_device.status["sys"], "relay_in_thermostat", False)
     with patch(
         "homeassistant.components.shelly.coordinator.async_ensure_ble_enabled",
-        side_effect=DeviceConnectionError,
+        side_effect=exc,
     ):
         await init_integration(
             hass, 2, options={CONF_BLE_SCANNER_MODE: BLEScannerMode.ACTIVE}
@@ -1087,11 +1151,33 @@ async def test_rpc_error_running_connected_events(
     assert state.state == STATE_ON
 
 
+@pytest.mark.parametrize(
+    ("exc", "level", "message"),
+    [
+        pytest.param(
+            DeviceConnectionError,
+            logging.INFO,
+            "Test name is unavailable: The device cannot be reached",
+            id="unreachable",
+        ),
+        pytest.param(
+            RpcCallError(999),
+            logging.ERROR,
+            "Error fetching Test name data: An error occurred while retrieving "
+            "data from Test name",
+            id="rpc_call_error",
+        ),
+    ],
+)
 async def test_rpc_polling_connection_error(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_rpc_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    exc: Exception,
+    level: int,
+    message: str,
 ) -> None:
     """Test RPC polling connection error."""
     entity_id = register_entity(hass, SENSOR_DOMAIN, "test_name_rssi", "wifi-rssi")
@@ -1100,9 +1186,7 @@ async def test_rpc_polling_connection_error(
     monkeypatch.setattr(
         mock_rpc_device,
         "poll",
-        AsyncMock(
-            side_effect=DeviceConnectionError,
-        ),
+        AsyncMock(side_effect=exc),
     )
 
     assert (state := hass.states.get(entity_id))
@@ -1112,6 +1196,7 @@ async def test_rpc_polling_connection_error(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
+    assert (SHELLY_LOGGER, level, message) in caplog.record_tuples
 
 
 async def test_rpc_polling_disconnected(
@@ -1119,6 +1204,7 @@ async def test_rpc_polling_disconnected(
     freezer: FrozenDateTimeFactory,
     mock_rpc_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test RPC polling device disconnected."""
     entity_id = register_entity(hass, SENSOR_DOMAIN, "test_name_rssi", "wifi-rssi")
@@ -1133,6 +1219,11 @@ async def test_rpc_polling_disconnected(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
+    assert (
+        SHELLY_LOGGER,
+        logging.INFO,
+        "Test name is unavailable: The device is disconnected",
+    ) in caplog.record_tuples
 
 
 async def test_rpc_polling_not_initialized(
@@ -1306,7 +1397,12 @@ async def test_block_sleeping_device_connection_error(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert "Sleeping device Test name did not update" in caplog.text
+    assert (
+        SHELLY_LOGGER,
+        logging.INFO,
+        "Test name is unavailable: Sleeping device Test name did not update "
+        f"within {sleep_period} seconds interval",
+    ) in caplog.record_tuples
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
 
@@ -1360,7 +1456,12 @@ async def test_rpc_sleeping_device_connection_error(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert "Sleeping device Test name did not update" in caplog.text
+    assert (
+        SHELLY_LOGGER,
+        logging.INFO,
+        "Test name is unavailable: Sleeping device Test name did not update "
+        f"within {sleep_period} seconds interval",
+    ) in caplog.record_tuples
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
 

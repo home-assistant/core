@@ -30,16 +30,16 @@ from homeassistant.components.climate import (
     PRESET_ECO,
     PRESET_NONE,
     PRESET_SLEEP,
-    SERVICE_TURN_ON,
     ClimateEntityFeature,
+    ClimateService,
     HVACAction,
     HVACMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -538,8 +538,8 @@ async def test_thermostat_turn_on_already_on(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "climate.my_thermostat"},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: "climate.my_thermostat"},
         blocking=True,
     )
 
@@ -573,8 +573,8 @@ async def test_thermostat_turn_on_from_off(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "climate.my_thermostat"},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: "climate.my_thermostat"},
         blocking=True,
     )
 
@@ -873,8 +873,48 @@ async def test_thermostat_set_temperature_hvac_mode(
             },
             24.0,
             25.0,
-            # Cool is accepted and lowers heat by the min range
+            # Heat is accepted and raises cool by the min range
             {"heatCelsius": 24.0, "coolCelsius": 25.66667},
+        ),
+        (
+            {
+                "heatCelsius": 19.0,
+                "coolCelsius": 25.0,
+            },
+            26.0,
+            26.0,
+            # Heat moved past cool and pushed it; heat is kept, cool is raised
+            {"heatCelsius": 26.0, "coolCelsius": 27.66667},
+        ),
+        (
+            {
+                "heatCelsius": 19.0,
+                "coolCelsius": 25.0,
+            },
+            18.0,
+            18.0,
+            # Cool moved past heat and pushed it; cool is kept, heat is lowered
+            {"heatCelsius": 16.33333, "coolCelsius": 18.0},
+        ),
+        (
+            {
+                "heatCelsius": 19.0,
+                "coolCelsius": 25.0,
+            },
+            32.0,
+            32.0,
+            # Heat pushed cool to the maximum; cool stays at the maximum
+            {"heatCelsius": 30.33333, "coolCelsius": 32.0},
+        ),
+        (
+            {
+                "heatCelsius": 19.0,
+                "coolCelsius": 25.0,
+            },
+            10.0,
+            10.0,
+            # Cool pushed heat to the minimum; heat stays at the minimum
+            {"heatCelsius": 10.0, "coolCelsius": 11.66667},
         ),
     ],
 )

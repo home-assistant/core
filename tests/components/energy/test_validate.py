@@ -29,6 +29,7 @@ async def test_validation_empty_config(hass: HomeAssistant) -> None:
         "energy_sources": [],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -56,7 +57,14 @@ async def test_validation(
     extra,
 ) -> None:
     """Test validating success."""
-    for key in ("device_cons", "battery_import", "battery_export", "solar_production"):
+    for key in (
+        "device_cons",
+        "battery_import",
+        "battery_export",
+        "battery_from_solar",
+        "battery_to_home",
+        "solar_production",
+    ):
         hass.states.async_set(
             f"sensor.{key}",
             "123",
@@ -76,15 +84,21 @@ async def test_validation(
                     "stat_energy_from": "sensor.battery_import",
                     "stat_energy_to": "sensor.battery_export",
                 },
+                {
+                    "type": "battery",
+                    "stat_energy_from_solar": "sensor.battery_from_solar",
+                    "stat_energy_to_home": "sensor.battery_to_home",
+                },
                 {"type": "solar", "stat_energy_from": "sensor.solar_production"},
             ],
             "device_consumption": [{"stat_consumption": "sensor.device_cons"}],
         }
     )
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [[], []],
+        "energy_sources": [[], [], []],
         "device_consumption": [[]],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -113,6 +127,7 @@ async def test_validation_device_consumption_entity_missing(
             ]
         ],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -136,6 +151,7 @@ async def test_validation_device_consumption_stat_missing(
             ]
         ],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -161,6 +177,7 @@ async def test_validation_device_consumption_entity_unavailable(
             ]
         ],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -186,6 +203,7 @@ async def test_validation_device_consumption_entity_non_numeric(
             ]
         ],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -219,6 +237,7 @@ async def test_validation_device_consumption_entity_unexpected_unit(
             ]
         ],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -244,6 +263,7 @@ async def test_validation_device_consumption_recorder_not_tracked(
             ]
         ],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -277,6 +297,7 @@ async def test_validation_device_consumption_no_last_reset(
             ]
         ],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -314,6 +335,7 @@ async def test_validation_solar(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -360,6 +382,7 @@ async def test_validation_home(
         "energy_sources": [issues],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -413,8 +436,179 @@ async def test_validation_battery(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
+
+
+BATTERY_DIRECTIONS = {
+    "type": "battery",
+    "stat_energy_from_grid": "sensor.battery_from_grid",
+    "stat_energy_from_solar": "sensor.battery_from_solar",
+    "stat_energy_to_home": "sensor.battery_to_home",
+    "stat_energy_to_grid": "sensor.battery_to_grid",
+}
+
+
+@pytest.mark.usefixtures("mock_get_metadata")
+async def test_validation_battery_directions(
+    hass: HomeAssistant, mock_energy_manager: EnergyManager
+) -> None:
+    """Test validating the energy statistics of a battery measured per direction."""
+    await mock_energy_manager.async_update(
+        {
+            "energy_sources": [
+                BATTERY_DIRECTIONS,
+                {
+                    "type": "grid",
+                    "stat_energy_from": "sensor.grid_import",
+                    "stat_energy_to": "sensor.grid_export",
+                    "cost_adjustment_day": 0.0,
+                },
+                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+            ]
+        }
+    )
+    for key in ("battery_from_grid", "battery_from_solar", "battery_to_home"):
+        hass.states.async_set(
+            f"sensor.{key}",
+            "10.10",
+            {
+                "device_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+                "state_class": "total_increasing",
+            },
+        )
+    hass.states.async_set(
+        "sensor.battery_to_grid",
+        "10.10",
+        {
+            "device_class": "energy",
+            "unit_of_measurement": "beers",
+            "state_class": "total_increasing",
+        },
+    )
+
+    result = (await validate.async_validate(hass)).as_dict()
+    assert result["energy_sources"][0] == [
+        {
+            "type": "entity_unexpected_unit_energy",
+            "affected_entities": {("sensor.battery_to_grid", "beers")},
+            "translation_placeholders": {"energy_units": ENERGY_UNITS_STRING},
+        },
+    ]
+
+
+@pytest.mark.usefixtures("mock_get_metadata")
+@pytest.mark.parametrize(
+    ("other_sources", "issues"),
+    [
+        pytest.param(
+            [],
+            [
+                {
+                    "type": "battery_from_grid_without_grid_import",
+                    "affected_entities": {("sensor.battery_from_grid", None)},
+                    "translation_placeholders": None,
+                },
+                {
+                    "type": "battery_to_grid_without_grid_export",
+                    "affected_entities": {("sensor.battery_to_grid", None)},
+                    "translation_placeholders": None,
+                },
+                {
+                    "type": "battery_from_solar_without_solar",
+                    "affected_entities": {("sensor.battery_from_solar", None)},
+                    "translation_placeholders": None,
+                },
+            ],
+            id="no_sources",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "grid",
+                    "stat_energy_from": "sensor.grid_import",
+                    "stat_energy_to": None,
+                    "cost_adjustment_day": 0.0,
+                },
+                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+            ],
+            [
+                {
+                    "type": "battery_to_grid_without_grid_export",
+                    "affected_entities": {("sensor.battery_to_grid", None)},
+                    "translation_placeholders": None,
+                },
+            ],
+            id="grid_import_only",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "grid",
+                    "stat_energy_from": None,
+                    "stat_energy_to": "sensor.grid_export",
+                    "cost_adjustment_day": 0.0,
+                },
+            ],
+            [
+                {
+                    "type": "battery_from_grid_without_grid_import",
+                    "affected_entities": {("sensor.battery_from_grid", None)},
+                    "translation_placeholders": None,
+                },
+                {
+                    "type": "battery_from_solar_without_solar",
+                    "affected_entities": {("sensor.battery_from_solar", None)},
+                    "translation_placeholders": None,
+                },
+            ],
+            id="grid_export_only",
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "grid",
+                    "stat_energy_from": "sensor.grid_import",
+                    "stat_energy_to": "sensor.grid_export",
+                    "cost_adjustment_day": 0.0,
+                },
+                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+            ],
+            [],
+            id="all_sources",
+        ),
+    ],
+)
+async def test_validation_battery_directions_without_source(
+    hass: HomeAssistant,
+    mock_energy_manager: EnergyManager,
+    other_sources: list[dict[str, Any]],
+    issues: list[dict[str, Any]],
+) -> None:
+    """Test a battery direction without its source type is a warning."""
+    await mock_energy_manager.async_update(
+        {"energy_sources": [BATTERY_DIRECTIONS, *other_sources]}
+    )
+    for key in (
+        "battery_from_grid",
+        "battery_from_solar",
+        "battery_to_home",
+        "battery_to_grid",
+    ):
+        hass.states.async_set(
+            f"sensor.{key}",
+            "10.10",
+            {
+                "device_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+                "state_class": "total_increasing",
+            },
+        )
+
+    result = (await validate.async_validate(hass)).as_dict()
+    assert result["energy_sources"][0] == issues
 
 
 async def test_validation_grid(
@@ -434,7 +628,6 @@ async def test_validation_grid(
                     "stat_energy_to": "sensor.grid_production_1",
                     "stat_cost": "sensor.grid_cost_1",
                     "stat_compensation": "sensor.grid_compensation_1",
-                    "cost_adjustment_day": 0.0,
                 }
             ]
         }
@@ -501,6 +694,7 @@ async def test_validation_grid(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -520,7 +714,6 @@ async def test_validation_grid_external_cost_compensation(
                     "stat_energy_to": "sensor.grid_production_1",
                     "stat_cost": "external:grid_cost_1",
                     "stat_compensation": "external:grid_compensation_1",
-                    "cost_adjustment_day": 0.0,
                 }
             ]
         }
@@ -567,6 +760,7 @@ async def test_validation_grid_external_cost_compensation(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -608,7 +802,6 @@ async def test_validation_grid_price_not_exist(
                     "stat_energy_to": "sensor.grid_production_1",
                     "entity_energy_price": "sensor.grid_price_1",
                     "number_energy_price_export": 0.10,
-                    "cost_adjustment_day": 0.0,
                 }
             ]
         }
@@ -635,6 +828,7 @@ async def test_validation_grid_price_not_exist(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -698,6 +892,7 @@ async def test_validation_grid_auto_cost_entity_errors(
         "energy_sources": [[]],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -750,7 +945,6 @@ async def test_validation_grid_price_errors(
                     "type": "grid",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "entity_energy_price": "sensor.grid_price_1",
-                    "cost_adjustment_day": 0.0,
                 }
             ]
         }
@@ -763,6 +957,7 @@ async def test_validation_grid_price_errors(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -900,6 +1095,7 @@ async def test_validation_gas(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -996,6 +1192,7 @@ async def test_validation_gas_price_unit_mismatch(
         "energy_sources": [expected_issues],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1040,6 +1237,7 @@ async def test_validation_gas_price_not_exist(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1075,6 +1273,7 @@ async def test_validation_gas_no_costs_tracking(
         "energy_sources": [[]],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1105,7 +1304,6 @@ async def test_validation_grid_no_costs_tracking(
                         },
                     ],
                     "power": [],
-                    "cost_adjustment_day": 0.0,
                 }
             ]
         }
@@ -1124,6 +1322,7 @@ async def test_validation_grid_no_costs_tracking(
         "energy_sources": [[]],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1258,6 +1457,7 @@ async def test_validation_water(
         ],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1293,6 +1493,7 @@ async def test_validation_water_no_costs_tracking(
         "energy_sources": [[]],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1308,6 +1509,7 @@ async def test_validation_device_consumption_water_entity_missing(
         "energy_sources": [],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [
             [
                 {
@@ -1346,6 +1548,7 @@ async def test_validation_device_consumption_water_entity_unexpected_unit(
         "energy_sources": [],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [
             [
                 {
@@ -1405,6 +1608,7 @@ async def test_validation_device_consumption_water_valid_units(
         "energy_sources": [],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [[], [], []],
     }
 
@@ -1422,6 +1626,7 @@ async def test_validation_device_consumption_water_recorder_not_tracked(
         "energy_sources": [],
         "device_consumption": [],
         "device_consumption_gas": [],
+        "fixed_costs": [],
         "device_consumption_water": [
             [
                 {
@@ -1458,6 +1663,7 @@ async def test_validation_device_consumption_gas_entity_missing(
                 },
             ]
         ],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1494,6 +1700,7 @@ async def test_validation_device_consumption_gas_entity_unexpected_unit(
                 }
             ]
         ],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1530,6 +1737,7 @@ async def test_validation_device_consumption_gas_valid_units(
         "energy_sources": [],
         "device_consumption": [],
         "device_consumption_gas": [[], [], []],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
 
@@ -1555,5 +1763,173 @@ async def test_validation_device_consumption_gas_recorder_not_tracked(
                 }
             ]
         ],
+        "fixed_costs": [],
         "device_consumption_water": [],
     }
+
+
+@pytest.mark.parametrize("unit", ["EUR", "EUR/day"])
+async def test_validation_fixed_cost(
+    hass: HomeAssistant, mock_energy_manager: EnergyManager, unit: str
+) -> None:
+    """Test validating fixed costs with a number and an entity amount."""
+    hass.states.async_set(
+        "sensor.standing_charge", "0.62", {"unit_of_measurement": unit}
+    )
+    await mock_energy_manager.async_update(
+        {
+            "fixed_costs": [
+                {
+                    "id": "number",
+                    "type": "grid",
+                    "name": "Network fee",
+                    "number_amount": 5.99,
+                    "entity_amount": None,
+                    "period": "month",
+                },
+                {
+                    "id": "entity",
+                    "type": "gas",
+                    "name": "Standing charge",
+                    "number_amount": None,
+                    "entity_amount": "sensor.standing_charge",
+                    "period": "day",
+                },
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert (await validate.async_validate(hass)).as_dict()["fixed_costs"] == [[], []]
+
+
+@pytest.mark.parametrize(
+    ("state", "unit", "expected"),
+    [
+        pytest.param(
+            None,
+            None,
+            {
+                "type": "entity_not_defined",
+                "affected_entities": {("sensor.standing_charge", None)},
+                "translation_placeholders": None,
+            },
+            id="missing",
+        ),
+        pytest.param(
+            "unavailable",
+            "EUR",
+            {
+                "type": "entity_state_non_numeric",
+                "affected_entities": {("sensor.standing_charge", "unavailable")},
+                "translation_placeholders": None,
+            },
+            id="unavailable",
+        ),
+        pytest.param(
+            "nan",
+            "EUR",
+            {
+                "type": "entity_state_non_numeric",
+                "affected_entities": {("sensor.standing_charge", "nan")},
+                "translation_placeholders": None,
+            },
+            id="not_a_number",
+        ),
+        pytest.param(
+            "0.62",
+            "EUR/month",
+            {
+                "type": "entity_unexpected_unit_fixed_cost",
+                "affected_entities": {("sensor.standing_charge", "EUR/month")},
+                "translation_placeholders": {"currency": "EUR"},
+            },
+            id="unit_of_another_period",
+        ),
+        pytest.param(
+            "0.62",
+            "kEUR/day",
+            {
+                "type": "entity_unexpected_unit_fixed_cost",
+                "affected_entities": {("sensor.standing_charge", "kEUR/day")},
+                "translation_placeholders": {"currency": "EUR"},
+            },
+            id="unit_ending_with_the_currency",
+        ),
+        pytest.param(
+            "0.62",
+            None,
+            {
+                "type": "entity_unexpected_unit_fixed_cost",
+                "affected_entities": {("sensor.standing_charge", None)},
+                "translation_placeholders": {"currency": "EUR"},
+            },
+            id="no_unit",
+        ),
+    ],
+)
+async def test_validation_fixed_cost_entity_errors(
+    hass: HomeAssistant,
+    mock_energy_manager: EnergyManager,
+    state: str | None,
+    unit: str | None,
+    expected: dict[str, Any],
+) -> None:
+    """Test validating the amount entity of a fixed cost."""
+    if state is not None:
+        hass.states.async_set(
+            "sensor.standing_charge", state, {"unit_of_measurement": unit}
+        )
+    await mock_energy_manager.async_update(
+        {
+            "fixed_costs": [
+                {
+                    "id": "entity",
+                    "type": "grid",
+                    "name": "Standing charge",
+                    "number_amount": None,
+                    "entity_amount": "sensor.standing_charge",
+                    "period": "day",
+                }
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert (await validate.async_validate(hass)).as_dict()["fixed_costs"] == [
+        [expected]
+    ]
+
+
+async def test_validation_fixed_cost_sensor_not_recorded(
+    hass: HomeAssistant,
+    mock_energy_manager: EnergyManager,
+    mock_is_entity_recorded: dict[str, bool],
+) -> None:
+    """Test validating a fixed cost sensor that is not recorded."""
+    mock_is_entity_recorded["sensor.network_fee_fixed_cost"] = False
+    await mock_energy_manager.async_update(
+        {
+            "fixed_costs": [
+                {
+                    "id": "number",
+                    "type": "grid",
+                    "name": "Network fee",
+                    "number_amount": 5.99,
+                    "entity_amount": None,
+                    "period": "month",
+                }
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert (await validate.async_validate(hass)).as_dict()["fixed_costs"] == [
+        [
+            {
+                "type": "recorder_untracked",
+                "affected_entities": {("sensor.network_fee_fixed_cost", None)},
+                "translation_placeholders": None,
+            }
+        ]
+    ]

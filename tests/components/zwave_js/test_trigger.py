@@ -2250,3 +2250,110 @@ async def test_trigger_description_fields_match_schema(
     assert {name for name, field in fields.items() if field["required"]} == {
         str(key) for key in options_schema if isinstance(key, probatio.Required)
     }
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "zwave_js.event", "event_source": "bad", "event": "x"},
+            [
+                (
+                    [0, "event_source"],
+                    "value must be one of ['controller', 'driver', 'node'] at '[0].event_source'",
+                )
+            ],
+            id="event_top_level",
+        ),
+        pytest.param(
+            {
+                "platform": "zwave_js.event",
+                "entity_id": "bad id",
+                "event_source": "bad",
+                "event": "x",
+            },
+            [
+                (
+                    [0, "entity_id"],
+                    "Entity ID bad id is an invalid entity ID at '[0].entity_id'",
+                ),
+                (
+                    [0, "event_source"],
+                    "value must be one of ['controller', 'driver', 'node'] at '[0].event_source'",
+                ),
+            ],
+            id="event_top_level_multiple",
+        ),
+        pytest.param(
+            {
+                "platform": "zwave_js.event",
+                "options": {"event_source": "bad", "event": "x"},
+            },
+            [
+                (
+                    [0, "options", "event_source"],
+                    "value must be one of ['controller', 'driver', 'node'] at '[0].options.event_source'",
+                )
+            ],
+            id="event_options",
+        ),
+        pytest.param(
+            {
+                "platform": "zwave_js.value_updated",
+                "entity_id": "bad id",
+                "command_class": 98,
+                "property": "x",
+            },
+            [
+                (
+                    [0, "entity_id"],
+                    "Entity ID bad id is an invalid entity ID at '[0].entity_id'",
+                )
+            ],
+            id="value_updated_top_level",
+        ),
+        pytest.param(
+            {
+                "platform": "zwave_js.value_updated",
+                "entity_id": "bad id",
+                "command_class": "bad",
+                "property": "x",
+            },
+            [
+                (
+                    [0, "entity_id"],
+                    "Entity ID bad id is an invalid entity ID at '[0].entity_id'",
+                ),
+                ([0, "command_class"], "expected int at '[0].command_class'"),
+            ],
+            id="value_updated_top_level_multiple",
+        ),
+        pytest.param(
+            {
+                "platform": "zwave_js.value_updated",
+                "options": {
+                    "entity_id": "bad id",
+                    "command_class": 98,
+                    "property": "x",
+                },
+            },
+            [
+                (
+                    [0, "options", "entity_id"],
+                    "Entity ID bad id is an invalid entity ID at '[0].options.entity_id'",
+                )
+            ],
+            id="value_updated_options",
+        ),
+    ],
+)
+async def test_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await trigger.async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
