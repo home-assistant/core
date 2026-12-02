@@ -675,7 +675,17 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
                 last_state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE)
             ).upper()
         )
-        if operation_mode is not None and operation_mode in mode.operation_modes:
+        if (
+            operation_mode is not None
+            and operation_mode in mode.operation_modes
+            # binary operation mode addresses without standby address report standby
+            # as all zero, which xknx ignores - the restored preset would never update
+            and (
+                mode.remote_value_operation_mode.initialized
+                or mode.remote_value_controller_status.initialized
+                or mode.remote_value_operation_mode_standby.initialized
+            )
+        ):
             mode.operation_mode = operation_mode
 
     @staticmethod

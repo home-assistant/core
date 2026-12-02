@@ -980,6 +980,66 @@ async def test_climate_restore_preset_mode(
 
 
 @pytest.mark.parametrize(
+    ("extra_config", "restored_preset", "responses"),
+    [
+        # standby is reported as all zero, which can't update a restored preset
+        ({}, "standby", [("1/2/6", False), ("1/2/7", False), ("1/2/8", False)]),
+        (
+            {ClimateSchema.CONF_OPERATION_MODE_STANDBY_ADDRESS: "1/2/9"},
+            "comfort",
+            [("1/2/6", False), ("1/2/7", False), ("1/2/8", False), ("1/2/9", True)],
+        ),
+        (
+            {ClimateSchema.CONF_CONTROLLER_STATUS_STATE_ADDRESS: "1/2/10"},
+            "comfort",
+            [
+                ("1/2/10", (0x22,)),  # standby, heat
+                ("1/2/6", False),
+                ("1/2/7", False),
+                ("1/2/8", False),
+            ],
+        ),
+    ],
+)
+async def test_climate_restore_preset_mode_binary(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    extra_config: dict[str, str],
+    restored_preset: str,
+    responses: list[tuple[str, bool | tuple[int]]],
+) -> None:
+    """Test restoring the preset mode with binary operation mode addresses."""
+    mock_restore_cache(
+        hass,
+        (State("climate.test", HVACMode.HEAT, {"preset_mode": "comfort"}),),
+    )
+    await knx.setup_integration(
+        {
+            ClimateSchema.PLATFORM: {
+                CONF_NAME: "test",
+                ClimateSchema.CONF_TEMPERATURE_ADDRESS: "1/2/3",
+                ClimateSchema.CONF_TARGET_TEMPERATURE_ADDRESS: "1/2/4",
+                ClimateSchema.CONF_TARGET_TEMPERATURE_STATE_ADDRESS: "1/2/5",
+                ClimateSchema.CONF_OPERATION_MODE_COMFORT_ADDRESS: "1/2/6",
+                ClimateSchema.CONF_OPERATION_MODE_NIGHT_ADDRESS: "1/2/7",
+                ClimateSchema.CONF_OPERATION_MODE_FROST_PROTECTION_ADDRESS: "1/2/8",
+            }
+            | extra_config
+        }
+    )
+    knx.assert_state("climate.test", HVACMode.HEAT, preset_mode=restored_preset)
+
+    await knx.assert_read("1/2/3")
+    await knx.assert_read("1/2/5")
+    await knx.receive_response("1/2/3", RAW_FLOAT_20_0)
+    await knx.receive_response("1/2/5", RAW_FLOAT_22_0)
+    for address, payload in responses:
+        await knx.assert_read(address)
+        await knx.receive_response(address, payload)
+    knx.assert_state("climate.test", HVACMode.HEAT, preset_mode="standby")
+
+
+@pytest.mark.parametrize(
     ("restored_state", "expected_mode"),
     [
         (None, HVACMode.OFF),
