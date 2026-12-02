@@ -4,7 +4,11 @@ from typing import Any, override
 
 from bosch_shc_camera_client.cameras import CameraModel
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import (
+    ColorMode,
+    LightEntity,
+    LightServiceArgument,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -132,8 +136,8 @@ class BoschCameraGroupLight(BoschCameraEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on, at the requested or the last brightness."""
-        if ATTR_BRIGHTNESS in kwargs:
-            level = max(1, round(kwargs[ATTR_BRIGHTNESS] * 100 / 255))
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            level = max(1, round(kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255))
         else:
             level = self._level or self._last_brightness
         await self.coordinator.async_set_light_brightness(

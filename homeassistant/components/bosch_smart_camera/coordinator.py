@@ -354,7 +354,7 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="auth_failed"
             ) from err
-        except BoschCameraConnectionError as err:
+        except (BoschCameraConnectionError, BoschCameraInvalidResponseError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="light_failed"
             ) from err

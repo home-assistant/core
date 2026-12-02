@@ -567,6 +567,7 @@ async def test_gen2_white_balance_is_sendable(
     ("error", "key", "reauth"),
     [
         (BoschCameraConnectionError("offline"), "light_failed", False),
+        (BoschCameraInvalidResponseError("bad"), "light_failed", False),
         (BoschCameraAuthError("rejected"), "auth_failed", True),
     ],
 )
