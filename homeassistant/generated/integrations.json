@@ -2149,14 +2149,14 @@
     "cambridgeaudio_rs232": {
       "name": "Cambridge Audio RS-232",
       "integration_type": "hub",
-      "config_flow": true,
-      "iot_class": "assumed_state",
       "categories": [
         "media_entertainment.speakers_audio"
       ],
       "connectivity": [
         "serial"
-      ]
+      ],
+      "config_flow": true,
+      "iot_class": "assumed_state"
     },
     "canary": {
       "name": "Canary",
