@@ -524,6 +524,23 @@ class SensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     @final
     @property
     @override
+    def internal_original_unit_of_measurement(self) -> str | None:
+        """Return the unit of measurement before unit conversion."""
+        if (
+            native_unit_of_measurement := self.__native_unit_of_measurement_compat
+        ) is not None:
+            return native_unit_of_measurement
+
+        if (translation_key := self._unit_of_measurement_translation_key) is not None:
+            return self.platform_data.default_language_platform_translations.get(
+                translation_key
+            )
+
+        return None
+
+    @final
+    @property
+    @override
     # pylint: disable-next=home-assistant-return-type
     def state(self) -> Any:
         """Return the state of the sensor and perform unit conversions, if needed."""

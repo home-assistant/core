@@ -89,6 +89,7 @@ def test_entity_entry_as_dict() -> None:
         original_device_class=None,
         original_icon=None,
         original_name="Test Sensor",
+        original_unit_of_measurement=None,
         object_id_base=None,
         suggested_object_id=None,
         supported_features=0,

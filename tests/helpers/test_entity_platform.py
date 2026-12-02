@@ -1936,6 +1936,7 @@ async def test_entity_info_added_to_entity_registry(
         original_device_class="mock-device-class",
         original_icon="nice:icon",
         original_name="best name",
+        original_unit_of_measurement=PERCENTAGE,
         options=None,
         suggested_object_id=None,
         supported_features=5,

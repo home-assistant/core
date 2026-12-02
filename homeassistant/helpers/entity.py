@@ -896,6 +896,14 @@ class Entity(
             return self.entity_description.unit_of_measurement
         return None
 
+    @property
+    def internal_original_unit_of_measurement(self) -> str | None:
+        """Return the unit of measurement before unit conversion.
+
+        Only for entity components, never to be used by integrations.
+        """
+        return self.unit_of_measurement
+
     @cached_property
     def icon(self) -> str | None:
         """Return the icon to use in the frontend, if any."""
