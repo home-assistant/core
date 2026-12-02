@@ -14,9 +14,13 @@ from mitsubishi_comfort.exceptions import AuthenticationError, DeviceConnectionE
 
 from homeassistant.components.dhcp import async_discovered_service_info
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
@@ -99,8 +103,9 @@ async def async_setup_entry(
     # tracks it; DHCP discovery then supplies the IP via async_step_dhcp.
     device_registry = dr.async_get(hass)
     owned_macs = {dr.format_mac(info.mac) for info in devices.values() if info.mac}
+    disabled: list[str] = []
     for serial, info in devices.items():
-        device_registry.async_get_or_create(
+        device_entry = device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, serial)},
             # Connections are globally indexed: registering an empty MAC would
@@ -112,6 +117,10 @@ async def async_setup_entry(
             name=info.label,
             serial_number=serial,
         )
+        # An account can span several sites; the user disables units that are
+        # not on this network so they are neither polled nor reported missing.
+        if device_entry.disabled:
+            disabled.append(serial)
 
     # Cache the freshly discovered credentials (password, cryptoSerial, MAC) so
     # later setups replay them; also drops entries for devices no longer present.
@@ -151,6 +160,8 @@ async def async_setup_entry(
     no_address: list[str] = []
     incomplete: list[str] = []
     for serial, info in devices.items():
+        if serial in disabled:
+            continue
         if not is_fully_credentialed(info):
             incomplete.append(info.label)
             continue
@@ -178,14 +189,16 @@ async def async_setup_entry(
         async_create_missing_address_issue(hass, entry.entry_id)
     else:
         ir.async_delete_issue(hass, DOMAIN, f"missing_address_{entry.entry_id}")
-    # The three buckets reconcile: set up + awaiting address + incomplete local
-    # data equals the number of devices on the account.
+    # The four buckets reconcile: set up + awaiting address + incomplete local
+    # data + disabled equals the number of devices on the account.
     _LOGGER.debug(
-        "Set up %d of %d device(s); %d awaiting a LAN address, %d with incomplete local data",
+        "Set up %d of %d device(s); %d awaiting a LAN address, "
+        "%d with incomplete local data, %d disabled",
         len(coordinators),
         len(devices),
         len(no_address),
         len(incomplete),
+        len(disabled),
     )
 
     results = await asyncio.gather(
@@ -209,6 +222,37 @@ async def async_setup_entry(
             )
 
     entry.runtime_data = coordinators
+
+    @callback
+    def _async_device_updated(
+        event: Event[dr.EventDeviceRegistryUpdatedData],
+    ) -> None:
+        """Reload when the user disables or enables a device without entities.
+
+        Devices with entities are reloaded by the entity registry's own
+        disabled handler; addressless or disabled devices have none, so
+        toggling them would otherwise leave the repair issue and setup stale.
+        """
+        if (
+            event.data["action"] != "update"
+            or "disabled_by" not in event.data["changes"]
+            or (device := device_registry.async_get(event.data["device_id"])) is None
+            or device.config_entry_id != entry.entry_id
+            # Disabling the config entry also disables its devices; only a
+            # user toggling a device should reload.
+            or {event.data["changes"]["disabled_by"], device.disabled_by}
+            - {None, dr.DeviceEntryDisabler.USER}
+        ):
+            return
+        if er.async_entries_for_device(
+            er.async_get(hass), device.id, include_disabled_entities=True
+        ):
+            return
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _async_device_updated)
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

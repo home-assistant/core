@@ -1283,7 +1283,7 @@ async def test_reset_meter(
         pytest.param(
             "sensor.home_energy_meter_8_clamp_2_electric_consumption_power_factor",
             "0.04",
-            None,
+            SensorDeviceClass.POWER_FACTOR,
             SensorStateClass.MEASUREMENT,
             None,
             id="home_energy_meter_8_power_factor",
