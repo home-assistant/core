@@ -10,6 +10,7 @@ from pytest_homeassistant.common import async_fire_time_changed, async_mock_serv
 
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
+    CHAR_CONFIGURED_NAME,
     CHAR_NAME,
     PROP_MAX_VALUE,
     PROP_MIN_VALUE,
@@ -208,6 +209,25 @@ async def test_multi_light(hass: HomeAssistant, hk_driver, events: list[Event]) 
         },
         "light.bar_back": {ATTR_ENTITY_ID: "light.bar_back", ATTR_HS_COLOR: (30, 50)},
     }
+    assert len(events) == 2
+
+    # Renaming a lightbulb in Apple Home does not call a light service
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: back.char_on.service.get_characteristic(
+                        CHAR_CONFIGURED_NAME
+                    ).to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: "Ambilight",
+                }
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 2
     assert len(events) == 2
 
     # A failed command puts the lightbulb back to the state of its light

@@ -297,6 +297,15 @@ class Lightbulb:
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         _LOGGER.debug("Light _set_chars: %s", char_values)
+        # Renaming a lightbulb in Apple Home only writes its name, so there is no
+        # service to call, and the turn_on default would turn the light on
+        char_values = {
+            char: value
+            for char, value in char_values.items()
+            if char != CHAR_CONFIGURED_NAME
+        }
+        if not char_values:
+            return
         # Newest change always wins
         if CHAR_COLOR_TEMPERATURE in self._pending_events and (
             CHAR_SATURATION in char_values or CHAR_HUE in char_values
