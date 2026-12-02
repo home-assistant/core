@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import override
 
+from aiohttp import ClientError
 from peco import (
     AlertResults,
     BadJSONError,
@@ -78,7 +79,7 @@ class PecoOutageCoordinator(DataUpdateCoordinator[PECOCoordinatorData]):
         alerts: AlertResults | None = None
         try:
             alerts = await self._api.get_map_alerts(self._websession)
-        except (HttpError, BadJSONError) as err:
+        except (HttpError, BadJSONError, TimeoutError, ClientError) as err:
             if not self._alerts_unavailable_logged:
                 LOGGER.info("The PECO map alert is unavailable: %s", err)
                 self._alerts_unavailable_logged = True

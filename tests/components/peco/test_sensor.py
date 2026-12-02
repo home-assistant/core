@@ -4,6 +4,7 @@ from datetime import timedelta
 import logging
 from unittest.mock import patch
 
+from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 from peco import AlertResults, BadJSONError, HttpError, OutageResults
 import pytest
@@ -100,7 +101,7 @@ async def test_sensor_available(
     assert sensor_entity.state == expected
 
 
-@pytest.mark.parametrize("error", [HttpError, BadJSONError])
+@pytest.mark.parametrize("error", [HttpError, BadJSONError, TimeoutError, ClientError])
 async def test_map_alert_error_keeps_outage_sensors(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
