@@ -24,6 +24,7 @@ from pyhap.adaptive_lighting import (
     encode_variable_uint as write_variable_uint_le,
     parse_transition_control,
 )
+from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 from pyhap.tlv import decode_ordered as tlv_decode
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
@@ -691,3 +692,75 @@ async def test_the_controller_does_nothing_while_disarmed(
 
     assert controller.transition is None
     assert controller._lib.char_active_count.value == 0
+
+
+async def _write_chars(
+    hass: HomeAssistant,
+    hk_driver,
+    acc: Light,
+    writes: dict[str, int],
+) -> None:
+    """Write light characteristics as the Home app would."""
+    chars = {
+        "on": acc.char_on,
+        "brightness": acc.char_brightness,
+        "color_temp": acc.char_color_temp,
+    }
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: chars[name].to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: value,
+                }
+                for name, value in writes.items()
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+
+
+async def test_on_with_zero_brightness_does_not_arm_the_turn_on_guard(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """On=1 coalesced with brightness 0 resolves to TURN_OFF, not a pending on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+
+    await _write_chars(hass, hk_driver, acc, {"on": 1, "brightness": 0})
+
+    assert len(call_turn_off) == 1
+    assert not call_turn_on
+    assert acc._pending_turn_on is False
+
+    # A colour-only write while the light is off must not turn it on.
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert not call_turn_on
+
+
+async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """A turn_on that fails leaves no pending intent for colour writes."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    calls = []
+
+    async def failing_turn_on(call: ServiceCall) -> None:
+        calls.append(call)
+        raise HomeAssistantError("The bulb is unreachable")
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", failing_turn_on)
+
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+
+    assert len(calls) == 1
+    assert acc._pending_turn_on is False
+
+    # The failed On=1 must not let a colour-only write turn the light on.
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(calls) == 1

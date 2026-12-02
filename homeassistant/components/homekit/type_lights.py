@@ -88,6 +88,7 @@ class Light(HomeAccessory):
         self._event_timer: CALLBACK_TYPE | None = None
         self._pending_events: dict[str, Any] = {}
         self._pending_turn_on = False
+        self._pending_turn_on_token = 0
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -305,9 +306,13 @@ class Light(HomeAccessory):
                 self.adaptive_lighting.discard_applied()
                 return
 
+        turn_on_token = None
         if has_on:
             self._pending_turn_on = bool(char_values[CHAR_ON])
-            if not char_values[CHAR_ON]:
+            if char_values[CHAR_ON]:
+                self._pending_turn_on_token += 1
+                turn_on_token = self._pending_turn_on_token
+            else:
                 service = LightService.TURN_OFF
             events.append(f"Set state to {char_values[CHAR_ON]}")
 
@@ -324,6 +329,7 @@ class Light(HomeAccessory):
             events.append(f"brightness at {char_values[CHAR_BRIGHTNESS]}%")
 
         if service == LightService.TURN_OFF:
+            self._pending_turn_on = False
             self.async_call_service(
                 LIGHT_DOMAIN,
                 service,
@@ -382,19 +388,34 @@ class Light(HomeAccessory):
                 params,
                 ", ".join(events),
                 CHAR_COLOR_TEMPERATURE in char_values,
+                turn_on_token,
             ),
             eager_start=True,
         )
 
     async def _async_call_light_service(
-        self, service: str, params: dict[str, Any], value: str, sets_colour: bool
+        self,
+        service: str,
+        params: dict[str, Any],
+        value: str,
+        sets_colour: bool,
+        turn_on_token: int | None = None,
     ) -> None:
         """Call the light service and let adaptive lighting know if it failed."""
         succeeded = await self.async_call_service_and_wait(
             LIGHT_DOMAIN, service, params, value
         )
-        if not succeeded and sets_colour and self.adaptive_lighting:
-            self.adaptive_lighting.discard_applied()
+        if not succeeded:
+            # Only the request that set the pending turn-on may clear it: a
+            # newer On=1 written while this call was in flight bumps the
+            # token and must survive the stale failure.
+            if (
+                turn_on_token is not None
+                and self._pending_turn_on_token == turn_on_token
+            ):
+                self._pending_turn_on = False
+            if sets_colour and self.adaptive_lighting:
+                self.adaptive_lighting.discard_applied()
 
     def _warm_rgb_color(self, mireds: int) -> tuple[int, ...] | None:
         """Return the colour for a temperature below the white channel's floor.
