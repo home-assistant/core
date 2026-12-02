@@ -134,6 +134,9 @@
     },
     "write_failed": {
       "message": "Error writing to {device_file}"
+    },
+    "no_loaded_entries": {
+      "message": "No loaded 1-Wire integration entry found"
     }
   },
   "options": {
@@ -165,6 +168,30 @@
         },
         "description": "Select what configuration steps to process",
         "title": "1-Wire device options"
+      }
+    }
+  },
+  "services": {
+    "poll_simultaneous": {
+      "name": "Poll temperature sensors simultaneously",
+      "description": "Triggers a simultaneous temperature conversion on the 1-Wire bus and updates eligible temperature sensors.",
+      "fields": {
+        "config_entry_id": {
+          "name": "1-Wire hub",
+          "description": "Optional config entry ID of the 1-Wire integration to poll."
+        },
+        "entity_id": {
+          "name": "Entities",
+          "description": "Optional subset of 1-Wire temperature sensor entities to update."
+        },
+        "conversion_wait": {
+          "name": "Conversion wait time",
+          "description": "Override the delay after triggering a simultaneous temperature conversion."
+        },
+        "include_parasitic": {
+          "name": "Include parasitic sensors",
+          "description": "Also poll parasitically powered sensors and coupler-branch sensors sequentially."
+        }
       }
     }
   }

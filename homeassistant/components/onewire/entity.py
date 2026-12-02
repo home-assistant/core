@@ -55,17 +55,23 @@ class OneWireEntity(Entity):
                 translation_placeholders={"device_file": self._device_file},
             ) from exc
 
-    async def async_update(self) -> None:
-        """Get the latest data from the device."""
+    async def _async_read_device_file(self, device_file: str) -> bool:
+        """Read a value from owserver and update entity availability/state."""
         try:
-            state = await self._owproxy.read(self._device_file)
+            state = await self._owproxy.read(device_file)
         except OWServerError as exc:
             if self._attr_available:
                 _LOGGER.error("Error fetching %s data: %s", self.name, exc)
                 self._attr_available = False
             self._state = None
-        else:
-            if not self._attr_available:
-                self._attr_available = True
-                _LOGGER.info("Fetching %s data recovered", self.name)
-            self._state = state.decode("ascii").strip()
+            return False
+
+        if not self._attr_available:
+            self._attr_available = True
+            _LOGGER.info("Fetching %s data recovered", self.name)
+        self._state = state.decode("ascii").strip()
+        return True
+
+    async def async_update(self) -> None:
+        """Get the latest data from the device."""
+        await self._async_read_device_file(self._device_file)

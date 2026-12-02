@@ -5,9 +5,10 @@ import dataclasses
 from datetime import timedelta
 import logging
 import os
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from aio_ownet.exceptions import OWServerReturnError
+from aio_ownet.proxy import OWServerStatelessProxy
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -23,7 +24,9 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
@@ -33,6 +36,7 @@ from .const import (
     OPTION_ENTRY_DEVICE_OPTIONS,
     OPTION_ENTRY_SENSOR_PRECISION,
     PRECISION_MAPPING_FAMILY_28,
+    SIMULTANEOUS_TEMPERATURE_FAMILIES,
 )
 from .entity import OneWireEntity
 from .model import OWDeviceDescription
@@ -42,6 +46,9 @@ from .onewirehub import SIGNAL_NEW_DEVICE_CONNECTED, OneWireConfigEntry, OneWire
 # and concurrent access to the bus is managed by the server
 PARALLEL_UPDATES = 0
 SCAN_INTERVAL = timedelta(seconds=30)
+
+_POR_TEMPERATURE = 85.0
+_POR_DELTA_THRESHOLD = 10.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -429,8 +436,9 @@ async def get_entities(
             override_key = None
             if description.override_key:
                 override_key = description.override_key(device_id, options)
+            device_dir = os.path.split(device.path)[0]
             device_file = os.path.join(
-                os.path.split(device.path)[0],
+                device_dir,
                 override_key or description.key,
             )
             if family == "12":
@@ -444,6 +452,11 @@ async def get_entities(
                         exc_info=err,
                     )
                     continue
+            supports_simultaneous = (
+                device_sub_type == "std"
+                and family in SIMULTANEOUS_TEMPERATURE_FAMILIES
+                and description.key == "temperature"
+            )
             entities.append(
                 OneWireSensorEntity(
                     description=description,
@@ -451,6 +464,14 @@ async def get_entities(
                     device_file=device_file,
                     device_info=device_info,
                     owproxy=onewire_hub.owproxy,
+                    hub=onewire_hub if supports_simultaneous else None,
+                    device_dir=device_dir if supports_simultaneous else None,
+                    can_poll_simultaneous=(
+                        bool(device.powered) and device.parent_id is None
+                    )
+                    if supports_simultaneous
+                    else False,
+                    supports_simultaneous=supports_simultaneous,
                 )
             )
     return entities
@@ -458,6 +479,82 @@ async def get_entities(
 
 class OneWireSensorEntity(OneWireEntity, SensorEntity):
     """Implementation of a 1-Wire sensor."""
+
+    def __init__(
+        self,
+        description: EntityDescription,
+        device_id: str,
+        device_info: DeviceInfo,
+        device_file: str,
+        owproxy: OWServerStatelessProxy,
+        *,
+        hub: OneWireHub | None = None,
+        device_dir: str | None = None,
+        can_poll_simultaneous: bool = False,
+        supports_simultaneous: bool = False,
+    ) -> None:
+        """Initialize the sensor entity."""
+        super().__init__(description, device_id, device_info, device_file, owproxy)
+        self._hub = hub
+        self._device_dir = device_dir
+        self._can_poll_simultaneous = can_poll_simultaneous
+        self._supports_simultaneous = supports_simultaneous
+        self._is_registered = False
+
+    @property
+    def can_poll_simultaneous(self) -> bool:
+        """Return True if the sensor supports root-bus simultaneous conversion."""
+        return self._can_poll_simultaneous
+
+    @property
+    def device_file(self) -> str:
+        """Return the configured owserver path."""
+        return self._device_file
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register entity for simultaneous polling when added."""
+        await super().async_added_to_hass()
+        if self._supports_simultaneous and self._hub is not None:
+            self._hub.register_simultaneous_entity(self)
+            self._is_registered = True
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Unregister entity when removed."""
+        if self._supports_simultaneous and self._hub is not None:
+            self._is_registered = False
+            self._hub.unregister_simultaneous_entity(self)
+        await super().async_will_remove_from_hass()
+
+    def _is_reset_value(self) -> bool:
+        """Return True if the current raw state represents the 85 C POR value."""
+        if self._state is None:
+            return False
+        try:
+            return float(self._state) == _POR_TEMPERATURE
+        except ValueError:
+            return False
+
+    async def async_update_simultaneous(self) -> None:
+        """Read uncached latesttemp after a simultaneous conversion."""
+        if TYPE_CHECKING:
+            assert self._device_dir is not None
+
+        latest_path = f"/uncached{self._device_dir}/latesttemp"
+        prev_state = self._state
+        if await self._async_read_device_file(latest_path) and self._is_reset_value():
+            try:
+                prev_val = float(prev_state) if prev_state is not None else None
+            except ValueError:
+                prev_val = None
+            if (
+                prev_val is None
+                or abs(prev_val - _POR_TEMPERATURE) > _POR_DELTA_THRESHOLD
+            ):
+                await self._async_read_device_file(self._device_file)
+        if self._is_registered and self.hass is not None and self.enabled:
+            self.async_write_ha_state()
 
     @property
     @override

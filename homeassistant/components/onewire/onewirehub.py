@@ -1,17 +1,20 @@
 """Hub for communication with 1-Wire server or mount_dir."""
 
+import asyncio
 import contextlib
 from datetime import datetime, timedelta
 import logging
 import os
+from typing import TYPE_CHECKING, TypedDict
 
 from aio_ownet.definitions import OWServerCommonPath
 from aio_ownet.exceptions import OWServerError, OWServerReturnError
 from aio_ownet.proxy import OWServerStatelessProxy
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -24,8 +27,12 @@ from .const import (
     MANUFACTURER_EDS,
     MANUFACTURER_HOBBYBOARDS,
     MANUFACTURER_MAXIM,
+    SIMULTANEOUS_TEMPERATURE_FAMILIES,
 )
 from .model import OWDeviceDescription
+
+if TYPE_CHECKING:
+    from .sensor import OneWireSensorEntity
 
 DEVICE_COUPLERS = {
     # Family : [branches]
@@ -54,6 +61,22 @@ def _is_known_device(device_family: str, device_type: str | None) -> bool:
     return device_family in DEVICE_SUPPORT
 
 
+class SimultaneousPollResult(TypedDict):
+    """Result of a simultaneous temperature poll."""
+
+    powered: int
+    parasitic: int
+
+
+_PRECISION_WAIT_SECONDS = {
+    "temperature9": 0.15,
+    "temperature10": 0.25,
+    "temperature11": 0.45,
+    "temperature12": 0.85,
+    "temperature": 0.85,
+}
+
+
 class OneWireHub:
     """Hub to communicate with server."""
 
@@ -67,6 +90,89 @@ class OneWireHub:
         """Initialize."""
         self._hass = hass
         self._config_entry = config_entry
+        self._simultaneous_entities: dict[str, OneWireSensorEntity] = {}
+        self._simultaneous_lock = asyncio.Lock()
+
+    @callback
+    def register_simultaneous_entity(self, entity: OneWireSensorEntity) -> None:
+        """Register a temperature sensor entity eligible for simultaneous polling."""
+        if entity.unique_id is not None:
+            self._simultaneous_entities[entity.unique_id] = entity
+
+    @callback
+    def unregister_simultaneous_entity(self, entity: OneWireSensorEntity) -> None:
+        """Unregister a temperature sensor entity."""
+        if entity.unique_id is not None:
+            self._simultaneous_entities.pop(entity.unique_id, None)
+
+    def _is_entity_active(self, entity: OneWireSensorEntity) -> bool:
+        """Return True if the entity is still registered, loaded, and enabled."""
+        return (
+            self._config_entry.state is ConfigEntryState.LOADED
+            and entity.unique_id is not None
+            and entity.unique_id in self._simultaneous_entities
+            and entity.enabled
+            and entity.hass is not None
+        )
+
+    async def async_poll_simultaneous(
+        self,
+        *,
+        conversion_wait: float | None = None,
+        include_parasitic: bool = True,
+        entity_ids: set[str] | None = None,
+    ) -> SimultaneousPollResult:
+        """Trigger a simultaneous temperature conversion and update eligible sensors."""
+        async with self._simultaneous_lock:
+            targets = [
+                entity
+                for entity in self._simultaneous_entities.values()
+                if self._is_entity_active(entity)
+                and (entity_ids is None or entity.entity_id in entity_ids)
+            ]
+            powered_entities = [e for e in targets if e.can_poll_simultaneous]
+            parasitic_entities = [e for e in targets if not e.can_poll_simultaneous]
+
+            powered_polled = 0
+            if powered_entities:
+                try:
+                    await self.owproxy.write("/simultaneous/temperature", b"1")
+                except OWServerError as exc:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="write_failed",
+                        translation_placeholders={
+                            "device_file": "/simultaneous/temperature"
+                        },
+                    ) from exc
+                if conversion_wait is not None:
+                    wait_s = conversion_wait
+                else:
+                    wait_s = max(
+                        _PRECISION_WAIT_SECONDS.get(
+                            os.path.basename(e.device_file), 0.85
+                        )
+                        for e in powered_entities
+                    )
+                await asyncio.sleep(wait_s)
+                for entity in powered_entities:
+                    if not self._is_entity_active(entity):
+                        continue
+                    await entity.async_update_simultaneous()
+                    powered_polled += 1
+
+            parasitic_polled = 0
+            if include_parasitic and parasitic_entities:
+                for entity in parasitic_entities:
+                    if not self._is_entity_active(entity):
+                        continue
+                    await entity.async_update_ha_state(force_refresh=True)
+                    parasitic_polled += 1
+
+            return {
+                "powered": powered_polled,
+                "parasitic": parasitic_polled,
+            }
 
     async def _initialize(self) -> None:
         """Connect to the server, and discover connected devices."""
@@ -174,6 +280,19 @@ async def _discover_devices(
             name=device_id,
             serial_number=device_id[3:],
         )
+        powered: bool | None = None
+        if device_family in SIMULTANEOUS_TEMPERATURE_FAMILIES:
+            try:
+                powered = (await owproxy.read(f"{device_path}power")).decode(
+                    "ascii"
+                ).strip() == "1"
+            except OWServerError as err:
+                _LOGGER.debug(
+                    "Unable to read power state for %s, treating as parasitic: %s",
+                    device_id,
+                    err,
+                )
+                powered = False
         device = OWDeviceDescription(
             device_info=device_info,
             id=device_id,
@@ -181,6 +300,7 @@ async def _discover_devices(
             path=device_path,
             type=device_type,
             parent_id=parent_id,
+            powered=powered,
         )
         devices.append(device)
         if device_branches := DEVICE_COUPLERS.get(device_family):
