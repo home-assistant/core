@@ -235,6 +235,27 @@ async def test_multi_light(hass: HomeAssistant, hk_driver, events: list[Event]) 
     mock_reload.assert_called_once()
 
 
+async def test_multi_light_members_without_valid_names(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """Test members whose names are only invalid characters still get a lightbulb."""
+    attrs = {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
+    hass.states.async_set("light.front", STATE_ON, {**attrs, "friendly_name": "---"})
+    hass.states.async_set("light.back", STATE_ON, {**attrs, "friendly_name": "!!!"})
+    hass.states.async_set(
+        "light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front", "light.back"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+
+    lightbulbs = [serv for serv in acc.services if serv.display_name == SERV_LIGHTBULB]
+    assert [serv.get_characteristic(CHAR_NAME).value for serv in lightbulbs] == [
+        "light.front",
+        "light.back",
+    ]
+
+
 @pytest.mark.parametrize(
     "supported_color_modes",
     [[ColorMode.BRIGHTNESS], [ColorMode.HS], [ColorMode.COLOR_TEMP]],

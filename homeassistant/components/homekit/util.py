@@ -572,6 +572,13 @@ def cleanup_name_for_homekit(name: str | None) -> str:
     )
 
 
+def cleanup_member_name_for_homekit(name: str | None, entity_id: str) -> str:
+    """Return the name of a group member, or its entity id when no name is left."""
+    return (name and cleanup_name_for_homekit(name)) or cleanup_name_for_homekit(
+        entity_id
+    )
+
+
 def temperature_to_homekit(temperature: float, unit: str) -> float:
     """Convert temperature to Celsius for HomeKit."""
     return TemperatureConverter.convert(temperature, unit, UnitOfTemperature.CELSIUS)

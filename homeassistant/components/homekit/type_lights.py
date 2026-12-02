@@ -49,7 +49,7 @@ from .const import (
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
-from .util import cleanup_name_for_homekit, get_min_max
+from .util import cleanup_member_name_for_homekit, get_min_max
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -148,7 +148,9 @@ class MultiLight(HomeAccessory):
                 )
                 continue
             self.lightbulbs[member_id] = Lightbulb(
-                self, member_state, cleanup_name_for_homekit(member_state.name)
+                self,
+                member_state,
+                cleanup_member_name_for_homekit(member_state.name, member_id),
             )
 
     @callback
@@ -238,13 +240,13 @@ class Lightbulb:
             self.chars.append(CHAR_COLOR_TEMPERATURE)
 
         unique_id = None
-        if name:
+        if name is not None:
             self.chars.extend([CHAR_NAME, CHAR_CONFIGURED_NAME])
             unique_id = self.entity_id
         serv_light = accessory.add_preload_service(
             SERV_LIGHTBULB, self.chars, unique_id=unique_id
         )
-        if name:
+        if name is not None:
             serv_light.configure_char(CHAR_NAME, value=name)
             serv_light.configure_char(CHAR_CONFIGURED_NAME, value=name)
         self.char_on = serv_light.configure_char(CHAR_ON, value=0)
