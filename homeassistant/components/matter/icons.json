@@ -139,8 +139,20 @@
       "flow": {
         "default": "mdi:pipe"
       },
+      "grid_carbon_intensity": {
+        "default": "mdi:molecule-co2"
+      },
+      "grid_carbon_level": {
+        "default": "mdi:molecule-co2"
+      },
       "hepa_filter_condition": {
         "default": "mdi:filter-check"
+      },
+      "local_carbon_intensity": {
+        "default": "mdi:molecule-co2"
+      },
+      "local_carbon_level": {
+        "default": "mdi:molecule-co2"
       },
       "operational_error": {
         "default": "mdi:alert-circle"
