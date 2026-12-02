@@ -41,6 +41,17 @@
       "fine_fuel_moisture_code": {
         "name": "Fine fuel moisture code"
       },
+      "fire_risk": {
+        "name": "Fire risk",
+        "state": {
+          "extreme": "[%key:component::smhi::entity::sensor::fwiindex::state::extreme%]",
+          "high": "[%key:component::smhi::entity::sensor::fwiindex::state::high%]",
+          "low": "[%key:component::smhi::entity::sensor::fwiindex::state::low%]",
+          "moderate": "[%key:component::smhi::entity::sensor::fwiindex::state::moderate%]",
+          "very_high": "[%key:component::smhi::entity::sensor::fwiindex::state::very_high%]",
+          "very_low": "[%key:component::smhi::entity::sensor::fwiindex::state::very_low%]"
+        }
+      },
       "fire_weather_index": {
         "name": "Fire weather index"
       },

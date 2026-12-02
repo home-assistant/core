@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, override
 
+from pysmhi import SMHIFireForecast
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -98,6 +100,50 @@ def get_fire_index_value(entity: SMHIFireSensor, key: str) -> str:
     return "0"
 
 
+def get_fire_category(value: float | None, categories: dict[str, str]) -> str | None:
+    """Return the category for a fire index value."""
+    if value is None or value <= 0:
+        return None
+    # SMHI sends index values as floats, e.g. 1.0
+    return categories.get(str(int(value)))
+
+
+def get_fire_metrics(forecast: SMHIFireForecast) -> dict[str, Any]:
+    """Return the fire metrics of a SMHI fire forecast entry."""
+    return {
+        "fire_weather_index": forecast["fwi"],
+        "initial_spread_index": forecast["isi"],
+        "build_up_index": forecast["bui"],  # codespell:ignore bui
+        "fine_fuel_moisture_code": forecast["ffmc"],
+        "duff_moisture_code": forecast["dmc"],
+        "drought_code": forecast["dc"],
+        "rate_of_spread": forecast["rn"],
+        "grassfire": get_fire_category(forecast["grassfire"], GRASSFIRE_MAP),
+        "forestdry": get_fire_category(forecast["forestdry"], FORESTDRY_MAP),
+    }
+
+
+def create_fire_forecast(forecast: SMHIFireForecast) -> dict[str, Any]:
+    """Create a fire risk forecast entry from SMHI fire data."""
+    return {
+        "datetime": forecast["valid_time"].isoformat(),
+        "risk": get_fire_category(forecast["fwiindex"], FWI_INDEX_MAP),
+        **get_fire_metrics(forecast),
+    }
+
+
+def get_fire_forecast(
+    forecast_data: list[SMHIFireForecast], *, daily: bool
+) -> list[dict[str, Any]] | None:
+    """Convert SMHI fire data to a fire risk forecast."""
+    if len(forecast_data) < 3:
+        return None
+
+    # The first daily entry is today, which the entity state already covers.
+    forecasts = forecast_data[1:] if daily else forecast_data
+    return [create_fire_forecast(forecast) for forecast in forecasts]
+
+
 @dataclass(frozen=True, kw_only=True)
 class SMHIWeatherEntityDescription(SensorEntityDescription):
     """Describes SMHI weather entity."""
@@ -170,6 +216,7 @@ FIRE_SENSOR_DESCRIPTIONS: tuple[SMHIFireEntityDescription, ...] = (
         ),
         device_class=SensorDeviceClass.ENUM,
         options=[*FWI_INDEX_MAP.values()],
+        entity_registry_enabled_default=False,
     ),
     SMHIFireEntityDescription(
         key="fire_weather_index",
@@ -258,7 +305,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data[0]
     fire_coordinator = entry.runtime_data[1]
     location = entry.data
-    entities: list[SMHIWeatherSensor | SMHIFireSensor] = []
+    entities: list[SMHIWeatherSensor | SMHIFireSensor | SmhiFire] = []
     entities.extend(
         SMHIWeatherSensor(
             location[CONF_LOCATION][CONF_LATITUDE],
@@ -276,6 +323,13 @@ async def async_setup_entry(
             entity_description=description,
         )
         for description in FIRE_SENSOR_DESCRIPTIONS
+    )
+    entities.append(
+        SmhiFire(
+            location[CONF_LOCATION][CONF_LATITUDE],
+            location[CONF_LOCATION][CONF_LONGITUDE],
+            coordinator=fire_coordinator,
+        )
     )
 
     async_add_entities(entities)
@@ -336,32 +390,45 @@ class SMHIFireSensor(SmhiFireEntity, SensorEntity):
         if self.coordinator.data.fire_daily:
             self._attr_native_value = self.entity_description.value_fn(self)
 
+
+class SmhiFire(SmhiFireEntity, SensorEntity):
+    """Representation of the SMHI fire risk and its forecast."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [*FWI_INDEX_MAP.values()]
+    _attr_translation_key = "fire_risk"
+    # Forecasts are only useful live and would bloat the recorder database.
+    _unrecorded_attributes = frozenset({"forecast", "hourly_forecast"})
+
+    def __init__(
+        self,
+        latitude: str,
+        longitude: str,
+        coordinator: SMHIFireDataUpdateCoordinator,
+    ) -> None:
+        """Initialize the fire risk entity."""
+        super().__init__(latitude, longitude, coordinator)
+        self._attr_unique_id = f"{latitude}, {longitude}-fire-risk"
+
+    @override
+    def update_entity_data(self) -> None:
+        """Refresh the current fire risk."""
+        if fire_data := self.coordinator.data.fire_daily:
+            self._attr_native_value = get_fire_category(
+                fire_data[0]["fwiindex"], FWI_INDEX_MAP
+            )
+
     @property
     @override
     def extra_state_attributes(self) -> Mapping[str, Any] | None:
-        """Return fire risk forecast data."""
-        if self.entity_description.key != "fwiindex":
-            return None
-
-        forecast = self.coordinator.data.fire_daily
-        if not forecast:
+        """Return the current fire metrics and the fire risk forecasts."""
+        if not (fire_daily := self.coordinator.data.fire_daily):
             return None
 
         return {
-            "forecast": [
-                {
-                    "datetime": item["valid_time"].isoformat(),
-                    "fire_weather_index": item["fwi"],
-                    "risk": FWI_INDEX_MAP.get(str(item["fwiindex"])),
-                    "grassfire": GRASSFIRE_MAP.get(str(item["grassfire"])),
-                    "forestdry": FORESTDRY_MAP.get(str(item["forestdry"])),
-                    "initial_spread_index": item["isi"],
-                    "build_up_index": item["bui"],  # codespell:ignore bui
-                    "fine_fuel_moisture_code": item["ffmc"],
-                    "duff_moisture_code": item["dmc"],
-                    "drought_code": item["dc"],
-                    "rate_of_spread": item["rn"],
-                }
-                for item in forecast[1:]
-            ]
+            **get_fire_metrics(fire_daily[0]),
+            "forecast": get_fire_forecast(fire_daily, daily=True),
+            "hourly_forecast": get_fire_forecast(
+                self.coordinator.data.fire_hourly, daily=False
+            ),
         }
