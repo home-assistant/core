@@ -263,7 +263,9 @@ class SwitchBotCloudSmartRadiatorThermostat(SwitchBotCloudEntity, ClimateEntity)
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        self._attr_native_target_temperature = kwargs["temperature"]
+        self._attr_native_target_temperature = kwargs[
+            ClimateServiceArgument.TEMPERATURE
+        ]
         await self.send_api_command(
             command=SmartRadiatorThermostatCommands.SET_MANUAL_MODE_TEMPERATURE,
             parameters=str(self._attr_native_target_temperature),
