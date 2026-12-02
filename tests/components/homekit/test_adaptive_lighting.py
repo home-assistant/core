@@ -541,6 +541,35 @@ async def test_a_schedule_is_restored_after_a_restart(
     assert restarted.adaptive_lighting._lib.char_active_count.value == 1
 
 
+async def test_disabling_adaptive_lighting_drops_the_stored_schedule(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """A restart without the option clears the schedule for good."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+    # A restart without the option must not keep the old schedule around.
+    disabled = Light(hass, hk_driver, "Light", "light.demo", 1, None)
+    hk_driver.add_accessory(disabled)
+    disabled.run()
+    await hass.async_block_till_done()
+
+    assert STATE_KEY not in hk_driver.accessory_state(1)
+
+    # Re-enabling finds nothing to restore.
+    re_enabled = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(re_enabled)
+    re_enabled.run()
+    await hass.async_block_till_done()
+
+    assert re_enabled.adaptive_lighting is not None
+    assert re_enabled.adaptive_lighting.transition is None
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver
 ) -> None:

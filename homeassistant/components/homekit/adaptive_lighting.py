@@ -38,6 +38,7 @@ __all__ = [
     "CHAR_ACTIVE_TRANSITION_COUNT",
     "CHAR_SUPPORTED_TRANSITION_CONFIGURATION",
     "CHAR_TRANSITION_CONTROL",
+    "STATE_KEY",
     "AdaptiveLightingController",
     "async_delete_entry_schedules",
     "async_delete_stored_schedule",

@@ -32,6 +32,7 @@ from homeassistant.util.color import (
 from .accessories import TYPES, HomeAccessory
 from .adaptive_lighting import (
     ADAPTIVE_LIGHTING_CHARS,
+    STATE_KEY,
     AdaptiveLightingController,
     async_delete_stored_schedule,
 )
@@ -217,6 +218,13 @@ class Light(HomeAccessory):
         if self.adaptive_lighting:
             self.adaptive_lighting.start()
             self.adaptive_lighting.schedule_restore()
+        elif self.aid is not None:
+            # Adaptive lighting is off for this entity: drop the persisted
+            # transition so re-enabling cannot resurrect an old schedule.
+            accessory_state = self.driver.accessory_state(self.aid)
+            if STATE_KEY in accessory_state:
+                del accessory_state[STATE_KEY]
+                self.driver.async_persist()
 
     @override
     @callback
