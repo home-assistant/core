@@ -19,7 +19,7 @@ from homeassistant.components.light import (
     color_supported,
     color_temp_supported,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_ON, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -135,7 +135,6 @@ class MultiLight(HomeAccessory):
         super().__init__(*args, category=CATEGORY_LIGHTBULB)
         state = self.hass.states.get(self.entity_id)
         assert state
-        self._reload_on_change_attrs.append(ATTR_ENTITY_ID)
 
         # A lightbulb needs the color modes of its light, so we leave out members
         # without a state until they have one and the accessory reloads
@@ -194,6 +193,10 @@ class MultiLight(HomeAccessory):
     @override
     def async_update_state(self, new_state: State) -> None:
         """Sync every lightbulb, since the group state does not describe them."""
+        # Editing a group helper makes it unavailable, which the base reload check skips
+        if group_member_ids(new_state) != self.member_ids:
+            self.async_reload()
+            return
         for member_id, lightbulb in self.lightbulbs.items():
             member_state = self.hass.states.get(member_id)
             if member_state is not None and member_state.state != STATE_UNAVAILABLE:

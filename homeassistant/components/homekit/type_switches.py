@@ -41,7 +41,6 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_TYPE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
@@ -178,7 +177,6 @@ class MultiOutlet(HomeAccessory):
         super().__init__(*args, category=category)
         state = self.hass.states.get(self.entity_id)
         assert state
-        self._reload_on_change_attrs.append(ATTR_ENTITY_ID)
 
         self.member_chars: dict[str, Characteristic] = {}
         for member_id in group_member_ids(state):
@@ -238,6 +236,10 @@ class MultiOutlet(HomeAccessory):
     @override
     def async_update_state(self, new_state: State) -> None:
         """Sync every member, since the group state only says if any is on."""
+        # Editing a group helper makes it unavailable, which the base reload check skips
+        if group_member_ids(new_state) != list(self.member_chars):
+            self.async_reload()
+            return
         for member_id, char in self.member_chars.items():
             if (member_state := self.hass.states.get(member_id)) is not None:
                 char.set_value(member_state.state == STATE_ON)

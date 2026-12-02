@@ -43,6 +43,7 @@ from homeassistant.const import (
     PERCENTAGE,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
@@ -231,6 +232,16 @@ async def test_multi_light(hass: HomeAssistant, hk_driver, events: list[Event]) 
     # A member without a state at startup reloads the accessory once it has one
     with patch.object(acc, "async_reload") as mock_reload:
         hass.states.async_set("light.missing", STATE_ON, front_attrs)
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+
+    # Editing the group makes it unavailable before it comes back with its new members
+    with patch.object(acc, "async_reload") as mock_reload:
+        hass.states.async_set(entity_id, STATE_UNAVAILABLE)
+        await hass.async_block_till_done()
+        hass.states.async_set(
+            entity_id, STATE_ON, {ATTR_ENTITY_ID: ["light.bar_front", "light.bar_back"]}
+        )
         await hass.async_block_till_done()
     mock_reload.assert_called_once()
 

@@ -1,6 +1,7 @@
 """Test different accessory types: Switches."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from freezegun import freeze_time
 import pytest
@@ -63,6 +64,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_OPEN,
+    STATE_UNAVAILABLE,
     CommonServiceArgument,
 )
 from homeassistant.core import Event, HomeAssistant, split_entity_id
@@ -181,6 +183,14 @@ async def test_multi_outlet(
     acc.member_chars["switch.outlet_1"].client_update_value(True)
     await hass.async_block_till_done()
     assert acc.member_chars["switch.outlet_1"].value is False
+
+    # Editing the group makes it unavailable before it comes back with its new members
+    with patch.object(acc, "async_reload") as mock_reload:
+        hass.states.async_set(entity_id, STATE_UNAVAILABLE)
+        await hass.async_block_till_done()
+        hass.states.async_set(entity_id, STATE_ON, {ATTR_ENTITY_ID: members[:2]})
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
 
 
 async def test_multi_outlet_repeated_member(
