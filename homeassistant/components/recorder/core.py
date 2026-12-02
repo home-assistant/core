@@ -1368,6 +1368,9 @@ class Recorder(threading.Thread):
         self._setup_recorder()
         if setup_run:
             self._setup_run()
+        if rebuilt_file and not self._event_listener:
+            # The queue watcher stops recording if the rebuild took too long
+            self.hass.add_job(self.async_initialize)
 
     def _close_event_session(self) -> None:
         """Close the event session."""

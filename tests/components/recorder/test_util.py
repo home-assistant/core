@@ -277,13 +277,20 @@ def _overwrite_root_page(dbfile: str, name: str) -> None:
 
 
 def _create_sqlite_database(dbfile: str, corrupt: list[str]) -> bytes:
-    """Create a database with a table and an index, corrupt them, return its bytes."""
+    """Create a database with tables and indexes, corrupt them, return its bytes."""
     with closing(sqlite3.connect(dbfile, autocommit=True)) as conn:
+        conn.execute("BEGIN")
         conn.execute("CREATE TABLE data (id INTEGER PRIMARY KEY, value TEXT)")
         conn.execute("CREATE INDEX ix_value ON data (value)")
         conn.executemany(
             "INSERT INTO data (value) VALUES (?)", [(str(i),) for i in range(5000)]
         )
+        # A text primary key has an implicit index, sqlite_autoindex_names_1
+        conn.execute("CREATE TABLE names (name TEXT PRIMARY KEY)")
+        conn.executemany(
+            "INSERT INTO names VALUES (?)", [(str(i),) for i in range(5000)]
+        )
+        conn.execute("COMMIT")
     for name in corrupt:
         _overwrite_root_page(dbfile, name)
     return Path(dbfile).read_bytes()
@@ -291,7 +298,11 @@ def _create_sqlite_database(dbfile: str, corrupt: list[str]) -> bytes:
 
 @pytest.mark.parametrize(
     "corrupt",
-    [pytest.param([], id="healthy"), pytest.param(["ix_value"], id="corrupt_index")],
+    [
+        pytest.param([], id="healthy"),
+        pytest.param(["ix_value"], id="corrupt_index"),
+        pytest.param(["sqlite_autoindex_names_1"], id="corrupt_implicit_index"),
+    ],
 )
 def test_rebuild_sqlite_database(tmp_path: Path, corrupt: list[str]) -> None:
     """Test the data is rebuilt, keeping the original."""
@@ -307,6 +318,10 @@ def test_rebuild_sqlite_database(tmp_path: Path, corrupt: list[str]) -> None:
         assert conn.execute(
             "SELECT count(*) FROM data INDEXED BY ix_value WHERE value > ''"
         ).fetchone() == (5000,)
+        assert conn.execute(
+            "SELECT count(*) FROM names INDEXED BY sqlite_autoindex_names_1"
+            " WHERE name > ''"
+        ).fetchone() == (5000,)
 
 
 def test_rebuild_sqlite_database_with_corrupt_table(tmp_path: Path) -> None:
@@ -315,6 +330,21 @@ def test_rebuild_sqlite_database_with_corrupt_table(tmp_path: Path) -> None:
     original = _create_sqlite_database(dbfile, ["data"])
 
     assert util.rebuild_sqlite_database(dbfile) is None
+    assert Path(dbfile).read_bytes() == original
+
+
+@pytest.mark.parametrize("failing", ["tempfile.NamedTemporaryFile", "shutil.copymode"])
+def test_rebuild_sqlite_database_with_filesystem_error(
+    tmp_path: Path, failing: str
+) -> None:
+    """Test nothing is rebuilt if the new file can't be created, keeping the original."""
+    dbfile = str(tmp_path / "test.db")
+    original = _create_sqlite_database(dbfile, [])
+
+    with patch(
+        f"homeassistant.components.recorder.util.{failing}", side_effect=OSError
+    ):
+        assert util.rebuild_sqlite_database(dbfile) is None
     assert Path(dbfile).read_bytes() == original
 
 

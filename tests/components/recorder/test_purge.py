@@ -275,6 +275,48 @@ async def test_purge_old_states_encouters_database_corruption(
     )
 
 
+@pytest.mark.skip_on_db_engine(["mysql", "postgresql"])
+@pytest.mark.usefixtures("skip_by_db_engine")
+@pytest.mark.parametrize("persistent_database", [True])
+async def test_recording_resumes_after_database_rebuild(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """Test recording resumes if it stopped while the database was rebuilt."""
+
+    def _get_entity_ids() -> set[str]:
+        with session_scope(hass=hass, read_only=True) as session:
+            return {
+                entity_id
+                for (entity_id,) in session.query(StatesMeta.entity_id).join(
+                    States, States.metadata_id == StatesMeta.metadata_id
+                )
+            }
+
+    sqlite3_exception = DatabaseError("statement", {}, [])
+    sqlite3_exception.__cause__ = sqlite3.DatabaseError("not a database")
+
+    # The queue watcher stops recording if the backlog grows too large
+    with patch.object(recorder_mock, "_reached_max_backlog", return_value=True):
+        recorder_mock._async_check_queue()
+    hass.states.async_set("test.not_recorded", "on")
+
+    with patch(
+        "homeassistant.components.recorder.purge.purge_old_data",
+        side_effect=sqlite3_exception,
+    ):
+        await hass.services.async_call(
+            DOMAIN, RecorderService.PURGE, {RecorderServiceArgument.KEEP_DAYS: 0}
+        )
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+    hass.states.async_set("test.recorded", "on")
+    await async_wait_recording_done(hass)
+    assert await recorder_mock.async_add_executor_job(_get_entity_ids) == {
+        "test.recorded"
+    }
+
+
 async def test_purge_old_states_encounters_temporary_mysql_error(
     hass: HomeAssistant,
     recorder_mock: Recorder,

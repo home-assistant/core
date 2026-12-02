@@ -421,16 +421,17 @@ def rebuild_sqlite_database(dbfile: str) -> Path | None:
     """
     import sqlite3  # noqa: PLC0415
 
-    with tempfile.NamedTemporaryFile(
-        dir=os.path.dirname(dbfile),
-        prefix=f"{os.path.basename(dbfile)}.",
-        suffix=".rebuilt",
-        delete=False,
-    ) as file:
-        rebuilt_file = Path(file.name)
-    # NamedTemporaryFile creates the file with mode 0o600
-    shutil.copymode(dbfile, rebuilt_file)
+    rebuilt_file: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=os.path.dirname(dbfile),
+            prefix=f"{os.path.basename(dbfile)}.",
+            suffix=".rebuilt",
+            delete=False,
+        ) as file:
+            rebuilt_file = Path(file.name)
+        # NamedTemporaryFile creates the file with mode 0o600
+        shutil.copymode(dbfile, rebuilt_file)
         with contextlib.closing(
             sqlite3.connect(rebuilt_file, autocommit=True, uri=True)
         ) as conn:
@@ -446,15 +447,19 @@ def rebuild_sqlite_database(dbfile: str) -> Path | None:
             for object_type, name, sql in schema:
                 if object_type == "table":
                     conn.execute(sql)
+                    # WHERE 1 copies row by row, which reads no old index,
+                    # not even an implicit one, and decodes every row
                     conn.execute(
-                        f'INSERT INTO main."{name}" SELECT * FROM old."{name}"'  # noqa: S608
+                        f'INSERT INTO main."{name}"'  # noqa: S608
+                        f' SELECT * FROM old."{name}" NOT INDEXED WHERE 1'
                     )
             for object_type, _, sql in schema:
                 if object_type != "table":
                     conn.execute(sql)
-    except sqlite3.DatabaseError as err:
+    except (OSError, sqlite3.DatabaseError) as err:
         _LOGGER.error("Could not rebuild the database %s: %s", dbfile, err)
-        rebuilt_file.unlink()
+        if rebuilt_file:
+            rebuilt_file.unlink(missing_ok=True)
         return None
     _LOGGER.warning("Rebuilt the database %s from its tables", dbfile)
     return rebuilt_file
