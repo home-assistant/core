@@ -10,7 +10,9 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
+import tempfile
 import time
 from typing import TYPE_CHECKING, Any, Concatenate, NamedTuple, NoReturn, cast
 
@@ -409,6 +411,59 @@ def run_checks_on_open_db(dbpath: str, cursor: SQLiteCursor) -> None:
             ),
             dbpath,
         )
+
+
+def rebuild_sqlite_database(dbfile: str) -> Path | None:
+    """Copy the tables of a corrupt sqlite3 database into a new database file.
+
+    Indexes only hold data copied from their tables, so a database whose
+    corruption is confined to indexes can be rebuilt without losing data.
+    The tables are copied before their indexes are created, so the corrupt
+    database, which is only opened for reading, has none of its indexes read.
+
+    Return the path of the new file, which is next to the database so it can
+    be renamed into its place, or None, leaving no new file, if a table can't
+    be read either.
+    """
+    import sqlite3  # noqa: PLC0415
+
+    with tempfile.NamedTemporaryFile(
+        dir=os.path.dirname(dbfile),
+        prefix=f"{os.path.basename(dbfile)}.",
+        suffix=".rebuilt",
+        delete=False,
+    ) as file:
+        rebuilt_file = Path(file.name)
+    # NamedTemporaryFile creates the file with mode 0o600
+    shutil.copymode(dbfile, rebuilt_file)
+    try:
+        with contextlib.closing(
+            sqlite3.connect(rebuilt_file, autocommit=True, uri=True)
+        ) as conn:
+            conn.execute(
+                "ATTACH DATABASE ? AS old",
+                (f"{Path(dbfile).resolve().as_uri()}?mode=ro",),
+            )
+            # The sqlite_ tables belong to SQLite, like sqlite_stat1
+            schema = conn.execute(
+                "SELECT type, name, sql FROM old.sqlite_schema"
+                " WHERE sql IS NOT NULL AND substr(name, 1, 7) != 'sqlite_'"
+            ).fetchall()
+            for object_type, name, sql in schema:
+                if object_type == "table":
+                    conn.execute(sql)
+                    conn.execute(
+                        f'INSERT INTO main."{name}" SELECT * FROM old."{name}"'  # noqa: S608
+                    )
+            for object_type, _, sql in schema:
+                if object_type != "table":
+                    conn.execute(sql)
+    except sqlite3.DatabaseError as err:
+        _LOGGER.error("Could not rebuild the database %s: %s", dbfile, err)
+        rebuilt_file.unlink()
+        return None
+    _LOGGER.warning("Rebuilt the database %s from its tables", dbfile)
+    return rebuilt_file
 
 
 def move_away_broken_database(dbfile: str) -> None:

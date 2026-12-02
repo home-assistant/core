@@ -6,6 +6,7 @@ from concurrent.futures import CancelledError
 import contextlib
 from datetime import datetime, timedelta
 import logging
+import os
 import queue
 import sqlite3
 import threading
@@ -121,6 +122,7 @@ from .util import (
     is_file_sqlite_url,
     is_second_sunday,
     move_away_broken_database,
+    rebuild_sqlite_database,
     setup_connection_for_dialect,
     validate_or_move_away_sqlite_database,
     write_lock_db_sqlite,
@@ -1354,7 +1356,16 @@ class Recorder(threading.Thread):
             self._close_event_session()
         finally:
             self._close_connection()
-        move_away_broken_database(dburl_to_path(self.db_url))
+        dbfile = dburl_to_path(self.db_url)
+        rebuilt_file = None
+        # Try to rebuild a database file from its tables instead of starting
+        # a new one, but not during a migration (setup_run is False) since
+        # the migration then expects a new database
+        if setup_run and is_file_sqlite_url(get_engine_db_url(self.db_url)):
+            rebuilt_file = rebuild_sqlite_database(dbfile)
+        move_away_broken_database(dbfile)
+        if rebuilt_file:
+            os.replace(rebuilt_file, dbfile)
         self.recorder_runs_manager.reset()
         self._setup_recorder()
         if setup_run:

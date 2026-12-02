@@ -269,6 +269,45 @@ async def test_purge_old_states_encouters_database_corruption(
         assert states_after_purge.count() == 0
 
 
+@pytest.mark.skip_on_db_engine(["mysql", "postgresql"])
+@pytest.mark.usefixtures("skip_by_db_engine")
+@pytest.mark.parametrize("persistent_database", [True])
+async def test_purge_old_states_encounters_recoverable_database_corruption(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """Test the states are kept if the database can be rebuilt after an error.
+
+    This test is specific for SQLite, rebuilding the database on error only
+    happens with SQLite.
+    """
+
+    def _count_states() -> int:
+        with session_scope(hass=hass, read_only=True) as session:
+            return session.query(States).count()
+
+    await _add_test_states(hass)
+    await async_wait_recording_done(hass)
+    states_before_purge = await recorder_mock.async_add_executor_job(_count_states)
+    assert states_before_purge > 0
+
+    sqlite3_exception = DatabaseError("statement", {}, [])
+    sqlite3_exception.__cause__ = sqlite3.DatabaseError("not a database")
+
+    with patch(
+        "homeassistant.components.recorder.purge.purge_old_data",
+        side_effect=sqlite3_exception,
+    ):
+        await hass.services.async_call(
+            DOMAIN, RecorderService.PURGE, {RecorderServiceArgument.KEEP_DAYS: 0}
+        )
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+    assert (
+        await recorder_mock.async_add_executor_job(_count_states) == states_before_purge
+    )
+
+
 async def test_purge_old_states_encounters_temporary_mysql_error(
     hass: HomeAssistant,
     recorder_mock: Recorder,

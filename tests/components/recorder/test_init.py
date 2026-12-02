@@ -1807,11 +1807,24 @@ class CannotSerializeMe:
 @pytest.mark.usefixtures("recorder_mock", "skip_by_db_engine")
 @pytest.mark.parametrize("persistent_database", [True])
 @pytest.mark.parametrize("recorder_config", [{CONF_COMMIT_INTERVAL: 0}])
+@pytest.mark.parametrize(
+    ("corrupt_postfixes", "expected_states"),
+    [
+        # The database is rebuilt from its -wal file, which still holds every
+        # page, so the state recorded before the corruption is kept
+        ([""], {"test.before": "on", "test.two": "on"}),
+        # Nothing can be read, so a new database is started
+        (["", "-wal"], {"test.two": "on"}),
+    ],
+    ids=["rebuilt", "new_database"],
+)
 async def test_database_corruption_while_running(
     hass: HomeAssistant,
     recorder_db_url: str,
     caplog: pytest.LogCaptureFixture,
     issue_registry: ir.IssueRegistry,
+    corrupt_postfixes: list[str],
+    expected_states: dict[str, str],
 ) -> None:
     """Test we can recover from sqlite3 db corruption."""
     await hass.async_block_till_done()
@@ -1820,7 +1833,7 @@ async def test_database_corruption_while_running(
     instance = get_instance(hass)
     original_start_time = instance.recorder_runs_manager.recording_start
 
-    hass.states.async_set("test.lost", "on", {})
+    hass.states.async_set("test.before", "on", {})
 
     sqlite3_exception = DatabaseError("statement", {}, [])
     sqlite3_exception.__cause__ = sqlite3.DatabaseError(
@@ -1835,7 +1848,10 @@ async def test_database_corruption_while_running(
     ):
         await async_wait_recording_done(hass)
         test_db_file = recorder_db_url.removeprefix("sqlite:///")
-        await hass.async_add_executor_job(corrupt_db_file, test_db_file)
+        for postfix in corrupt_postfixes:
+            await hass.async_add_executor_job(
+                corrupt_db_file, f"{test_db_file}{postfix}"
+            )
         await async_wait_recording_done(hass)
 
         with patch.object(
@@ -1859,21 +1875,18 @@ async def test_database_corruption_while_running(
         for domain, issue_id in issue_registry.issues
     )
 
-    # This state should go into the new database
     hass.states.async_set("test.two", "on", {})
     await async_wait_recording_done(hass)
 
-    def _get_last_state():
+    def _get_states() -> dict[str, str]:
         with session_scope(hass=hass, read_only=True) as session:
-            db_states = list(session.query(States))
-            assert len(db_states) == 1
-            db_states[0].entity_id = "test.two"
-            assert db_states[0].event_id is None
-            return db_state_to_native(db_states[0])
+            return dict(
+                session.query(StatesMeta.entity_id, States.state).join(
+                    States, States.metadata_id == StatesMeta.metadata_id
+                )
+            )
 
-    state = await instance.async_add_executor_job(_get_last_state)
-    assert state.entity_id == "test.two"
-    assert state.state == "on"
+    assert await instance.async_add_executor_job(_get_states) == expected_states
 
     new_start_time = instance.recorder_runs_manager.recording_start
     assert original_start_time < new_start_time

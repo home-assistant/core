@@ -1,11 +1,12 @@
 """Test util methods."""
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from contextlib import AbstractContextManager, closing, nullcontext as does_not_raise
 from datetime import UTC, datetime, timedelta
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import threading
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -31,7 +32,12 @@ from sqlalchemy.sql.lambdas import StatementLambdaElement
 from homeassistant.components import recorder
 from homeassistant.components.recorder import Recorder, util
 from homeassistant.components.recorder.const import DOMAIN, SupportedDialect
-from homeassistant.components.recorder.db_schema import RecorderRuns, StatesMeta
+from homeassistant.components.recorder.db_schema import (
+    STATES_CONTEXT_ID_BIN_INDEX,
+    RecorderRuns,
+    States,
+    StatesMeta,
+)
 from homeassistant.components.recorder.history import _get_single_entity_start_time_stmt
 from homeassistant.components.recorder.models import (
     UnsupportedDialect,
@@ -255,6 +261,101 @@ def test_validate_or_move_away_sqlite_database_directory(
     )
     assert list(tmp_path.iterdir()) == [test_dir]
     assert test_dir.joinpath("configuration.yaml").exists()
+
+
+def _overwrite_root_page(dbfile: str, name: str) -> None:
+    """Overwrite the root page of a table or index with garbage."""
+    with closing(sqlite3.connect(dbfile)) as conn:
+        rootpage = conn.execute(
+            "SELECT rootpage FROM sqlite_schema WHERE name = ?", (name,)
+        ).fetchone()[0]
+        page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+    assert not os.path.exists(f"{dbfile}-wal")
+    with open(dbfile, "r+b") as file:
+        file.seek((rootpage - 1) * page_size)
+        file.write(b"\xff" * page_size)
+
+
+@pytest.mark.parametrize(
+    ("corrupt", "rebuilt"), [(None, True), ("ix_value", True), ("data", False)]
+)
+def test_rebuild_sqlite_database(
+    tmp_path: Path, corrupt: str | None, rebuilt: bool
+) -> None:
+    """Test the data is rebuilt unless a table is corrupt, keeping the original."""
+    dbfile = str(tmp_path / "test.db")
+    with closing(sqlite3.connect(dbfile, autocommit=True)) as conn:
+        conn.execute("CREATE TABLE data (id INTEGER PRIMARY KEY, value TEXT)")
+        conn.execute("CREATE INDEX ix_value ON data (value)")
+        conn.executemany(
+            "INSERT INTO data (value) VALUES (?)", [(str(i),) for i in range(5000)]
+        )
+    if corrupt:
+        _overwrite_root_page(dbfile, corrupt)
+    original = Path(dbfile).read_bytes()
+
+    rebuilt_file = util.rebuild_sqlite_database(dbfile)
+
+    assert Path(dbfile).read_bytes() == original
+    if not rebuilt:
+        assert rebuilt_file is None
+        return
+    assert rebuilt_file is not None
+    with closing(sqlite3.connect(rebuilt_file)) as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert conn.execute(
+            "SELECT count(*) FROM data INDEXED BY ix_value WHERE value > ''"
+        ).fetchone() == (5000,)
+
+
+@pytest.mark.skip_on_db_engine(["mysql", "postgresql"])
+@pytest.mark.usefixtures("hass_storage", "skip_by_db_engine")
+@pytest.mark.parametrize("persistent_database", [True])
+async def test_database_with_corrupt_index_is_repaired(
+    async_test_recorder: RecorderInstanceContextManager,
+    recorder_db_url: str,
+) -> None:
+    """Test the states are kept if an index of the database is corrupt."""
+
+    def get_states(hass: HomeAssistant) -> set[str]:
+        with session_scope(hass=hass, read_only=True) as session:
+            return {
+                entity_id
+                for (entity_id,) in session.query(StatesMeta.entity_id).join(
+                    States, States.metadata_id == StatesMeta.metadata_id
+                )
+            }
+
+    async with (
+        async_test_home_assistant() as hass,
+        async_test_recorder(hass) as instance,
+    ):
+        await hass.async_start()
+        hass.states.async_set("test.before", "on")
+        await async_wait_recording_done(hass)
+        await hass.async_stop()
+
+    dbfile = dburl_to_path(recorder_db_url)
+    _overwrite_root_page(dbfile, STATES_CONTEXT_ID_BIN_INDEX)
+    os.chmod(dbfile, 0o640)
+
+    async with (
+        async_test_home_assistant() as hass,
+        async_test_recorder(hass) as instance,
+    ):
+        await hass.async_start()
+        # Writing this state hits the corrupt index, so it is rolled back
+        hass.states.async_set("test.lost", "on")
+        await async_wait_recording_done(hass)
+        hass.states.async_set("test.after", "on")
+        await async_wait_recording_done(hass)
+
+        assert await instance.async_add_executor_job(get_states, hass) == {
+            "test.before",
+            "test.after",
+        }
+        assert stat.S_IMODE(os.stat(dbfile).st_mode) == 0o640
+        await hass.async_stop()
 
 
 @pytest.mark.skip_on_db_engine(["mysql", "postgresql"])
