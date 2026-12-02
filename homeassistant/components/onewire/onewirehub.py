@@ -68,12 +68,12 @@ class SimultaneousPollResult(TypedDict):
     parasitic: int
 
 
-_PRECISION_WAIT_SECONDS = {
-    "temperature9": 0.15,
-    "temperature10": 0.25,
-    "temperature11": 0.45,
-    "temperature12": 0.85,
-    "temperature": 0.85,
+_DEFAULT_CONVERSION_WAIT_SECONDS = 0.85
+_RESOLUTION_WAIT_SECONDS: dict[str, float] = {
+    "9": 0.15,
+    "10": 0.25,
+    "11": 0.45,
+    "12": 0.85,
 }
 
 
@@ -91,7 +91,16 @@ class OneWireHub:
         self._hass = hass
         self._config_entry = config_entry
         self._simultaneous_entities: dict[str, OneWireSensorEntity] = {}
+        self._device_resolutions: dict[str, str] = {}
         self._simultaneous_lock = asyncio.Lock()
+
+    @callback
+    def set_device_resolution(self, device_id: str, resolution: str | None) -> None:
+        """Track or clear the known hardware temperature resolution for a device."""
+        if resolution in _RESOLUTION_WAIT_SECONDS:
+            self._device_resolutions[device_id] = resolution
+        else:
+            self._device_resolutions.pop(device_id, None)
 
     @callback
     def register_simultaneous_entity(self, entity: OneWireSensorEntity) -> None:
@@ -149,8 +158,9 @@ class OneWireHub:
                     wait_s = conversion_wait
                 else:
                     wait_s = max(
-                        _PRECISION_WAIT_SECONDS.get(
-                            os.path.basename(e.device_file), 0.85
+                        _RESOLUTION_WAIT_SECONDS.get(
+                            self._device_resolutions.get(e.device_id, ""),
+                            _DEFAULT_CONVERSION_WAIT_SECONDS,
                         )
                         for e in powered_entities
                     )
@@ -166,7 +176,7 @@ class OneWireHub:
                 for entity in parasitic_entities:
                     if not self._is_entity_active(entity):
                         continue
-                    await entity.async_update_ha_state(force_refresh=True)
+                    await entity.async_update_uncached()
                     parasitic_polled += 1
 
             return {
@@ -219,6 +229,7 @@ class OneWireHub:
     def forget_device(self, device_id: str) -> None:
         """Forget a removed device, so that it is added again if reconnected."""
         self.devices = [device for device in self.devices if device.id != device_id]
+        self._device_resolutions.pop(device_id, None)
 
     def schedule_scan_for_new_devices(self) -> None:
         """Schedule a regular scan of the bus for new devices."""
@@ -241,6 +252,17 @@ class OneWireHub:
             self._last_scan_success = True
             _LOGGER.info("Scanning for new devices recovered")
         self.present_device_ids = {device.id for device in devices}
+        scanned_by_id = {device.id: device for device in devices}
+        for known_device in self.devices:
+            if (
+                known_device.powered is None
+                and (scanned := scanned_by_id.get(known_device.id)) is not None
+                and scanned.powered is not None
+            ):
+                known_device.powered = scanned.powered
+                for entity in self._simultaneous_entities.values():
+                    if entity.device_id == known_device.id:
+                        entity.update_powered(scanned.powered)
         existing_device_ids = [device.id for device in self.devices]
         new_devices = [
             device for device in devices if device.id not in existing_device_ids
@@ -288,11 +310,11 @@ async def _discover_devices(
                 ).strip() == "1"
             except OWServerError as err:
                 _LOGGER.debug(
-                    "Unable to read power state for %s, treating as parasitic: %s",
+                    "Unable to read power state for %s, treating as parasitic until resolved: %s",
                     device_id,
                     err,
                 )
-                powered = False
+                powered = None
         device = OWDeviceDescription(
             device_info=device_info,
             id=device_id,

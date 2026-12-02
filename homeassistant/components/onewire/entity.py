@@ -1,5 +1,6 @@
 """Support for 1-Wire entities."""
 
+import asyncio
 import logging
 from typing import Any, override
 
@@ -30,11 +31,18 @@ class OneWireEntity(Entity):
     ) -> None:
         """Initialize the entity."""
         self.entity_description = description
+        self._device_id = device_id
         self._attr_unique_id = f"/{device_id}/{description.key}"
         self._attr_device_info = device_info
         self._device_file = device_file
         self._state: str | None = None
         self._owproxy = owproxy
+        self._read_lock = asyncio.Lock()
+
+    @property
+    def device_id(self) -> str:
+        """Return the 1-Wire device ID."""
+        return self._device_id
 
     @property
     @override
@@ -74,4 +82,5 @@ class OneWireEntity(Entity):
 
     async def async_update(self) -> None:
         """Get the latest data from the device."""
-        await self._async_read_device_file(self._device_file)
+        async with self._read_lock:
+            await self._async_read_device_file(self._device_file)

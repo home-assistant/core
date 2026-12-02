@@ -23,7 +23,7 @@ from homeassistant.const import (
     UnitOfPressure,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityDescription
@@ -472,6 +472,9 @@ async def get_entities(
                     if supports_simultaneous
                     else False,
                     supports_simultaneous=supports_simultaneous,
+                    is_coupler_child=(
+                        device.parent_id is not None if supports_simultaneous else False
+                    ),
                 )
             )
     return entities
@@ -492,6 +495,7 @@ class OneWireSensorEntity(OneWireEntity, SensorEntity):
         device_dir: str | None = None,
         can_poll_simultaneous: bool = False,
         supports_simultaneous: bool = False,
+        is_coupler_child: bool = False,
     ) -> None:
         """Initialize the sensor entity."""
         super().__init__(description, device_id, device_info, device_file, owproxy)
@@ -499,6 +503,7 @@ class OneWireSensorEntity(OneWireEntity, SensorEntity):
         self._device_dir = device_dir
         self._can_poll_simultaneous = can_poll_simultaneous
         self._supports_simultaneous = supports_simultaneous
+        self._is_coupler_child = is_coupler_child
         self._is_registered = False
 
     @property
@@ -506,10 +511,11 @@ class OneWireSensorEntity(OneWireEntity, SensorEntity):
         """Return True if the sensor supports root-bus simultaneous conversion."""
         return self._can_poll_simultaneous
 
-    @property
-    def device_file(self) -> str:
-        """Return the configured owserver path."""
-        return self._device_file
+    @callback
+    def update_powered(self, powered: bool) -> None:
+        """Update simultaneous polling eligibility from recovered power status."""
+        if self._supports_simultaneous and not self._is_coupler_child:
+            self._can_poll_simultaneous = powered
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -542,19 +548,30 @@ class OneWireSensorEntity(OneWireEntity, SensorEntity):
             assert self._device_dir is not None
 
         latest_path = f"/uncached{self._device_dir}/latesttemp"
-        prev_state = self._state
-        if await self._async_read_device_file(latest_path) and self._is_reset_value():
-            try:
-                prev_val = float(prev_state) if prev_state is not None else None
-            except ValueError:
-                prev_val = None
+        async with self._read_lock:
+            prev_state = self._state
             if (
-                prev_val is None
-                or abs(prev_val - _POR_TEMPERATURE) > _POR_DELTA_THRESHOLD
+                await self._async_read_device_file(latest_path)
+                and self._is_reset_value()
             ):
-                await self._async_read_device_file(self._device_file)
-        if self._is_registered and self.hass is not None and self.enabled:
-            self.async_write_ha_state()
+                try:
+                    prev_val = float(prev_state) if prev_state is not None else None
+                except ValueError:
+                    prev_val = None
+                if (
+                    prev_val is None
+                    or abs(prev_val - _POR_TEMPERATURE) > _POR_DELTA_THRESHOLD
+                ):
+                    await self._async_read_device_file(f"/uncached{self._device_file}")
+            if self._is_registered and self.hass is not None and self.enabled:
+                self.async_write_ha_state()
+
+    async def async_update_uncached(self) -> None:
+        """Read the uncached device file directly and update entity state."""
+        async with self._read_lock:
+            await self._async_read_device_file(f"/uncached{self._device_file}")
+            if self._is_registered and self.hass is not None and self.enabled:
+                self.async_write_ha_state()
 
     @property
     @override

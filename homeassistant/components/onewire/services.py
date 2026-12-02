@@ -48,6 +48,7 @@ _POLL_SIMULTANEOUS_SCHEMA = probatio.Schema(
 )
 
 
+@service.verify_domain_control(DOMAIN)
 async def _handle_poll_simultaneous(call: ServiceCall) -> ServiceResponse:
     """Trigger a simultaneous temperature poll on matching 1-Wire hubs."""
     target_entry_id: str | None = call.data.get(CommonServiceArgument.CONFIG_ENTRY_ID)

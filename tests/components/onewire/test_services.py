@@ -6,18 +6,29 @@ from copy import deepcopy
 from unittest.mock import MagicMock, patch
 
 from aio_ownet.exceptions import OWServerConnectionError, OWServerProtocolError
+from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockUser,
+    async_fire_time_changed,
+)
 
 from homeassistant.components.onewire.const import (
     DOMAIN,
     OPTION_ENTRY_DEVICE_OPTIONS,
     OPTION_ENTRY_SENSOR_PRECISION,
 )
+from homeassistant.components.onewire.onewirehub import _DEVICE_SCAN_INTERVAL
 from homeassistant.components.onewire.services import (
     OneWireService,
     OneWireServiceArgument,
+)
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
@@ -26,9 +37,14 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     CommonServiceArgument,
     Platform,
+    TargetKey,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_owproxy_mock_devices
@@ -128,54 +144,45 @@ async def test_poll_simultaneous_powered_and_parasitic(
 
 
 @pytest.mark.parametrize(
-    ("precision", "service_data", "expected_wait"),
+    ("tempres", "service_data", "expected_wait"),
     [
-        pytest.param("temperature9", {}, 0.15, id="9bit-default"),
-        pytest.param("temperature10", {}, 0.25, id="10bit-default"),
-        pytest.param("temperature11", {}, 0.45, id="11bit-default"),
-        pytest.param("temperature12", {}, 0.85, id="12bit-default"),
-        pytest.param("temperature", {}, 0.85, id="default-precision"),
+        pytest.param(b"     9", {}, 0.15, id="9bit-tempres"),
+        pytest.param(b"    10", {}, 0.25, id="10bit-tempres"),
+        pytest.param(b"    11", {}, 0.45, id="11bit-tempres"),
+        pytest.param(b"    12", {}, 0.85, id="12bit-tempres"),
         pytest.param(
-            "temperature12",
+            b"    12",
             {OneWireServiceArgument.CONVERSION_WAIT: 0.3},
             0.3,
             id="explicit-override",
         ),
     ],
 )
-async def test_poll_simultaneous_wait_time(
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_poll_simultaneous_wait_time_from_tempres(
     hass: HomeAssistant,
+    config_entry: MockConfigEntry,
     owproxy: MagicMock,
     sleep_delays: list[float],
-    precision: str,
+    tempres: bytes,
     service_data: dict[str, object],
     expected_wait: float,
 ) -> None:
-    """Test conversion wait is derived from sensor precision or overridden."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        source=SOURCE_USER,
-        data={CONF_HOST: "1.2.3.4", CONF_PORT: 1234},
-        options={
-            OPTION_ENTRY_DEVICE_OPTIONS: {
-                "28.111111111111": {OPTION_ENTRY_SENSOR_PRECISION: precision}
-            }
-        },
-    )
-    entry.add_to_hass(hass)
-
+    """Test conversion wait is derived from known hardware tempres or overridden."""
     mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
-    mock_devices["28.111111111111"][ATTR_INJECT_READS] = {
-        "/type": [b"DS18B20"],
-        "/power": [b"     1"],
-        f"/{precision}": [b"    21.0"],
-        "/latesttemp": [b"    22.0"],
-    }
-    with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
-        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+    mock_devices["28.111111111111"][ATTR_INJECT_READS]["/tempres"] = [tempres]
+    mock_devices["28.111111111111"][ATTR_INJECT_READS]["/latesttemp"] = [b"    22.0"]
 
-    await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    with (
+        patch(
+            "homeassistant.components.onewire._PLATFORMS",
+            [Platform.SENSOR, Platform.SELECT],
+        ),
+        patch.dict(MOCK_OWPROXY_DEVICES, mock_devices),
+    ):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
 
     _enable_uncached_reads(owproxy)
 
@@ -188,6 +195,116 @@ async def test_poll_simultaneous_wait_time(
 
     assert sleep_delays == [expected_wait]
     assert hass.states.get("sensor.28_111111111111_temperature").state == "22.0"
+
+
+async def test_poll_simultaneous_wait_time_unknown_resolution_is_conservative(
+    hass: HomeAssistant,
+    owproxy: MagicMock,
+    sleep_delays: list[float],
+) -> None:
+    """Test unknown hardware tempres uses 0.85 s even with temperature9 option."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_USER,
+        data={CONF_HOST: "1.2.3.4", CONF_PORT: 1234},
+        options={
+            OPTION_ENTRY_DEVICE_OPTIONS: {
+                "28.111111111111": {OPTION_ENTRY_SENSOR_PRECISION: "temperature9"}
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+
+    mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
+    mock_devices["28.111111111111"][ATTR_INJECT_READS] = {
+        "/type": [b"DS18B20"],
+        "/power": [b"     1"],
+        "/temperature9": [b"    21.0"],
+        "/latesttemp": [b"    22.0", b"    23.0"],
+    }
+    with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    _enable_uncached_reads(owproxy)
+
+    await hass.services.async_call(
+        DOMAIN,
+        OneWireService.POLL_SIMULTANEOUS,
+        blocking=True,
+    )
+    assert sleep_delays == [0.85]
+    assert hass.states.get("sensor.28_111111111111_temperature").state == "22.0"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_poll_simultaneous_wait_updates_on_tempres_select(
+    hass: HomeAssistant,
+    owproxy: MagicMock,
+    sleep_delays: list[float],
+) -> None:
+    """Test changing tempres via select updates conversion wait immediately."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_USER,
+        data={CONF_HOST: "1.2.3.4", CONF_PORT: 1234},
+        options={
+            OPTION_ENTRY_DEVICE_OPTIONS: {
+                "28.111111111111": {OPTION_ENTRY_SENSOR_PRECISION: "temperature9"}
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+
+    mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
+    mock_devices["28.111111111111"][ATTR_INJECT_READS] = {
+        "/type": [b"DS18B20"],
+        "/power": [b"     1"],
+        "/temperature9": [b"    21.0"],
+        "/tempres": [b"     9"],
+        "/latesttemp": [b"    22.0", b"    23.0"],
+    }
+    with (
+        patch(
+            "homeassistant.components.onewire._PLATFORMS",
+            [Platform.SENSOR, Platform.SELECT],
+        ),
+        patch.dict(MOCK_OWPROXY_DEVICES, mock_devices),
+    ):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    _enable_uncached_reads(owproxy)
+
+    await hass.services.async_call(
+        DOMAIN,
+        OneWireService.POLL_SIMULTANEOUS,
+        blocking=True,
+    )
+    assert sleep_delays == [0.15]
+
+    sleep_delays.clear()
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: "select.28_111111111111_temperature_resolution",
+            SelectServiceArgument.OPTION: "12",
+        },
+        blocking=True,
+    )
+    owproxy.return_value.write.assert_any_call("/28.111111111111/tempres", b"12")
+
+    await hass.services.async_call(
+        DOMAIN,
+        OneWireService.POLL_SIMULTANEOUS,
+        blocking=True,
+    )
+    assert sleep_delays == [0.85]
+    assert hass.states.get("sensor.28_111111111111_temperature").state == "23.0"
 
 
 async def test_poll_simultaneous_coupler_branch_uses_sequential_poll(
@@ -226,7 +343,7 @@ async def test_poll_simultaneous_coupler_branch_uses_sequential_poll(
     owproxy.return_value.write.assert_not_awaited()
     assert sleep_delays == []
     assert "/uncached/1F.111111111111/main/28.333333333333/latesttemp" not in reads
-    assert "/1F.111111111111/main/28.333333333333/temperature" in reads
+    assert "/uncached/1F.111111111111/main/28.333333333333/temperature" in reads
     assert hass.states.get("sensor.28_333333333333_temperature").state == "19.75"
 
 
@@ -301,6 +418,15 @@ async def test_poll_simultaneous_85c_fallback(
     await hass.async_block_till_done()
 
     _enable_uncached_reads(owproxy)
+    reads = owproxy.return_value.read.side_effect
+
+    recorded: list[str] = []
+
+    async def _record_reads(path: str) -> bytes:
+        recorded.append(path)
+        return await reads(path)
+
+    owproxy.return_value.read.side_effect = _record_reads
 
     await hass.services.async_call(
         DOMAIN,
@@ -309,6 +435,9 @@ async def test_poll_simultaneous_85c_fallback(
     )
 
     assert hass.states.get("sensor.28_111111111111_temperature").state == expected_state
+    if fallback_reads:
+        assert "/uncached/28.111111111111/temperature" in recorded
+        assert "/28.111111111111/temperature" not in recorded
 
 
 async def test_poll_simultaneous_exclude_parasitic_and_non_simultaneous(
@@ -429,26 +558,33 @@ async def test_poll_simultaneous_skips_disabled_entity(
     owproxy.return_value.write.assert_not_awaited()
 
 
-async def test_poll_simultaneous_power_read_error_fallback(
+async def test_poll_simultaneous_power_read_error_fallback_and_recovery(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     owproxy: MagicMock,
     sleep_delays: list[float],
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test OWServerError when reading /power defaults sensor to parasitic."""
+    """Test /power read error falls back to parasitic and recovers on rescan."""
     mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
     mock_devices["28.111111111111"][ATTR_INJECT_READS]["/power"] = [
-        OWServerProtocolError
+        OWServerProtocolError,
+        b"     1",
     ]
     mock_devices["28.111111111111"][ATTR_INJECT_READS]["/temperature"] = [
         b"    26.0",
         b"    26.5",
+    ]
+    mock_devices["28.111111111111"][ATTR_INJECT_READS]["/latesttemp"] = [
+        b"    27.0",
     ]
     with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
         setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
 
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
+
+    reads = _enable_uncached_reads(owproxy)
 
     response = await hass.services.async_call(
         DOMAIN,
@@ -459,7 +595,37 @@ async def test_poll_simultaneous_power_read_error_fallback(
     assert response == {"powered": 0, "parasitic": 1}
     owproxy.return_value.write.assert_not_awaited()
     assert sleep_delays == []
+    assert "/uncached/28.111111111111/temperature" in reads
     assert hass.states.get("sensor.28_111111111111_temperature").state == "26.5"
+
+    # Trigger periodic device scan where /power succeeds -> sensor recovers to powered
+    with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+        # Keep only the second /power and /latesttemp entries
+        mock_scan_reads = owproxy.return_value.read.side_effect
+
+        async def _scan_then_poll(path: str) -> bytes:
+            if path == "/28.111111111111/power":
+                return b"     1"
+            if path == "/uncached/28.111111111111/latesttemp":
+                return b"    27.0"
+            return await mock_scan_reads(path)
+
+        owproxy.return_value.read.side_effect = _scan_then_poll
+
+    freezer.tick(_DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    res_recovered = await hass.services.async_call(
+        DOMAIN,
+        OneWireService.POLL_SIMULTANEOUS,
+        {OneWireServiceArgument.INCLUDE_PARASITIC: False},
+        blocking=True,
+        return_response=True,
+    )
+    assert res_recovered == {"powered": 1, "parasitic": 0}
+    assert hass.states.get("sensor.28_111111111111_temperature").state == "27.0"
 
 
 async def test_poll_simultaneous_write_failure(
@@ -778,3 +944,90 @@ async def test_poll_simultaneous_unload_during_wait(
 
     assert response == {"powered": 0, "parasitic": 0}
     assert "/uncached/28.111111111111/latesttemp" not in reads
+
+
+async def test_poll_simultaneous_requires_domain_control(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    owproxy: MagicMock,
+    hass_read_only_user: MockUser,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test poll_simultaneous enforces verify_domain_control permissions."""
+    mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
+    mock_devices["28.111111111111"][ATTR_INJECT_READS]["/latesttemp"] = [b"   27.5"]
+    with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    _enable_uncached_reads(owproxy)
+
+    hass_read_only_user.mock_policy({})
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            OneWireService.POLL_SIMULTANEOUS,
+            blocking=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    owproxy.return_value.write.assert_not_awaited()
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        OneWireService.POLL_SIMULTANEOUS,
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    assert response == {"powered": 1, "parasitic": 0}
+    assert hass.states.get("sensor.28_111111111111_temperature").state == "27.5"
+
+
+async def test_poll_simultaneous_serializes_with_inflight_entity_update(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    owproxy: MagicMock,
+) -> None:
+    """Test in-flight regular async_update cannot overwrite latesttemp result."""
+    mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
+    mock_devices["28.111111111111"][ATTR_INJECT_READS]["/latesttemp"] = [b"   29.5"]
+    with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    regular_started = asyncio.Event()
+    release_regular = asyncio.Event()
+    original_read = owproxy.return_value.read.side_effect
+
+    async def _controlled_read(path: str) -> bytes:
+        if path == "/28.111111111111/temperature":
+            regular_started.set()
+            await release_regular.wait()
+            return b"   21.0"
+        if path.startswith("/uncached/"):
+            return await original_read(path.removeprefix("/uncached"))
+        return await original_read(path)
+
+    owproxy.return_value.read.side_effect = _controlled_read
+
+    entity = next(iter(config_entry.runtime_data._simultaneous_entities.values()))
+    regular_task = hass.async_create_task(
+        entity.async_update_ha_state(force_refresh=True)
+    )
+    await regular_started.wait()
+
+    simultaneous_task = hass.async_create_task(
+        hass.services.async_call(
+            DOMAIN,
+            OneWireService.POLL_SIMULTANEOUS,
+            blocking=True,
+        )
+    )
+    await asyncio.sleep(0)
+    release_regular.set()
+
+    await asyncio.gather(regular_task, simultaneous_task)
+    assert hass.states.get("sensor.28_111111111111_temperature").state == "29.5"
