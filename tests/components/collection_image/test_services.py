@@ -1,5 +1,7 @@
 """Tests for the Collection Image integration services."""
 
+import asyncio
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -272,6 +274,69 @@ async def test_previous_after_list_shrinks(
         blocking=True,
     )
 
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.attributes["current_media_id"] == images[2].media_content_id
+
+
+async def test_navigation_overlapping_actions(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    media_source_state: MediaSourceState,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Test that the position matches the image when actions overlap."""
+    images = [image(f"media-source://mymedia/{idx}") for idx in range(4)]
+    media_source_state.browse_results = {
+        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images)
+    }
+    media_source_state.resolve_results = {
+        img.media_content_id: PlayMedia(url="", mime_type="image/png") for img in images
+    }
+    await _setup_integration(hass, config_entry)
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_FIRST,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+
+    # Next resolves its image slowly, so select_last finishes first.
+    started = asyncio.Event()
+    release = asyncio.Event()
+    resolve = mock_media_source.resolve.side_effect
+
+    async def slow_resolve(*args: Any) -> PlayMedia:
+        if args[1] == images[1].media_content_id:
+            started.set()
+            await release.wait()
+        return await resolve(*args)
+
+    mock_media_source.resolve.side_effect = slow_resolve
+    next_task = hass.async_create_task(
+        hass.services.async_call(
+            DOMAIN,
+            CollectionImageService.SELECT_NEXT,
+            {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+            blocking=True,
+        )
+    )
+    await started.wait()
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_LAST,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+    release.set()
+    await next_task
+
+    # Next finished last, so the entity shows its image and continues from it.
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
     state = hass.states.get(DEFAULT_ENTITY_ID)
     assert state and state.attributes["current_media_id"] == images[2].media_content_id
 
