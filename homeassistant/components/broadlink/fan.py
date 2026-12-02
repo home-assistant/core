@@ -1,6 +1,7 @@
 """Support for Broadlink air purifiers."""
 
 from collections.abc import Awaitable, Callable
+from math import ceil
 from typing import Any, override
 
 from broadlink_async.purifier import lifaair
@@ -119,7 +120,7 @@ class BroadlinkLifaAirPurifierFan(BroadlinkEntity, FanEntity):
             await self.async_turn_off()
             return
         await self._async_turn_on_if_needed()
-        fan_speed = round(percentage_to_ranged_value(self._SPEED_RANGE, percentage))
+        fan_speed = ceil(percentage_to_ranged_value(self._SPEED_RANGE, percentage))
         await self._async_request(self._device.api.set_fan_speed, fan_speed)
 
     @override

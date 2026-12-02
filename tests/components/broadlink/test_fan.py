@@ -5,6 +5,7 @@ from unittest.mock import call
 
 import broadlink_async as blk
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
@@ -259,19 +260,28 @@ async def test_lifaair_fan_preset_from_off(hass: HomeAssistant) -> None:
     assert fan_state.state == STATE_ON
 
 
-async def test_lifaair_fan_set_percentage(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("percentage", "fan_speed"),
+    [
+        pytest.param(1, 2, id="minimum-speed"),
+        pytest.param(50, 61, id="half-speed"),
+    ],
+)
+async def test_lifaair_fan_set_percentage(
+    hass: HomeAssistant, percentage: int, fan_speed: int
+) -> None:
     """Test setting the fan speed enters manual mode."""
     device = get_device("Nursery")
     mock_api = device.get_mock_api()
     fan_mode = blk.lifaair.FanMode
     mock_api.get_state.return_value = {
         "fan_mode": fan_mode.AUTO,
-        "fan_speed": 61,
+        "fan_speed": fan_speed,
         "purifier_online": True,
     }
     mock_api.set_fan_speed.return_value = {
         "fan_mode": fan_mode.MANUAL,
-        "fan_speed": 61,
+        "fan_speed": fan_speed,
         "purifier_online": True,
     }
 
@@ -280,17 +290,20 @@ async def test_lifaair_fan_set_percentage(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         FAN_DOMAIN,
         FanService.SET_PERCENTAGE,
-        {TargetKey.ENTITY_ID: FAN_ENTITY_ID, FanServiceArgument.PERCENTAGE: 50},
+        {
+            TargetKey.ENTITY_ID: FAN_ENTITY_ID,
+            FanServiceArgument.PERCENTAGE: percentage,
+        },
         blocking=True,
     )
 
-    mock_api.set_fan_speed.assert_awaited_once_with(60)
+    mock_api.set_fan_speed.assert_awaited_once_with(fan_speed)
     mock_api.set_fan_mode.assert_not_awaited()
     fan_state = hass.states.get(FAN_ENTITY_ID)
     assert fan_state is not None
     assert fan_state.state == STATE_ON
     assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
-    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == percentage
 
 
 async def test_lifaair_fan_preset_from_manual(hass: HomeAssistant) -> None:
