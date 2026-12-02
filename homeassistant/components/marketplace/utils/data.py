@@ -18,7 +18,7 @@ from ..repositories.base import (
     TOPIC_FILTER,
     Repository,
     RepositoryManifest,
-    valid_integration_categories,
+    valid_string_list,
 )
 from .backup import backed_up_paths
 from .identity import one_stored_entry_per_name
@@ -42,6 +42,7 @@ EXPORTED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     *EXPORTED_BASE_DATA,
     ("authors", []),
     ("category", ""),
+    ("connectivity", []),
     ("description", ""),
     ("domain", None),
     ("downloads", 0),
@@ -413,8 +414,11 @@ class MarketplaceData:
             if topic not in TOPIC_FILTER
         ]
         repository.data.domain = repository_data.get("domain")
-        repository.data.integration_categories = valid_integration_categories(
+        repository.data.integration_categories = valid_string_list(
             repository_data.get("integration_categories", [])
+        )
+        repository.data.connectivity = valid_string_list(
+            repository_data.get("connectivity", [])
         )
         repository.data.stargazers_count = repository_data.get(
             "stargazers_count"
@@ -459,7 +463,8 @@ class MarketplaceData:
             or {}
         )
         repository.repository_manifest = RepositoryManifest.from_dict(
-            manifest if isinstance(manifest, dict) else {}
+            manifest if isinstance(manifest, dict) else {},
+            repository.data.full_name,
         )
 
         # Stored before file names were, a template names its file in hacs.json

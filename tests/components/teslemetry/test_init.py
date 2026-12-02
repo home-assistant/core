@@ -1,7 +1,7 @@
 """Test the Teslemetry init."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import timedelta
@@ -9,7 +9,7 @@ import logging
 import time
 from types import MappingProxyType
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from aiohttp import ClientConnectionError, ClientError, ClientResponseError
 from bleak.exc import BleakError
@@ -41,6 +41,7 @@ from tesla_fleet_api.exceptions import (
 from tesla_fleet_api.tesla import EnergySiteRouter, VehicleRouter
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallAuthenticationError,
+    PowerwallClient,
     PowerwallConnectionError,
     PowerwallError,
     PowerwallProtocolError,
@@ -53,6 +54,7 @@ from tesla_protocol.command import vcsec_pb2
 from teslemetry_stream import TeslemetryStreamAuthenticationError
 
 from homeassistant.components.bluetooth import BluetoothReachabilityIntent
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     SERVICE_UPDATE_ENTITY,
@@ -79,6 +81,7 @@ from homeassistant.components.teslemetry import (
 )
 from homeassistant.components.teslemetry.const import (
     CLIENT_ID,
+    CONF_LEGACY_GATEWAY,
     CONF_SITE_ID,
     CONF_VIN,
     DOMAIN,
@@ -92,6 +95,7 @@ from homeassistant.components.teslemetry.const import (
 from homeassistant.components.teslemetry.coordinator import (
     ENERGY_CONFIG_INTERVAL,
     ENERGY_LIVE_INTERVAL,
+    ENERGY_LIVE_STREAM_TIMEOUT,
     INSUFFICIENT_CREDITS_RETRY_AFTER,
     METADATA_INTERVAL,
     VEHICLE_INTERVAL,
@@ -122,6 +126,7 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
+    HomeAssistantError,
     OAuth2TokenRequestReauthError,
     OAuth2TokenRequestTransientError,
 )
@@ -153,6 +158,7 @@ from .const import (
 )
 
 LIVE_STATUS_ENTITY_ID = "sensor.energy_site_battery_power"
+STREAMING_ALLOWANCE_ISSUE_ID = f"streaming_allowance_{VIN}"
 
 
 async def _async_update_live_status(hass: HomeAssistant) -> None:
@@ -814,6 +820,106 @@ async def test_missing_token_data(hass: HomeAssistant) -> None:
     assert entry.state is ConfigEntryState.SETUP_ERROR
 
 
+@pytest.fixture
+def config_refused_listeners() -> Generator[list[Callable[[str, str | None], None]]]:
+    """Capture the registered streaming config refused listeners."""
+    listeners: list[Callable[[str, str | None], None]] = []
+
+    def listen(callback: Callable[[str, str | None], None]) -> Callable[[], None]:
+        listeners.append(callback)
+        return lambda: listeners.remove(callback)
+
+    with patch(
+        "teslemetry_stream.TeslemetryStreamVehicle.listen_config_refused",
+        side_effect=listen,
+    ):
+        yield listeners
+
+
+@pytest.mark.parametrize(
+    ("display_name", "vehicle_name"),
+    [
+        pytest.param("Test", "Test", id="named"),
+        pytest.param(None, VIN, id="unnamed"),
+    ],
+)
+async def test_streaming_allowance_repair(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_products: AsyncMock,
+    config_refused_listeners: list[Callable[[str, str | None], None]],
+    display_name: str | None,
+    vehicle_name: str,
+) -> None:
+    """Test a refusal over the streaming allowance raises a repair for the vehicle."""
+    products = deepcopy(PRODUCTS)
+    products["response"][0]["display_name"] = display_name
+    mock_products.return_value = products
+    await setup_platform(hass)
+
+    assert issue_registry.async_get_issue(DOMAIN, STREAMING_ALLOWANCE_ISSUE_ID) is None
+
+    config_refused_listeners[0](
+        "streaming_allowance_exceeded",
+        "This streaming configuration uses 120.5% of the base plan's streaming allowance.",
+    )
+
+    issue = issue_registry.async_get_issue(DOMAIN, STREAMING_ALLOWANCE_ISSUE_ID)
+    assert issue is not None
+    assert issue.translation_key == "streaming_allowance"
+    assert issue.translation_placeholders == {"vehicle": vehicle_name}
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+    assert not issue.is_persistent
+    assert (
+        issue.learn_more_url == f"https://teslemetry.com/console/vehicle/{VIN}/fields"
+    )
+
+
+async def test_config_refused_other_error_no_repair(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    config_refused_listeners: list[Callable[[str, str | None], None]],
+) -> None:
+    """Test a refusal for another reason raises no repair."""
+    await setup_platform(hass)
+
+    config_refused_listeners[0]("invalid_field", None)
+
+    assert issue_registry.async_get_issue(DOMAIN, STREAMING_ALLOWANCE_ISSUE_ID) is None
+
+
+async def test_streaming_allowance_repair_cleared_on_reload(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    config_refused_listeners: list[Callable[[str, str | None], None]],
+) -> None:
+    """Test setup clears the repair, including one for a vehicle no longer set up."""
+    entry = await setup_platform(hass)
+    config_refused_listeners[0]("streaming_allowance_exceeded", None)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "streaming_allowance_LRW3F7EK4NC799999",
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="streaming_allowance",
+        translation_placeholders={"vehicle": "Gone"},
+    )
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, STREAMING_ALLOWANCE_ISSUE_ID) is None
+    assert (
+        issue_registry.async_get_issue(DOMAIN, "streaming_allowance_LRW3F7EK4NC799999")
+        is None
+    )
+    # The unload removed the first listener, so only the reloaded one remains.
+    assert len(config_refused_listeners) == 1
+
+
 async def test_vehicle_streaming_version_update(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -1293,6 +1399,133 @@ async def test_vehicle_data_missing_scopes_repair(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
+async def _async_raise_credits_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> str:
+    """Set up the entry and send a command rejected for credits."""
+    entry = await setup_platform(hass, [Platform.BUTTON])
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.Vehicle.flash_lights",
+            side_effect=InsufficientCredits,
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            SERVICE_PRESS,
+            {ATTR_ENTITY_ID: ["button.test_flash_lights"]},
+            blocking=True,
+        )
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"insufficient_credits_{entry.entry_id}"
+    )
+    return entry.entry_id
+
+
+@pytest.mark.parametrize(
+    ("credits", "cleared"),
+    [
+        pytest.param(
+            {"type": "topup", "cost": -1000, "name": "topup", "balance": 1000},
+            True,
+            id="topup",
+        ),
+        pytest.param(
+            {
+                "type": "command",
+                "cost": 1,
+                "accounting": {
+                    "quota_fraction_used": 0.001,
+                    "quota_credits_used": 1,
+                    "balance_credits_used": 0,
+                },
+                "name": "flash_lights",
+                "balance": 0,
+                "quota": {
+                    "used": 500,
+                    "fraction": 0.5,
+                    "reset_at": "2026-11-01T00:00:00.000Z",
+                    "anchor_day": 1,
+                    "lifetime": 5000,
+                },
+            },
+            True,
+            id="quota_available",
+        ),
+        pytest.param(
+            {
+                "type": "command",
+                "cost": 1,
+                "accounting": {
+                    "quota_fraction_used": 0,
+                    "quota_credits_used": 0,
+                    "balance_credits_used": 1,
+                },
+                "name": "flash_lights",
+                "balance": 25,
+            },
+            False,
+            id="balance_at_threshold",
+        ),
+        pytest.param(
+            {
+                "type": "command",
+                "cost": 1,
+                "accounting": {
+                    "quota_fraction_used": 0.001,
+                    "quota_credits_used": 1,
+                    "balance_credits_used": 0,
+                },
+                "name": "flash_lights",
+                "balance": 0,
+                "quota": {
+                    "used": 950,
+                    "fraction": 0.95,
+                    "reset_at": "2026-11-01T00:00:00.000Z",
+                    "anchor_day": 1,
+                    "lifetime": 5000,
+                },
+            },
+            False,
+            id="quota_at_threshold",
+        ),
+    ],
+)
+async def test_insufficient_credits_cleared_by_stream(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_add_listener: AsyncMock,
+    credits: dict[str, object],
+    cleared: bool,
+) -> None:
+    """Test a credits event deletes the repair only once credits are available."""
+    entry_id = await _async_raise_credits_issue(hass, issue_registry)
+
+    mock_add_listener.send(
+        {"credits": credits, "createdAt": "2026-10-24T00:00:00.000Z"}
+    )
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, f"insufficient_credits_{entry_id}")
+    assert (issue is None) is cleared
+
+
+async def test_insufficient_credits_kept_on_reload_deleted_on_remove(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a reload keeps the repair, and removing the entry deletes it."""
+    entry_id = await _async_raise_credits_issue(hass, issue_registry)
+    issue_id = f"insufficient_credits_{entry_id}"
+
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    assert await hass.config_entries.async_remove(entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
 def _oauth_session(hass: HomeAssistant, entry: MockConfigEntry) -> OAuth2Session:
     """Build an OAuth2Session for directly exercising _get_access_token."""
     return OAuth2Session(hass, entry, TeslemetryImplementation(hass, DOMAIN, CLIENT_ID))
@@ -1419,6 +1652,8 @@ NEW_HOST = "192.168.91.2"
 PASSWORD = "abcde"
 ENTRY_ID = "01JTESLEMETRYENTRY00000000"
 GATEWAY_ISSUE_ID = f"gateway_not_found_{ENTRY_ID}_{SITE_ID}"
+LOCAL_CONTROL_ISSUE_ID = f"local_control_failed_{ENTRY_ID}_{SITE_ID}"
+OTHER_SITE_ID = 98765
 
 # PowerwallClient parses the PEM at construction time, so tests
 # that build one need a real (if undersized, for speed) RSA key rather than
@@ -1433,7 +1668,9 @@ _TEST_RSA_KEY_PEM = rsa.generate_private_key(
 
 
 def _entry_with_powerwall(
-    entry_id: str = ENTRY_ID, unique_id: str = UNIQUE_ID
+    entry_id: str = ENTRY_ID,
+    unique_id: str = UNIQUE_ID,
+    subentry_data: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
     """Return a config entry whose energy site subentry is already paired."""
     entry = mock_config_entry()
@@ -1453,6 +1690,7 @@ def _entry_with_powerwall(
                     CONF_SITE_ID: SITE_ID,
                     CONF_HOST: HOST,
                     CONF_PASSWORD: PASSWORD,
+                    **(subentry_data or {}),
                 },
             )
         ],
@@ -1560,6 +1798,7 @@ async def test_no_subentry_created_at_setup(hass: HomeAssistant) -> None:
 )
 async def test_local_control_failure_falls_back_to_cloud(
     hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
     local_error: Exception,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1587,6 +1826,19 @@ async def test_local_control_failure_falls_back_to_cloud(
     assert any(
         record.levelname == "WARNING" and str(SITE_ID) in record.message
         for record in caplog.records
+    )
+    issue = issue_registry.async_get_issue(DOMAIN, LOCAL_CONTROL_ISSUE_ID)
+    assert issue is not None
+    assert not issue.is_fixable
+    assert issue.translation_key == "local_control_failed"
+    assert issue.translation_placeholders == {
+        "site": "Energy Site",
+        "key_file": "tesla_powerwall.key",
+    }
+    assert issue.config_entry_id == entry.entry_id
+    assert (
+        issue.config_subentry_id
+        == entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0].subentry_id
     )
 
 
@@ -1626,6 +1878,95 @@ async def test_local_control_key_load_failure_falls_back_to_cloud(
     assert not isinstance(energysite.api, EnergySiteRouter)
     assert energysite.can_local_control
     assert "falling back to cloud control" in caplog.text
+
+
+async def test_local_control_failure_raises_repair_per_site(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+) -> None:
+    """Each paired site whose local control fails raises a repair naming that site."""
+    products = deepcopy(PRODUCTS)
+    other_site = next(
+        product
+        for product in products["response"]
+        if product.get("energy_site_id") == OTHER_SITE_ID
+    )
+    other_site["components"]["battery"] = True
+    metadata = deepcopy(METADATA)
+    metadata["energy_sites"][str(OTHER_SITE_ID)] = {
+        "access": True,
+        "name": "Other Site",
+    }
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(
+                {
+                    CONF_SITE_ID: OTHER_SITE_ID,
+                    CONF_HOST: NEW_HOST,
+                    CONF_PASSWORD: PASSWORD,
+                }
+            ),
+            subentry_type=SUBENTRY_TYPE_ENERGY_SITE,
+            title="Other Site",
+            unique_id=str(OTHER_SITE_ID),
+        ),
+    )
+
+    with (
+        patch("tesla_fleet_api.teslemetry.Teslemetry.products", return_value=products),
+        patch("tesla_fleet_api.teslemetry.Teslemetry.metadata", return_value=metadata),
+        # aiopowerwall rejects a key file that is not a PEM private key.
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            return_value=b"not a private key",
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    mock_powerwall_connect.assert_not_awaited()
+    for site_id, site in ((SITE_ID, "Energy Site"), (OTHER_SITE_ID, "Other Site")):
+        issue = issue_registry.async_get_issue(
+            DOMAIN, f"local_control_failed_{entry.entry_id}_{site_id}"
+        )
+        assert issue is not None
+        assert issue.translation_placeholders == {
+            "site": site,
+            "key_file": "tesla_powerwall.key",
+        }
+
+
+async def test_local_control_repair_cleared_after_local_success(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+) -> None:
+    """The local control repair clears once a later setup resolves local control."""
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            side_effect=OSError("disk gone"),
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", []),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, LOCAL_CONTROL_ISSUE_ID) is not None
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+
+    mock_powerwall_connect.assert_awaited_once()
+    assert issue_registry.async_get_issue(DOMAIN, LOCAL_CONTROL_ISSUE_ID) is None
 
 
 async def test_local_control_unexpected_typeerror_is_not_swallowed(
@@ -1838,6 +2179,31 @@ async def test_local_gateway_rediscovered_through_cloud(
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
 
 
+async def test_gateway_1_connects_with_full_password(
+    hass: HomeAssistant, mock_powerwall_connect: AsyncMock
+) -> None:
+    """A Gateway 1 subentry logs in with its full password, also after rediscovery."""
+    entry = _entry_with_powerwall(
+        subentry_data={CONF_PASSWORD: "long-wifi-password", CONF_LEGACY_GATEWAY: True}
+    )
+    entry.add_to_hass(hass)
+    mock_powerwall_connect.side_effect = [
+        PowerwallConnectionError("unreachable"),
+        "GATEWAY-DIN",
+    ]
+
+    with patch.object(
+        PowerwallClient, "legacy_gateway", side_effect=PowerwallClient.legacy_gateway
+    ) as mock_legacy_gateway:
+        await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=NEW_HOST))
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert [
+        (call.kwargs["host"], call.kwargs["gateway_password"])
+        for call in mock_legacy_gateway.call_args_list
+    ] == [(HOST, "long-wifi-password"), (NEW_HOST, "long-wifi-password")]
+
+
 @pytest.mark.parametrize(
     ("connect_error", "lookup_result"),
     [
@@ -1857,6 +2223,11 @@ async def test_local_gateway_rediscovered_through_cloud(
         ),
         pytest.param(
             PowerwallConnectionError("unreachable"), ClientError(), id="client_error"
+        ),
+        pytest.param(
+            PowerwallConnectionError("unreachable"),
+            TimeoutError(),
+            id="lookup_timeout",
         ),
         pytest.param(
             PowerwallProtocolError("Login failed (404)"),
@@ -2123,6 +2494,35 @@ async def test_local_gateway_repair_cleared_without_subentry(
     entry = mock_config_entry()
     entry.add_to_hass(hass)
     issue_id = _create_gateway_issue(hass, SITE_ID, entry.entry_id, entry.entry_id)
+
+    with patch("homeassistant.components.teslemetry.PLATFORMS", []):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_local_control_repair_cleared_without_subentry(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """The local control repair clears once the site is no longer set up for it."""
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+    issue_id = f"local_control_failed_{entry.entry_id}_{SITE_ID}"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="local_control_failed",
+        translation_placeholders={
+            "site": "Energy Site",
+            "key_file": "tesla_powerwall.key",
+        },
+    )
 
     with patch("homeassistant.components.teslemetry.PLATFORMS", []):
         await hass.config_entries.async_setup(entry.entry_id)
@@ -2585,6 +2985,53 @@ async def test_energy_stream_disconnect_marks_unavailable_and_recovers(
     ]
 
 
+LIVE_STATUS_TIMEOUT_MESSAGE = "No live status received from the Teslemetry stream"
+
+
+async def test_energy_live_stream_timeout_marks_unavailable_and_recovers(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    mock_energy_live_stream: MagicMock,
+) -> None:
+    """A connected stream without live_status fails the live coordinator."""
+    await setup_platform(hass, [Platform.SENSOR])
+
+    await _tick(
+        hass,
+        freezer,
+        ENERGY_LIVE_STREAM_TIMEOUT - timedelta(seconds=1),
+        wait_background_tasks=True,
+    )
+    assert hass.states.get("sensor.energy_site_solar_power").state == "1.185"
+
+    await _tick(hass, freezer, timedelta(seconds=1), wait_background_tasks=True)
+    assert hass.states.get("sensor.energy_site_solar_power").state == STATE_UNAVAILABLE
+
+    # Continued silence does not log again.
+    await _tick(hass, freezer, ENERGY_LIVE_STREAM_TIMEOUT, wait_background_tasks=True)
+    assert [
+        record.levelno
+        for record in caplog.records
+        if LIVE_STATUS_TIMEOUT_MESSAGE in record.getMessage()
+    ] == [logging.ERROR]
+
+    live_status = deepcopy(LIVE_STATUS["response"])
+    live_status["solar_power"] = 456
+    mock_energy_live_stream.send(live_status)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.energy_site_solar_power").state == "0.456"
+
+    # The document restarted the timeout.
+    await _tick(
+        hass,
+        freezer,
+        ENERGY_LIVE_STREAM_TIMEOUT - timedelta(seconds=1),
+        wait_background_tasks=True,
+    )
+    assert hass.states.get("sensor.energy_site_solar_power").state == "0.456"
+
+
 async def test_energy_stream_quick_reconnect_stays_available(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -2666,6 +3113,75 @@ async def test_energy_stream_grace_expiring_while_stopping(
     assert hass.states.get("sensor.energy_site_solar_power").state == "1.185"
     assert hass.states.get("calendar.energy_site_buy_tariff").state != STATE_UNAVAILABLE
     assert "Disconnected from the Teslemetry stream" not in caplog.text
+
+
+async def test_energy_live_stream_timeout_keeps_disconnect_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    mock_add_connection_listener: MagicMock,
+    mock_energy_live_stream: MagicMock,
+) -> None:
+    """A dropped stream reports its disconnect, not a live_status timeout."""
+    await setup_platform(hass, [Platform.SENSOR])
+
+    with patch(
+        "teslemetry_stream.TeslemetryStream.connected",
+        new_callable=PropertyMock,
+        return_value=False,
+    ):
+        mock_add_connection_listener.send(False)
+        await _tick(
+            hass, freezer, ENERGY_LIVE_STREAM_TIMEOUT, wait_background_tasks=True
+        )
+
+    assert hass.states.get("sensor.energy_site_solar_power").state == STATE_UNAVAILABLE
+    assert "Disconnected from the Teslemetry stream" in caplog.text
+    assert LIVE_STATUS_TIMEOUT_MESSAGE not in caplog.text
+
+    mock_add_connection_listener.send(True)
+    mock_energy_live_stream.send(deepcopy(LIVE_STATUS["response"]))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.energy_site_solar_power").state == "1.185"
+
+
+async def test_energy_live_stream_timeout_rechecks_after_reconnect(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A timeout during a drop waits for the reconnected stream to stay silent."""
+    await setup_platform(hass, [Platform.SENSOR])
+
+    with patch(
+        "teslemetry_stream.TeslemetryStream.connected",
+        new_callable=PropertyMock,
+        return_value=False,
+    ):
+        await _tick(
+            hass, freezer, ENERGY_LIVE_STREAM_TIMEOUT, wait_background_tasks=True
+        )
+
+    assert hass.states.get("sensor.energy_site_solar_power").state == "1.185"
+    assert LIVE_STATUS_TIMEOUT_MESSAGE not in caplog.text
+
+    await _tick(hass, freezer, ENERGY_LIVE_STREAM_TIMEOUT, wait_background_tasks=True)
+    assert hass.states.get("sensor.energy_site_solar_power").state == STATE_UNAVAILABLE
+    assert LIVE_STATUS_TIMEOUT_MESSAGE in caplog.text
+
+
+async def test_energy_live_stream_timeout_cancelled_on_unload(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Unloading cancels the pending energy live stream timeout."""
+    entry = await setup_platform(hass, [Platform.SENSOR])
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await _tick(hass, freezer, ENERGY_LIVE_STREAM_TIMEOUT, wait_background_tasks=True)
+
+    assert LIVE_STATUS_TIMEOUT_MESSAGE not in caplog.text
 
 
 CLOUD_RESULT = {"response": {"result": True, "reason": "cloud"}}
@@ -3339,6 +3855,24 @@ async def test_subentry_removal_reloads(hass: HomeAssistant) -> None:
     mock_reload.assert_called_once_with(entry.entry_id)
 
 
+async def test_vehicle_subentry_data_change_reloads_once(hass: HomeAssistant) -> None:
+    """Changing a vehicle subentry's address reloads once; an unchanged update does not."""
+    entry = await _setup_paired_entry(hass)
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)[0]
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        hass.config_entries.async_update_subentry(
+            entry, subentry, data={**subentry.data, CONF_ADDRESS: "AA:BB:CC:DD:EE:99"}
+        )
+        await hass.async_block_till_done()
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "marker": True}
+        )
+        await hass.async_block_till_done()
+
+    mock_reload.assert_called_once_with(entry.entry_id)
+
+
 async def test_subentry_removal_keeps_vehicle_device_and_entities(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -3543,12 +4077,16 @@ STREAM_GRACE = timedelta(seconds=STREAM_DISCONNECT_GRACE)
 
 
 async def _tick(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, interval: timedelta
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    interval: timedelta,
+    *,
+    wait_background_tasks: bool = False,
 ) -> None:
     """Advance time by one interval and let the timers run."""
     freezer.tick(interval)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=wait_background_tasks)
 
 
 async def _tick_local_live(

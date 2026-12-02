@@ -2,9 +2,12 @@
 
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.bluetooth import DOMAIN as BLUETOOTH_DOMAIN
+from homeassistant.components.bluetooth import (
+    DOMAIN as BLUETOOTH_DOMAIN,
+    async_scanner_by_source,
+)
 from homeassistant.components.ruuvi_gateway.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -71,3 +74,28 @@ async def test_scanner_removed_with_entry(
         )
         is None
     )
+
+
+async def test_scanner_skipped_when_bluetooth_entry_disabled(
+    hass: HomeAssistant,
+) -> None:
+    """Test a disabled Bluetooth entry skips the scanner."""
+    MockConfigEntry(
+        domain=BLUETOOTH_DOMAIN,
+        unique_id=GATEWAY_MAC,
+        disabled_by=ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=GATEWAY_MAC_LOWER,
+        title=EXPECTED_TITLE,
+        data=BASE_DATA,
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.scanner is None
+    assert async_scanner_by_source(hass, GATEWAY_MAC) is None
