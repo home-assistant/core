@@ -1,6 +1,7 @@
 """Tests for Shelly button platform."""
 
 from copy import deepcopy
+from datetime import timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
 from aioshelly.const import (
@@ -10,11 +11,13 @@ from aioshelly.const import (
     MODEL_WALL_DISPLAY,
 )
 from aioshelly.exceptions import DeviceConnectionError, InvalidAuthError, RpcCallError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.shelly.const import DOMAIN
+from homeassistant.components.shelly.const import DOMAIN, ENTRY_RELOAD_COOLDOWN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -439,6 +442,59 @@ async def test_rpc_ircode_button_stale_uid_removed(
         e for e in entity_registry.entities.values() if "-ircode:" in e.unique_id
     ]
     assert len(ircode_entries) == 4
+
+
+async def test_rpc_ircode_button_replaced_while_disconnected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: EntityRegistry,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test IR code replaced with the same id while disconnected is reconciled."""
+    new_uid = "5a8e3c91-2f7b-4d16-b0a4-7c9e1d3f8b04"
+    entity_id = "button.test_name_fan_speed_1"
+    monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
+    monkeypatch.setattr(
+        mock_rpc_device, "status", {**mock_rpc_device.status, **IRCODE_STATUS}
+    )
+    await init_integration(hass, 4)
+
+    mock_rpc_device.mock_disconnected()
+    await hass.async_block_till_done()
+    mutate_rpc_device_status(monkeypatch, mock_rpc_device, "ircode:200", "uid", new_uid)
+    mock_rpc_device.mock_initialized()
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNAVAILABLE
+    mock_rpc_device.ircode_emit.reset_mock()
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_rpc_device.ircode_emit.assert_not_called()
+
+    freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN, DOMAIN, f"123456789ABC-ircode:200-ircode-{IRCODE_200_UID}"
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN, DOMAIN, f"123456789ABC-ircode:200-ircode-{new_uid}"
+        )
+        is not None
+    )
+    assert (state := hass.states.get(entity_id))
+    assert state.state != STATE_UNAVAILABLE
 
 
 async def test_wall_display_virtual_button(

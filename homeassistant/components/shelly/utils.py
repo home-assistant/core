@@ -1130,6 +1130,26 @@ def async_migrate_rpc_ircode_unique_ids(
     return None
 
 
+@callback
+def async_get_stale_rpc_ircode_entries(
+    hass: HomeAssistant, entry_id: str, mac: str, status: dict[str, Any]
+) -> list[er.RegistryEntry]:
+    """Return IR code button entries whose unique_id is not on the device."""
+    current_unique_ids = {
+        f"{mac}-{key}-ircode-{status[key]['uid']}"
+        if status[key]["uid"] is not None
+        else f"{mac}-{key}-ircode"
+        for key in get_rpc_key_instances(status, "ircode")
+    }
+    return [
+        entry
+        for entry in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+        if entry.domain == BUTTON_DOMAIN
+        and entry.unique_id.startswith(f"{mac}-ircode:")
+        and entry.unique_id not in current_unique_ids
+    ]
+
+
 def is_rpc_ble_scanner_supported(entry: ShellyConfigEntry) -> bool:
     """Return true if BLE scanner is supported."""
     return bool(

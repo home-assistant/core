@@ -16,7 +16,6 @@ from homeassistant.components.button import (
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -40,6 +39,7 @@ from .entity import (
     rpc_call,
 )
 from .utils import (
+    async_get_stale_rpc_ircode_entries,
     async_remove_orphaned_entities,
     async_remove_shelly_entity,
     format_ble_addr,
@@ -173,22 +173,10 @@ async def async_setup_entry(
         # A deleted IR code's id can be given to a new code. If that happens
         # while Home Assistant is not connected, there is no reload to remove
         # the old entity, so remove entities whose uid is no longer on the device.
-        status = coordinator.device.status
-        current_ir_unique_ids = {
-            f"{coordinator.mac}-{key}-ircode-{status[key]['uid']}"
-            if status[key]["uid"] is not None
-            else f"{coordinator.mac}-{key}-ircode"
-            for key in get_rpc_key_instances(status, "ircode")
-        }
-        for entry in er.async_entries_for_config_entry(
-            er.async_get(hass), config_entry.entry_id
+        for entry in async_get_stale_rpc_ircode_entries(
+            hass, config_entry.entry_id, coordinator.mac, coordinator.device.status
         ):
-            if (
-                entry.domain == BUTTON_DOMAIN
-                and entry.unique_id.startswith(f"{coordinator.mac}-ircode:")
-                and entry.unique_id not in current_ir_unique_ids
-            ):
-                async_remove_shelly_entity(hass, BUTTON_DOMAIN, entry.unique_id)
+            async_remove_shelly_entity(hass, BUTTON_DOMAIN, entry.unique_id)
 
         async_setup_entry_rpc(
             hass, config_entry, async_add_entities, RPC_BUTTONS, RpcVirtualButton
@@ -350,8 +338,9 @@ class RpcIrCodeButton(ShellyRpcAttributeEntity, ButtonEntity):
         super().__init__(coordinator, key, attribute, description)
 
         # uid is null for IR codes stored by firmware older than 2.2.2
-        if (uid := self.status["uid"]) is not None:
-            self._attr_unique_id = f"{super().unique_id}-{uid}"
+        self._uid: str | None = self.status["uid"]
+        if self._uid is not None:
+            self._attr_unique_id = f"{super().unique_id}-{self._uid}"
 
         if (custom_name := get_rpc_custom_name(coordinator.device, key)) is not None:
             self._attr_name = custom_name
@@ -365,6 +354,13 @@ class RpcIrCodeButton(ShellyRpcAttributeEntity, ButtonEntity):
             coordinator.mac,
             key,
         )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return False while the device holds a different code under this id."""
+        status = self.coordinator.device.status.get(self.key)
+        return super().available and (status is None or status["uid"] == self._uid)
 
     @rpc_call
     @override
