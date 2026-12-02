@@ -15,7 +15,6 @@ from homeassistant.components.usb import (
     usb_unique_id_from_service_info,
 )
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -31,6 +30,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.service_info.usb import UsbServiceInfo
 
+from . import EnOceanConfigEntry
 from .const import (
     CONF_DEVICE_TYPE_ID,
     CONF_PROTOCOL,
@@ -96,7 +96,7 @@ class EnOceanFlowHandler(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: EnOceanConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return the subentries a gateway can have."""
         return {SUBENTRY_TYPE_DEVICE: EnOceanDeviceSubentryFlowHandler}
