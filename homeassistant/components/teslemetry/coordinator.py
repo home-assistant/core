@@ -228,7 +228,9 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @override
     @callback
     def async_set_updated_data(self, data: dict[str, Any]) -> None:
-        """Update the firmware from pushed vehicle data too."""
+        """Log recovery and update the firmware from pushed vehicle data."""
+        if not self.last_update_success:
+            self.logger.info("Fetching %s data recovered", self.name)
         self._async_update_sw_version(data)
         super().async_set_updated_data(data)
 
