@@ -1,5 +1,6 @@
 """Tests for the init module."""
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -229,12 +230,12 @@ async def test_new_device_added_automatically(
 
     freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES - 1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert manager.get_devices.call_count == 0
 
     freezer.tick(timedelta(seconds=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert manager.get_devices.call_count == 1
     assert _fan_entity(entity_registry, fan)
 
@@ -254,7 +255,7 @@ async def test_device_list_error_is_tried_again(
     manager.get_devices = AsyncMock(side_effect=VeSyncServerError("down"))
     freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert config_entry.state is ConfigEntryState.LOADED
     assert not hass.config_entries.flow.async_progress()
 
@@ -263,7 +264,7 @@ async def test_device_list_error_is_tried_again(
     )
     freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert _fan_entity(entity_registry, fan)
 
 
@@ -280,7 +281,7 @@ async def test_device_list_login_error_starts_reauth(
     manager.get_devices = AsyncMock(side_effect=VeSyncLoginError("rejected"))
     freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
@@ -301,7 +302,7 @@ async def test_device_list_not_fetched_after_unload(
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert manager.get_devices.call_count == 0
 
@@ -324,3 +325,55 @@ async def test_new_devices_only_go_to_their_config_entry(
     async_dispatcher_send(hass, VS_DISCOVERY.format(config_entry.entry_id), [fan])
     await hass.async_block_till_done()
     assert _fan_entity(entity_registry, fan)
+
+
+async def test_device_list_not_fetched_with_polling_disabled(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the device list is not fetched when polling is disabled for the entry."""
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    manager.get_devices = AsyncMock()
+
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert manager.get_devices.call_count == 0
+
+
+async def test_pending_device_list_request_cancelled_on_unload(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a device list request still running at unload adds no devices."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_get_devices() -> None:
+        started.set()
+        await release.wait()
+        manager._dev_list["fans"].append(fan)
+
+    manager.get_devices = AsyncMock(side_effect=slow_get_devices)
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await started.wait()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert fan not in manager._dev_list["fans"]
+    assert _fan_entity(entity_registry, fan) is None
