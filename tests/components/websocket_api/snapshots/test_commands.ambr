@@ -782,6 +782,65 @@
     }),
   })
 # ---
+# name: test_validate_config_invalid[trigger_not_string]
+  dict({
+    'actions': dict({
+      'error': "expected str at '[0].wait_for_trigger[0].trigger'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'wait_for_trigger',
+            0,
+            'trigger',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'expected_type',
+          'translation_placeholders': dict({
+            'expected': 'str',
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+    'triggers': dict({
+      'error': "expected str at '[0].trigger'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'trigger',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'expected_type',
+          'translation_placeholders': dict({
+            'expected': 'str',
+          }),
+        }),
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            1,
+            'triggers',
+            0,
+            'trigger',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'expected_type',
+          'translation_placeholders': dict({
+            'expected': 'str',
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
 # name: test_validate_config_invalid[trigger_sublist]
   dict({
     'triggers': dict({

@@ -4302,6 +4302,13 @@ _VALID_ACTION = {"delay": 1}
             },
             id="errors_in_two_keys",
         ),
+        pytest.param(
+            {
+                "triggers": [{"trigger": 5}, {"triggers": [{"trigger": 5}]}],
+                "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
+            },
+            id="trigger_not_string",
+        ),
     ],
 )
 async def test_validate_config_invalid(
