@@ -26,11 +26,7 @@ class TasmotaLatestReleaseUpdateCoordinator(DataUpdateCoordinator[GitHubReleaseM
 
     def __init__(self, hass: HomeAssistant, config_entry: TasmotaConfigEntry) -> None:
         """Initialize the coordinator."""
-        # Use an empty token to avoid inadvertently using a possibly unrelated
-        # GITHUB_TOKEN from the environment, like marketplace does.
-        # Doing so will make us subject to anonymous rate limits,
-        # but we alone won't be exceeding them, and a configuration option for this
-        # seems kind of overkill.
+        # Don't pick up GITHUB_TOKEN from the environment
         self.client = GitHubAPI(token="", session=async_get_clientsession(hass))
         super().__init__(
             hass,
