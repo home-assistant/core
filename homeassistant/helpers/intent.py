@@ -507,7 +507,11 @@ def _filter_by_features(
     features: int | tuple[int, ...],
     candidates: Iterable[MatchTargetsCandidate],
 ) -> Iterable[MatchTargetsCandidate]:
-    """Filter candidates by supported features."""
+    """Filter candidates by supported features.
+
+    A tuple lists alternative feature masks. A candidate matches if it supports
+    every feature in at least one mask.
+    """
     feature_sets = (features,) if isinstance(features, int) else features
     for candidate in candidates:
         state_features = candidate.state.attributes.get(
