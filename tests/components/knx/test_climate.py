@@ -621,17 +621,20 @@ async def test_climate_restore_last_hvac_mode(
 
 
 @pytest.mark.parametrize(
-    ("extra_data", "turn_on_mode"),
+    ("extra_data", "controller_modes", "turn_on_mode"),
     [
-        ({"last_hvac_mode": "cool"}, HVACMode.COOL),
-        ({"last_hvac_mode": "off"}, HVACMode.HEAT),
-        ({}, HVACMode.HEAT),  # extra data without last_hvac_mode
+        ({"last_hvac_mode": "cool"}, None, HVACMode.COOL),
+        # turn_on doesn't write the controller mode with an on/off address
+        ({"last_hvac_mode": "cool"}, ["Heat", "Off"], HVACMode.COOL),
+        ({"last_hvac_mode": "off"}, None, HVACMode.HEAT),
+        ({}, None, HVACMode.HEAT),  # extra data without last_hvac_mode
     ],
 )
 async def test_climate_restore_off_with_on_off_and_controller_mode(
     hass: HomeAssistant,
     knx: KNXTestKit,
     extra_data: dict[str, str],
+    controller_modes: list[str] | None,
     turn_on_mode: HVACMode,
 ) -> None:
     """Test restoring off with on/off address keeps the last controller mode."""
@@ -648,6 +651,11 @@ async def test_climate_restore_off_with_on_off_and_controller_mode(
                 ClimateSchema.CONF_CONTROLLER_MODE_ADDRESS: "1/2/6",
                 ClimateSchema.CONF_ON_OFF_ADDRESS: "1/2/8",
             }
+            | (
+                {ClimateConf.CONTROLLER_MODES: controller_modes}
+                if controller_modes
+                else {}
+            )
         }
     )
     knx.assert_state("climate.test", HVACMode.OFF)
@@ -663,6 +671,13 @@ async def test_climate_restore_off_with_on_off_and_controller_mode(
     await knx.assert_write("1/2/8", 1)
     # controller mode was restored from the last hvac mode, not set to off
     knx.assert_state("climate.test", turn_on_mode)
+
+    await async_mock_restore_state_shutdown_restart(hass)
+    stored = {
+        data["state"]["entity_id"]: data
+        for data in knx.hass_storage[RESTORE_STATE_KEY]["data"]
+    }
+    assert stored["climate.test"]["extra_data"] == {"last_hvac_mode": turn_on_mode}
 
 
 @pytest.mark.parametrize(
@@ -865,8 +880,23 @@ async def test_climate_restore_read_only_controller_mode(
     knx.assert_state("climate.test", HVACMode.HEAT)
 
 
+@pytest.mark.parametrize(
+    ("on_off_ga", "controller_modes", "turn_off_write", "last_hvac_mode"),
+    [
+        (None, None, ("1/2/6", (0x06,)), HVACMode.COOL),
+        # turn_on writes the controller mode - only writable modes are kept
+        (None, ["Heat", "Off"], ("1/2/6", (0x06,)), HVACMode.HEAT),
+        # turn_on doesn't write the controller mode with an on/off address
+        ("1/2/8", ["Heat", "Off"], ("1/2/8", 0), HVACMode.COOL),
+    ],
+)
 async def test_climate_save_last_hvac_mode(
-    hass: HomeAssistant, knx: KNXTestKit
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    on_off_ga: str | None,
+    controller_modes: list[str] | None,
+    turn_off_write: tuple[str, tuple[int] | int],
+    last_hvac_mode: HVACMode,
 ) -> None:
     """Test the last non-off hvac mode is saved for restoring."""
     await knx.setup_integration(
@@ -879,6 +909,12 @@ async def test_climate_save_last_hvac_mode(
                 ClimateSchema.CONF_CONTROLLER_MODE_ADDRESS: "1/2/6",
                 ClimateSchema.CONF_CONTROLLER_MODE_STATE_ADDRESS: "1/2/7",
             }
+            | ({ClimateSchema.CONF_ON_OFF_ADDRESS: on_off_ga} if on_off_ga else {})
+            | (
+                {ClimateConf.CONTROLLER_MODES: controller_modes}
+                if controller_modes
+                else {}
+            )
         }
     )
     await knx.assert_read("1/2/3")
@@ -887,7 +923,10 @@ async def test_climate_save_last_hvac_mode(
     await knx.receive_response("1/2/5", RAW_FLOAT_22_0)
     await knx.assert_read("1/2/7")
     await knx.receive_response("1/2/7", (0x03,))  # cool
-    await knx.receive_write("1/2/7", (0x06,))  # off
+    await hass.services.async_call(
+        "climate", "turn_off", {"entity_id": "climate.test"}, blocking=True
+    )
+    await knx.assert_write(*turn_off_write)
     knx.assert_state("climate.test", HVACMode.OFF)
 
     await async_mock_restore_state_shutdown_restart(hass)
@@ -896,7 +935,7 @@ async def test_climate_save_last_hvac_mode(
         for data in knx.hass_storage[RESTORE_STATE_KEY]["data"]
     }
     assert stored["climate.test"]["state"]["state"] == HVACMode.OFF
-    assert stored["climate.test"]["extra_data"] == {"last_hvac_mode": HVACMode.COOL}
+    assert stored["climate.test"]["extra_data"] == {"last_hvac_mode": last_hvac_mode}
 
 
 async def test_climate_restore_preset_mode(

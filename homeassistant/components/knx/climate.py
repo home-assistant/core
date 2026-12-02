@@ -732,13 +732,20 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
         super().after_update_callback(device)
 
     def _set_last_hvac_mode(self, mode: XknxClimateMode, hvac_mode: HVACMode) -> None:
-        """Remember a non-off HVAC mode to be used by turn_on.
+        """Remember the last non-off HVAC mode.
 
-        turn_on can only set writable controller modes. Without writable controller
-        modes, the last mode is only listed in hvac_modes (with an on/off address).
+        Without on/off address, turn_on writes it as controller mode, so only writable
+        modes are kept if there are any. With on/off address, turn_on doesn't change
+        the controller mode and any mode the state addresses can report is kept.
         """
-        if hvac_mode is not HVACMode.OFF and CONTROLLER_MODES_INV.get(hvac_mode) in (
-            mode.controller_modes or mode.gather_controller_modes(only_writable=False)
+        known_modes = (
+            mode.controller_modes
+            if not self._device.supports_on_off and mode.controller_modes
+            else mode.gather_controller_modes(only_writable=False)
+        )
+        if (
+            hvac_mode is not HVACMode.OFF
+            and CONTROLLER_MODES_INV.get(hvac_mode) in known_modes
         ):
             self._last_hvac_mode = hvac_mode
 
