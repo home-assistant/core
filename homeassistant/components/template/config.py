@@ -454,16 +454,6 @@ def _get_option_locations(
     return locations
 
 
-async def async_validate_config_section(
-    hass: HomeAssistant, config: ConfigType
-) -> TemplateConfig:
-    """Validate an entire config section for the template integration."""
-
-    validated_config = await _async_resolve_template_config(hass, config)
-    await _async_validate_triggers_and_conditions(hass, validated_config)
-    return validated_config
-
-
 async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> ConfigType:
     """Validate config."""
 
