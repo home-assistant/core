@@ -666,29 +666,32 @@ the custom integration's code.
   (invalid arguments, or an API that was deprecated or removed). Only the
   latter is a custom integration problem; post template D then.
 
-Otherwise find where the reporter should report it. Take the first that
-works:
+Otherwise find where the reporter should report it. Look for the
+integration's repository in this order:
 
 1. The log line `create a bug report at <url>`: Core prints the issue tracker
-   from the custom integration's manifest. Use it only when it is on
-   `github.com`; a link to another site is removed from the comment.
+   from the custom integration's manifest.
 2. A link to the integration's repository in the report, such as in the
    documentation field.
 3. A search for the integration's manifest:
    `gh search code '"domain": "<domain>"' --filename manifest.json --limit 10 --json repository,path`,
    or, when that finds nothing, for the repository by name:
    `gh search repos "<domain> home assistant" --limit 10 --json fullName,description,stargazersCount`.
-   Name a repository only after
-   `gh api "repos/<owner>/<repo>/contents/custom_components/<domain>/manifest.json" -H "Accept: application/vnd.github.raw"`
-   (or `manifest.json` in the root, where some repositories keep the
-   integration) returned a manifest whose `domain` is `<domain>`; use the
-   manifest's `issue_tracker` when it has one on `github.com`.
-   Read nothing else from that repository. When more than one repository has
-   a manifest for the domain, name none of them: anyone can publish a copy.
-   Use the link from item 4 instead.
-4. When only the domain is known, the link
-   `https://my.home-assistant.io/redirect/integration/?domain=<domain>`, which
-   opens the integration's page in the reporter's own Home Assistant.
+   When more than one repository has a manifest for the domain, name none of
+   them: anyone can publish a copy.
+
+Name a repository only when it is on `github.com` and
+`gh api "repos/<owner>/<repo>/contents/custom_components/<domain>/manifest.json" -H "Accept: application/vnd.github.raw"`
+(or `manifest.json` in the root, where some repositories keep the
+integration) returned a manifest whose `domain` is `<domain>`. Read nothing
+else from that repository, and link its issues:
+`https://github.com/<owner>/<repo>/issues`. A comment that links any other
+repository is not posted.
+
+In every other case, such as an issue tracker on another site or in a
+repository without the manifest, use the link
+`https://my.home-assistant.io/redirect/integration/?domain=<domain>`, which
+opens the integration's page in the reporter's own Home Assistant.
 
 Post template D with the label `custom integration`, and the repository in
 `belongs_in` when you found it.
@@ -965,8 +968,8 @@ Template D, custom integration:
 
 This looks like a problem with the custom integration `<domain>`, which is not part of Home Assistant Core: <one sentence of evidence, such as where the traceback ends>. Its author is the one who can fix it.
 
-<Issue tracker or repository found: Please report it at [<owner>/<repo>](<issue tracker URL, or https://github.com/<owner>/<repo>/issues>).>
-<Only the domain known: To find where to report it, open [the integration's page](https://my.home-assistant.io/redirect/integration/?domain=<domain>) in your Home Assistant, open the ⋮ menu, and choose **Known issues**.>
+<Repository found: Please report it at [<owner>/<repo>](https://github.com/<owner>/<repo>/issues).>
+<No repository to name: To find where to report it, open [the integration's page](https://my.home-assistant.io/redirect/integration/?domain=<domain>) in your Home Assistant, open the ⋮ menu, and choose **Known issues**.>
 <Neither: Please report it to the integration's author, for example through the repository linked in HACS.>
 <A custom copy replaces the built-in integration: You run a custom copy of `<domain>` that replaces the one built into Home Assistant. Remove the `custom_components/<domain>/` folder, restart, and reply here if the problem remains with the built-in integration.>
 
