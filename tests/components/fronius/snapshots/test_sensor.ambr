@@ -173,6 +173,92 @@
     'state': '234.9168',
   })
 # ---
+# name: test_gen24[sensor.inverter_name_battery_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'disabled',
+        'normal',
+        'service',
+        'charge_boost',
+        'nearly_depleted',
+        'suspended',
+        'calibrate',
+        'grid_support',
+        'deplete_recovery',
+        'non_operable_voltage',
+        'non_operable_temperature',
+        'preheating',
+        'startup',
+        'stopped_temperature',
+        'battery_full',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('fronius', '12345678')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.inverter_name_battery_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Battery mode',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Battery mode',
+    'platform': 'fronius',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'battery_mode',
+    'unique_id': '12345678-battery_mode',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_gen24[sensor.inverter_name_battery_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inverter name Battery mode',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'disabled',
+        'normal',
+        'service',
+        'charge_boost',
+        'nearly_depleted',
+        'suspended',
+        'calibrate',
+        'grid_support',
+        'deplete_recovery',
+        'non_operable_voltage',
+        'non_operable_temperature',
+        'preheating',
+        'startup',
+        'stopped_temperature',
+        'battery_full',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.inverter_name_battery_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'disabled',
+  })
+# ---
 # name: test_gen24[sensor.inverter_name_error_code-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -2939,92 +3025,6 @@
     'state': '409.4',
   })
 # ---
-# name: test_gen24[sensor.solarnet_battery_mode-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'disabled',
-        'normal',
-        'service',
-        'charge_boost',
-        'nearly_depleted',
-        'suspended',
-        'calibrate',
-        'grid_support',
-        'deplete_recovery',
-        'non_operable_voltage',
-        'non_operable_temperature',
-        'preheating',
-        'startup',
-        'stopped_temperature',
-        'battery_full',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('fronius', 'solar_net_123.4567890')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.solarnet_battery_mode',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Battery mode',
-    'options': dict({
-    }),
-    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
-    'original_icon': None,
-    'original_name': 'Battery mode',
-    'platform': 'fronius',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'battery_mode',
-    'unique_id': 'solar_net_123.4567890-power_flow-battery_mode',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_gen24[sensor.solarnet_battery_mode-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SolarNet Battery mode',
-      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'disabled',
-        'normal',
-        'service',
-        'charge_boost',
-        'nearly_depleted',
-        'suspended',
-        'calibrate',
-        'grid_support',
-        'deplete_recovery',
-        'non_operable_voltage',
-        'non_operable_temperature',
-        'preheating',
-        'startup',
-        'stopped_temperature',
-        'battery_full',
-      ]),
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.solarnet_battery_mode',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'disabled',
-  })
-# ---
 # name: test_gen24[sensor.solarnet_meter_mode-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -4190,6 +4190,92 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '227.354',
+  })
+# ---
+# name: test_gen24_storage[sensor.gen24_storage_battery_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'disabled',
+        'normal',
+        'service',
+        'charge_boost',
+        'nearly_depleted',
+        'suspended',
+        'calibrate',
+        'grid_support',
+        'deplete_recovery',
+        'non_operable_voltage',
+        'non_operable_temperature',
+        'preheating',
+        'startup',
+        'stopped_temperature',
+        'battery_full',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('fronius', '12345678')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.gen24_storage_battery_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Battery mode',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Battery mode',
+    'platform': 'fronius',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'battery_mode',
+    'unique_id': '12345678-battery_mode',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_gen24_storage[sensor.gen24_storage_battery_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gen24 Storage Battery mode',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'disabled',
+        'normal',
+        'service',
+        'charge_boost',
+        'nearly_depleted',
+        'suspended',
+        'calibrate',
+        'grid_support',
+        'deplete_recovery',
+        'non_operable_voltage',
+        'non_operable_temperature',
+        'preheating',
+        'startup',
+        'stopped_temperature',
+        'battery_full',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.gen24_storage_battery_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'suspended',
   })
 # ---
 # name: test_gen24_storage[sensor.gen24_storage_error_code-entry]
@@ -7248,92 +7334,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '394.3',
-  })
-# ---
-# name: test_gen24_storage[sensor.solarnet_battery_mode-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'disabled',
-        'normal',
-        'service',
-        'charge_boost',
-        'nearly_depleted',
-        'suspended',
-        'calibrate',
-        'grid_support',
-        'deplete_recovery',
-        'non_operable_voltage',
-        'non_operable_temperature',
-        'preheating',
-        'startup',
-        'stopped_temperature',
-        'battery_full',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('fronius', 'solar_net_12345678')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.solarnet_battery_mode',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Battery mode',
-    'options': dict({
-    }),
-    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
-    'original_icon': None,
-    'original_name': 'Battery mode',
-    'platform': 'fronius',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'battery_mode',
-    'unique_id': 'solar_net_12345678-power_flow-battery_mode',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_gen24_storage[sensor.solarnet_battery_mode-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SolarNet Battery mode',
-      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'disabled',
-        'normal',
-        'service',
-        'charge_boost',
-        'nearly_depleted',
-        'suspended',
-        'calibrate',
-        'grid_support',
-        'deplete_recovery',
-        'non_operable_voltage',
-        'non_operable_temperature',
-        'preheating',
-        'startup',
-        'stopped_temperature',
-        'battery_full',
-      ]),
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.solarnet_battery_mode',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'suspended',
   })
 # ---
 # name: test_gen24_storage[sensor.solarnet_meter_mode-entry]

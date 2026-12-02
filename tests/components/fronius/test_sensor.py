@@ -514,7 +514,7 @@ async def test_gen24_storage_battery_mode(
     expected_state: str,
 ) -> None:
     """Test the battery mode of the power flow following the inverter."""
-    entity_id = "sensor.solarnet_battery_mode"
+    entity_id = "sensor.gen24_storage_battery_mode"
     mock_responses(aioclient_mock, fixture_set="gen24_storage")
     with patch("homeassistant.components.fronius.PLATFORMS", [Platform.SENSOR]):
         await setup_fronius_integration(hass, is_logger=False, unique_id="12345678")
@@ -548,9 +548,9 @@ async def test_battery_mode_disabled_by_default(
     with patch("homeassistant.components.fronius.PLATFORMS", [Platform.SENSOR]):
         await setup_fronius_integration(hass, is_logger=False, unique_id="12345678")
 
-    assert (entry := entity_registry.async_get("sensor.solarnet_battery_mode"))
+    assert (entry := entity_registry.async_get("sensor.gen24_storage_battery_mode"))
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-    assert hass.states.get("sensor.solarnet_battery_mode") is None
+    assert hass.states.get("sensor.gen24_storage_battery_mode") is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -565,7 +565,95 @@ async def test_no_battery_mode_without_key(
     with patch("homeassistant.components.fronius.PLATFORMS", [Platform.SENSOR]):
         await setup_fronius_integration(hass)
 
-    assert entity_registry.async_get("sensor.solarnet_battery_mode") is None
+    assert not [
+        entry
+        for entry in entity_registry.entities.values()
+        if entry.unique_id.endswith("-battery_mode")
+    ]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_mode_per_inverter(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test every inverter of the power flow gets its own battery mode."""
+    power_flow = "primo_s0/GetPowerFlowRealtimeData.json"
+    inverters = ["Body", "Data", "Inverters"]
+    mock_responses(
+        aioclient_mock,
+        fixture_set="primo_s0",
+        inverter_ids=[1, 2],
+        override_data={
+            power_flow: [
+                ([*inverters, "1", "Battery_Mode"], "calibrate"),
+                # an inverter the SolarNet does not list gets no entity
+                ([*inverters, "3"], {"Battery_Mode": "normal", "DT": 1, "P": 0}),
+            ],
+        },
+    )
+    with patch("homeassistant.components.fronius.PLATFORMS", [Platform.SENSOR]):
+        config_entry = await setup_fronius_integration(hass, is_logger=True)
+
+    def battery_mode_entries() -> dict[str, er.RegistryEntry]:
+        return {
+            entry.unique_id: entry
+            for entry in entity_registry.entities.values()
+            if entry.unique_id.endswith("-battery_mode")
+        }
+
+    # only the first inverter reports a battery mode
+    entries = battery_mode_entries()
+    assert list(entries) == ["123456-battery_mode"]
+    inverter_1 = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "123456"), config_entry.entry_id
+    )
+    assert entries["123456-battery_mode"].device_id == inverter_1.id
+    entity_id_1 = entries["123456-battery_mode"].entity_id
+    assert hass.states.get(entity_id_1).state == "calibrate"
+
+    # the second inverter starts reporting one and gets its own entity
+    mock_responses(
+        aioclient_mock,
+        fixture_set="primo_s0",
+        inverter_ids=[1, 2],
+        override_data={
+            power_flow: [
+                ([*inverters, "1", "Battery_Mode"], "normal"),
+                ([*inverters, "2", "Battery_Mode"], "charge boost"),
+            ],
+        },
+    )
+    freezer.tick(FroniusPowerFlowUpdateCoordinator.default_interval)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    entries = battery_mode_entries()
+    assert set(entries) == {"123456-battery_mode", "234567-battery_mode"}
+    inverter_2 = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "234567"), config_entry.entry_id
+    )
+    assert entries["234567-battery_mode"].device_id == inverter_2.id
+    entity_id_2 = entries["234567-battery_mode"].entity_id
+    assert hass.states.get(entity_id_1).state == "normal"
+    assert hass.states.get(entity_id_2).state == "charge_boost"
+
+    # an inverter missing from the power flow has no known mode
+    mock_responses(
+        aioclient_mock,
+        fixture_set="primo_s0",
+        inverter_ids=[1, 2],
+        override_data={
+            power_flow: [(inverters, {"1": {"Battery_Mode": "normal", "DT": 76}})],
+        },
+    )
+    freezer.tick(FroniusPowerFlowUpdateCoordinator.default_interval)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id_1).state == "normal"
+    assert hass.states.get(entity_id_2).state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

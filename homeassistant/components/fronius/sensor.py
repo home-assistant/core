@@ -17,6 +17,7 @@ from fronius_solarapi import (
     OhmpilotData,
     OhmpilotState,
     PowerFlow,
+    PowerFlowInverter,
     StorageController,
 )
 
@@ -46,7 +47,14 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .const import DOMAIN, INVERTER_ERROR_CODES, FroniusDeviceInfo, discovery_signal
+from .const import (
+    DOMAIN,
+    INVERTER_ERROR_CODES,
+    SOLAR_NET_ID_POWER_FLOW,
+    FroniusDeviceInfo,
+    SolarNetId,
+    discovery_signal,
+)
 from .coordinator import (
     FroniusCoordinatorBase,
     FroniusInverterUpdateCoordinator,
@@ -161,6 +169,7 @@ async def async_setup_entry(
                     PowerFlowSensor,
                     async_add_entities,
                 )
+                _async_add_power_flow_inverter_entities(coordinator, async_add_entities)
             case FroniusStorageUpdateCoordinator():
                 async_add_entities_for_seen_keys(
                     coordinator,
@@ -255,21 +264,9 @@ _OHMPILOT_STATE_OPTIONS: Final[dict[OhmpilotState, str]] = {
 }
 
 
-def _power_flow_battery_mode(data: PowerFlow) -> str | None:
-    """Return the battery mode of the first inverter reporting one."""
-    return next(
-        (
-            inverter.battery_mode
-            for inverter in data.inverters.values()
-            if inverter.battery_mode is not None
-        ),
-        None,
-    )
-
-
-def _battery_mode_option(data: PowerFlow) -> str | None:
+def _battery_mode_option(data: PowerFlowInverter) -> str | None:
     """Return the battery mode as entity state, `None` when undocumented."""
-    if (mode := _power_flow_battery_mode(data)) is None:
+    if (mode := data.battery_mode) is None:
         return None
     try:
         return _BATTERY_MODE_OPTIONS[BatteryMode(mode)]
@@ -931,16 +928,22 @@ OHMPILOT_ENTITY_DESCRIPTIONS: list[FroniusSensorEntityDescription[OhmpilotData]]
     ),
 ]
 
-POWER_FLOW_ENTITY_DESCRIPTIONS: list[FroniusSensorEntityDescription[PowerFlow]] = [
+# values the power flow reports per inverter, added to the inverter devices
+POWER_FLOW_INVERTER_ENTITY_DESCRIPTIONS: list[
+    FroniusSensorEntityDescription[PowerFlowInverter]
+] = [
     FroniusSensorEntityDescription(
         key="battery_mode",
         value_fn=_battery_mode_option,
-        exists_fn=lambda data: _power_flow_battery_mode(data) is not None,
+        exists_fn=lambda data: data.battery_mode is not None,
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENUM,
         options=list(_BATTERY_MODE_OPTIONS.values()),
         entity_registry_enabled_default=False,
     ),
+]
+
+POWER_FLOW_ENTITY_DESCRIPTIONS: list[FroniusSensorEntityDescription[PowerFlow]] = [
     FroniusSensorEntityDescription(
         key="energy_day",
         value_fn=lambda data: data.site.energy_day,
@@ -1331,6 +1334,77 @@ class PowerFlowSensor(_FroniusSensorEntity):
         self._attr_unique_id = (
             f"{coordinator.solar_net.solar_net_device_id}-power_flow-{description.key}"
         )
+
+
+@callback
+def _async_add_power_flow_inverter_entities(
+    coordinator: FroniusPowerFlowUpdateCoordinator,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add entities for the values the power flow reports per inverter.
+
+    An entity is added once the power flow reports its value for an inverter
+    that has a device, on this update or any later one - an inverter may only
+    be found by a re-scan.
+    """
+    pending: dict[
+        SolarNetId, list[FroniusSensorEntityDescription[PowerFlowInverter]]
+    ] = {}
+
+    @callback
+    def _async_add_new_entities() -> None:
+        """Add entities for values reported for the first time."""
+        power_flow = coordinator.data[SOLAR_NET_ID_POWER_FLOW]
+        inverter_infos = {
+            inverter.inverter_info.solar_net_id: inverter.inverter_info
+            for inverter in coordinator.solar_net.inverter_coordinators
+        }
+        new_entities: list[PowerFlowInverterSensor] = []
+        for inverter_id, inverter in power_flow.inverters.items():
+            if (inverter_info := inverter_infos.get(inverter_id)) is None:
+                continue
+            remaining: list[FroniusSensorEntityDescription[PowerFlowInverter]] = []
+            for description in pending.setdefault(
+                inverter_id, list(POWER_FLOW_INVERTER_ENTITY_DESCRIPTIONS)
+            ):
+                if description.exists(inverter):
+                    new_entities.append(
+                        PowerFlowInverterSensor(coordinator, description, inverter_info)
+                    )
+                else:
+                    remaining.append(description)
+            pending[inverter_id] = remaining
+        async_add_entities(new_entities)
+
+    _async_add_new_entities()
+    coordinator.config_entry.async_on_unload(
+        coordinator.async_add_listener(_async_add_new_entities)
+    )
+
+
+class PowerFlowInverterSensor(_FroniusSensorEntity):
+    """Defines a sensor entity for an inverter value of the power flow."""
+
+    def __init__(
+        self,
+        coordinator: FroniusPowerFlowUpdateCoordinator,
+        description: FroniusSensorEntityDescription[PowerFlowInverter],
+        inverter_info: FroniusDeviceInfo,
+    ) -> None:
+        """Set up an individual Fronius power flow inverter sensor."""
+        self._inverter_id = inverter_info.solar_net_id
+        super().__init__(coordinator, description, SOLAR_NET_ID_POWER_FLOW)
+        self._attr_device_info = inverter_info.device_info
+        self._attr_unique_id = f"{inverter_info.unique_id}-{description.key}"
+
+    @override
+    def _device_data(self) -> PowerFlowInverter:
+        """Return the data of this entity's inverter.
+
+        Raises KeyError when the inverter was not in the latest update.
+        """
+        power_flow: PowerFlow = super()._device_data()
+        return power_flow.inverters[self._inverter_id]
 
 
 class StorageSensor(_FroniusSensorEntity):
