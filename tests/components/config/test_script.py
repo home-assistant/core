@@ -3,10 +3,11 @@
 from http import HTTPStatus
 import json
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
 import pytest
+from pytest_homeassistant.common import MockModule, mock_integration, mock_platform
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
@@ -329,6 +330,66 @@ async def test_update_script_config_with_error(
     assert hass_config_store["scripts.yaml"] == {"sun": {}, "moon": {}}
     # Assert the validation error is not logged
     assert result["message"].removeprefix("Message malformed: ") not in caplog.text
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " is not handled when a script is saved"
+    ),
+)
+@pytest.mark.parametrize("script_config", [{}])
+async def test_update_script_config_validator_unexpected_error(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test updating script config with a validator raising an unexpected error."""
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=["async_validate_trigger_config"],
+            async_validate_trigger_config=AsyncMock(side_effect=KeyError("subtype")),
+        ),
+    )
+    with patch.object(config, "SECTIONS", [script]):
+        await async_setup_component(hass, DOMAIN, {})
+    client = await hass_client()
+    hass_config_store["scripts.yaml"] = {"moon": {}}
+
+    resp = await client.post(
+        "/api/config/script/config/moon",
+        data=json.dumps(
+            {
+                "sequence": [
+                    {"delay": 1},
+                    {"wait_for_trigger": [{"trigger": "test"}]},
+                ]
+            }
+        ),
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {
+        "message": (
+            "Message malformed: Unexpected error during validation:"
+            " KeyError('subtype') at 'sequence[1].wait_for_trigger[0]'"
+        ),
+        "errors": [
+            {
+                "message": "Unexpected error during validation: KeyError('subtype')",
+                "path": ["sequence", 1, "wait_for_trigger", 0],
+                "code": None,
+                "translation_key": None,
+                "translation_domain": None,
+                "translation_placeholders": {},
+            }
+        ],
+    }
+    assert hass_config_store["scripts.yaml"] == {"moon": {}}
 
 
 @pytest.mark.parametrize("script_config", [{}])
