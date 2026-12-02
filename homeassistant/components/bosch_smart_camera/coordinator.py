@@ -353,17 +353,20 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         change: dict[str, Any] = {
             group: _with_brightness(getattr(switch, group), brightness)
         }
-        if group == "front":
-            toggle, enabled = LightSwitchGroup.FRONT, brightness > 0
-        else:
-            other = switch.bottom_led if group == "top_led" else switch.top_led
-            toggle, enabled = (
-                LightSwitchGroup.TOPDOWN,
-                bool(brightness or other.brightness),
-            )
         try:
             # Switching a group on only toggles it, so the brightness goes first.
             await self._client.set_lighting_switch(camera_id, **change)
+            self._record_light_write(camera_id, switch, group, change)
+            # Re-read after the await: a poll may have changed the peer group.
+            latest = self.lighting_switches[camera_id]
+            if group == "front":
+                toggle, enabled = LightSwitchGroup.FRONT, brightness > 0
+            else:
+                other = latest.bottom_led if group == "top_led" else latest.top_led
+                toggle, enabled = (
+                    LightSwitchGroup.TOPDOWN,
+                    bool(brightness or other.brightness),
+                )
             await self._client.set_light_switch_enabled(camera_id, toggle, enabled)
         except BoschCameraAuthError as err:
             self.config_entry.async_start_reauth_if_available(self.hass)
@@ -374,6 +377,15 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="light_failed"
             ) from err
+
+    def _record_light_write(
+        self,
+        camera_id: str,
+        switch: LightingSwitch,
+        group: str,
+        change: dict[str, Any],
+    ) -> None:
+        """Cache a brightness write that the camera accepted."""
         self._light_writes[camera_id] += 1
         self._light_groups_written[camera_id].add(group)
         latest = self.lighting_switches.get(camera_id, switch)

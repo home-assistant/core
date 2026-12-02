@@ -1,6 +1,7 @@
 """Test the Bosch Smart Camera light platform."""
 
 from collections.abc import Generator
+from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -178,7 +179,7 @@ async def test_write_failure(
     mock_set_light: AsyncMock,
     side_effect: Exception | CameraLightSetResult,
 ) -> None:
-    """Test a failed write raises and leaves the state untouched."""
+    """Test a failed toggle raises but the accepted brightness write is cached."""
     await setup_integration(hass, mock_config_entry)
     mock_set_light.side_effect = [side_effect]
 
@@ -579,7 +580,7 @@ async def test_gen2_write_failure(
     key: str,
     reauth: bool,
 ) -> None:
-    """Test a failed write raises and leaves the state untouched."""
+    """Test a failed toggle raises but the accepted brightness write is cached."""
     await setup_integration(hass, mock_config_entry)
     mock_enable.side_effect = error
 
@@ -592,7 +593,7 @@ async def test_gen2_write_failure(
         await _call(hass, LightService.TURN_ON, FRONT)
     assert err.value.translation_key == key
     assert start_reauth.called is reauth
-    assert hass.states.get(FRONT).state == STATE_OFF
+    assert hass.states.get(FRONT).state == STATE_ON
 
 
 @pytest.mark.usefixtures("mock_gen2")
@@ -657,3 +658,47 @@ async def test_gen2_write_during_poll_keeps_polled_untouched_groups(
 
     assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 102
     assert hass.states.get(TOP).state == STATE_ON
+
+
+@pytest.mark.usefixtures("mock_gen2")
+async def test_gen2_toggle_uses_peer_group_changed_during_the_write(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_set_group: AsyncMock,
+    mock_enable: AsyncMock,
+) -> None:
+    """Test a poll finishing during the brightness write is not overwritten."""
+    await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    await _call(hass, LightService.TURN_OFF, TOP)
+    await _call(hass, LightService.TURN_ON, BOTTOM)
+
+    async def poll_enables_top(*args: Any, **kwargs: Any) -> None:
+        current = coordinator.lighting_switches[CAMERA_ID]
+        coordinator.lighting_switches[CAMERA_ID] = replace(
+            current, top_led=LightGroup(50, "#FF0000")
+        )
+
+    mock_set_group.side_effect = poll_enables_top
+    await _call(hass, LightService.TURN_OFF, BOTTOM)
+
+    assert mock_enable.await_args.args[3:] == (LightSwitchGroup.TOPDOWN, True)
+
+
+@pytest.mark.usefixtures("mock_gen2", "mock_set_group")
+async def test_gen2_brightness_kept_when_the_toggle_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_enable: AsyncMock,
+) -> None:
+    """Test the accepted brightness keeps the shared toggle on afterwards."""
+    await setup_integration(hass, mock_config_entry)
+    await _call(hass, LightService.TURN_ON, BOTTOM)
+    mock_enable.side_effect = BoschCameraConnectionError("offline")
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, LightService.TURN_ON, TOP, brightness=1)
+    assert hass.states.get(TOP).state == STATE_ON
+
+    mock_enable.side_effect = None
+    await _call(hass, LightService.TURN_OFF, BOTTOM)
+    assert mock_enable.await_args.args[3:] == (LightSwitchGroup.TOPDOWN, True)
