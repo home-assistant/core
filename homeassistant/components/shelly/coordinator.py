@@ -77,6 +77,7 @@ from .const import (
 )
 from .repairs import async_create_issue_unsupported_firmware
 from .utils import (
+    async_get_stale_rpc_ircode_entries,
     async_manage_coiot_issues_task,
     get_block_device_sleep_period,
     get_device_entry_gen,
@@ -850,6 +851,15 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
                     "Error running connected events for device %s: %s", self.name, err
                 )
                 self.last_update_success = False
+        if (
+            not self.sleep_period
+            and self.device.firmware_supported
+            and self.config_entry.state is ConfigEntryState.LOADED
+            and async_get_stale_rpc_ircode_entries(
+                self.hass, self.config_entry.entry_id, self.mac, self.device.status
+            )
+        ):
+            self._async_schedule_reload()
 
     async def _async_run_connected_events(self) -> None:
         """Run connected events.
