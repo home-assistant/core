@@ -497,6 +497,31 @@ async def test_rpc_ircode_button_replaced_while_disconnected(
     assert state.state != STATE_UNAVAILABLE
 
 
+async def test_rpc_ircode_reconnect_unsupported_firmware(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test reconnect with unsupported firmware that does not report the uid."""
+    monkeypatch.setattr(mock_rpc_device, "firmware_supported", False)
+    monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
+    monkeypatch.setattr(
+        mock_rpc_device,
+        "status",
+        {**mock_rpc_device.status, "ircode:200": {"id": 200}},
+    )
+    config_entry = await init_integration(hass, 4)
+
+    mock_rpc_device.mock_disconnected()
+    await hass.async_block_till_done()
+    mock_rpc_device.mock_initialized()
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert "KeyError" not in caplog.text
+
+
 async def test_wall_display_virtual_button(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,

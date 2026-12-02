@@ -853,6 +853,7 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
                 self.last_update_success = False
         if (
             not self.sleep_period
+            and self.device.firmware_supported
             and self.config_entry.state is ConfigEntryState.LOADED
             and async_get_stale_rpc_ircode_entries(
                 self.hass, self.config_entry.entry_id, self.mac, self.device.status
