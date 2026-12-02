@@ -169,3 +169,60 @@ def test_cheapest_window_requires_full_coverage() -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("search_start", "search_end", "prices", "expected_start"),
+    [
+        pytest.param(
+            datetime(2025, 10, 25, 22, 0, tzinfo=UTC),
+            datetime(2025, 10, 26, 23, 0, tzinfo=UTC),
+            [1000.0] * 8 + [100.0] * 4 + [300.0] * 4 + [1000.0] * 84,
+            datetime(2025, 10, 26, 0, 0, tzinfo=UTC),
+            id="autumn_repeated_hour",
+        ),
+        pytest.param(
+            datetime(2025, 10, 25, 22, 0, tzinfo=UTC),
+            datetime(2025, 10, 26, 23, 0, tzinfo=UTC),
+            [1000.0] * 92 + [100.0] * 4 + [300.0] * 4,
+            datetime(2025, 10, 26, 21, 0, tzinfo=UTC),
+            id="autumn_end_of_day",
+        ),
+        pytest.param(
+            datetime(2025, 3, 29, 23, 0, tzinfo=UTC),
+            datetime(2025, 3, 30, 22, 0, tzinfo=UTC),
+            [1000.0] * 4 + [100.0] * 4 + [300.0] * 4 + [1000.0] * 80,
+            datetime(2025, 3, 30, 0, 0, tzinfo=UTC),
+            id="spring_skipped_hour",
+        ),
+    ],
+)
+def test_cheapest_window_dst(
+    search_start: datetime,
+    search_end: datetime,
+    prices: list[float],
+    expected_start: datetime,
+) -> None:
+    """Test cheapest windows during daylight saving time changes."""
+    entries = [
+        DeliveryPeriodEntry(
+            start=search_start + timedelta(minutes=15 * index),
+            end=search_start + timedelta(minutes=15 * (index + 1)),
+            entry={"SE3": price},
+        )
+        for index, price in enumerate(prices)
+    ]
+
+    window = find_cheapest_window(
+        entries,
+        "SE3",
+        search_start,
+        search_end,
+        timedelta(hours=2),
+    )
+
+    assert window is not None
+    assert window.start == expected_start
+    assert window.end == expected_start + timedelta(hours=2)
+    assert window.end - window.start == timedelta(hours=2)
+    assert window.average_price == pytest.approx(0.2)
