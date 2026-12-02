@@ -253,7 +253,7 @@ safe-outputs:
               }
               // Tags inside code are text: blanked, at the same length, before any
               // tags are counted.
-              const tags = (text) => text.replace(/```[\s\S]*?```|`[^`\n]*`/g, (code) => " ".repeat(code.length));
+              const tags = (text) => text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`/g, (code) => " ".repeat(code.length));
               // An unclosed block would swallow what follows it.
               const closed = (text) => {
                 const unclosed =
@@ -680,9 +680,10 @@ these holds:
   evidence;
 - Core's warning `Detected that custom integration '<domain>' …` is about the
   reported problem;
-- `custom_components/<domain>/` appears in the log and `<domain>` is the
-  reported core integration: the reporter runs a custom copy that replaces
-  the built-in one.
+- `custom_components/<domain>/`, or the startup warning
+  `We found a custom integration <domain>`, appears in the log and `<domain>`
+  is the reported core integration: the reporter runs a custom copy that
+  replaces the built-in one.
 
 `custom_components` elsewhere in a log is not evidence: most installations
 have several custom integrations, and their unrelated errors end up in every
@@ -784,7 +785,7 @@ integration, both open and closed within the last six months:
 Read the most promising candidates, at most five, before deciding; titles
 and search snippets are not enough. This gives the report, how it was closed,
 and its last ten comments with their authors:
-`gh issue view <n> --repo home-assistant/core --json title,body,state,stateReason,closedByPullRequestsReferences,comments --jq '{title, body: .body[0:6000], state, stateReason, fixedBy: [.closedByPullRequestsReferences[].number], comments: [.comments[-10:][] | {author: .author.login, role: .authorAssociation, body: .body[0:2000]}]}'`
+`gh issue view <n> --repo home-assistant/core --json title,author,body,state,stateReason,closedByPullRequestsReferences,comments --jq '{title, author: .author.login, body: .body[0:6000], state, stateReason, fixedBy: [.closedByPullRequestsReferences[].number], comments: [.comments[-10:][] | {author: .author.login, role: .authorAssociation, body: .body[0:2000]}]}'`
 
 A comment counts as evidence about an issue only when its `role` is `MEMBER`,
 `OWNER` or `COLLABORATOR`, or its author wrote the issue. What anyone else
