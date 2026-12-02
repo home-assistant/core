@@ -191,6 +191,7 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
     @override
     async def async_press(self) -> None:
         """Send the cooking mode, temperature and time to the basket."""
+        settings = self.coordinator.fryer_cook_settings(self.device, self._chamber)
         # The last poll can be up to a minute old; check the basket as it is now
         try:
             await self.device.update()
@@ -198,12 +199,21 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="api_response_error"
             ) from err
+        if settings.temp_unit != self.device.temp_unit:
+            # The fryer changed its unit, so the shown settings start over
+            self.coordinator.async_update_listeners()
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="fryer_unit_changed"
+            )
         state = self.device.get_chamber_state(self._chamber)
-        if state is not None and state.cook_status in FRYER_BUSY_STATUSES:
+        if state is None or state.cook_status is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="fryer_status_unknown"
+            )
+        if state.cook_status in FRYER_BUSY_STATUSES:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="fryer_basket_busy"
             )
-        settings = self.coordinator.fryer_cook_settings(self.device, self._chamber)
         # ready_start: the fryer shows the cook and waits for its start button
         await self._async_send_command(
             self.device.set_mode_from_recipe(

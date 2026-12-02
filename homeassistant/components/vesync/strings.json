@@ -376,6 +376,12 @@
     "fryer_basket_busy": {
       "message": "The basket is already cooking. Stop the cook first."
     },
+    "fryer_status_unknown": {
+      "message": "The air fryer did not report the basket status. Try again later."
+    },
+    "fryer_unit_changed": {
+      "message": "The air fryer changed its temperature unit. Check the cooking temperature and time, then try again."
+    },
     "invalid_auth": {
       "message": "[%key:common::config_flow::error::invalid_auth%]"
     },
