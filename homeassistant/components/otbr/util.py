@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+import contextlib
 import dataclasses
 from datetime import datetime, timedelta
 from functools import wraps
@@ -227,6 +228,16 @@ class OTBRData:
             # The active key may be shown elsewhere, so leave it to expire or
             # be revoked by whoever created it
             raise EphemeralKeyInUse from err
+        except python_otbr_api.EphemeralKeyNotSupportedError:
+            raise
+        except python_otbr_api.OTBRError:
+            # The router may have activated a key whose passcode never reached
+            # us, which nothing else could revoke
+            with contextlib.suppress(
+                python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError
+            ):
+                await self.api.deactivate_ephemeral_key()
+            raise
         self.active_ephemeral_key = activation.tap
         self.active_ephemeral_key_expires = expires
         return activation.tap, activation.port

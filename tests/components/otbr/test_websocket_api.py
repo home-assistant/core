@@ -1189,18 +1189,35 @@ async def test_create_ephemeral_key_in_use(
 
 
 @pytest.mark.parametrize(
-    ("state_status", "key_responses"),
+    ("state_status", "key_responses", "delete_status", "revoked"),
     [
-        pytest.param(HTTPStatus.INTERNAL_SERVER_ERROR, [], id="enable_fails"),
+        pytest.param(
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            [],
+            HTTPStatus.OK,
+            False,
+            id="enable_fails",
+        ),
         pytest.param(
             HTTPStatus.OK,
             [(HTTPStatus.INTERNAL_SERVER_ERROR, None)],
+            HTTPStatus.OK,
+            True,
             id="activate_fails",
         ),
         pytest.param(
             HTTPStatus.OK,
             [(HTTPStatus.OK, {"tap": "700855744"})],
+            HTTPStatus.OK,
+            True,
             id="missing_port",
+        ),
+        pytest.param(
+            HTTPStatus.OK,
+            [(HTTPStatus.OK, {"tap": "700855744"})],
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            True,
+            id="revoke_fails",
         ),
     ],
 )
@@ -1210,9 +1227,12 @@ async def test_create_ephemeral_key_fails(
     websocket_client: MockHAClientWebSocket,
     state_status: HTTPStatus,
     key_responses: list[tuple[HTTPStatus, Any]],
+    delete_status: HTTPStatus,
+    revoked: bool,
 ) -> None:
     """Test create ephemeral key when the border router returns an error."""
     aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state", status=state_status)
+    aioclient_mock.delete(f"{BASE_URL}/node/ba-epskc/key", status=delete_status)
     responses = [
         AiohttpClientMockResponse(
             "POST", URL(f"{BASE_URL}/node/ba-epskc/key"), status=status, json=json
@@ -1241,6 +1261,8 @@ async def test_create_ephemeral_key_fails(
     assert msg["error"]["code"] == "create_ephemeral_key_failed"
     # Every scripted activation response was consumed and no extra one requested
     assert not responses
+    # A key the router may have activated is revoked, as its passcode was lost
+    assert any(call[0] == "DELETE" for call in aioclient_mock.mock_calls) is revoked
 
 
 @pytest.mark.parametrize("error", [aiohttp.ClientError, TimeoutError])
