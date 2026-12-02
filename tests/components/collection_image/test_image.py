@@ -126,7 +126,6 @@ async def test_image_multi(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     config_entry: MockConfigEntry,
-    media_source_state: MediaSourceState,
     uris: list[str],
     expected_images: list[str],
 ) -> None:
@@ -135,9 +134,7 @@ async def test_image_multi(
         freeze_time(TEST_TIME),
         patch(
             "homeassistant.components.collection_image.image.random.choice",
-            return_value=media_source_state.browse_results[
-                MOCK_MEDIA_DIR_URI_2
-            ].children[2],
+            side_effect=lambda images: images[-1],
         ) as mock_choice,
     ):
         config_entry = config_entry_from_uri(uris)
