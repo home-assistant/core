@@ -2,6 +2,8 @@
 
 from http import HTTPStatus
 import logging
+from pathlib import Path
+import stat
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -239,6 +241,48 @@ async def test_catalog_integration_categories(
         )
 
     assert repository.data.integration_categories == expected
+
+
+@pytest.mark.parametrize(
+    ("connectivity", "expected"),
+    [
+        pytest.param(["zigbee", "cloud"], ["zigbee", "cloud"], id="connectivity"),
+        pytest.param(None, [], id="removed"),
+        pytest.param("zigbee", [], id="not-a-list"),
+        pytest.param([1], [], id="not-strings"),
+    ],
+)
+@pytest.mark.parametrize("newer", [True, False], ids=["newer", "same-entry"])
+async def test_catalog_integration_connectivity(
+    marketplace: MarketplaceManager,
+    connectivity: Any,
+    expected: list[str],
+    newer: bool,
+) -> None:
+    """Test the catalog sets the connectivity of an integration.
+
+    A broken value only loses it. It does not wait for a newer entry: storage
+    from before it existed has none.
+    """
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.connectivity = ["bluetooth"]
+
+    entry = {
+        "domain": repository.data.domain,
+        "full_name": repository.data.full_name,
+        "last_fetched": repository.data.last_fetched.timestamp() + int(newer),
+        "manifest": {},
+        "manifest_name": "Example",
+    }
+    if connectivity is not None:
+        entry["connectivity"] = connectivity
+    feed = {repository.data.id: entry}
+    with patch.object(marketplace.data_client, "async_get_category", return_value=feed):
+        await marketplace.async_get_category_repositories_from_catalog(
+            RepositoryCategory.INTEGRATION
+        )
+
+    assert repository.data.connectivity == expected
 
 
 OTHER_INTEGRATION_FEED = {
@@ -706,3 +750,16 @@ async def test_register_refuses_an_unknown_category(
         is None
     )
     assert marketplace.repositories.get_by_full_name("owner/unknown") is None
+
+
+async def test_saved_card_and_its_gzip_share_the_file_mode(
+    marketplace: MarketplaceManager, tmp_path: Path
+) -> None:
+    """Test the gzip next to a dashboard card is as readable as the card."""
+    card = tmp_path / "card.js"
+
+    assert await marketplace.async_save_file(str(card), "console.log('card');")
+
+    card_mode = stat.S_IMODE(card.stat().st_mode)
+    assert card_mode != 0o600
+    assert stat.S_IMODE((tmp_path / "card.js.gz").stat().st_mode) == card_mode
