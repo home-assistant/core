@@ -20,6 +20,7 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_source import (
     Unresolvable,
     async_browse_media,
+    async_get_media_image,
     async_resolve_media,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -61,6 +62,7 @@ class CollectionImageImageEntity(ImageEntity):
 
     path: Path | None
     _current_image_id: str | None = None
+    _image_content: bytes | None = None
 
     def __init__(
         self,
@@ -80,6 +82,7 @@ class CollectionImageImageEntity(ImageEntity):
         """Set the entity to unavailable state."""
         self._attr_available = False
         self.path = None
+        self._image_content = None
         self._attr_image_url = Undefined
         self._cached_image = None
         self.async_write_ha_state()
@@ -216,6 +219,7 @@ class CollectionImageImageEntity(ImageEntity):
         """Clear the displayed image."""
         self._attr_image_last_updated = None
         self.path = None
+        self._image_content = None
         self._attr_image_url = Undefined
         self._attr_content_type = DEFAULT_CONTENT_TYPE
         self.async_write_ha_state()
@@ -224,8 +228,24 @@ class CollectionImageImageEntity(ImageEntity):
         """Update the entity from the image_id."""
 
         self._cached_image = None
+        content: bytes | None = None
+        url: str | None = None
+        path: Path | None = None
         try:
-            resolved = await async_resolve_media(self.hass, image_id, self.entity_id)
+            # Camera and image entities resolve to a stream, so get a single
+            # image from them instead.
+            if media_image := await async_get_media_image(self.hass, image_id):
+                content = media_image.content
+                mime_type = media_image.mime_type
+            else:
+                resolved = await async_resolve_media(
+                    self.hass, image_id, self.entity_id
+                )
+                mime_type, url, path = (
+                    resolved.mime_type,
+                    resolved.url,
+                    resolved.path,
+                )
         except Unresolvable as err:
             self._current_image_id = image_id
             self._clear_image()
@@ -240,7 +260,7 @@ class CollectionImageImageEntity(ImageEntity):
         self._current_image_id = image_id
 
         try:
-            valid_image_content_type(resolved.mime_type)
+            valid_image_content_type(mime_type)
         except ImageContentTypeError as err:
             self._clear_image()
             raise HomeAssistantError(
@@ -249,18 +269,19 @@ class CollectionImageImageEntity(ImageEntity):
                 translation_placeholders={
                     "entity": self.entity_id,
                     "id": image_id,
-                    "mime_type": resolved.mime_type,
+                    "mime_type": mime_type,
                 },
             ) from err
 
-        if resolved.url:
+        self._image_content = content
+        if url:
             self.path = None
-            self._attr_image_url = async_process_play_media_url(self.hass, resolved.url)
+            self._attr_image_url = async_process_play_media_url(self.hass, url)
         else:
-            self.path = resolved.path
+            self.path = path
             self._attr_image_url = Undefined
 
-        self._attr_content_type = resolved.mime_type
+        self._attr_content_type = mime_type
         self._attr_image_last_updated = dt_util.utcnow()
         self.async_write_ha_state()
 
@@ -287,6 +308,8 @@ class CollectionImageImageEntity(ImageEntity):
     @override
     def image(self) -> bytes | None:
         """Return bytes of image."""
+        if self._image_content is not None:
+            return self._image_content
         if self.path:
             try:
                 return self.path.read_bytes()
