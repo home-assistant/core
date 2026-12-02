@@ -290,6 +290,9 @@
     "cannot_connect": {
       "message": "[%key:common::config_flow::error::cannot_connect%]"
     },
+    "cook_mode_change_while_cooking": {
+      "message": "The cook mode cannot be changed while the oven is cooking. Stop the current cook first."
+    },
     "invalid_auth": {
       "message": "[%key:common::config_flow::error::invalid_auth%]"
     },

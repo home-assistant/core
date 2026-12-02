@@ -33,7 +33,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import (
     AIR_PURIFIER_JP_SERVICE_INFO,
@@ -66,7 +65,6 @@ from . import (
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_sensors(hass: HomeAssistant) -> None:
     """Test setting up creates the sensors."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOHAND_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -106,7 +104,6 @@ async def test_sensors(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_co2_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the co2 sensor for a WoTHPc."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -152,7 +149,6 @@ async def test_co2_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_relay_switch_1pm_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the relay switch 1PM sensor."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WORELAY_SWITCH_1PM_SERVICE_INFO)
 
     with patch(
@@ -226,7 +222,6 @@ async def test_relay_switch_1pm_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_leak_sensor(hass: HomeAssistant) -> None:
     """Test setting up the leak detector."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, LEAK_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -268,7 +263,6 @@ async def test_leak_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_remote(hass: HomeAssistant) -> None:
     """Test setting up the remote sensor."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, REMOTE_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -307,7 +301,6 @@ async def test_remote(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_universal_remote_sensor(hass: HomeAssistant) -> None:
     """Test setting up the Universal Remote battery sensor and charging binary sensor."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, UNIVERSAL_REMOTE_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -352,7 +345,6 @@ async def test_universal_remote_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_hub2_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the sensor for WoHub2."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOHUB2_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -409,7 +401,6 @@ async def test_hub2_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_hubmini_matter_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the sensor for HubMini Matter."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, HUBMINI_MATTER_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -455,7 +446,6 @@ async def test_hubmini_matter_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_fan_sensors(hass: HomeAssistant) -> None:
     """Test setting up creates the sensors."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, CIRCULATOR_FAN_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -499,7 +489,6 @@ async def test_fan_sensors(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_hub3_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the sensor for Hub3."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, HUB3_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -558,7 +547,6 @@ async def test_hub3_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_hub4_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the sensor for Hub4."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, HUB4_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -615,7 +603,6 @@ async def test_hub4_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_evaporative_humidifier_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the sensor for evaporative humidifier."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, EVAPORATIVE_HUMIDIFIER_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -682,7 +669,6 @@ async def test_plug_mini_eu_sensor(
     hass: HomeAssistant, sensor_type: str, service_info: BluetoothServiceInfoBleak
 ) -> None:
     """Test setting up creates the plug mini sensor."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, service_info)
 
     with patch(
@@ -756,7 +742,6 @@ async def test_plug_mini_eu_sensor(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_relay_switch_2pm_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the relay switch 2PM sensor."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, RELAY_SWITCH_2PM_SERVICE_INFO)
 
     with patch(
@@ -866,7 +851,6 @@ async def test_relay_switch_2pm_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_climate_panel_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the sensor for Climate Panel."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, CLIMATE_PANEL_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -929,7 +913,6 @@ async def test_climate_panel_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_presence_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the sensors for Presence Sensor."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, PRESENCE_SENSOR_SERVICE_INFO)
 
     entry = MockConfigEntry(
@@ -986,7 +969,6 @@ async def test_presence_sensor(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_presence_sensor_without_battery(hass: HomeAssistant) -> None:
     """Test setting up creates the sensors for Presence Sensor without battery."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, PRESENCE_SENSOR_SERVICE_INFO)
 
     with patch(
@@ -1073,7 +1055,6 @@ async def test_presence_sensor_battery_range_mapping(
     expected_state: str,
 ) -> None:
     """Test battery_range value mapping covers all four states."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, PRESENCE_SENSOR_SERVICE_INFO)
 
     with patch(
@@ -1166,7 +1147,6 @@ async def test_keypad_vision_sensor(
     trigger_sensors: dict[str, str],
 ) -> None:
     """Test setting up creates the sensors for Keypad Vision (Pro)."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, adv_info)
 
     entry = MockConfigEntry(
@@ -1261,7 +1241,6 @@ async def test_keypad_vision_sensor(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_air_purifier_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the air purifier sensor."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, AIR_PURIFIER_TABLE_US_SERVICE_INFO)
 
     with patch(
@@ -1403,7 +1382,6 @@ async def test_air_purifier_pm25_sensor_unknown_before_first_poll(
     device model capability so it is always present; if the initial poll fails
     the entity state is STATE_UNKNOWN until a successful poll populates the value.
     """
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, AIR_PURIFIER_TABLE_US_SERVICE_INFO)
 
     with patch(
@@ -1442,7 +1420,6 @@ async def test_air_purifier_pm25_sensor_unknown_before_first_poll(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_weather_station_sensor(hass: HomeAssistant) -> None:
     """Test setting up creates the sensors for Weather Station."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WEATHER_STATION_SERVICE_INFO)
 
     entry = MockConfigEntry(

@@ -49,6 +49,7 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
     TargetKey,
     UnitOfTemperature,
@@ -605,6 +606,7 @@ async def test_set_fan_mode_no_command_when_off(
     assert state.attributes["fan_mode"] == FAN_HIGH
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
@@ -636,6 +638,8 @@ async def test_receiver_updates_state_on_cool_signal(
     assert state.state == HVACMode.COOL
     assert state.attributes["fan_mode"] == expected_fan_mode
     assert float(state.attributes["temperature"]) == 24.0
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -750,6 +754,7 @@ async def test_receiver_off_signal_records_the_mode_it_carries(
     )
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_off_signal_in_unconfigured_mode_keeps_the_last_active_mode(
@@ -783,6 +788,8 @@ async def test_receiver_off_signal_in_unconfigured_mode_keeps_the_last_active_mo
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
@@ -916,6 +923,7 @@ async def test_last_active_mode_restored_from_unavailable_state(
     )
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_ignores_unconfigured_hvac_mode(
@@ -936,6 +944,8 @@ async def test_receiver_ignores_unconfigured_hvac_mode(
     assert state is not None
     assert state.state == HVACMode.OFF
     assert state.attributes["fan_mode"] == FAN_AUTO
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -1146,6 +1156,8 @@ async def test_receiver_ignores_non_gree_ac_signal(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("init_integration")

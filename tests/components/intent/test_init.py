@@ -17,7 +17,7 @@ from homeassistant.components.cover import (
 )
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import DOMAIN
-from homeassistant.components.lock import SERVICE_LOCK, SERVICE_UNLOCK
+from homeassistant.components.lock import LockService
 from homeassistant.components.valve import (
     DOMAIN as VALVE_DOMAIN,
     SERVICE_CLOSE_VALVE,
@@ -388,8 +388,8 @@ async def test_turn_on_off_intent_lock(
     lock = entity_registry.async_get_or_create("lock", "test", "lock_uid")
 
     hass.states.async_set(lock.entity_id, "locked")
-    unlock_calls = async_mock_service(hass, "lock", SERVICE_UNLOCK)
-    lock_calls = async_mock_service(hass, "lock", SERVICE_LOCK)
+    unlock_calls = async_mock_service(hass, "lock", LockService.UNLOCK)
+    lock_calls = async_mock_service(hass, "lock", LockService.LOCK)
 
     await intent.async_handle(
         hass, "test", "HassTurnOn", {"name": {"value": lock.entity_id}}
@@ -398,7 +398,7 @@ async def test_turn_on_off_intent_lock(
     assert len(lock_calls) == 1
     call = lock_calls[0]
     assert call.domain == "lock"
-    assert call.service == SERVICE_LOCK
+    assert call.service == LockService.LOCK
     assert call.data == {"entity_id": lock.entity_id}
 
     await intent.async_handle(
@@ -408,7 +408,7 @@ async def test_turn_on_off_intent_lock(
     assert len(unlock_calls) == 1
     call = unlock_calls[0]
     assert call.domain == "lock"
-    assert call.service == SERVICE_UNLOCK
+    assert call.service == LockService.UNLOCK
     assert call.data == {"entity_id": lock.entity_id}
 
 
@@ -703,6 +703,23 @@ async def test_get_state_intent(
                 "domain": {"value": "light"},
             },
         )
+
+
+async def test_get_state_intent_empty_domain_list(hass: HomeAssistant) -> None:
+    """Test that an empty domain list in HassGetState means no domain filter."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    hass.states.async_set("switch.bedroom", "off")
+
+    result = await intent.async_handle(
+        hass,
+        "test",
+        "HassGetState",
+        {"name": {"value": "bedroom"}, "domain": {"value": []}},
+    )
+
+    assert result.response_type is intent.IntentResponseType.QUERY_ANSWER
+    assert [s.entity_id for s in result.matched_states] == ["switch.bedroom"]
 
 
 async def test_set_position_intent_unsupported_domain(hass: HomeAssistant) -> None:

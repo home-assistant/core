@@ -77,6 +77,7 @@ from .repairs import (
 )
 from .services import async_setup_services
 from .utils import (
+    async_migrate_rpc_ircode_unique_ids,
     async_migrate_rpc_sensor_description_unique_ids,
     async_migrate_rpc_virtual_components_unique_ids,
     get_coap_context,
@@ -388,6 +389,11 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
             hass,
             entry.entry_id,
             partial(async_migrate_rpc_virtual_components_unique_ids, device.config),
+        )
+        await er.async_migrate_entries(
+            hass,
+            entry.entry_id,
+            partial(async_migrate_rpc_ircode_unique_ids, device.status),
         )
 
         runtime_data.rpc = ShellyRpcCoordinator(hass, entry, device)
