@@ -251,9 +251,13 @@ safe-outputs:
                 core.warning(`Truncating the body from ${body.length} characters`);
                 body = `${body.slice(0, MAX_BODY_LENGTH)}\n\n(truncated)`;
               }
+              // Tags inside code are text: blanked, at the same length, before any
+              // tags are counted.
+              const tags = (text) => text.replace(/```[\s\S]*?```|`[^`\n]*`/g, (code) => " ".repeat(code.length));
               // An unclosed block would swallow what follows it.
               const closed = (text) => {
-                const unclosed = (text.match(/<details/g) ?? []).length - (text.match(/<\/details>/g) ?? []).length;
+                const unclosed =
+                  (tags(text).match(/<details/g) ?? []).length - (tags(text).match(/<\/details>/g) ?? []).length;
                 return text + "\n\n</details>".repeat(Math.max(unclosed, 0));
               };
               // The translation is the reporter's own text, which the checks skip.
@@ -264,7 +268,7 @@ safe-outputs:
               if (start >= 0) {
                 let depth = 0;
                 let end = body.length;
-                for (const tag of body.slice(start).matchAll(/<(\/?)details[^>]*>/g)) {
+                for (const tag of tags(body.slice(start)).matchAll(/<(\/?)details[^>]*>/g)) {
                   depth += tag[1] ? -1 : 1;
                   if (depth === 0) {
                     end = start + tag.index + tag[0].length;
@@ -713,13 +717,15 @@ integration's repository in this order:
 Name a repository only when it is on `github.com` and
 `gh api "repos/<owner>/<repo>/contents/custom_components/<domain>/manifest.json" -H "Accept: application/vnd.github.raw"`
 (or `manifest.json` in the root, where some repositories keep the
-integration) returned a manifest whose `domain` is `<domain>`. Read nothing
-else from that repository, and link its issues:
+integration) returned a manifest whose `domain` is `<domain>`, and
+`gh api "repos/<owner>/<repo>" --jq '.archived or (.has_issues | not)'`
+returned `false`: an archived repository, or one without issues, takes no
+reports. Read nothing else from that repository, and link its issues:
 `https://github.com/<owner>/<repo>/issues`. A comment that links any other
 repository is not posted.
 
-In every other case, such as an issue tracker on another site or in a
-repository without the manifest, use the link
+In every other case, such as an issue tracker on another site, an archived
+repository or one without the manifest, use the link
 `https://my.home-assistant.io/redirect/integration/?domain=<domain>`, which
 opens the integration's page in the reporter's own Home Assistant.
 
@@ -1002,7 +1008,7 @@ Template D, custom integration:
 This looks like a problem with the custom integration `<domain>`, which is not part of Home Assistant Core: <one sentence of evidence, such as where the traceback ends>. Its author is the one who can fix it.
 
 <Repository found: Please report it at [<owner>/<repo>](https://github.com/<owner>/<repo>/issues).>
-<No repository to name: To find where to report it, open [the integration's page](https://my.home-assistant.io/redirect/integration/?domain=<domain>) in your Home Assistant, open the ⋮ menu, and choose **Known issues**.>
+<No repository to name: To find where to report it, open [the integration's page](https://my.home-assistant.io/redirect/integration/?domain=<domain>) in your Home Assistant, open the ⋮ menu, and choose **Known issues**. If the menu has no such entry, look for the integration's repository in HACS.>
 <Neither: Please report it to the integration's author, for example through the repository linked in HACS.>
 <A custom copy replaces the built-in integration: You run a custom copy of `<domain>` that replaces the one built into Home Assistant. Remove the `custom_components/<domain>/` folder, restart, and reply here if the problem remains with the built-in integration.>
 
