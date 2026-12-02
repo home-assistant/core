@@ -978,7 +978,15 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
                 if not self.sleep_period and is_rpc_ble_scanner_supported(
                     self.config_entry
                 ):
-                    await async_stop_scanner(self.device)
+                    try:
+                        await async_stop_scanner(self.device)
+                    except RpcCallError as err:
+                        # The device rejects calls while it is rebooting
+                        LOGGER.debug(
+                            "Error stopping BLE scanner for device %s: %s",
+                            self.name,
+                            err,
+                        )
                 await super().shutdown()
             except InvalidAuthError:
                 self.config_entry.async_start_reauth(self.hass)
