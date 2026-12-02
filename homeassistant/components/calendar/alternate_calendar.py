@@ -80,9 +80,15 @@ def async_register_alternate_calendar(
         raise ValueError(f"Alternate calendar {calendar_id} is already registered")
     registry.providers[calendar_id] = provider
     registry.async_notify()
+    active = True
 
     @callback
     def unregister() -> None:
+        nonlocal active
+        # A later registration, even of the same instance, has its own callback
+        if not active:
+            return
+        active = False
         if registry.providers.get(calendar_id) is not provider:
             return
         del registry.providers[calendar_id]

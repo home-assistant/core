@@ -98,10 +98,19 @@ async def test_register_duplicate_raises(hass: HomeAssistant) -> None:
         async_register_alternate_calendar(hass, MockProvider("hijri", "Other"))
 
 
-async def test_stale_unregister_is_noop(hass: HomeAssistant) -> None:
-    """Test an old unregister callback does not remove a newer provider."""
+@pytest.mark.parametrize(
+    "reuse_instance",
+    [
+        pytest.param(False, id="new_instance"),
+        pytest.param(True, id="same_instance"),
+    ],
+)
+async def test_stale_unregister_is_noop(
+    hass: HomeAssistant, reuse_instance: bool
+) -> None:
+    """Test an old unregister callback does not remove a newer registration."""
     first = MockProvider("hijri", "Hijri")
-    second = MockProvider("hijri", "Hijri")
+    second = first if reuse_instance else MockProvider("hijri", "Hijri")
     unregister_first = async_register_alternate_calendar(hass, first)
     unregister_first()
     async_register_alternate_calendar(hass, second)
