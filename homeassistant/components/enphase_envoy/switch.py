@@ -10,13 +10,15 @@ from pyenphase.models.dry_contacts import DryContactStatus
 from pyenphase.models.tariff import EnvoyStorageSettings
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import EnphaseConfigEntry, EnphaseUpdateCoordinator
-from .entity import EnvoyBaseEntity, exception_handler
+from .entity import EnvoyBaseEntity, EnvoyGeneratorConfigEntity, exception_handler
 
 PARALLEL_UPDATES = 1
 
@@ -72,6 +74,12 @@ CHARGE_FROM_GRID_SWITCH = EnvoyStorageSettingsSwitchEntityDescription(
     turn_off_fn=lambda envoy: envoy.disable_charge_from_grid(),
 )
 
+GENERATOR_CHARGE_SWITCH = SwitchEntityDescription(
+    key="generator_charge_from_generator",
+    translation_key="generator_charge_from_generator",
+    entity_category=EntityCategory.CONFIG,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -109,6 +117,11 @@ async def async_setup_entry(
             )
         )
 
+    if envoy_data.generator_config:
+        entities.append(
+            EnvoyGeneratorChargeSwitchEntity(coordinator, GENERATOR_CHARGE_SWITCH)
+        )
+
     async_add_entities(entities)
 
 
@@ -135,7 +148,11 @@ class EnvoyEnpowerSwitchEntity(EnvoyBaseEntity, SwitchEntity):
             model="Enpower",
             name=f"Enpower {self._serial_number}",
             sw_version=str(enpower.firmware_version),
-            via_device=(DOMAIN, self.envoy_serial_num),
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (DOMAIN, self.envoy_serial_num),
+                config_entry_id=coordinator.config_entry.entry_id,
+            ),
             serial_number=self._serial_number,
         )
 
@@ -189,7 +206,11 @@ class EnvoyDryContactSwitchEntity(EnvoyBaseEntity, SwitchEntity):
             model="Dry contact relay",
             name=relay.load_name,
             sw_version=str(enpower.firmware_version),
-            via_device=(DOMAIN, enpower.serial_number),
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (DOMAIN, enpower.serial_number),
+                config_entry_id=coordinator.config_entry.entry_id,
+            ),
         )
 
     @property
@@ -239,7 +260,11 @@ class EnvoyStorageSettingsSwitchEntity(EnvoyBaseEntity, SwitchEntity):
                 model="Enpower",
                 name=f"Enpower {self._serial_number}",
                 sw_version=str(enpower.firmware_version),
-                via_device=(DOMAIN, self.envoy_serial_num),
+                via_device_id=dr.async_get_device_id_by_identifier(
+                    coordinator.hass,
+                    (DOMAIN, self.envoy_serial_num),
+                    config_entry_id=coordinator.config_entry.entry_id,
+                ),
                 serial_number=self._serial_number,
             )
         else:
@@ -275,4 +300,41 @@ class EnvoyStorageSettingsSwitchEntity(EnvoyBaseEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the storage switch."""
         await self.entity_description.turn_off_fn(self.envoy)
+        await self.coordinator.async_request_refresh()
+
+
+class EnvoyGeneratorChargeSwitchEntity(EnvoyGeneratorConfigEntity, SwitchEntity):
+    """Representation of the charge batteries from generator switch entity."""
+
+    def __init__(
+        self,
+        coordinator: EnphaseUpdateCoordinator,
+        description: SwitchEntityDescription,
+    ) -> None:
+        """Initialize the charge from generator switch entity."""
+        super().__init__(coordinator, description)
+        self.envoy = coordinator.envoy
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return whether charging the batteries from the generator is allowed."""
+        return (
+            None
+            if self.data.generator_config is None
+            else self.data.generator_config.charge_from_generator
+        )
+
+    @exception_handler
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Allow charging the batteries from the generator."""
+        await self.envoy.set_generator_charge_from_generator(True, True)
+        await self.coordinator.async_request_refresh()
+
+    @exception_handler
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disallow charging the batteries from the generator."""
+        await self.envoy.set_generator_charge_from_generator(False, True)
         await self.coordinator.async_request_refresh()

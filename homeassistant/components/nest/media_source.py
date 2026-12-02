@@ -18,7 +18,7 @@ https://developers.google.com/nest/device-access/api/camera#handle_camera_events
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-import datetime
+import datetime as dt
 import logging
 import os
 import pathlib
@@ -77,7 +77,7 @@ MEDIA_CACHE_PATH = "event_media"
 DISK_READ_LRU_MAX_SIZE = 32
 
 # Remove orphaned media files that are older than this age
-ORPHANED_MEDIA_AGE_CUTOFF = datetime.timedelta(days=7)
+ORPHANED_MEDIA_AGE_CUTOFF = dt.timedelta(days=7)
 
 
 async def async_get_media_event_store(
@@ -153,10 +153,12 @@ class NestEventMediaStore(EventMediaStore):
         self._data: dict[str, Any] | None = None
         self._devices: Mapping[str, str] | None = {}
         # Invoke garbage collection for orphaned files one per
-        async_track_time_interval(
-            hass,
-            self.async_remove_orphaned_media,
-            datetime.timedelta(days=1),
+        config_entry.async_on_unload(
+            async_track_time_interval(
+                hass,
+                self.async_remove_orphaned_media,
+                dt.timedelta(days=1),
+            )
         )
 
     @override
@@ -293,7 +295,7 @@ class NestEventMediaStore(EventMediaStore):
                 devices[device.name] = device_entry.id
         return devices
 
-    async def async_remove_orphaned_media(self, now: datetime.datetime) -> None:
+    async def async_remove_orphaned_media(self, now: dt.datetime) -> None:
         """Remove orphaned media files not referenced by active event data.
 
         The event media store handles garbage collection, but
@@ -349,11 +351,7 @@ class NestEventMediaStore(EventMediaStore):
             if (device_events := event_data.get(nest_device_id, {})) is None:
                 continue
             valid_device_timestamps[device_id] = {
-                int(
-                    datetime.datetime.fromisoformat(
-                        camera_event["timestamp"]
-                    ).timestamp()
-                )
+                int(dt.datetime.fromisoformat(camera_event["timestamp"]).timestamp())
                 for events in device_events
                 for camera_event in events["events"].values()
             }
@@ -610,7 +608,8 @@ def _browse_clip_preview(
         domain=DOMAIN,
         identifier=event_id.identifier,
         media_class=MediaClass.IMAGE,
-        media_content_type=MediaType.IMAGE,
+        # Media pickers filter on MIME types, such as image/*.
+        media_content_type=EventImageType.CLIP_PREVIEW.content_type,
         title=CLIP_TITLE_FORMAT.format(
             event_name=", ".join(types),
             event_time=dt_util.as_local(event.timestamp).strftime(DATE_STR_FORMAT),
@@ -632,7 +631,7 @@ def _browse_image_event(
         domain=DOMAIN,
         identifier=event_id.identifier,
         media_class=MediaClass.IMAGE,
-        media_content_type=MediaType.IMAGE,
+        media_content_type=EventImageType.IMAGE.content_type,
         title=CLIP_TITLE_FORMAT.format(
             event_name=MEDIA_SOURCE_EVENT_TITLE_MAP.get(event.event_type, "Event"),
             event_time=dt_util.as_local(event.timestamp).strftime(DATE_STR_FORMAT),

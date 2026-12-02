@@ -1,8 +1,8 @@
 """Tests for switch platform."""
 
 from flux_led.const import MODE_MUSIC
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components import flux_led
 from homeassistant.components.flux_led.const import (
     CONF_REMOTE_ACCESS_ENABLED,
     CONF_REMOTE_ACCESS_HOST,
@@ -19,7 +19,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import (
     DEFAULT_ENTRY_TITLE,
@@ -33,8 +32,6 @@ from . import (
     async_mock_device_turn_on,
 )
 
-from tests.common import MockConfigEntry
-
 
 async def test_switch_on_off(hass: HomeAssistant) -> None:
     """Test a smart plug."""
@@ -46,7 +43,7 @@ async def test_switch_on_off(hass: HomeAssistant) -> None:
     config_entry.add_to_hass(hass)
     switch = _mocked_switch()
     with _patch_discovery(), _patch_wifibulb(device=switch):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff"
@@ -90,7 +87,7 @@ async def test_remote_access_unique_id(
     config_entry.add_to_hass(hass)
     bulb = _mocked_bulb()
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff_remote_access"
@@ -116,7 +113,7 @@ async def test_effects_speed_unique_id_no_discovery(
     config_entry.add_to_hass(hass)
     bulb = _mocked_bulb()
     with _patch_discovery(no_device=True), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff_remote_access"
@@ -142,7 +139,7 @@ async def test_remote_access_on_off(hass: HomeAssistant) -> None:
     config_entry.add_to_hass(hass)
     bulb = _mocked_bulb()
     with _patch_discovery(), _patch_wifibulb(bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff_remote_access"
@@ -178,7 +175,7 @@ async def test_music_mode_switch(hass: HomeAssistant) -> None:
     bulb.raw_state = bulb.raw_state._replace(model_num=0xA3)  # has music mode
     bulb.microphone = True
     with _patch_discovery(), _patch_wifibulb(device=bulb):
-        await async_setup_component(hass, flux_led.DOMAIN, {flux_led.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     entity_id = "switch.bulb_rgbcw_ddeeff_music"

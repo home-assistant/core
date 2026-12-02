@@ -4,17 +4,14 @@ from typing import Any, override
 
 from iglo import Lamp
 from iglo.lamp import MODE_WHITE
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -28,9 +25,9 @@ DEFAULT_PORT = 8080
 
 PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_HOST): cv.string,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
+        probatio.Required(CONF_HOST): cv.string,
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
     }
 )
 
@@ -129,22 +126,22 @@ class IGloLamp(LightEntity):
         """Turn the light on."""
         if not self.is_on:
             self._lamp.switch(True)
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = int((kwargs[ATTR_BRIGHTNESS] / 255.0) * 200.0)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = int((kwargs[LightServiceArgument.BRIGHTNESS] / 255.0) * 200.0)
             self._lamp.brightness(brightness)
             return
 
-        if ATTR_HS_COLOR in kwargs:
-            rgb = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
+        if LightServiceArgument.HS_COLOR in kwargs:
+            rgb = color_util.color_hs_to_RGB(*kwargs[LightServiceArgument.HS_COLOR])
             self._lamp.rgb(*rgb)
             return
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            self._lamp.white(kwargs[ATTR_COLOR_TEMP_KELVIN])
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            self._lamp.white(kwargs[LightServiceArgument.COLOR_TEMP_KELVIN])
             return
 
-        if ATTR_EFFECT in kwargs:
-            effect = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            effect = kwargs[LightServiceArgument.EFFECT]
             self._lamp.effect(effect)
             return
 

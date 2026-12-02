@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from switchbot_api import (
     AirPurifierCommands,
+    AirPurifierModeV2,
     BatteryCirculatorFanCommands,
     BatteryCirculatorFanMode,
     CommonCommands,
@@ -18,7 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SwitchbotCloudConfigEntry
-from .const import AFTER_COMMAND_REFRESH, AirPurifierMode
+from .const import AFTER_COMMAND_REFRESH
 from .entity import SwitchBotCloudEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,15 +96,24 @@ class SwitchBotCloudFan(SwitchBotCloudEntity, FanEntity):
         **kwargs: Any,
     ) -> None:
         """Turn on the fan."""
+        if percentage == 0:
+            await self.async_turn_off()
+            return
+        if percentage and preset_mode is None:
+            preset_mode = BatteryCirculatorFanMode.DIRECT.value
+        preset_mode = (
+            preset_mode or self.preset_mode or BatteryCirculatorFanMode.DIRECT.value
+        )
+        percentage = percentage or self.percentage
         await self.send_api_command(CommonCommands.ON)
         await self.send_api_command(
             command=BatteryCirculatorFanCommands.SET_WIND_MODE,
-            parameters=str(self.preset_mode),
+            parameters=preset_mode,
         )
-        if self.preset_mode == BatteryCirculatorFanMode.DIRECT.value:
+        if preset_mode == BatteryCirculatorFanMode.DIRECT.value and percentage:
             await self.send_api_command(
                 command=BatteryCirculatorFanCommands.SET_WIND_SPEED,
-                parameters=str(self.percentage),
+                parameters=percentage,
             )
         await asyncio.sleep(AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
@@ -118,9 +128,12 @@ class SwitchBotCloudFan(SwitchBotCloudEntity, FanEntity):
     @override
     async def async_set_percentage(self, percentage: int) -> None:
         """Set the speed of the fan, as a percentage."""
+        if percentage == 0:
+            await self.async_turn_off()
+            return
         await self.send_api_command(
             command=BatteryCirculatorFanCommands.SET_WIND_SPEED,
-            parameters=str(percentage),
+            parameters=percentage,
         )
         await asyncio.sleep(AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
@@ -136,6 +149,11 @@ class SwitchBotCloudFan(SwitchBotCloudEntity, FanEntity):
         await self.coordinator.async_request_refresh()
 
 
+_AIR_PURIFIER_PRESET_MODES = {
+    mode.value: mode.name.lower() for mode in AirPurifierModeV2
+}
+
+
 class SwitchBotAirPurifierEntity(SwitchBotCloudEntity, FanEntity):
     """Representation of a Switchbot air purifier."""
 
@@ -145,7 +163,7 @@ class SwitchBotAirPurifierEntity(SwitchBotCloudEntity, FanEntity):
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.TURN_ON
     )
-    _attr_preset_modes = AirPurifierMode.get_modes()
+    _attr_preset_modes = AirPurifierModeV2.get_modes()
     _attr_translation_key = "air_purifier"
     _attr_name = None
     _attr_is_on: bool | None = None
@@ -163,9 +181,9 @@ class SwitchBotAirPurifierEntity(SwitchBotCloudEntity, FanEntity):
             return
 
         self._attr_is_on = self.coordinator.data.get("power") == STATE_ON.upper()
-        mode = self.coordinator.data.get("mode")
-        self._attr_preset_mode = (
-            AirPurifierMode(mode).name.lower() if mode is not None else None
+        # An unplugged purifier reports a mode of its own that is none of these
+        self._attr_preset_mode = _AIR_PURIFIER_PRESET_MODES.get(
+            self.coordinator.data.get("mode")
         )
 
     @override
@@ -179,7 +197,7 @@ class SwitchBotAirPurifierEntity(SwitchBotCloudEntity, FanEntity):
         )
         await self.send_api_command(
             AirPurifierCommands.SET_MODE,
-            parameters={"mode": AirPurifierMode[preset_mode.upper()].value},
+            parameters={"mode": AirPurifierModeV2[preset_mode.upper()].value},
         )
         await asyncio.sleep(AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()

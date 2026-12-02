@@ -12,12 +12,18 @@ from pyenphase.models.tariff import EnvoyStorageMode, EnvoyStorageSettings
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import ACB_SLEEP_SOC_BANDS, DOMAIN
 from .coordinator import EnphaseConfigEntry, EnphaseUpdateCoordinator
-from .entity import EnvoyACBAggregateControlEntity, EnvoyBaseEntity, exception_handler
+from .entity import (
+    EnvoyACBAggregateControlEntity,
+    EnvoyBaseEntity,
+    EnvoyGeneratorScheduleEntity,
+    exception_handler,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -133,6 +139,19 @@ ACB_SLEEP_SOC_ENTITY = SelectEntityDescription(
 )
 
 
+# The Envoy reports and accepts the capitalized short day name, but the
+# library normalizes the day it is given, so the lowercase option can be
+# passed straight through.
+GENERATOR_EXERCISE_DAY_OPTIONS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+GENERATOR_EXERCISE_DAY_ENTITY = SelectEntityDescription(
+    key="generator_exercise_day",
+    translation_key="generator_exercise_day",
+    options=GENERATOR_EXERCISE_DAY_OPTIONS,
+    entity_category=EntityCategory.CONFIG,
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: EnphaseConfigEntry,
@@ -159,6 +178,13 @@ async def async_setup_entry(
         )
     if envoy_data.acb_inventory:
         entities.append(EnvoyACBSleepSocSelectEntity(coordinator, ACB_SLEEP_SOC_ENTITY))
+    if envoy_data.generator_schedule:
+        entities.append(
+            EnvoyGeneratorExerciseDaySelectEntity(
+                coordinator, GENERATOR_EXERCISE_DAY_ENTITY
+            )
+        )
+
     async_add_entities(entities)
 
 
@@ -187,7 +213,11 @@ class EnvoyRelaySelectEntity(EnvoyBaseEntity, SelectEntity):
             model="Dry contact relay",
             name=self.relay.load_name,
             sw_version=str(enpower.firmware_version),
-            via_device=(DOMAIN, serial_number),
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (DOMAIN, serial_number),
+                config_entry_id=coordinator.config_entry.entry_id,
+            ),
         )
 
     @property
@@ -232,7 +262,11 @@ class EnvoyStorageSettingsSelectEntity(EnvoyBaseEntity, SelectEntity):
                 model="Enpower",
                 name=f"Enpower {self._serial_number}",
                 sw_version=str(enpower.firmware_version),
-                via_device=(DOMAIN, self.envoy_serial_num),
+                via_device_id=dr.async_get_device_id_by_identifier(
+                    coordinator.hass,
+                    (DOMAIN, self.envoy_serial_num),
+                    config_entry_id=coordinator.config_entry.entry_id,
+                ),
                 serial_number=self._serial_number,
             )
         else:
@@ -278,3 +312,37 @@ class EnvoyACBSleepSocSelectEntity(EnvoyACBAggregateControlEntity, SelectEntity)
         """Store the selected ACB sleep SOC band."""
         self.coordinator.acb_sleep_soc_band = option
         self.async_write_ha_state()
+
+
+class EnvoyGeneratorExerciseDaySelectEntity(EnvoyGeneratorScheduleEntity, SelectEntity):
+    """Representation of the standby generator exercise day select entity."""
+
+    def __init__(
+        self,
+        coordinator: EnphaseUpdateCoordinator,
+        description: SelectEntityDescription,
+    ) -> None:
+        """Initialize the generator exercise day select entity."""
+        super().__init__(coordinator, description)
+        self.envoy = coordinator.envoy
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the day of the week the generator exercise runs on."""
+        return (
+            None
+            if self.data.generator_schedule is None
+            else self.data.generator_schedule.exercise_day.lower()
+        )
+
+    @exception_handler
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Update the exercise day, keeping the rest of the schedule."""
+        async with self.coordinator.generator_schedule_semaphore:
+            # serialize between time, number and select platforms
+            await self.envoy.update_generator_schedule(
+                {"exercise_day": option}, refresh=True
+            )
+            await self.coordinator.async_request_refresh()

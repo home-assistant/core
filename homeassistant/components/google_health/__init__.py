@@ -10,10 +10,9 @@ from google_health_api.const import HealthApiScope
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import aiohttp_client
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import aiohttp_client, device_registry as dr
 from homeassistant.helpers.config_entry_oauth2_flow import (
-    ImplementationUnavailableError,
     OAuth2Session,
     async_get_config_entry_implementation,
 )
@@ -25,6 +24,7 @@ from .coordinator import (
     GoogleHealthBodyCoordinator,
     GoogleHealthDataUpdateCoordinator,
     GoogleHealthDeviceCoordinator,
+    GoogleHealthHeartRateCoordinator,
     GoogleHealthNutritionCoordinator,
     GoogleHealthSleepCoordinator,
 )
@@ -39,6 +39,7 @@ class GoogleHealthData:
     activity_coordinator: GoogleHealthActivityCoordinator | None = None
     body_coordinator: GoogleHealthBodyCoordinator | None = None
     device_coordinator: GoogleHealthDeviceCoordinator | None = None
+    heart_rate_coordinator: GoogleHealthHeartRateCoordinator | None = None
     nutrition_coordinator: GoogleHealthNutritionCoordinator | None = None
     sleep_coordinator: GoogleHealthSleepCoordinator | None = None
 
@@ -48,15 +49,9 @@ type GoogleHealthConfigEntry = ConfigEntry[GoogleHealthData]
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: GoogleHealthConfigEntry
-) -> bool:
+) -> None:
     """Set up Google Health from a config entry."""
-    try:
-        implementation = await async_get_config_entry_implementation(hass, entry)
-    except ImplementationUnavailableError as err:
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="oauth_error",
-        ) from err
+    implementation = await async_get_config_entry_implementation(hass, entry)
 
     session = OAuth2Session(hass, entry, implementation)
 
@@ -85,6 +80,13 @@ async def async_setup_entry(
         body_coordinator = GoogleHealthBodyCoordinator(hass, entry, api_client)
         coordinators.append(body_coordinator)
 
+    heart_rate_coordinator = None
+    if all(scope in scopes for scope in api_client.heart_rate.required_read_scopes):
+        heart_rate_coordinator = GoogleHealthHeartRateCoordinator(
+            hass, entry, api_client
+        )
+        coordinators.append(heart_rate_coordinator)
+
     sleep_coordinator = None
     if all(scope in scopes for scope in api_client.sleep.required_read_scopes):
         sleep_coordinator = GoogleHealthSleepCoordinator(hass, entry, api_client)
@@ -111,17 +113,27 @@ async def async_setup_entry(
         activity_coordinator=activity_coordinator,
         body_coordinator=body_coordinator,
         device_coordinator=device_coordinator,
+        heart_rate_coordinator=heart_rate_coordinator,
         nutrition_coordinator=nutrition_coordinator,
         sleep_coordinator=sleep_coordinator,
     )
 
-    await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
+    # Register the account device up front so the per-device sensors can resolve
+    # it as their via_device parent even when only the device scope is granted
+    # (the account-level sensors that would otherwise create it are gated on
+    # different scopes).
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        manufacturer="Google",
+        entry_type=dr.DeviceEntryType.SERVICE,
+    )
 
-    return True
+    await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: GoogleHealthConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, _PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, _PLATFORMS)

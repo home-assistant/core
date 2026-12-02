@@ -7,6 +7,11 @@ from unittest.mock import AsyncMock, patch
 from fluss_api import FlussApiClientError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
@@ -20,6 +25,7 @@ from homeassistant.const import (
     STATE_CLOSED,
     STATE_OPEN,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -28,8 +34,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 ENTITY_ID_1 = "cover.device_1"
 DEVICE_ID_1 = "2a303030sdj1"
@@ -103,7 +107,7 @@ async def test_cover_unavailable_on_status_error(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A failed per-device status fetch fails the refresh and marks the cover unavailable."""
+    """A failed status fetch leaves the cover unavailable but the button usable."""
     mock_api_client.async_get_device_status.return_value = {
         "status": {"internetConnected": True, "openCloseStatus": "Closed"}
     }
@@ -116,6 +120,7 @@ async def test_cover_unavailable_on_status_error(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(ENTITY_ID_1).state == STATE_UNAVAILABLE
+    assert hass.states.get("button.device_1").state == STATE_UNKNOWN
     assert entity_registry.async_get(ENTITY_ID_1) is not None
 
 

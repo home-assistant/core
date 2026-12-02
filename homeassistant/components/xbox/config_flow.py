@@ -4,14 +4,13 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
+import probatio
 from pythonxbox.api.client import XboxLiveClient
 from pythonxbox.authentication.manager import AuthenticationManager
 from pythonxbox.authentication.models import OAuth2TokenResponse
-import voluptuous as vol
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -56,7 +55,7 @@ class OAuth2FlowHandler(
     @callback
     @override
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: XboxConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this integration."""
         return {"friend": FriendSubentryFlowHandler}
@@ -88,7 +87,12 @@ class OAuth2FlowHandler(
                 description_placeholders={"gamertag": me.people[0].gamertag}
             )
 
-            return self.async_update_and_abort(self._get_reauth_entry(), data=data)
+            reauth_entry = self._get_reauth_entry()
+            result = self.async_update_and_abort(reauth_entry, data=data)
+
+            self.hass.config_entries.async_schedule_reload(reauth_entry.entry_id)
+
+            return result
 
         self._abort_if_unique_id_configured()
 
@@ -162,9 +166,9 @@ class FriendSubentryFlowHandler(ConfigSubentryFlow):
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(
+                probatio.Schema(
                     {
-                        vol.Required(CONF_XUID): SelectSelector(
+                        probatio.Required(CONF_XUID): SelectSelector(
                             SelectSelectorConfig(options=options)
                         )
                     }

@@ -18,14 +18,13 @@ import logging
 import pizone
 
 from homeassistant import config_entries
-from homeassistant.const import CONF_EXCLUDE, CONF_HOST, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, async_noop, callback
 from homeassistant.helpers import aiohttp_client, discovery_flow
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DATA_CONFIG, DISCOVERY_IDLE_SECONDS, DISCOVERY_SCAN_INTERVAL, DOMAIN
+from .const import DISCOVERY_IDLE_SECONDS, DISCOVERY_SCAN_INTERVAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,23 +59,11 @@ class DiscoveryServiceState:
 DATA_DISCOVERY_SERVICE: HassKey[DiscoveryServiceState] = HassKey("izone_discovery")
 
 
-def yaml_excluded_uids(hass: HomeAssistant) -> set[str]:
-    """Return controller UIDs listed in deprecated YAML ``exclude``."""
-    conf: ConfigType | None = hass.data.get(DATA_CONFIG)
-    if not conf:
-        return set()
-    return set(conf.get(CONF_EXCLUDE, ()))
-
-
 @callback
 def async_note_integration_discovery(
     hass: HomeAssistant, endpoint: pizone.ControllerEndpoint
 ) -> None:
     """Start a config flow when discovery reports an unclaimed endpoint."""
-    if endpoint.uid in yaml_excluded_uids(hass):
-        return
-    if _async_blocks_runtime_integration_discovery(hass):
-        return
     discovery_flow.async_create_flow(
         hass,
         DOMAIN,
@@ -86,18 +73,6 @@ def async_note_integration_discovery(
         },
         data={CONF_HOST: endpoint.host},
     )
-
-
-@callback
-def _async_blocks_runtime_integration_discovery(hass: HomeAssistant) -> bool:
-    """Return True when an interactive setup flow should own the UI."""
-    for flw in hass.config_entries.flow.async_progress_by_handler(
-        DOMAIN, include_uninitialized=True
-    ):
-        src = flw["context"].get("source")
-        if src == config_entries.SOURCE_USER:
-            return True
-    return False
 
 
 @callback
@@ -186,7 +161,7 @@ async def async_ensure_discovery(hass: HomeAssistant) -> pizone.DiscoveryService
         # listen_once removes itself before this runs; avoid a second unsub.
         if slot := hass.data.get(DATA_DISCOVERY_SERVICE):
             if slot.runtime is not None:
-                slot.runtime.unsub_stop = lambda: None
+                slot.runtime.unsub_stop = async_noop
         await async_stop_discovery(hass)
 
     unsub_stop = hass.bus.async_listen_once(
@@ -221,6 +196,19 @@ async def async_discover_all_endpoints(
     return {endpoint.uid: endpoint for endpoint in await service.discover_all()}
 
 
+async def async_scan(hass: HomeAssistant) -> None:
+    """Broadcast IASD so ASPort replies fill the Discovered shelf.
+
+    Does not wait for replies or run ``discover_all``'s post-wait probe fan-out.
+    Callers that need replies to land should sleep after this (e.g. config flow).
+
+    Raises:
+        OSError: Discovery UDP socket could not be bound.
+    """
+    service = await async_ensure_discovery(hass)
+    await service.scan()
+
+
 async def async_discover_endpoint(
     hass: HomeAssistant, uid: str
 ) -> pizone.ControllerEndpoint | None:
@@ -233,6 +221,22 @@ async def async_discover_endpoint(
     """
     service = await async_ensure_discovery(hass)
     return await service.discover_by_uid(uid)
+
+
+async def async_discover_by_host(
+    hass: HomeAssistant, host: str
+) -> pizone.ControllerEndpoint:
+    """HTTP-probe a controller at *host* for config-flow validation.
+
+    Starts shared discovery if needed.
+
+    Raises:
+        OSError: Discovery UDP socket could not be bound.
+        UnpairedBridgeError: Probed UID is the unpaired placeholder.
+        EndpointVerifyError: No address answers as an iZone controller.
+    """
+    service = await async_ensure_discovery(hass)
+    return await service.discover_by_host(host)
 
 
 async def async_maybe_stop_discovery(hass: HomeAssistant) -> None:

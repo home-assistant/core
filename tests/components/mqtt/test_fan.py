@@ -4,40 +4,10 @@ import copy
 from typing import Any
 from unittest.mock import patch
 
+from probatio.error import MultipleInvalid
 import pytest
-from voluptuous.error import MultipleInvalid
-
-from homeassistant.components import fan
-from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
-    NotValidPresetModeError,
-)
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.mqtt.fan import (
-    CONF_DIRECTION_COMMAND_TOPIC,
-    CONF_DIRECTION_STATE_TOPIC,
-    CONF_OSCILLATION_COMMAND_TOPIC,
-    CONF_OSCILLATION_STATE_TOPIC,
-    CONF_PERCENTAGE_COMMAND_TOPIC,
-    CONF_PERCENTAGE_STATE_TOPIC,
-    CONF_PRESET_MODE_COMMAND_TOPIC,
-    CONF_PRESET_MODE_STATE_TOPIC,
-    MQTT_FAN_ATTRIBUTES_BLOCKED,
-)
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
-from homeassistant.core import HomeAssistant
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -67,10 +37,35 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message
+from homeassistant.components import fan
+from homeassistant.components.fan import (
+    FanEntityStateAttribute,
+    NotValidPresetModeError,
+)
+from homeassistant.components.mqtt.const import CONF_PRESET_MODES_LIST, DOMAIN
+from homeassistant.components.mqtt.fan import (
+    CONF_DIRECTION_COMMAND_TOPIC,
+    CONF_DIRECTION_STATE_TOPIC,
+    CONF_OSCILLATION_COMMAND_TOPIC,
+    CONF_OSCILLATION_STATE_TOPIC,
+    CONF_PERCENTAGE_COMMAND_TOPIC,
+    CONF_PERCENTAGE_STATE_TOPIC,
+    CONF_PRESET_MODE_COMMAND_TOPIC,
+    CONF_PRESET_MODE_STATE_TOPIC,
+    MQTT_FAN_ATTRIBUTES_BLOCKED,
+)
+from homeassistant.const import (
+    ATTR_ASSUMED_STATE,
+    ATTR_SUPPORTED_FEATURES,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import HomeAssistant
+
 from tests.components.fan import common
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 DEFAULT_CONFIG = {
     DOMAIN: {
@@ -172,19 +167,19 @@ async def test_controlling_state_via_topic(
 
     async_fire_mqtt_message(hass, "percentage-state-topic", "0")
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 0
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
 
     async_fire_mqtt_message(hass, "percentage-state-topic", "50")
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 25
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 25
 
     async_fire_mqtt_message(hass, "percentage-state-topic", "100")
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 50
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 50
 
     async_fire_mqtt_message(hass, "percentage-state-topic", "200")
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 100
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
 
     async_fire_mqtt_message(hass, "percentage-state-topic", "202")
     assert "not a valid speed within the speed range" in caplog.text
@@ -220,7 +215,7 @@ async def test_controlling_state_via_topic(
 
     async_fire_mqtt_message(hass, "percentage-state-topic", "rEset_percentage")
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) is None
 
     async_fire_mqtt_message(hass, "state-topic", "None")
     state = hass.states.get("fan.test")
@@ -273,18 +268,18 @@ async def test_controlling_state_via_topic_with_different_speed_range(
 
     async_fire_mqtt_message(hass, "percentage-state-topic1", "100")
     state = hass.states.get("fan.test1")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 100
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
 
     async_fire_mqtt_message(hass, "percentage-state-topic2", "100")
     state = hass.states.get("fan.test2")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 50
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 50
 
     async_fire_mqtt_message(hass, "percentage-state-topic3", "1023")
     state = hass.states.get("fan.test3")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 100
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
     async_fire_mqtt_message(hass, "percentage-state-topic3", "80")
     state = hass.states.get("fan.test3")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 0
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
 
     state = hass.states.get("fan.test3")
     async_fire_mqtt_message(hass, "percentage-state-topic3", "79")
@@ -330,17 +325,17 @@ async def test_controlling_state_via_topic_no_percentage_topics(
     async_fire_mqtt_message(hass, "preset-mode-state-topic", "smart")
     state = hass.states.get("fan.test")
     assert state.attributes.get("preset_mode") == "smart"
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) is None
 
     async_fire_mqtt_message(hass, "preset-mode-state-topic", "auto")
     state = hass.states.get("fan.test")
     assert state.attributes.get("preset_mode") == "auto"
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) is None
 
     async_fire_mqtt_message(hass, "preset-mode-state-topic", "whoosh")
     state = hass.states.get("fan.test")
     assert state.attributes.get("preset_mode") == "whoosh"
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) is None
 
     async_fire_mqtt_message(hass, "preset-mode-state-topic", "medium")
     assert "not a valid preset mode" in caplog.text
@@ -431,18 +426,18 @@ async def test_controlling_state_via_topic_and_json_message(
 
     async_fire_mqtt_message(hass, "percentage-state-topic", '{"val": 1}')
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 1
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 1
 
     async_fire_mqtt_message(hass, "percentage-state-topic", '{"val": 100}')
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 100
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
 
     async_fire_mqtt_message(hass, "percentage-state-topic", '{"val": "None"}')
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) is None
 
     async_fire_mqtt_message(hass, "percentage-state-topic", '{"otherval": 100}')
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) is None
     caplog.clear()
 
     async_fire_mqtt_message(hass, "preset-mode-state-topic", '{"val": "low"}')
@@ -534,7 +529,7 @@ async def test_controlling_state_via_topic_and_json_message_shared_topic(
     assert state.state == STATE_ON
     assert state.attributes.get("direction") == "forward"
     assert state.attributes.get("oscillating") is True
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 50
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 50
     assert state.attributes.get("preset_mode") == "eco"
 
     async_fire_mqtt_message(
@@ -552,7 +547,7 @@ async def test_controlling_state_via_topic_and_json_message_shared_topic(
     assert state.state == STATE_ON
     assert state.attributes.get("direction") == "forward"
     assert state.attributes.get("oscillating") is False
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 10
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 10
     assert state.attributes.get("preset_mode") == "auto"
 
     async_fire_mqtt_message(
@@ -570,7 +565,7 @@ async def test_controlling_state_via_topic_and_json_message_shared_topic(
     assert state.state == STATE_OFF
     assert state.attributes.get("direction") == "reverse"
     assert state.attributes.get("oscillating") is False
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 0
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
     assert state.attributes.get("preset_mode") == "auto"
 
     async_fire_mqtt_message(
@@ -579,7 +574,7 @@ async def test_controlling_state_via_topic_and_json_message_shared_topic(
         '{"percentage": 100}',
     )
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 100
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
     assert state.attributes.get("preset_mode") == "auto"
     caplog.clear()
 
@@ -685,7 +680,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 100
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 0)
@@ -694,7 +689,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 0
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
@@ -707,7 +702,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "whoosh"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "whoosh"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "breeze")
@@ -716,7 +711,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "breeze"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "breeze"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
@@ -725,7 +720,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "silent"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "silent"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
 
@@ -899,7 +894,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 100
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 0)
@@ -908,7 +903,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 0
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
@@ -925,7 +920,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "whoosh"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "whoosh"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "breeze")
@@ -934,7 +929,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "breeze"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "breeze"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
@@ -943,7 +938,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_legacy(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "silent"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "silent"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", percentage=25)
@@ -1083,7 +1078,7 @@ async def test_sending_mqtt_command_templates_(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 100
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 100
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_percentage(hass, "fan.test", 0)
@@ -1096,7 +1091,7 @@ async def test_sending_mqtt_command_templates_(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PERCENTAGE) == 0
+    assert state.attributes.get(fan.FanEntityStateAttribute.PERCENTAGE) == 0
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     with pytest.raises(NotValidPresetModeError) as exc:
@@ -1117,7 +1112,7 @@ async def test_sending_mqtt_command_templates_(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "whoosh"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "whoosh"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "breeze")
@@ -1130,7 +1125,7 @@ async def test_sending_mqtt_command_templates_(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "breeze"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "breeze"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
@@ -1143,7 +1138,7 @@ async def test_sending_mqtt_command_templates_(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) == "silent"
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) == "silent"
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_turn_on(hass, "fan.test", percentage=25)
@@ -1235,7 +1230,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_percentage_topic(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) is None
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "breeze")
@@ -1244,7 +1239,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_percentage_topic(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) is None
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await common.async_set_preset_mode(hass, "fan.test", "silent")
@@ -1253,7 +1248,7 @@ async def test_sending_mqtt_commands_and_optimistic_no_percentage_topic(
     )
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("fan.test")
-    assert state.attributes.get(fan.ATTR_PRESET_MODE) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.PRESET_MODE) is None
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
 
@@ -1552,18 +1547,23 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     ("topic", "value", "attribute", "attribute_value"),
     [
         ("state_topic", "ON", None, "on"),
-        (CONF_PRESET_MODE_STATE_TOPIC, "auto", ATTR_PRESET_MODE, "auto"),
-        (CONF_PERCENTAGE_STATE_TOPIC, "60", ATTR_PERCENTAGE, 60),
+        (
+            CONF_PRESET_MODE_STATE_TOPIC,
+            "auto",
+            FanEntityStateAttribute.PRESET_MODE,
+            "auto",
+        ),
+        (CONF_PERCENTAGE_STATE_TOPIC, "60", FanEntityStateAttribute.PERCENTAGE, 60),
         (
             CONF_OSCILLATION_STATE_TOPIC,
             "oscillate_on",
-            ATTR_OSCILLATING,
+            FanEntityStateAttribute.OSCILLATING,
             True,
         ),
         (
             CONF_DIRECTION_STATE_TOPIC,
             "reverse",
-            ATTR_DIRECTION,
+            FanEntityStateAttribute.DIRECTION,
             "reverse",
         ),
     ],
@@ -1578,7 +1578,7 @@ async def test_encoding_subscribable_topics(
 ) -> None:
     """Test handling of incoming encoded payload."""
     config: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG[DOMAIN][fan.DOMAIN])
-    config[ATTR_PRESET_MODES] = ["eco", "auto"]
+    config[CONF_PRESET_MODES_LIST] = ["eco", "auto"]
     config[CONF_PRESET_MODE_COMMAND_TOPIC] = "fan/some_preset_mode_command_topic"
     config[CONF_PERCENTAGE_COMMAND_TOPIC] = "fan/some_percentage_command_topic"
     config[CONF_DIRECTION_COMMAND_TOPIC] = "fan/some_direction_command_topic"
@@ -1629,42 +1629,42 @@ async def test_attributes(
     state = hass.states.get("fan.test")
     assert state.state == STATE_ON
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(fan.ATTR_OSCILLATING) is None
-    assert state.attributes.get(fan.ATTR_DIRECTION) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) is None
 
     await common.async_turn_off(hass, "fan.test")
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(fan.ATTR_OSCILLATING) is None
-    assert state.attributes.get(fan.ATTR_DIRECTION) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) is None
 
     await common.async_oscillate(hass, "fan.test", True)
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(fan.ATTR_OSCILLATING) is True
-    assert state.attributes.get(fan.ATTR_DIRECTION) is None
+    assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is True
+    assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) is None
 
     await common.async_set_direction(hass, "fan.test", "reverse")
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(fan.ATTR_OSCILLATING) is True
-    assert state.attributes.get(fan.ATTR_DIRECTION) == "reverse"
+    assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is True
+    assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) == "reverse"
 
     await common.async_oscillate(hass, "fan.test", False)
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(fan.ATTR_OSCILLATING) is False
+    assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is False
 
     await common.async_set_direction(hass, "fan.test", "forward")
     state = hass.states.get("fan.test")
     assert state.state == STATE_OFF
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(fan.ATTR_OSCILLATING) is False
-    assert state.attributes.get(fan.ATTR_DIRECTION) == "forward"
+    assert state.attributes.get(fan.FanEntityStateAttribute.OSCILLATING) is False
+    assert state.attributes.get(fan.FanEntityStateAttribute.DIRECTION) == "forward"
 
 
 @pytest.mark.parametrize(
@@ -2229,7 +2229,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         fan.DOMAIN,
         DEFAULT_CONFIG,
-        fan.SERVICE_TURN_ON,
+        fan.FanService.TURN_ON,
     )
 
 
@@ -2237,44 +2237,44 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            fan.SERVICE_TURN_ON,
+            fan.FanService.TURN_ON,
             "command_topic",
             None,
             "ON",
             None,
         ),
         (
-            fan.SERVICE_TURN_OFF,
+            fan.FanService.TURN_OFF,
             "command_topic",
             None,
             "OFF",
             None,
         ),
         (
-            fan.SERVICE_SET_PRESET_MODE,
+            fan.FanService.SET_PRESET_MODE,
             "preset_mode_command_topic",
-            {fan.ATTR_PRESET_MODE: "eco"},
+            {fan.FanServiceArgument.PRESET_MODE: "eco"},
             "eco",
             "preset_mode_command_template",
         ),
         (
-            fan.SERVICE_SET_PERCENTAGE,
+            fan.FanService.SET_PERCENTAGE,
             "percentage_command_topic",
-            {fan.ATTR_PERCENTAGE: "45"},
+            {fan.FanServiceArgument.PERCENTAGE: "45"},
             45,
             "percentage_command_template",
         ),
         (
-            fan.SERVICE_OSCILLATE,
+            fan.FanService.OSCILLATE,
             "oscillation_command_topic",
-            {fan.ATTR_OSCILLATING: "on"},
+            {fan.FanServiceArgument.OSCILLATING: "on"},
             "oscillate_on",
             "oscillation_command_template",
         ),
         (
-            fan.SERVICE_SET_DIRECTION,
+            fan.FanService.SET_DIRECTION,
             "direction_command_topic",
-            {fan.ATTR_DIRECTION: "forward"},
+            {fan.FanServiceArgument.DIRECTION: "forward"},
             "forward",
             "direction_command_template",
         ),

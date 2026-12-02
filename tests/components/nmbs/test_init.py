@@ -3,8 +3,10 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+from pyrail import ApiUnavailableError
 from pyrail.models import StationsApiResponse
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 
 from homeassistant.components.nmbs.const import (
     CONF_STATION_FROM,
@@ -14,8 +16,6 @@ from homeassistant.components.nmbs.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry, async_load_json_object_fixture
 
 
 async def test_setup_entry(
@@ -38,6 +38,23 @@ async def test_setup_entry_api_unavailable(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the entry is retried when the station list cannot be fetched."""
+    mock_nmbs_client.get_stations.side_effect = ApiUnavailableError(
+        "The iRail API is unavailable"
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_setup_entry_station_list_not_modified(
+    hass: HomeAssistant,
+    mock_nmbs_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the entry is retried when the station list is not modified."""
     mock_nmbs_client.get_stations.return_value = None
     mock_config_entry.add_to_hass(hass)
 

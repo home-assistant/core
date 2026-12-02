@@ -5,10 +5,14 @@ from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from python_picnic_api2 import PicnicAPIError
+from python_picnic_api2.models import Eta
 
 from homeassistant.components.picnic.const import (
     DEFAULT_UPDATE_INTERVAL,
     DELIVERY_UPDATE_INTERVAL,
+    RETRY_AFTER_ERROR,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -16,22 +20,67 @@ from homeassistant.util import dt as dt_util
 
 from .conftest import SetupDeliveryFixture
 
-from tests.common import MockConfigEntry, async_fire_time_changed
 
-
-async def test_timeout_failed_with_retry(
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(TimeoutError, id="timeout"),
+        pytest.param(
+            PicnicAPIError(
+                "Picnic API returned a non-JSON response (HTTP 403) for /cart: ''",
+                status_code=403,
+            ),
+            id="non_json_response",
+        ),
+    ],
+)
+async def test_failed_refresh_with_retry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_picnic_api: MagicMock,
+    side_effect: Exception,
 ) -> None:
-    """Test that a TimeoutError is handled properly."""
-    mock_picnic_api.get_cart.side_effect = TimeoutError
+    """Test that a transient failure retries during setup instead of failing."""
+    mock_picnic_api.get_cart.side_effect = side_effect
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_non_json_response_retries_soon(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_picnic_api: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a non-JSON response retries soon instead of after the poll interval."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = mock_config_entry.runtime_data
+    mock_picnic_api.get_cart.side_effect = PicnicAPIError(
+        "Picnic API returned a non-JSON response (HTTP 403) for /cart: '<html>'",
+        status_code=403,
+    )
+
+    # The regular interval is 30 minutes; only the retry delay brings us back
+    freezer.tick(DEFAULT_UPDATE_INTERVAL + timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert coordinator.last_update_success is False
+
+    # The rejected request is retried after the retry delay, not a full interval
+    mock_picnic_api.get_cart.side_effect = None
+    freezer.tick(timedelta(seconds=RETRY_AFTER_ERROR + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert coordinator.last_update_success is True
 
 
 @pytest.mark.parametrize(
@@ -112,15 +161,11 @@ async def test_update_interval_with_malformed_eta(
 ) -> None:
     """Test that a malformed ETA falls back to the slot window."""
     delivery = mock_picnic_api.get_deliveries.return_value[0]
-    delivery["status"] = "CURRENT"
-    delivery["delivery_time"] = None
-    delivery["eta2"] = {"start": "malformed", "end": "malformed"}
-    delivery["slot"]["window_start"] = (
-        dt_util.utcnow() + timedelta(minutes=10)
-    ).isoformat()
-    delivery["slot"]["window_end"] = (
-        dt_util.utcnow() + timedelta(minutes=70)
-    ).isoformat()
+    delivery.status = "CURRENT"
+    delivery.raw["delivery_time"] = None
+    delivery.eta2 = Eta(start="malformed", end="malformed")
+    delivery.slot.window_start = (dt_util.utcnow() + timedelta(minutes=10)).isoformat()
+    delivery.slot.window_end = (dt_util.utcnow() + timedelta(minutes=70)).isoformat()
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -146,7 +191,7 @@ async def test_update_interval_relaxes_after_delivery(
     coordinator = mock_config_entry.runtime_data
     assert coordinator.update_interval == DELIVERY_UPDATE_INTERVAL
 
-    delivery["status"] = "COMPLETED"
+    delivery.status = "COMPLETED"
     freezer.tick(DELIVERY_UPDATE_INTERVAL + timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)

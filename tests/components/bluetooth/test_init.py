@@ -13,6 +13,20 @@ from bluetooth_adapters import DEFAULT_ADDRESS
 from habluetooth import scanner, set_manager
 from habluetooth.wrappers import HaBleakScannerWrapper
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.bluetooth import (
+    FakeRemoteScanner,
+    FakeScanner,
+    MockBleakClient,
+    _get_manager,
+    async_setup_with_default_adapter,
+    async_setup_with_one_adapter,
+    generate_advertisement_data,
+    generate_ble_device,
+    inject_advertisement,
+    inject_advertisement_with_time_and_source_connectable,
+    patch_discovered_devices,
+)
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
@@ -48,7 +62,7 @@ from homeassistant.components.bluetooth.match import (
     SERVICE_UUID,
     BluetoothCallbackMatcher,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     CONF_SOURCE,
     EVENT_HOMEASSISTANT_STARTED,
@@ -58,22 +72,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from . import (
-    FakeRemoteScanner,
-    FakeScanner,
-    MockBleakClient,
-    _get_manager,
-    async_setup_with_default_adapter,
-    async_setup_with_one_adapter,
-    generate_advertisement_data,
-    generate_ble_device,
-    inject_advertisement,
-    inject_advertisement_with_time_and_source_connectable,
-    patch_discovered_devices,
-)
-
-from tests.common import MockConfigEntry, async_fire_time_changed
+from homeassistant.util.async_ import get_scheduled_timer_handles
 
 
 @pytest.mark.usefixtures("enable_bluetooth")
@@ -158,7 +157,7 @@ async def test_setup_and_stop_passive(
 
     assert init_kwargs == {
         "bluez": {
-            **scanner.PASSIVE_SCANNER_ARGS,  # pylint: disable=c-extension-no-member
+            **scanner.PASSIVE_SCANNER_ARGS,
             "adapter": "hci0",
         },
         "scanning_mode": "passive",
@@ -2849,9 +2848,10 @@ async def test_wrapped_instance_with_filter(
 
         assert _get_manager() is not None
         scanner = HaBleakScannerWrapper(
-            filters={"UUIDs": ["cba20d00-224d-11e6-9fb8-0002a5d5c51b"]}
+            filters={"UUIDs": ["cba20d00-224d-11e6-9fb8-0002a5d5c51b"]},
+            detection_callback=_device_detected,
         )
-        scanner.register_detection_callback(_device_detected)
+        await scanner.start()
 
         inject_advertisement(hass, switchbot_device, switchbot_adv_2)
         await hass.async_block_till_done()
@@ -2861,11 +2861,12 @@ async def test_wrapped_instance_with_filter(
         assert discovered == [switchbot_device]
         assert len(detected) == 1
 
-        scanner.register_detection_callback(_device_detected)
-        # We should get a reply from the history when we register again
+        # register_detection_callback is deprecated but still replays the history
+        with pytest.warns(DeprecationWarning, match="is deprecated"):
+            scanner.register_detection_callback(_device_detected)
         assert len(detected) == 2
-        scanner.register_detection_callback(_device_detected)
-        # We should get a reply from the history when we register again
+        with pytest.warns(DeprecationWarning, match="is deprecated"):
+            scanner.register_detection_callback(_device_detected)
         assert len(detected) == 3
 
         with patch_discovered_devices([]):
@@ -2922,9 +2923,10 @@ async def test_wrapped_instance_with_service_uuids(
 
         assert _get_manager() is not None
         scanner = HaBleakScannerWrapper(
-            service_uuids=["cba20d00-224d-11e6-9fb8-0002a5d5c51b"]
+            service_uuids=["cba20d00-224d-11e6-9fb8-0002a5d5c51b"],
+            detection_callback=_device_detected,
         )
-        scanner.register_detection_callback(_device_detected)
+        await scanner.start()
 
         inject_advertisement(hass, switchbot_device, switchbot_adv)
         inject_advertisement(hass, switchbot_device, switchbot_adv_2)
@@ -2982,9 +2984,10 @@ async def test_wrapped_instance_with_service_uuids_with_coro_callback(
 
         assert _get_manager() is not None
         scanner = HaBleakScannerWrapper(
-            service_uuids=["cba20d00-224d-11e6-9fb8-0002a5d5c51b"]
+            service_uuids=["cba20d00-224d-11e6-9fb8-0002a5d5c51b"],
+            detection_callback=_device_detected,
         )
-        scanner.register_detection_callback(_device_detected)
+        await scanner.start()
 
         inject_advertisement(hass, switchbot_device, switchbot_adv)
         inject_advertisement(hass, switchbot_device, switchbot_adv_2)
@@ -3036,9 +3039,10 @@ async def test_wrapped_instance_with_broken_callbacks(
 
         assert _get_manager() is not None
         scanner = HaBleakScannerWrapper(
-            service_uuids=["cba20d00-224d-11e6-9fb8-0002a5d5c51b"]
+            service_uuids=["cba20d00-224d-11e6-9fb8-0002a5d5c51b"],
+            detection_callback=_device_detected,
         )
-        scanner.register_detection_callback(_device_detected)
+        await scanner.start()
 
         inject_advertisement(hass, switchbot_device, switchbot_adv)
         await hass.async_block_till_done()
@@ -3085,11 +3089,11 @@ async def test_wrapped_instance_changes_uuids(
         empty_adv = generate_advertisement_data(local_name="empty")
 
         assert _get_manager() is not None
-        scanner = HaBleakScannerWrapper()
+        scanner = HaBleakScannerWrapper(detection_callback=_device_detected)
+        await scanner.start()
         scanner.set_scanning_filter(
             service_uuids=["cba20d00-224d-11e6-9fb8-0002a5d5c51b"]
         )
-        scanner.register_detection_callback(_device_detected)
 
         inject_advertisement(hass, switchbot_device, switchbot_adv)
         inject_advertisement(hass, switchbot_device, switchbot_adv_2)
@@ -3141,11 +3145,11 @@ async def test_wrapped_instance_changes_filters(
         empty_adv = generate_advertisement_data(local_name="empty")
 
         assert _get_manager() is not None
-        scanner = HaBleakScannerWrapper()
+        scanner = HaBleakScannerWrapper(detection_callback=_device_detected)
+        await scanner.start()
         scanner.set_scanning_filter(
             filters={"UUIDs": ["cba20d00-224d-11e6-9fb8-0002a5d5c51b"]}
         )
-        scanner.register_detection_callback(_device_detected)
 
         inject_advertisement(hass, switchbot_device, switchbot_adv)
         inject_advertisement(hass, switchbot_device, switchbot_adv_2)
@@ -3274,6 +3278,33 @@ async def test_default_address_config_entries_removed_linux(
     assert not hass.config_entries.async_entries(bluetooth.DOMAIN)
 
 
+@pytest.mark.usefixtures("one_adapter", "mock_bleak_scanner_start")
+async def test_unload_cancels_expire_devices_timer(hass: HomeAssistant) -> None:
+    """Test unloading an adapter cancels the scanner expire devices timer."""
+
+    def _expire_devices_timers() -> list[asyncio.TimerHandle]:
+        return [
+            handle
+            for handle in get_scheduled_timer_handles(hass.loop)
+            if not handle.cancelled()
+            and "_async_expire_devices_schedule_next" in repr(handle)
+        ]
+
+    entry = MockConfigEntry(
+        domain=bluetooth.DOMAIN, data={}, unique_id="00:00:00:00:00:01"
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    # The timer must exist first, otherwise the assertion below is vacuous
+    assert _expire_devices_timers()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not _expire_devices_timers()
+
+
 @pytest.mark.usefixtures("one_adapter")
 async def test_can_unsetup_bluetooth_single_adapter_linux(
     hass: HomeAssistant, mock_bleak_scanner_start: MagicMock
@@ -3335,6 +3366,11 @@ async def test_three_adapters_one_missing(
     assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.reason == "Bluetooth adapter with address 00:00:00:00:00:03 not found"
+    assert entry.error_reason_translation_key == "adapter_not_found"
+    assert entry.error_reason_translation_placeholders == {
+        "address": "00:00:00:00:00:03"
+    }
 
 
 @pytest.mark.usefixtures("one_adapter")
@@ -3743,3 +3779,95 @@ async def test_fix_incorrect_mac_remote_scanner_config_entry(
     assert not hass.config_entries.async_entry_for_domain_unique_id(
         "bluetooth", scanner.source
     )
+
+
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_remote_scanner_enabled(hass: HomeAssistant) -> None:
+    """Test the Bluetooth entry of a remote scanner decides if it is enabled."""
+    source_entry = MockConfigEntry(domain="test")
+    source_entry.add_to_hass(hass)
+    # A missing entry counts as enabled
+    assert bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:FF", source_entry.entry_id
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_SOURCE: "AA:BB:CC:DD:EE:FF",
+            CONF_SOURCE_DOMAIN: "test",
+            CONF_SOURCE_MODEL: "test",
+            CONF_SOURCE_CONFIG_ENTRY_ID: source_entry.entry_id,
+        },
+        unique_id="AA:BB:CC:DD:EE:FF",
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    assert not bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:FF", source_entry.entry_id
+    )
+    # The source entry ID finds an entry with an outdated address
+    assert not bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:AA", source_entry.entry_id
+    )
+    assert bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:AA", "other_entry_id"
+    )
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    assert bluetooth.async_remote_scanner_enabled(
+        hass, "AA:BB:CC:DD:EE:FF", source_entry.entry_id
+    )
+
+
+@pytest.mark.parametrize(
+    "source_state",
+    [ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS],
+)
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_toggle_remote_scanner_entry_reloads_source(
+    hass: HomeAssistant, source_state: ConfigEntryState
+) -> None:
+    """Test toggling a remote scanner entry reloads the source entry."""
+    source_entry = MockConfigEntry(domain="test", state=source_state)
+    source_entry.add_to_hass(hass)
+    connector = HaBluetoothConnector(
+        MockBleakClient, "mock_bleak_client", lambda: False
+    )
+    scanner = FakeRemoteScanner("AA:BB:CC:DD:EE:FF", "esp32", connector, True)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_SOURCE: scanner.source,
+            CONF_SOURCE_DOMAIN: "test",
+            CONF_SOURCE_MODEL: "test",
+            CONF_SOURCE_CONFIG_ENTRY_ID: source_entry.entry_id,
+        },
+        unique_id=scanner.source,
+    )
+    entry.add_to_hass(hass)
+    unregister = bluetooth.async_register_scanner(hass, scanner)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload_mock:
+        # The source entry already runs the scanner
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        reload_mock.assert_not_called()
+
+        await hass.config_entries.async_set_disabled_by(
+            entry.entry_id, ConfigEntryDisabler.USER
+        )
+        reload_mock.assert_called_once_with(source_entry.entry_id)
+        reload_mock.reset_mock()
+
+        # The source entry skipped the scanner while the entry was disabled
+        unregister()
+        await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        reload_mock.assert_called_once_with(source_entry.entry_id)
+        reload_mock.reset_mock()
+
+        # A plain unload does not reload the source entry
+        await hass.config_entries.async_unload(entry.entry_id)
+        reload_mock.assert_not_called()

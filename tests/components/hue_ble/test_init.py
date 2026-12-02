@@ -5,16 +5,14 @@ from unittest.mock import patch
 from bleak.backends.device import BLEDevice
 from HueBLE import ConnectionError, HueBleError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import generate_ble_device
 
 from homeassistant.components.hue_ble.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from . import TEST_DEVICE_MAC, TEST_DEVICE_NAME
-
-from tests.common import MockConfigEntry
-from tests.components.bluetooth import generate_ble_device
 
 
 @pytest.mark.parametrize(
@@ -37,7 +35,13 @@ from tests.components.bluetooth import generate_ble_device
             generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME),
             None,
             False,
-            ConnectionError,
+            ConnectionError(
+                generate_ble_device(
+                    TEST_DEVICE_MAC,
+                    TEST_DEVICE_NAME,
+                ),
+                None,
+            ),
             "Device found but unable to connect.",
         ),
         (
@@ -83,7 +87,7 @@ async def test_setup_error(
             side_effect=[poll_state_result],
         ),
     ):
-        assert await async_setup_component(hass, DOMAIN, {}) is True
+        await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.SETUP_RETRY
         assert message in caplog.text
@@ -110,6 +114,6 @@ async def test_setup(
             return_value=None,
         ),
     ):
-        assert await async_setup_component(hass, DOMAIN, {}) is True
+        assert await hass.config_entries.async_setup(entry.entry_id) is True
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.LOADED

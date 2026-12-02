@@ -17,6 +17,7 @@ from kasa import (
 )
 from kasa.iot import IotStrip
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import tplink
 from homeassistant.components.tplink.const import (
@@ -40,12 +41,12 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import (
     _mocked_device,
     _mocked_feature,
+    _mocked_strip_children,
     _patch_connect,
     _patch_discovery,
     _patch_single_discovery,
@@ -71,20 +72,21 @@ from .const import (
     MODEL,
 )
 
-from tests.common import MockConfigEntry, async_fire_time_changed
-
 
 async def test_configuring_tplink_causes_discovery(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that specifying empty config does discovery."""
+    """Test that setting up the integration does discovery."""
+    mock_config_entry.add_to_hass(hass)
     with (
         patch("homeassistant.components.tplink.Discover.discover") as discover,
-        patch("homeassistant.components.tplink.Discover.discover_single"),
-        patch("homeassistant.components.tplink.Device.connect"),
+        _patch_single_discovery(),
+        _patch_connect(),
     ):
         discover.return_value = {MagicMock(): MagicMock()}
-        await async_setup_component(hass, tplink.DOMAIN, {tplink.DOMAIN: {}})
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         # call_count will differ based on number of broadcast addresses
         call_count = len(discover.mock_calls)
@@ -114,6 +116,38 @@ async def test_config_entry_reload(hass: HomeAssistant) -> None:
         await hass.config_entries.async_unload(already_migrated_config_entry.entry_id)
         await hass.async_block_till_done()
         assert already_migrated_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize(
+    ("modules", "expected_interval"),
+    [
+        pytest.param([], tplink.UPDATE_INTERVAL, id="mains_powered"),
+        pytest.param(["Battery"], tplink.UPDATE_INTERVAL_BATTERY_POWERED, id="battery"),
+    ],
+)
+async def test_update_interval_battery_camera(
+    hass: HomeAssistant, modules: list[str], expected_interval: timedelta
+) -> None:
+    """Test battery-powered cameras are polled less often to save battery."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: IP_ADDRESS}, unique_id=MAC_ADDRESS
+    )
+    config_entry.add_to_hass(hass)
+    device = _mocked_device()
+    device.modules = {module: MagicMock() for module in modules}
+    with _patch_discovery(device=device), _patch_connect(device=device):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    coordinator = config_entry.runtime_data.parent_coordinator
+    assert coordinator.update_interval == expected_interval
+
+    device.update.reset_mock()
+    async_fire_time_changed(hass, dt_util.utcnow() + tplink.UPDATE_INTERVAL * 3)
+    await hass.async_block_till_done()
+    expected_calls = 1 if expected_interval == tplink.UPDATE_INTERVAL else 0
+    assert device.update.call_count == expected_calls
 
 
 async def test_config_entry_retry(hass: HomeAssistant) -> None:
@@ -243,7 +277,7 @@ async def test_config_entry_with_stored_credentials(
         override_side_effect(mock_discovery["discover"], lambda *_, **__: {}),
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_config_entry.state is ConfigEntryState.LOADED
     config = DeviceConfig.from_dict(DEVICE_CONFIG_KLAP.to_dict())
     config.http_client = "Foo"
@@ -374,7 +408,8 @@ async def test_update_attrs_fails_in_init(
     assert entity
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNAVAILABLE
-    assert f"Unable to read data for MockLight {entity_id}:" in caplog.text
+    assert f"Unable to read data for {IP_ADDRESS} {entity_id}:" in caplog.text
+    assert "MockLight" not in caplog.text
 
 
 async def test_update_attrs_fails_on_update(
@@ -417,7 +452,8 @@ async def test_update_attrs_fails_on_update(
     assert entity
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNAVAILABLE
-    assert f"Unable to read data for MockLight {entity_id}:" in caplog.text
+    assert f"Unable to read data for {IP_ADDRESS} {entity_id}:" in caplog.text
+    assert "MockLight" not in caplog.text
     # Check only logs once
     caplog.clear()
     freezer.tick(5)
@@ -426,7 +462,7 @@ async def test_update_attrs_fails_on_update(
     assert entity
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNAVAILABLE
-    assert f"Unable to read data for MockLight {entity_id}:" not in caplog.text
+    assert f"Unable to read data for {IP_ADDRESS} {entity_id}:" not in caplog.text
 
 
 async def test_feature_no_category(
@@ -926,14 +962,14 @@ async def test_automatic_feature_device_addition_and_removal(
         assert state
         assert entity_registry.async_get(entity_id)
 
-    parent_device = device_registry.async_get_device(
-        identifiers={(DOMAIN, "hub_parent")}
+    parent_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "hub_parent"), mock_config_entry.entry_id
     )
     assert parent_device
 
     for device_id in ("child1", "child2"):
-        device_entry = device_registry.async_get_device(
-            identifiers={(DOMAIN, device_id)}
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_config_entry.entry_id
         )
         assert device_entry
         assert device_entry.via_device_id == parent_device.id
@@ -948,7 +984,12 @@ async def test_automatic_feature_device_addition_and_removal(
     assert state is None
     assert entity_registry.async_get(entity_id) is None
 
-    assert device_registry.async_get_device(identifiers={(DOMAIN, "child2")}) is None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "child2"), mock_config_entry.entry_id
+        )
+        is None
+    )
 
     # Re-dd the previously removed child device
     mock_device.children = [
@@ -965,8 +1006,8 @@ async def test_automatic_feature_device_addition_and_removal(
         assert entity_registry.async_get(entity_id)
 
     for device_id in ("child1", "child2"):
-        device_entry = device_registry.async_get_device(
-            identifiers={(DOMAIN, device_id)}
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_config_entry.entry_id
         )
         assert device_entry
         assert device_entry.via_device_id == parent_device.id
@@ -983,7 +1024,9 @@ async def test_automatic_feature_device_addition_and_removal(
         assert entity_registry.async_get(entity_id)
 
     for device_id in ("child1", "child3", "child4"):
-        assert device_registry.async_get_device(identifiers={(DOMAIN, device_id)})
+        assert device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_config_entry.entry_id
+        )
 
     # Add the previously removed child device
     mock_device.children = [
@@ -1002,8 +1045,8 @@ async def test_automatic_feature_device_addition_and_removal(
         assert entity_registry.async_get(entity_id)
 
     for device_id in ("child1", "child2", "child3", "child4"):
-        device_entry = device_registry.async_get_device(
-            identifiers={(DOMAIN, device_id)}
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_config_entry.entry_id
         )
         assert device_entry
         assert device_entry.via_device_id == parent_device.id
@@ -1090,14 +1133,14 @@ async def test_automatic_module_device_addition_and_removal(
         assert state
         assert entity_registry.async_get(entity_id)
 
-    parent_device = device_registry.async_get_device(
-        identifiers={(DOMAIN, "hub_parent")}
+    parent_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "hub_parent"), mock_camera_config_entry.entry_id
     )
     assert parent_device
 
     for device_id in ("child1", "child2"):
-        device_entry = device_registry.async_get_device(
-            identifiers={(DOMAIN, device_id)}
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_camera_config_entry.entry_id
         )
         assert device_entry
         assert device_entry.via_device_id == parent_device.id
@@ -1113,7 +1156,12 @@ async def test_automatic_module_device_addition_and_removal(
     assert state is None
     assert entity_registry.async_get(entity_id) is None
 
-    assert device_registry.async_get_device(identifiers={(DOMAIN, "child2")}) is None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "child2"), mock_camera_config_entry.entry_id
+        )
+        is None
+    )
 
     # Re-dd the previously removed child device
     mock_device.children = [
@@ -1131,8 +1179,8 @@ async def test_automatic_module_device_addition_and_removal(
         assert entity_registry.async_get(entity_id)
 
     for device_id in ("child1", "child2"):
-        device_entry = device_registry.async_get_device(
-            identifiers={(DOMAIN, device_id)}
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_camera_config_entry.entry_id
         )
         assert device_entry
         assert device_entry.via_device_id == parent_device.id
@@ -1150,7 +1198,9 @@ async def test_automatic_module_device_addition_and_removal(
         assert entity_registry.async_get(entity_id)
 
     for device_id in ("child1", "child3", "child4"):
-        assert device_registry.async_get_device(identifiers={(DOMAIN, device_id)})
+        assert device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_camera_config_entry.entry_id
+        )
 
     # Add the previously removed child device
     mock_device.children = [
@@ -1170,8 +1220,8 @@ async def test_automatic_module_device_addition_and_removal(
         assert entity_registry.async_get(entity_id)
 
     for device_id in ("child1", "child2", "child3", "child4"):
-        device_entry = device_registry.async_get_device(
-            identifiers={(DOMAIN, device_id)}
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, device_id), mock_camera_config_entry.entry_id
         )
         assert device_entry
         assert device_entry.via_device_id == parent_device.id
@@ -1245,3 +1295,84 @@ async def test_automatic_device_addition_does_not_remove_disabled_default(
     check_entities("hub")
     for child_id in (1, 2, 3):
         check_entities(f"child_{child_id}")
+
+
+async def test_device_via_device_links(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that strip child devices link to the parent via via_device_id."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "127.0.0.1"}, unique_id=MAC_ADDRESS
+    )
+    config_entry.add_to_hass(hass)
+    feature = _mocked_feature(
+        "consumption_this_month",
+        value=5.2,
+        type_=Feature.Type.Sensor,
+        category=Feature.Category.Primary,
+    )
+    parent = _mocked_device(
+        alias="my_plug",
+        features=[feature],
+        children=_mocked_strip_children(features=[feature]),
+        device_type=DeviceType.Strip,
+    )
+    with _patch_discovery(device=parent), _patch_connect(device=parent):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    parent_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, parent.device_id), config_entry.entry_id
+    )
+    assert parent_device is not None
+
+    assert parent.children
+    for child in parent.children:
+        child_device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, child.device_id), config_entry.entry_id
+        )
+        assert child_device is not None
+        assert child_device.id != parent_device.id
+        assert child_device.via_device_id == parent_device.id
+
+
+async def test_wall_switch_child_uses_connections(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that WallSwitch child devices merge with the parent via connections."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "127.0.0.1"}, unique_id=MAC_ADDRESS
+    )
+    config_entry.add_to_hass(hass)
+    feature = _mocked_feature(
+        "consumption_this_month",
+        value=5.2,
+        type_=Feature.Type.Sensor,
+        category=Feature.Category.Primary,
+    )
+    parent = _mocked_device(
+        alias="my_plug",
+        features=[feature],
+        children=_mocked_strip_children(features=[feature]),
+        device_type=DeviceType.WallSwitch,
+    )
+    with _patch_discovery(device=parent), _patch_connect(device=parent):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    parent_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, parent.device_id), config_entry.entry_id
+    )
+    assert parent_device is not None
+    assert parent_device.via_device_id is None
+
+    assert parent.children
+    for child in parent.children:
+        # WallSwitch children merge into the parent device via the mac connection
+        child_device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, child.device_id), config_entry.entry_id
+        )
+        assert child_device is not None
+        assert child_device.id == parent_device.id

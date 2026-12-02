@@ -5,17 +5,15 @@ from typing import Any, override
 
 import aiohttp
 import jsonrpc_async
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ICON,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
@@ -23,9 +21,12 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,15 +36,16 @@ DEFAULT_TIMEOUT = 5
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_HOST): cv.string,
-        vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-        vol.Optional(CONF_PROXY_SSL, default=DEFAULT_PROXY_SSL): cv.boolean,
-        vol.Inclusive(CONF_USERNAME, "auth"): cv.string,
-        vol.Inclusive(CONF_PASSWORD, "auth"): cv.string,
+        probatio.Required(CONF_HOST): cv.string,
+        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
+        probatio.Optional(CONF_PROXY_SSL, default=DEFAULT_PROXY_SSL): cv.boolean,
+        probatio.Inclusive(CONF_USERNAME, "auth"): cv.string,
+        probatio.Inclusive(probatio.Secret(CONF_PASSWORD), "auth"): cv.string,
     }
 )
 
 ATTR_DISPLAYTIME = "displaytime"
+ATTR_ICON = "icon"
 
 
 async def async_get_service(
@@ -96,13 +98,15 @@ class KodiNotificationService(BaseNotificationService):
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to Kodi."""
         try:
-            data = kwargs.get(ATTR_DATA) or {}
+            data = kwargs.get(NotifyServiceArgument.DATA) or {}
 
             displaytime = int(data.get(ATTR_DISPLAYTIME, 10000))
             icon = data.get(ATTR_ICON, "info")
-            title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+            title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
             await self._server.GUI.ShowNotification(title, message, icon, displaytime)
 
-        # pylint: disable-next=home-assistant-action-swallowed-exception
-        except jsonrpc_async.TransportError:
-            _LOGGER.warning("Unable to fetch Kodi data. Is Kodi online?")
+        except jsonrpc_async.TransportError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="notify_failed",
+            ) from err
