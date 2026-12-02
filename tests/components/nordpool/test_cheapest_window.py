@@ -267,25 +267,47 @@ def test_cheapest_window_dst(
     assert window.average_price == pytest.approx(0.2)
 
 
-def test_cheapest_window_dst_requires_full_coverage() -> None:
-    """Test a missing price interval invalidates the 25-hour DST day."""
-    search_start = datetime(2025, 10, 25, 22, 0, tzinfo=UTC)
-    search_end = datetime(2025, 10, 26, 23, 0, tzinfo=UTC)
 
-    # The autumn DST day contains 100 quarter-hour intervals.
-    # Remove one interval during the repeated local hour.
+@pytest.mark.parametrize(
+    ("search_start", "search_end", "interval_count", "missing_index"),
+    [
+        pytest.param(
+            datetime(2025, 10, 25, 22, 0, tzinfo=UTC),
+            datetime(2025, 10, 26, 23, 0, tzinfo=UTC),
+            100,
+            12,
+            id="autumn-dst",
+        ),
+        pytest.param(
+            datetime(2025, 3, 29, 23, 0, tzinfo=UTC),
+            datetime(2025, 3, 30, 22, 0, tzinfo=UTC),
+            92,
+            4,
+            id="spring-dst",
+        ),
+    ],
+)
+def test_cheapest_window_dst_requires_full_coverage(
+    search_start: datetime,
+    search_end: datetime,
+    interval_count: int,
+    missing_index: int,
+) -> None:
+    """Test that missing price intervals invalidate DST transition days."""
     entries = [
         DeliveryPeriodEntry(
             start=search_start + timedelta(minutes=15 * index),
             end=search_start + timedelta(minutes=15 * (index + 1)),
             entry={"SE3": 100.0},
         )
-        for index in range(100)
-        if index != 12
+        for index in range(interval_count)
+        if index != missing_index
     ]
 
-    assert len(entries) == 99
-    assert search_end - search_start == timedelta(hours=25)
+    assert search_end - search_start == timedelta(
+        minutes=15 * interval_count
+    )
+    assert len(entries) == interval_count - 1
 
     window = find_cheapest_window(
         entries,
@@ -296,3 +318,4 @@ def test_cheapest_window_dst_requires_full_coverage() -> None:
     )
 
     assert window is None
+
