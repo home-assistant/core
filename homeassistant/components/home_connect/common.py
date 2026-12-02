@@ -177,9 +177,11 @@ def _handle_depaired_appliance(
     for entity_unique_id, appliance_id in known_entity_unique_ids.copy().items():
         if appliance_id not in entry.runtime_data.appliance_coordinators:
             known_entity_unique_ids.pop(entity_unique_id, None)
-            if appliance_id in listener_remove_callbacks:
-                for listener in listener_remove_callbacks.pop(appliance_id):
-                    listener()
+
+    for appliance_id in listener_remove_callbacks.copy():
+        if appliance_id not in entry.runtime_data.appliance_coordinators:
+            for listener in listener_remove_callbacks.pop(appliance_id):
+                listener()
 
 
 def setup_home_connect_entry(

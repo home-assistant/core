@@ -417,7 +417,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                                 raw_key=setting_key.value,
                                 value=event.value,
                             )
-                        potential_new_entity = True
+                            potential_new_entity = True
                     else:
                         event_value = event.value
                         if event_key in (
