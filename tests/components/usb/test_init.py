@@ -30,7 +30,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from . import patch_scanned_serial_ports
+from . import async_request_scan, patch_scanned_serial_ports
 
 conbee_device = USBDevice(
     device="/dev/cu.usbmodemDE24338801",
@@ -2117,3 +2117,101 @@ async def test_serial_proxy_stub_sync(hass: HomeAssistant) -> None:
             url="esphome-hass-usb://192.0.2.1",
             baudrate=115200,
         )
+
+
+@pytest.mark.usefixtures("force_usb_polling_watcher")
+@patch("homeassistant.components.usb.REQUEST_SCAN_COOLDOWN", 0)
+async def test_rediscover(hass: HomeAssistant) -> None:
+    """Test rediscovering the connected devices for a domain."""
+    new_usb = [
+        {"domain": "test1", "vid": "3039", "pid": "3039"},
+        {"domain": "test2", "vid": "3039", "pid": "3039"},
+        {"domain": "test3", "vid": "303A", "pid": "303A"},
+    ]
+    port1 = USBDevice(
+        device=slae_sh_device.device,
+        vid="3039",
+        pid="3039",
+        serial_number=slae_sh_device.serial_number,
+        manufacturer=slae_sh_device.manufacturer,
+        description=slae_sh_device.description,
+    )
+    port2 = USBDevice(
+        device=conbee_device.device,
+        vid="303A",
+        pid="303A",
+        serial_number=conbee_device.serial_number,
+        manufacturer=conbee_device.manufacturer,
+        description=conbee_device.description,
+    )
+    port_event_callback = Mock()
+    test1_discovery = call(
+        hass,
+        "test1",
+        {"source": config_entries.SOURCE_USB},
+        usb.usb_service_info_from_device(port1),
+    )
+
+    with (
+        patch("homeassistant.components.usb.async_get_usb", return_value=new_usb),
+        patch_scanned_serial_ports(return_value=[port1, port2]),
+        patch(
+            "homeassistant.components.usb.discovery_flow.async_create_flow"
+        ) as mock_create_flow,
+    ):
+        assert await async_setup_component(hass, DOMAIN, {"usb": {}})
+        await hass.async_block_till_done()
+
+        # No devices are known before the initial scan
+        usb.async_rediscover(hass, "test1")
+        assert mock_create_flow.mock_calls == []
+
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+        assert len(mock_create_flow.mock_calls) == 3
+        assert test1_discovery in mock_create_flow.mock_calls
+        mock_create_flow.reset_mock()
+        usb.async_register_port_event_callback(hass, port_event_callback)
+
+        usb.async_rediscover(hass, "test1")
+
+        # The test2 matcher matches the same device but is for another domain
+        assert mock_create_flow.mock_calls == [test1_discovery]
+        mock_create_flow.reset_mock()
+
+        usb.async_rediscover(hass, "unknown")
+
+        assert mock_create_flow.mock_calls == []
+        assert port_event_callback.mock_calls == []
+
+        with patch_scanned_serial_ports(return_value=[port1]):
+            await async_request_scan(hass)
+            await hass.async_block_till_done()
+
+        assert port_event_callback.mock_calls == [call(set(), {port2})]
+        port_event_callback.reset_mock()
+        mock_create_flow.reset_mock()
+
+        # port2 is no longer connected
+        usb.async_rediscover(hass, "test3")
+
+        assert mock_create_flow.mock_calls == []
+
+        usb.async_rediscover(hass, "test1")
+
+        assert mock_create_flow.mock_calls == [test1_discovery]
+        assert port_event_callback.mock_calls == []
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+
+async def test_rediscover_without_usb_setup(hass: HomeAssistant) -> None:
+    """Test rediscovering does nothing when USB discovery is not set up."""
+    with patch(
+        "homeassistant.components.usb.discovery_flow.async_create_flow"
+    ) as mock_create_flow:
+        usb.async_rediscover(hass, "test1")
+
+    assert mock_create_flow.mock_calls == []
