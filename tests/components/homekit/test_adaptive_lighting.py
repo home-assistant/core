@@ -30,10 +30,7 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
 from homeassistant.components.homekit.accessories import HomeDriver
-from homeassistant.components.homekit.adaptive_lighting import (
-    CHAR_TRANSITION_CONTROL,
-    _get_store,
-)
+from homeassistant.components.homekit.adaptive_lighting import CHAR_TRANSITION_CONTROL
 from homeassistant.components.homekit.const import (
     CHAR_COLOR_TEMPERATURE,
     CONF_ADAPTIVE_LIGHTING,
@@ -85,13 +82,11 @@ def _transition_as_dict(transition: ActiveTransition) -> dict[str, Any]:
     return transition.to_dict()
 
 
-def _transition_from_dict(data: dict[str, Any]) -> ActiveTransition:
-    """Rebuild a stored transition."""
-    return ActiveTransition.from_dict(data)
-
-
 async def _setup_light(
-    hass: HomeAssistant, hk_driver: HomeDriver, state: str = STATE_ON
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    state: str = STATE_ON,
+    schedule: dict[str, Any] | None = None,
 ) -> Light:
     """Create a light accessory with adaptive lighting enabled."""
     entity_id = "light.demo"
@@ -109,6 +104,8 @@ async def _setup_light(
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, {CONF_ADAPTIVE_LIGHTING: True})
     hk_driver.add_accessory(acc)
+    if schedule is not None:
+        hk_driver.accessory_state(1)[STATE_KEY] = schedule
     acc.run()
     await hass.async_block_till_done()
     return acc
@@ -645,36 +642,27 @@ async def test_an_expired_schedule_is_dropped_on_restart(
     assert transition is not None
     expired = _transition_as_dict(transition)
     expired["time_millis_offset"] = int(time.time() * 1000)
-    await _get_store(hass).async_set("", "light.demo", expired)
 
-    acc = await _setup_light(hass, hk_driver)
-    await hass.async_block_till_done()
+    acc = await _setup_light(hass, hk_driver, schedule=expired)
 
     assert acc.adaptive_lighting is not None
     assert acc.adaptive_lighting.transition is None
-    # The migration copies the schedule into the driver state and the
-    # library drops it there; the Home Assistant store entry is kept so a
-    # rollback still finds it.
+    # The library drops the expired schedule from the driver state.
     assert STATE_KEY not in hk_driver.accessory_state(1)
-    assert await _get_store(hass).async_get("", "light.demo") is not None
 
 
 async def test_an_unreadable_stored_schedule_is_dropped(
     hass: HomeAssistant, hk_driver: HomeDriver, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A stored schedule from an older version does not break the accessory."""
-    await _get_store(hass).async_set(
-        "", "light.demo", {"transition_id": "not a schedule"}
+    acc = await _setup_light(
+        hass, hk_driver, schedule={"transition_id": "not a schedule"}
     )
-
-    acc = await _setup_light(hass, hk_driver)
-    await hass.async_block_till_done()
 
     assert acc.adaptive_lighting is not None
     assert acc.adaptive_lighting.transition is None
     assert "transition is unreadable" in caplog.text
     assert STATE_KEY not in hk_driver.accessory_state(1)
-    assert await _get_store(hass).async_get("", "light.demo") is not None
 
 
 async def test_switching_the_light_on_applies_the_curve_at_once(

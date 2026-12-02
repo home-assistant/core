@@ -3,14 +3,14 @@
 The wire protocol, the TLV8 codec, the curve maths and the update loop
 live in ``pyhap.adaptive_lighting`` (HAP-python). This module keeps the
 Home Assistant facing surface unchanged: it wraps the library
-controller, feeds it the state of the light entity, migrates schedules
-persisted by the previous implementation and exposes the helpers the
-callers already use.
+controller, feeds it the state of the light entity and exposes the
+helpers the callers already use. Schedules persist inside
+``driver.accessory_state``, which the bridge already writes to disk.
 """
 
 from collections.abc import Callable
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from pyhap.adaptive_lighting import (
     ADAPTIVE_LIGHTING_CHARS,
@@ -23,9 +23,8 @@ from pyhap.adaptive_lighting import (
 
 from homeassistant.components.light import LightEntityStateAttribute
 from homeassistant.const import STATE_ON
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import Event, EventStateChangedData, callback
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.helpers.storage import Store
 
 if TYPE_CHECKING:
     from pyhap.adaptive_lighting import ActiveTransition
@@ -40,95 +39,9 @@ __all__ = [
     "CHAR_TRANSITION_CONTROL",
     "STATE_KEY",
     "AdaptiveLightingController",
-    "async_delete_entry_schedules",
-    "async_delete_stored_schedule",
 ]
 
 _LOGGER = logging.getLogger(__name__)
-
-STORAGE_KEY = "homekit.adaptive_lighting"
-STORAGE_VERSION = 2
-DATA_STORE = "homekit_adaptive_lighting_store"
-
-
-def _store_key(entry_id: str, entity_id: str) -> str:
-    """Schedules are scoped to the HomeKit config entry that owns the accessory."""
-    return f"{entry_id}/{entity_id}"
-
-
-class _TransitionStore:
-    """Read/delete access to schedules persisted by the previous implementation.
-
-    New schedules live in ``driver.accessory_state`` via the library
-    controller; this store is only copied by the one-time migration and
-    cleaned up by the helpers below. Entries are kept so a rollback to
-    the previous implementation still finds them.
-    """
-
-    def __init__(self, hass: HomeAssistant) -> None:
-        """Set up the store without touching disk yet."""
-        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-        self._data: dict[str, Any] | None = None
-
-    async def _async_load(self) -> dict[str, Any]:
-        """Load the stored transitions once, keeping concurrent waiters on one dict."""
-        if self._data is None:
-            data = await self._store.async_load() or {}
-            if self._data is None:
-                self._data = data
-        return self._data
-
-    async def async_get(self, entry_id: str, entity_id: str) -> dict[str, Any] | None:
-        """Return the stored transition for an entity, if any."""
-        return (await self._async_load()).get(_store_key(entry_id, entity_id))
-
-    async def async_set(
-        self, entry_id: str, entity_id: str, data: dict[str, Any] | None
-    ) -> None:
-        """Store or drop the transition of an entity."""
-        transitions = await self._async_load()
-        key = _store_key(entry_id, entity_id)
-        if data is None:
-            transitions.pop(key, None)
-        else:
-            transitions[key] = data
-        await self._store.async_save(transitions)
-
-    async def async_delete_entry(self, entry_id: str) -> None:
-        """Drop every stored transition of a removed HomeKit config entry."""
-        transitions = await self._async_load()
-        prefix = f"{entry_id}/"
-        kept = {
-            key: value
-            for key, value in transitions.items()
-            if not key.startswith(prefix)
-        }
-        if len(kept) != len(transitions):
-            self._data = kept
-            await self._store.async_save(kept)
-
-
-def _get_store(hass: HomeAssistant) -> _TransitionStore:
-    """Return the shared store, creating it on first use."""
-    if DATA_STORE not in hass.data:
-        hass.data[DATA_STORE] = _TransitionStore(hass)
-    store: _TransitionStore = hass.data[DATA_STORE]
-    return store
-
-
-async def async_delete_stored_schedule(
-    hass: HomeAssistant, entry_id: str, entity_id: str
-) -> None:
-    """Drop a persisted schedule for an entity no longer using adaptive lighting."""
-    store = _get_store(hass)
-    if await store.async_get(entry_id, entity_id) is not None:
-        await store.async_set(entry_id, entity_id, None)
-
-
-async def async_delete_entry_schedules(hass: HomeAssistant, entry_id: str) -> None:
-    """Drop every persisted schedule of a removed HomeKit config entry."""
-    if DATA_STORE in hass.data:
-        await _get_store(hass).async_delete_entry(entry_id)
 
 
 class AdaptiveLightingController:
@@ -137,9 +50,8 @@ class AdaptiveLightingController:
     Thin wrapper over
     :class:`pyhap.adaptive_lighting.AdaptiveLightingController`: the
     library owns the protocol and the curve evaluation, this class owns
-    the Home Assistant side — the light-state guard on applies, the
-    reaction to entity state changes and the one-time migration of
-    schedules stored by the previous implementation.
+    the Home Assistant side — the light-state guard on applies and the
+    reaction to entity state changes.
     """
 
     def __init__(self, accessory: Light, service: Service, entity_id: str) -> None:
@@ -147,7 +59,6 @@ class AdaptiveLightingController:
         self.accessory = accessory
         self.hass = accessory.hass
         self.entity_id = entity_id
-        self._entry_id = accessory.driver.entry_id
         self._lib = _PyhapAdaptiveLightingController(
             service,
             loop=accessory.driver.loop,
@@ -165,14 +76,6 @@ class AdaptiveLightingController:
         """Whether the controller is writing colour right now."""
         return bool(self._lib.applying)
 
-    def _schedule(self, coro: Any) -> None:
-        """Run a coroutine on the event loop.
-
-        The accessory driver shares the Home Assistant loop, so the
-        callbacks and Accessory.run already run on it.
-        """
-        self.hass.async_create_task(coro)
-
     @callback
     def start(self) -> None:
         """Subscribe to the light's state changes.
@@ -189,31 +92,8 @@ class AdaptiveLightingController:
             )
 
     def schedule_restore(self) -> None:
-        """Queue the restore, migrating any schedule stored by the old store."""
-        self._schedule(self._async_restore())
-
-    async def _async_restore(self) -> None:
-        """Move a stored schedule into the accessory state, then restore."""
-        stored = await _get_store(self.hass).async_get(self._entry_id, self.entity_id)
-        if stored is not None:
-            await self._async_migrate(stored)
+        """Resume the schedule persisted in the accessory's driver state."""
         self._lib.restore()
-
-    async def _async_migrate(self, stored: dict[str, Any]) -> None:
-        """Copy a schedule saved by the previous implementation, once.
-
-        The library keeps transitions inside ``driver.accessory_state``,
-        which the bridge already persists. The Home Assistant storage
-        store entry is kept on purpose: rolling back to the previous
-        implementation must still find the schedules. Running the
-        migration again is a no-op because ``STATE_KEY`` is already set.
-        """
-        accessory = self.accessory
-        if accessory.aid is not None:
-            state = accessory.driver.accessory_state(accessory.aid)
-            if STATE_KEY not in state:
-                state[STATE_KEY] = stored
-                accessory.driver.async_persist()
 
     @callback
     def _apply_temperature(self, mireds: int) -> None:

@@ -34,7 +34,6 @@ from .adaptive_lighting import (
     ADAPTIVE_LIGHTING_CHARS,
     STATE_KEY,
     AdaptiveLightingController,
-    async_delete_stored_schedule,
 )
 from .const import (
     CHAR_BRIGHTNESS,
@@ -214,15 +213,6 @@ class Light(HomeAccessory):
             self.adaptive_lighting = AdaptiveLightingController(
                 self, serv_light, self.entity_id
             )
-        elif self.driver.entry_id:
-            # A schedule stored for this entity is orphaned once the option is
-            # gone; drop it so it cannot resurrect on a later re-enable.
-            self.hass.async_create_task(
-                async_delete_stored_schedule(
-                    self.hass, self.driver.entry_id, self.entity_id
-                )
-            )
-
         self.async_update_state(state)
         serv_light.setter_callback = self._set_chars
 
