@@ -53,7 +53,9 @@ def _set_humidifier_nightlight(device: VeSyncBaseDevice, *args: Any) -> Awaitabl
     """Toggle humidifier nightlight on."""
     if is_humidifier(device):
         return device.set_nightlight_brightness(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
 
 
 def _toggle_purifier_nightlight(
@@ -62,14 +64,18 @@ def _toggle_purifier_nightlight(
     """Toggle air purifier nightlight on."""
     if is_purifier(device):
         return device.set_nightlight_mode(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
 
 
 def _toggle_outlet_nightlight(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
     """Toggle outlet nightlight on."""
     if is_outlet(device) and device.supports_nightlight:
         return device.set_nightlight_state(*args)
-    raise HomeAssistantError("Device does not support toggling nightlight.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="nightlight_not_supported"
+    )
 
 
 def _set_purifier_auto_preference(

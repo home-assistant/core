@@ -1724,6 +1724,40 @@ async def test_rapid_reconfigure(
     assert events[2].data["new_state"].attributes["friendly_name"] == "Wine"
 
 
+async def test_discovery_update_unsubscribes_removed_topics(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test topics removed by a discovery update are unsubscribed."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/cover/bla/config",
+        '{ "name": "test", "command_topic": "command-topic",'
+        ' "state_topic": "state-topic", "json_attributes_topic": "attr-topic" }',
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "state-topic", "open")
+    state = hass.states.get("cover.test")
+    assert state is not None
+    assert state.state == "open"
+
+    # Only the attributes subscription remains after the update
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/cover/bla/config",
+        '{ "name": "test", "command_topic": "command-topic",'
+        ' "json_attributes_topic": "attr-topic" }',
+    )
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "state-topic", "closed")
+    async_fire_mqtt_message(hass, "attr-topic", '{ "val": "100" }')
+    state = hass.states.get("cover.test")
+    assert state is not None
+    assert state.state == "open"
+    assert state.attributes["val"] == "100"
+
+
 async def test_discovery_update_queued_until_initial_state(
     hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
 ) -> None:
