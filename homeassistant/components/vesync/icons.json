@@ -36,6 +36,12 @@
       "send_cook_basket": {
         "default": "mdi:send"
       },
+      "start_cook": {
+        "default": "mdi:play-circle"
+      },
+      "start_cook_basket": {
+        "default": "mdi:play-circle"
+      },
       "stop_cooking": {
         "default": "mdi:stop"
       },
