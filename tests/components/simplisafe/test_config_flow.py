@@ -25,7 +25,7 @@ VALID_AUTH_CODE = "code12345123451234512345123451234512345123451"
 def _patch_setup_entry() -> Generator[None]:
     """Patch the SimpliSafe entry setup."""
     with patch(
-        "homeassistant.components.simplisafe.async_setup_entry", return_value=True
+        "homeassistant.components.simplisafe.async_setup_entry", return_value=None
     ):
         yield
 
@@ -35,7 +35,7 @@ async def test_duplicate_error(
 ) -> None:
     """Test that errors are shown when duplicates are added."""
     with patch(
-        "homeassistant.components.simplisafe.async_setup_entry", return_value=True
+        "homeassistant.components.simplisafe.async_setup_entry", return_value=None
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_USER}
@@ -50,7 +50,7 @@ async def test_duplicate_error(
         assert result["reason"] == "already_configured"
 
 
-@pytest.mark.usefixtures("setup_simplisafe")
+@pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_invalid_auth_code_length(hass: HomeAssistant) -> None:
     """Test that an invalid auth code length show the correct error."""
     result = await hass.config_entries.flow.async_init(
@@ -72,7 +72,7 @@ async def test_invalid_auth_code_length(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.usefixtures("setup_simplisafe")
+@pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_invalid_credentials(hass: HomeAssistant) -> None:
     """Test that invalid credentials show the correct error."""
     with patch(
@@ -102,7 +102,7 @@ async def test_invalid_credentials(hass: HomeAssistant) -> None:
 async def test_options_flow(config_entry, hass: HomeAssistant) -> None:
     """Test config flow options."""
     with patch(
-        "homeassistant.components.simplisafe.async_setup_entry", return_value=True
+        "homeassistant.components.simplisafe.async_setup_entry", return_value=None
     ):
         await hass.config_entries.async_setup(config_entry.entry_id)
         result = await hass.config_entries.options.async_init(config_entry.entry_id)
@@ -127,7 +127,7 @@ async def test_step_reauth(
 
     with (
         patch(
-            "homeassistant.components.simplisafe.async_setup_entry", return_value=True
+            "homeassistant.components.simplisafe.async_setup_entry", return_value=None
         ),
         patch("homeassistant.config_entries.ConfigEntries.async_reload"),
     ):
@@ -152,7 +152,7 @@ async def test_step_reauth_wrong_account(
 
     with (
         patch(
-            "homeassistant.components.simplisafe.async_setup_entry", return_value=True
+            "homeassistant.components.simplisafe.async_setup_entry", return_value=None
         ),
         patch("homeassistant.config_entries.ConfigEntries.async_reload"),
     ):
@@ -181,7 +181,7 @@ async def test_step_user(
     caplog: pytest.LogCaptureFixture,
     hass: HomeAssistant,
     log_statement,
-    setup_simplisafe,
+    patch_simplisafe_api,
 ) -> None:
     """Test successfully completion of the user step."""
     caplog.set_level = logging.DEBUG
@@ -193,7 +193,7 @@ async def test_step_user(
 
     with (
         patch(
-            "homeassistant.components.simplisafe.async_setup_entry", return_value=True
+            "homeassistant.components.simplisafe.async_setup_entry", return_value=None
         ),
         patch("homeassistant.config_entries.ConfigEntries.async_reload"),
     ):
@@ -211,7 +211,7 @@ async def test_step_user(
     assert config_entry.data == {CONF_USERNAME: "12345", CONF_TOKEN: "token123"}
 
 
-@pytest.mark.usefixtures("setup_simplisafe")
+@pytest.mark.usefixtures("patch_simplisafe_api")
 async def test_unknown_error(hass: HomeAssistant) -> None:
     """Test that an unknown error shows ohe correct error."""
     with patch(

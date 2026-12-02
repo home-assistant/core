@@ -50,6 +50,7 @@ def test_invalid_base_schema(schema) -> None:
     [
         pytest.param(selector.Selector, id="base"),
         pytest.param(selector.AttributeSelector, id="attribute"),
+        pytest.param(selector.DeviceClassSelector, id="device_class"),
         pytest.param(selector.MediaSelector, id="media"),
         pytest.param(selector.StateSelector, id="state"),
         pytest.param(selector.UnitOfMeasurementSelector, id="unit_of_measurement"),
@@ -67,6 +68,7 @@ def test_allowed_context_keys_read_only(
     "selector_class",
     [
         pytest.param(selector.AttributeSelector, id="attribute"),
+        pytest.param(selector.DeviceClassSelector, id="device_class"),
         pytest.param(selector.MediaSelector, id="media"),
         pytest.param(selector.StateSelector, id="state"),
         pytest.param(selector.UnitOfMeasurementSelector, id="unit_of_measurement"),
@@ -383,6 +385,29 @@ def test_device_selector_schema_error(schema) -> None:
             ("light.abc123", "blah.blah", FAKE_UUID),
             (None,),
         ),
+        (
+            {
+                "filter": [
+                    {"capabilities": {"event_types": ["single_press", "press_start"]}},
+                ]
+            },
+            ("event.abc123", "blah.blah", FAKE_UUID),
+            (None,),
+        ),
+        (
+            {
+                "filter": [
+                    {
+                        "capabilities": {
+                            "event_types": [["long_press_start", "long_press_end"]],
+                            "hvac_modes": ["heat", ["cool", "dry"]],
+                        }
+                    },
+                ]
+            },
+            ("event.abc123", "blah.blah", FAKE_UUID),
+            (None,),
+        ),
     ],
 )
 def test_entity_selector_schema(schema, valid_selections, invalid_selections) -> None:
@@ -409,6 +434,14 @@ def test_entity_selector_schema(schema, valid_selections, invalid_selections) ->
         {"unit_of_measurement": ["currywurst", "bratwurst"]},
         # Invalid unit_of_measurement
         {"filter": [{"unit_of_measurement": 42}]},
+        # capabilities should be used under the filter key
+        {"capabilities": {"event_types": ["single_press"]}},
+        # capabilities should map capability names to values
+        {"filter": [{"capabilities": ["single_press"]}]},
+        # Capability values should be a list
+        {"filter": [{"capabilities": {"event_types": "single_press"}}]},
+        # Invalid capability value
+        {"filter": [{"capabilities": {"event_types": [42]}}]},
         # Device properties must be grouped under the device key
         {"filter": [{"manufacturer": "mock-manuf"}]},
         {"filter": [{"model": "mock-model"}]},
@@ -1395,6 +1428,7 @@ def test_automation_behavior_selector_schema_error(schema) -> None:
             (
                 "abc123",
                 None,
+                {"name": "abc123", "percentage": 3},
                 [{"name": "abc123", "percentage": "nope"}],
                 [{"name": "abc123", "percentage": 3, "not_exist": 5}],
             ),
@@ -1754,6 +1788,15 @@ def test_select_selector_schema_error(schema) -> None:
             (["temperature"], ["temperature", "humidity"], []),
             ("battery", "beer", 0, None, "temperature", ["dog"]),
         ),
+        pytest.param(
+            {
+                "domain": "sensor",
+                "context": {"filter_unit_of_measurement": "unit_of_measurement"},
+            },
+            ("battery", "humidity", "temperature"),
+            ("cat", 0, None, ["temperature"]),
+            id="context_does_not_limit_selection",
+        ),
     ],
 )
 def test_device_class_selector_schema(
@@ -1761,6 +1804,76 @@ def test_device_class_selector_schema(
 ) -> None:
     """Test device class selector."""
     _test_selector("device_class", schema, valid_selections, invalid_selections)
+
+
+@pytest.mark.parametrize(
+    ("schema", "raises"),
+    [
+        pytest.param({"domain": "sensor"}, does_not_raise(), id="no_context"),
+        pytest.param(
+            {"domain": "sensor", "context": {}}, does_not_raise(), id="empty_context"
+        ),
+        pytest.param(
+            {
+                "domain": "sensor",
+                "context": {"filter_unit_of_measurement": "unit_of_measurement"},
+            },
+            does_not_raise(),
+            id="unit_of_measurement_context",
+        ),
+        pytest.param(
+            {"domain": "sensor", "context": {"filter_entity": "entity_id"}},
+            pytest.raises(probatio.Invalid),
+            id="unknown_context_key",
+        ),
+        pytest.param(
+            {"domain": "sensor", "context": {"filter_unit_of_measurement": 1}},
+            pytest.raises(probatio.Invalid),
+            id="context_value_not_a_string",
+        ),
+        pytest.param(
+            {"domain": "sensor", "context": "unit_of_measurement"},
+            pytest.raises(probatio.Invalid),
+            id="context_not_a_dict",
+        ),
+    ],
+)
+def test_device_class_selector_validate_schema(
+    schema: dict[str, Any], raises: AbstractContextManager
+) -> None:
+    """Test device class selector schemas."""
+    with raises:
+        selector.validate_selector({"device_class": schema})
+
+
+def test_device_class_selector_context_in_config() -> None:
+    """Test the device class selector context is kept in the selector config."""
+    context = {"filter_unit_of_measurement": "unit_of_measurement"}
+    device_class_selector = selector.selector(
+        {"device_class": {"domain": "sensor", "context": context}}
+    )
+
+    assert device_class_selector.serialize() == {
+        "selector": {
+            "device_class": {"domain": "sensor", "multiple": False, "context": context}
+        }
+    }
+    assert device_class_selector == selector.DeviceClassSelector(
+        selector.DeviceClassSelectorConfig(domain="sensor", context=context)
+    )
+    assert device_class_selector != selector.DeviceClassSelector(
+        selector.DeviceClassSelectorConfig(domain="sensor")
+    )
+
+
+def test_device_class_selector_allowed_context_keys() -> None:
+    """Test device class selector allows unit of measurement context."""
+    # The module uses a string literal for it, so compare with the real selector type
+    assert selector.DeviceClassSelector.allowed_context_keys == {
+        "filter_unit_of_measurement": {
+            selector.UnitOfMeasurementSelector.selector_type
+        },
+    }
 
 
 @pytest.mark.parametrize(
@@ -2503,6 +2616,22 @@ def test_language_selector_schema(schema, valid_selections, invalid_selections) 
                 {},
                 {"latitude": 1.0},
                 {"longitude": 1.0},
+                {
+                    "latitude": 91.0,
+                    "longitude": 1.0,
+                },
+                {
+                    "latitude": -91.0,
+                    "longitude": 1.0,
+                },
+                {
+                    "latitude": 1.0,
+                    "longitude": 181.0,
+                },
+                {
+                    "latitude": 1.0,
+                    "longitude": -181.0,
+                },
             ),
         ),
     ],

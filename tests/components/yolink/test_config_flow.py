@@ -47,11 +47,7 @@ async def test_full_flow(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Check full flow."""
-    assert await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await application_credentials.async_import_client_credential(
         hass,
         DOMAIN,
@@ -92,7 +88,7 @@ async def test_full_flow(
     with (
         patch("homeassistant.components.yolink.api.ConfigEntryAuth"),
         patch(
-            "homeassistant.components.yolink.async_setup_entry", return_value=True
+            "homeassistant.components.yolink.async_setup_entry", return_value=None
         ) as mock_setup,
     ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -118,11 +114,7 @@ async def test_full_flow(
 @pytest.mark.usefixtures("current_request_with_host")
 async def test_abort_if_authorization_timeout(hass: HomeAssistant) -> None:
     """Check yolink authorization timeout."""
-    assert await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await application_credentials.async_import_client_credential(
         hass,
         DOMAIN,
@@ -147,11 +139,7 @@ async def test_reauthentication(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test yolink reauthentication."""
-    await setup.async_setup_component(
-        hass,
-        DOMAIN,
-        {},
-    )
+    assert await setup.async_setup_component(hass, "application_credentials", {})
 
     await application_credentials.async_import_client_credential(
         hass,
@@ -200,7 +188,7 @@ async def test_reauthentication(
     with (
         patch("homeassistant.components.yolink.api.ConfigEntryAuth"),
         patch(
-            "homeassistant.components.yolink.async_setup_entry", return_value=True
+            "homeassistant.components.yolink.async_setup_entry", return_value=None
         ) as mock_setup,
     ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"])

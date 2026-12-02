@@ -22,6 +22,32 @@ from homeassistant.helpers import entity_registry as er
 from .conftest import MockProcess
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_ip_addresses_missing_during_initial_setup(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_os: Mock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Missing initial IP address data must not abort sensor setup."""
+    interfaces = mock_psutil.net_if_addrs.return_value
+    mock_psutil.net_if_addrs.side_effect = [None, interfaces]
+
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_psutil.net_if_addrs.call_count == 2
+
+    ipv4_sensor = hass.states.get("sensor.system_monitor_ipv4_address_eth0")
+    assert ipv4_sensor is not None
+    assert ipv4_sensor.state == STATE_UNKNOWN
+
+    memory_sensor = hass.states.get("sensor.system_monitor_memory_free")
+    assert memory_sensor is not None
+    assert memory_sensor.state == "40.0"
+
+
 @pytest.mark.freeze_time("2024-02-24 15:00:00", tz_offset=0)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_sensor(
@@ -792,6 +818,23 @@ async def test_sensor_without_param_exception(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_sensors_not_loaded_without_battery(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_psutil: Mock,
+) -> None:
+    """Test the battery sensors are not created when the host has no battery."""
+    mock_psutil.sensors_battery.return_value = None
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.system_monitor_processor_use")
+    assert hass.states.get("sensor.system_monitor_battery") is None
+    assert hass.states.get("sensor.system_monitor_battery_empty") is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

@@ -9,7 +9,12 @@ import prowlpy
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_API_KEY
 
-from .const import DOMAIN
+from .const import (
+    CONF_LEGACY_SERVICE_NAME,
+    CONF_NAMES,
+    DEFAULT_LEGACY_SERVICE_NAME,
+    DOMAIN,
+)
 from .helpers import async_verify_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +54,29 @@ class ProwlConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input,
             ),
             errors=errors,
+        )
+
+    async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
+        """Import a YAML notify platform configuration."""
+        api_key = import_data[CONF_API_KEY]
+        self._async_abort_entries_match({CONF_API_KEY: api_key})
+
+        # Not validated: API key or connection problems surface on entry setup
+        names: list[str | None] = import_data[CONF_NAMES]
+        if names[0] and len(names) == 1:
+            # The title is the name of the legacy notify service
+            return self.async_create_entry(
+                title=names[0],
+                data={CONF_API_KEY: api_key},
+            )
+        # YAML without a name provides the notify.notify service
+        service_names = [name or DEFAULT_LEGACY_SERVICE_NAME for name in names]
+        return self.async_create_entry(
+            title=", ".join(service_names) if len(names) > 1 else "Prowl",
+            data={
+                CONF_API_KEY: api_key,
+                CONF_LEGACY_SERVICE_NAME: service_names[0],
+            },
         )
 
     async def _validate_api_key(self, api_key: str) -> dict[str, str]:

@@ -23,10 +23,11 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, CONF_NAME, Platform, UnitOfTemperature
+from homeassistant.const import CONF_NAME, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
@@ -445,7 +446,7 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = kwargs.get(ATTR_TEMPERATURE)
+        temperature = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         if temperature is not None:
             await self._device.set_target_temperature(temperature)
             self.async_write_ha_state()

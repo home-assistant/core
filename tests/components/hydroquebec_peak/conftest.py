@@ -45,7 +45,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
         "homeassistant.components.hydroquebec_peak.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -75,8 +75,6 @@ def mock_client() -> Generator[MagicMock]:
         ),
     ):
         client = client_mock.return_value
-        client.get_offer_labels = AsyncMock(
-            return_value={TEST_OFFER: TEST_OFFER, OTHER_OFFER: OTHER_OFFER}
-        )
+        client.get_sector_offers = AsyncMock(return_value=(TEST_OFFER, OTHER_OFFER))
         client.get_events = AsyncMock(return_value=TEST_EVENTS)
         yield client

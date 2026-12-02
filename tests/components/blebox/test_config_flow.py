@@ -1,4 +1,4 @@
-"""Test Home Assistant config flow for BleBox devices."""
+"""Test Home Assistant config flow for BleBox."""
 
 from contextlib import AbstractContextManager
 from ipaddress import ip_address
@@ -24,7 +24,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-from homeassistant.setup import async_setup_component
 
 from .conftest import (
     async_setup_config_entry,
@@ -289,12 +288,6 @@ async def test_flow_with_auth_failure(
         assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_async_setup(hass: HomeAssistant) -> None:
-    """Test async_setup (for coverage)."""
-    assert await async_setup_component(hass, DOMAIN, {"host": "172.2.3.4"})
-    await hass.async_block_till_done()
-
-
 async def test_already_configured(hass: HomeAssistant, valid_feature_mock) -> None:
     """Test that same device cannot be added twice."""
 
@@ -359,7 +352,7 @@ async def test_flow_with_zeroconf(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm_discovery"
 
-    with patch("homeassistant.components.blebox.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.blebox.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
 
@@ -528,7 +521,7 @@ async def test_flow_with_dhcp(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm_discovery"
 
-    with patch("homeassistant.components.blebox.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.blebox.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
 
