@@ -4,6 +4,7 @@ from pathlib import Path
 
 from freezegun import freeze_time
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
@@ -11,17 +12,19 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.collection_image.const import DOMAIN
 from homeassistant.components.image import DOMAIN as IMAGE_DOMAIN
 from homeassistant.components.media_source import PlayMedia, Unresolvable
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import MediaSourceState
 from .const import (
     MOCK_MEDIA_DIR_URI_1,
+    MOCK_MEDIA_DIR_URI_2,
     MOCK_MEDIA_DIR_URI_BROWSE_ERROR,
     MOCK_MEDIA_DIR_URI_EMPTY,
     MOCK_MEDIA_IMAGE_URI_1,
 )
-from .helpers import config_entry_from_uri
+from .helpers import config_entry_from_uri, data_from_uri
 
 
 @pytest.mark.usefixtures("mock_media_source")
@@ -121,3 +124,27 @@ async def test_diagnostics_unresolvable(
     )
 
     assert diagnostics["current_image"]["resolved"] == {"error": "Image was deleted"}
+
+
+@pytest.mark.usefixtures("mock_media_source")
+async def test_diagnostics_unmigrated_disabled_entry(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Report the media selection before a disabled entry migrates."""
+    disabled_entry = MockConfigEntry(
+        domain=DOMAIN,
+        disabled_by=ConfigEntryDisabler.USER,
+        data=data_from_uri(MOCK_MEDIA_DIR_URI_1),
+    )
+    disabled_entry.add_to_hass(hass)
+    enabled_entry = config_entry_from_uri(MOCK_MEDIA_DIR_URI_2)
+    enabled_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(enabled_entry.entry_id)
+    assert disabled_entry.version == 1
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, disabled_entry
+    )
+
+    assert diagnostics["current_image"] is None
+    assert diagnostics["media_sources"][0]["media_content_id"] == MOCK_MEDIA_DIR_URI_1

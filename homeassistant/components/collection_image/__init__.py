@@ -7,6 +7,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_MEDIA, DOMAIN
+from .media import get_media_selection
 from .services import async_setup_services
 
 PLATFORMS: list[Platform] = [Platform.IMAGE]
@@ -35,13 +36,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Move the media selection into options."""
     if entry.version == 1:
         data = dict(entry.data)
-        media = data.pop(CONF_MEDIA)
+        data.pop(CONF_MEDIA)
         hass.config_entries.async_update_entry(
             entry,
             data=data,
-            options={
-                **entry.options,
-                CONF_MEDIA: [media] if isinstance(media, dict) else media,
-            },
+            options={**entry.options, CONF_MEDIA: get_media_selection(entry)},
             version=2,
         )
