@@ -194,12 +194,7 @@ async def async_setup_entry(
     _async_remove_excluded()
     # The API forgets clients after an hour; their trackers stay, as away.
     async_add_entities(
-        _tracker(
-            mac := registry_entry.unique_id.removeprefix(f"{org_id}_"),
-            # A tracker without a device gets one named after the MAC, instead of
-            # the organization Home Assistant would name it after.
-            None if registry_entry.device_id else mac,
-        )
+        _tracker(registry_entry.unique_id.removeprefix(f"{org_id}_"), None)
         for registry_entry in er.async_entries_for_config_entry(
             entity_registry, entry.entry_id
         )
@@ -255,13 +250,10 @@ class MerakiClientTracker(MerakiEntity, ScannerEntity):
         super().__init__(coordinator)
         self.mac = mac
         self._attr_mac_address = mac
-        connections = {(CONNECTION_NETWORK_MAC, mac)}
+        self._attr_device_info = DeviceInfo(connections={(CONNECTION_NETWORK_MAC, mac)})
         # Restored trackers keep the name their device already has.
-        self._attr_device_info = (
-            DeviceInfo(connections=connections)
-            if name is None
-            else DeviceInfo(connections=connections, name=name)
-        )
+        if name is not None:
+            self._attr_device_info["name"] = name
         self._async_update_attrs()
 
     @property
