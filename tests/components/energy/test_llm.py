@@ -241,6 +241,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
     validation = result.data["validation"]
     assert {key: len(value) for key, value in validation.items()} == {
         **dict.fromkeys(EMPTY_PREFERENCES, 0),
+        "fixed_costs": 0,
         "grid_sources": 1,
         "solar_sources": 1,
         "battery_sources": 1,
