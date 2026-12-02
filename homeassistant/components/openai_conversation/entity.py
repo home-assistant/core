@@ -727,6 +727,15 @@ class OpenAIBaseLLMEntity(Entity):
                     )
                     model_args["service_tier"] = "default"
                     continue
+                if (
+                    model_args["service_tier"] == "ultrafast"
+                    and err.code == "rate_limit_exceeded"
+                ):
+                    LOGGER.info(
+                        "Ultrafast tier rate limited, retrying with priority tier"
+                    )
+                    model_args["service_tier"] = "priority"
+                    continue
                 # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("Rate limited by OpenAI: %s", err)
                 raise HomeAssistantError("Rate limited or insufficient funds") from err

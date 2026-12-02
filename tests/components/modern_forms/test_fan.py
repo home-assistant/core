@@ -9,13 +9,11 @@ import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     DOMAIN as FAN_DOMAIN,
     FanEntityFeature,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -56,8 +54,8 @@ async def test_fan_state(
 
     state = hass.states.get("fan.modernformsfan_fan")
     assert state
-    assert state.attributes.get(ATTR_PERCENTAGE) == 50
-    assert state.attributes.get(ATTR_DIRECTION) == DIRECTION_FORWARD
+    assert state.attributes.get(FanEntityStateAttribute.PERCENTAGE) == 50
+    assert state.attributes.get(FanEntityStateAttribute.DIRECTION) == DIRECTION_FORWARD
     assert state.state == STATE_ON
 
     entry = entity_registry.async_get("fan.modernformsfan_fan")
@@ -262,7 +260,7 @@ async def test_breeze_preset_mode_unsupported(
     assert not (
         state.attributes[ATTR_SUPPORTED_FEATURES] & FanEntityFeature.PRESET_MODE
     )
-    assert state.attributes.get(ATTR_PRESET_MODE) is None
+    assert state.attributes.get(FanEntityStateAttribute.PRESET_MODE) is None
 
 
 @pytest.mark.parametrize(
@@ -289,7 +287,10 @@ async def test_breeze_preset_mode_state(
     state = hass.states.get("fan.modernformsfan_fan")
     assert state
     assert state.attributes[ATTR_SUPPORTED_FEATURES] & FanEntityFeature.PRESET_MODE
-    assert state.attributes.get(ATTR_PRESET_MODE) == expected_preset_mode
+    assert (
+        state.attributes.get(FanEntityStateAttribute.PRESET_MODE)
+        == expected_preset_mode
+    )
 
 
 async def test_set_breeze_preset_mode(
