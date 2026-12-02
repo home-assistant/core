@@ -33,12 +33,12 @@ from homeassistant.components.homekit.type_air_purifiers import (
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ATTR_UNIT_OF_MEASUREMENT,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import Event, HomeAssistant
@@ -135,7 +135,7 @@ async def test_fan_auto_manual(
 
     assert acc.char_target_air_purifier_state.value == TARGET_STATE_AUTO
     assert len(call_set_preset_mode) == 1
-    assert call_set_preset_mode[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_preset_mode[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_preset_mode[0].data[FanServiceArgument.PRESET_MODE] == auto_preset
     assert len(events) == 1
     assert events[-1].data["service"] == "set_preset_mode"
@@ -155,7 +155,7 @@ async def test_fan_auto_manual(
     await hass.async_block_till_done()
     assert acc.char_target_air_purifier_state.value == TARGET_STATE_MANUAL
     assert len(call_set_percentage) == 1
-    assert call_set_percentage[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_percentage[0].data[TargetKey.ENTITY_ID] == entity_id
     assert events[-1].data["service"] == "set_percentage"
     assert len(events) == 2
 
@@ -268,7 +268,7 @@ async def test_air_purifier_single_preset_mode(
     )
     await hass.async_block_till_done()
     assert call_set_percentage[0]
-    assert call_set_percentage[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_percentage[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_percentage[0].data[FanServiceArgument.PERCENTAGE] == 42
     assert len(events) == 1
     assert events[-1].data["service"] == "set_percentage"
@@ -287,7 +287,7 @@ async def test_air_purifier_single_preset_mode(
     )
     await hass.async_block_till_done()
     assert call_set_preset_mode[0]
-    assert call_set_preset_mode[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_preset_mode[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_preset_mode[0].data[FanServiceArgument.PRESET_MODE] == "auto"
     assert events[-1].data["service"] == "set_preset_mode"
     assert len(events) == 2
