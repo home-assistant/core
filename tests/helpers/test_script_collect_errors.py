@@ -1289,26 +1289,73 @@ async def test_several_error_kinds(
 
 
 @pytest.mark.parametrize(
-    "submitted",
+    ("kind", "submitted", "expected_paths"),
     [
-        pytest.param([{"trigger": "test", "error": "other"}], id="only_error"),
         pytest.param(
-            [{"trigger": "test", "error": "other"}, _registry_trigger(1)],
-            id="first_error",
+            "triggers", [{"trigger": "test", "error": "other"}], [(0,)], id="only_error"
         ),
         pytest.param(
-            [_BAD_TRIGGER, {"trigger": "test", "error": "other"}],
-            id="after_schema_error",
+            "triggers",
+            [
+                {"trigger": "test", "error": "other"},
+                OK_TRIGGER,
+                {"trigger": "test", "error": "other"},
+            ],
+            [(0,), (2,)],
+            id="several_errors",
+        ),
+        pytest.param(
+            "actions",
+            [{"wait_for_trigger": [{"trigger": "test", "error": "other"}]}],
+            [(0, "wait_for_trigger", 0)],
+            id="nested",
         ),
     ],
 )
 @pytest.mark.usefixtures("trigger_errors")
-async def test_other_exceptions_are_not_collected(
-    hass: HomeAssistant, submitted: list[dict[str, Any]]
+async def test_unexpected_exceptions_are_collected(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    kind: BlockKind,
+    submitted: list[dict[str, Any]],
+    expected_paths: list[Path],
 ) -> None:
-    """Test an exception which is not a validation error is raised as it is."""
-    with pytest.raises(ValueError, match="Not a validation error"):
-        await script.async_validate_block_collect_errors(hass, "triggers", submitted)
+    """Test an exception which is not a validation error is collected, not logged."""
+    err = await _async_collect(hass, kind, submitted)
+
+    assert _records(err) == [
+        (
+            path,
+            HomeAssistantError,
+            "Unexpected error during validation: ValueError('Not a validation error')",
+        )
+        for path in expected_paths
+    ]
+    assert not [
+        record for record in caplog.records if record.levelno >= logging.WARNING
+    ]
+
+
+@pytest.mark.usefixtures("trigger_errors")
+async def test_unexpected_exception_with_other_errors(hass: HomeAssistant) -> None:
+    """Test an unexpected exception is collected with the errors of other items."""
+    submitted = [
+        _BAD_TRIGGER,
+        {"trigger": "test", "error": "other"},
+        _registry_trigger(1),
+    ]
+
+    err = await _async_collect(hass, "triggers", submitted)
+
+    assert _records(err) == [
+        *_schema_records("triggers", submitted),
+        (
+            (1,),
+            HomeAssistantError,
+            "Unexpected error during validation: ValueError('Not a validation error')",
+        ),
+        _registry_error(1, 2),
+    ]
 
 
 @pytest.mark.parametrize(

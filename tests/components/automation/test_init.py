@@ -2334,6 +2334,17 @@ _GOOD_AUTOMATION = {
 }
 
 
+def _logged_exceptions(
+    caplog: pytest.LogCaptureFixture,
+) -> list[tuple[str, str, type[BaseException] | None]]:
+    """Return the logger, the message and the class of each logged exception."""
+    return [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ]
+
+
 def _unexpected_error(key: str, item: dict[str, str]) -> str:
     """Return the error of an item whose validator raised an unexpected exception."""
     return (
@@ -2366,13 +2377,6 @@ async def _assert_only_bad_automation_is_disabled(
     assert len(calls) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " fails the setup of the automation integration"
-    ),
-)
 @pytest.mark.parametrize(
     ("key", "item_name"),
     [
@@ -2411,13 +2415,6 @@ async def test_automation_validator_unexpected_error(
     await _assert_only_bad_automation_is_disabled(hass, caplog, calls, key, error)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " fails the reload of all automations"
-    ),
-)
 async def test_reload_automation_validator_unexpected_error(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -2446,6 +2443,57 @@ async def test_reload_automation_validator_unexpected_error(
     await _assert_only_bad_automation_is_disabled(
         hass, caplog, calls, "triggers", error
     )
+
+
+@pytest.mark.parametrize(
+    ("key", "item_name"),
+    [
+        pytest.param("triggers", "device_trigger", id="trigger"),
+        pytest.param("conditions", "condition", id="condition"),
+        pytest.param("actions", "device_action", id="action"),
+    ],
+)
+async def test_automation_validator_unexpected_error_logged_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    broken_items: dict[str, dict[str, str]],
+    key: str,
+    item_name: str,
+) -> None:
+    """Test an unexpected exception is logged once each time the config is loaded."""
+    config = {
+        automation.DOMAIN: [
+            {
+                **_GOOD_AUTOMATION,
+                "alias": "bad_automation",
+                key: [broken_items[item_name], broken_items[item_name]],
+            }
+        ]
+    }
+    expected = [
+        (
+            automation.LOGGER.name,
+            f"Automation with alias 'bad_automation': Unexpected error validating {key}",
+            KeyError,
+        )
+    ]
+
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+
+    # The automation is validated again to collect all its errors
+    assert _logged_exceptions(caplog) == expected
+
+    caplog.clear()
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=config,
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+
+    assert _logged_exceptions(caplog) == expected
 
 
 async def test_automation_with_error_in_script(

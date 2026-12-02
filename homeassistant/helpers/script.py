@@ -116,6 +116,7 @@ from .validation_errors import (
     ValidationErrorInfo,
     ValidationErrors,
     iter_validation_errors,
+    unexpected_validation_error,
 )
 
 SCRIPT_MODE_PARALLEL = "parallel"
@@ -592,6 +593,11 @@ async def _async_collect_platform_errors(
             await _ITEM_VALIDATORS[item_kind](hass, validated)
         except (probatio.Invalid, exceptions.HomeAssistantError) as err:
             errors.extend(iter_validation_errors(err, path))
+        except Exception as err:  # noqa: BLE001
+            # A bug in the validator of an integration
+            errors.extend(
+                iter_validation_errors(unexpected_validation_error(err), path)
+            )
     return errors
 
 
@@ -618,7 +624,8 @@ async def async_validate_block_collect_errors(
     Raises ValidationErrors if the block is not valid. The path of each error
     is its path in the submitted block. The errors of the schema come first,
     followed by the errors of the platforms for the items which pass their
-    own schema.
+    own schema. An exception of a platform which is not a validation error is
+    collected as the error of its item, and is not logged.
     """
     validated: list[Any] | None = None
     schema_errors: list[ValidationErrorInfo] = []
@@ -633,6 +640,11 @@ async def async_validate_block_collect_errors(
             return await _async_validate_block(hass, kind, validated)
         except (probatio.Invalid, exceptions.HomeAssistantError) as err:
             fail_fast_errors = list(iter_validation_errors(err))
+        except Exception as err:  # noqa: BLE001
+            # A bug in the validator of an integration, located by the walk below
+            fail_fast_errors = list(
+                iter_validation_errors(unexpected_validation_error(err))
+            )
 
     # Not awaited in an except block: each error would be chained in a cycle
     platform_errors = await _async_collect_platform_errors(hass, kind, submitted)

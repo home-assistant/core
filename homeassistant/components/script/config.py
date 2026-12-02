@@ -40,6 +40,7 @@ from homeassistant.helpers.validation_errors import (
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
+    unexpected_validation_error,
 )
 from homeassistant.util.yaml.input import UndefinedSubstitution
 
@@ -269,6 +270,12 @@ async def _async_validate_config_item(  # noqa: C901
             _log_invalid_script(err, script_name, "failed to setup sequence", config)
             raise
         fail_fast_error = err
+    except Exception as err:
+        # A bug in the validator of an integration
+        LOGGER.exception("%s: Unexpected error validating sequence", script_name)
+        fail_fast_error = unexpected_validation_error(err)
+        if raise_on_errors:
+            raise fail_fast_error from err
     if fail_fast_error is not None:
         return await _async_invalid(
             ValidationStatus.FAILED_SEQUENCE,

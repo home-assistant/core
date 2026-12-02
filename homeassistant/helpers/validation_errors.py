@@ -150,6 +150,15 @@ def _iter_located(
         yield ValidationErrorInfo(err, path)
 
 
+def unexpected_validation_error(err: Exception) -> HomeAssistantError:
+    """Return the validation error for an exception a validator must not raise.
+
+    Such an exception is a bug in the validator. It is reported as an error of
+    what was validated, to not fail everything which is validated with it.
+    """
+    return HomeAssistantError(f"Unexpected error during validation: {err!r}")
+
+
 def iter_validation_errors(
     err: probatio.Invalid | HomeAssistantError, path: Sequence[Any] = ()
 ) -> Iterator[ValidationErrorInfo]:

@@ -33,6 +33,7 @@ from homeassistant.helpers.validation_errors import (
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
+    unexpected_validation_error,
 )
 from homeassistant.util.yaml.input import UndefinedSubstitution
 
@@ -294,6 +295,12 @@ async def _async_validate_config_item(  # noqa: C901
                 _log_invalid_automation(err, automation_name, problem)
                 raise
             fail_fast_error = err
+        except Exception as err:
+            # A bug in the validator of an integration
+            LOGGER.exception("%s: Unexpected error validating %s", automation_name, key)
+            fail_fast_error = unexpected_validation_error(err)
+            if raise_on_errors:
+                raise fail_fast_error from err
         if fail_fast_error is not None:
             return await _async_invalid(
                 validation_status, problem, fail_fast_error, automation_config
