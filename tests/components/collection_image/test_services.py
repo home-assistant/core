@@ -201,6 +201,44 @@ async def test_navigation(
     assert state and state.state == STATE_UNAVAILABLE
 
 
+async def test_navigation_after_shuffle(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    media_source_state: MediaSourceState,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Test that next steps from the image that shuffle picked."""
+    images = [image(f"media-source://mymedia/{idx}") for idx in range(3)]
+    media_source_state.browse_results = {
+        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images)
+    }
+    media_source_state.resolve_results = {
+        img.media_content_id: PlayMedia(url="", mime_type="image/png") for img in images
+    }
+
+    with patch(
+        "homeassistant.components.collection_image.image.random.choice",
+        side_effect=lambda candidates: candidates[0],
+    ):
+        await _setup_integration(hass, config_entry)
+        # Shuffle skips the current image, so it picks the second image.
+        await hass.services.async_call(
+            DOMAIN,
+            CollectionImageService.SHUFFLE,
+            {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+            blocking=True,
+        )
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.attributes["current_media_id"] == images[2].media_content_id
+
+
 async def test_navigation_duplicate_image(
     hass: HomeAssistant,
     media_source_state: MediaSourceState,

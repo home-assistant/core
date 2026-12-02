@@ -126,22 +126,23 @@ class CollectionImageImageEntity(ImageEntity):
     async def get_random_image(self) -> None:
         """Update the image entity with a random image from the source media."""
 
-        filtered = await self.get_valid_images()
-        if not filtered:
+        images = await self.get_valid_images()
+        if not images:
             self.set_unavailable()
 
         # Don't allow random shuffle to return the same image we are currently viewing.
+        filtered = images
         if self._current_image_id:
             filtered_new = [
                 item
-                for item in filtered
+                for item in images
                 if item.media_content_id != self._current_image_id
             ]
             if filtered_new:
                 filtered = filtered_new
 
         child = random.choice(filtered)
-        self._current_index = filtered.index(child)
+        self._current_index = images.index(child)
         self._attr_available = True
         await self.update_image(child.media_content_id)
 
