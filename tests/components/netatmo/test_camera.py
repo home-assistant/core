@@ -1634,6 +1634,7 @@ async def test_camera_initial_setup_and_images(
             hass.states.get(camera_entity).attributes.get("motion_detection")
             is expected_motion_detection
         )
+        assert hass.states.get(camera_entity).attributes.get("alim_status") == 2
 
         # Validate image fetch works when available
         result = await camera.async_get_image(hass, camera_entity)
@@ -1654,7 +1655,7 @@ async def test_camera_initial_setup_and_images(
 
         # State checks after status change
         assert hass.states.get(camera_entity).state == "idle"
-        assert hass.states.get(camera_entity).attributes.get("monitoring") is False
+        assert hass.states.get(camera_entity).attributes.get("monitoring") is True
         assert hass.states.get(camera_entity).attributes.get("motion_detection") is None
         assert hass.states.get(camera_entity).attributes.get("alim_status") == 1
 
@@ -1663,15 +1664,41 @@ async def test_camera_initial_setup_and_images(
             await camera.async_get_image(hass, camera_entity)
         assert excinfo.value.translation_key == "camera_off"
 
+        # Change mocked status to test image fetch recovery
+        mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
+        mock_state["module_id"] = camera_id
+        mock_state["attributes"] = {
+            "alim_status": 2,
+        }
+
+        # Trigger some polling cycle to let status change be picked up
+        await advance_time(hass, freezer, **POLLING_INTERVAL)
+
+        # Recovery state checks
+        assert hass.states.get(camera_entity).state == "idle"
+        assert hass.states.get(camera_entity).attributes.get("monitoring") is True
+        assert (
+            hass.states.get(camera_entity).attributes.get("motion_detection")
+            is expected_motion_detection
+        )
+        assert hass.states.get(camera_entity).attributes.get("alim_status") == 2
+
+        # Validate image fetch works when available
+        result = await camera.async_get_image(hass, camera_entity)
+        assert result is not None
+        assert result.content_type == "image/jpeg"
+        assert result.content == IMAGE_BYTES_FROM_STREAM
+        assert mock_auth.return_value.async_get_image.call_count == 2
+
 
 @pytest.mark.parametrize(
-    ("attributes_payload", "expected_monitoring", "expected_alim_status"),
+    ("attributes_payload", "expected_alim_status"),
     [
-        ({"monitoring": "on", "alim_status": 1}, False, 1),
-        ({"monitoring": "off", "alim_status": 1}, False, 1),
-        ({"monitoring": "off", "alim_status": None}, False, None),
-        ({"monitoring": None, "alim_status": None}, False, None),
-        ({"monitoring": None, "alim_status": 1}, False, 1),
+        ({"monitoring": "on", "alim_status": 1}, 1),
+        ({"monitoring": "off", "alim_status": 1}, 1),
+        ({"monitoring": "off", "alim_status": None}, None),
+        ({"monitoring": None, "alim_status": None}, None),
+        ({"monitoring": None, "alim_status": 1}, 1),
     ],
     ids=[
         "low_power",
@@ -1686,7 +1713,6 @@ async def test_camera_unhealthy_status_scenarios(
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     attributes_payload: dict[str, Any],
-    expected_monitoring: bool | None,
     expected_alim_status: int | None,
 ) -> None:
     """Test camera availability state across various degraded status payloads."""
@@ -1736,13 +1762,14 @@ async def test_camera_unhealthy_status_scenarios(
         # Assert entity reflects target availability state cleanly
         assert hass.states.get(camera_entity).state == "idle"
         assert (
-            hass.states.get(camera_entity).attributes.get("monitoring")
-            is expected_monitoring
-        )
-        assert (
             hass.states.get(camera_entity).attributes.get("alim_status")
             is expected_alim_status
         )
+
+        # Validate image fetch raises exception
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await camera.async_get_image(hass, camera_entity)
+        assert excinfo.value.translation_key == "camera_off"
 
 
 @pytest.mark.parametrize(
