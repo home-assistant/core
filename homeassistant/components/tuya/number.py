@@ -56,6 +56,7 @@ def _channel_countdowns(channels: int) -> tuple[TuyaNumberEntityDescription, ...
             key=f"countdown_{index}",
             translation_key="countdown",
             device_class=NumberDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
             entity_category=EntityCategory.CONFIG,
             channel_index=index,
             channel_condition=lambda device: has_multiple_switch_channels(

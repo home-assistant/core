@@ -393,7 +393,7 @@
     'object_id_base': 'Countdown',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.DURATION: 'duration'>,
     'original_icon': None,
     'original_name': 'Countdown',
     'platform': 'tuya',
@@ -402,18 +402,19 @@
     'supported_features': 0,
     'translation_key': 'countdown',
     'unique_id': 'tuya.vADxMzNytofrgbm4zccountdown_1',
-    'unit_of_measurement': '秒',
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
 # name: test_platform_setup_and_discovery[number.air_purifier_countdown-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'duration',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Air Purifier  Countdown',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 86400.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '秒',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.air_purifier_countdown',
@@ -514,7 +515,7 @@
     'object_id_base': 'Countdown',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.DURATION: 'duration'>,
     'original_icon': None,
     'original_name': 'Countdown',
     'platform': 'tuya',
@@ -523,18 +524,19 @@
     'supported_features': 0,
     'translation_key': 'countdown',
     'unique_id': 'tuya.ncl7oi5d6hqmf1g0zccountdown_1',
-    'unit_of_measurement': '秒',
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
 # name: test_platform_setup_and_discovery[number.apollo_light_countdown-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'duration',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Apollo light Countdown',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 86400.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '秒',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.apollo_light_countdown',
@@ -1842,7 +1844,7 @@
     'object_id_base': 'Countdown',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.DURATION: 'duration'>,
     'original_icon': None,
     'original_name': 'Countdown',
     'platform': 'tuya',
@@ -1851,18 +1853,19 @@
     'supported_features': 0,
     'translation_key': 'countdown',
     'unique_id': 'tuya.gnZOKztbAtcBkEGPzccountdown_1',
-    'unit_of_measurement': '秒',
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
 # name: test_platform_setup_and_discovery[number.din_countdown-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'duration',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Din Countdown',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 86400.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '秒',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.din_countdown',
@@ -3117,7 +3120,7 @@
     'object_id_base': 'Countdown',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.DURATION: 'duration'>,
     'original_icon': None,
     'original_name': 'Countdown',
     'platform': 'tuya',
@@ -3126,17 +3129,19 @@
     'supported_features': 0,
     'translation_key': 'countdown',
     'unique_id': 'tuya.bjum5isf7h6xpbrvzccountdown_1',
-    'unit_of_measurement': None,
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
 # name: test_platform_setup_and_discovery[number.jie_hashuang_xiang_ji_liang_cha_zuo_countdown-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'duration',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '接HA双向计量插座 Countdown',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 43200.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.jie_hashuang_xiang_ji_liang_cha_zuo_countdown',
@@ -3846,7 +3851,7 @@
     'object_id_base': 'Countdown',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.DURATION: 'duration'>,
     'original_icon': None,
     'original_name': 'Countdown',
     'platform': 'tuya',
@@ -3855,18 +3860,19 @@
     'supported_features': 0,
     'translation_key': 'countdown',
     'unique_id': 'tuya.uvh6oeqrfliovfiwzccountdown_1',
-    'unit_of_measurement': '秒',
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
 # name: test_platform_setup_and_discovery[number.licht_drucker_countdown-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'duration',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Licht drucker Countdown',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 86400.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '秒',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.licht_drucker_countdown',
@@ -3906,7 +3912,7 @@
     'object_id_base': 'Countdown',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.DURATION: 'duration'>,
     'original_icon': None,
     'original_name': 'Countdown',
     'platform': 'tuya',
@@ -3915,18 +3921,19 @@
     'supported_features': 0,
     'translation_key': 'countdown',
     'unique_id': 'tuya.9AzrW5XtELTySJxqzccountdown_1',
-    'unit_of_measurement': '秒',
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
 # name: test_platform_setup_and_discovery[number.livr_countdown-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'duration',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LivR Countdown',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 86400.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '秒',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.livr_countdown',
@@ -6513,7 +6520,7 @@
     'object_id_base': 'Countdown',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.DURATION: 'duration'>,
     'original_icon': None,
     'original_name': 'Countdown',
     'platform': 'tuya',
@@ -6522,18 +6529,19 @@
     'supported_features': 0,
     'translation_key': 'countdown',
     'unique_id': 'tuya.dBFBdywk9gTihUQmzccountdown_1',
-    'unit_of_measurement': '秒',
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
 # name: test_platform_setup_and_discovery[number.waschmaschine_countdown-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'duration',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Waschmaschine Countdown',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 86400.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '秒',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.waschmaschine_countdown',
@@ -6814,7 +6822,7 @@
     'object_id_base': 'Countdown',
     'options': dict({
     }),
-    'original_device_class': None,
+    'original_device_class': <NumberDeviceClass.DURATION: 'duration'>,
     'original_icon': None,
     'original_name': 'Countdown',
     'platform': 'tuya',
@@ -6823,18 +6831,19 @@
     'supported_features': 0,
     'translation_key': 'countdown',
     'unique_id': 'tuya.nc4e9nlZPTuTNfYEzccountdown_1',
-    'unit_of_measurement': '秒',
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
 # name: test_platform_setup_and_discovery[number.zas_01_countdown-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'duration',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ZAS-01 Countdown',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 86400.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.AUTO: 'auto'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '秒',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.zas_01_countdown',
