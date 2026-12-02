@@ -93,6 +93,10 @@ TARIFF_SKIP_KEYS = ["daily_charges", "demand_charges", "energy_charges", "season
 ISSUE_MISSING_SCOPES = "missing_scopes"
 MISSING_SCOPES_URL = "https://teslemetry.com/login?prompt_missing_scopes=1"
 
+# Insufficient credits will not resolve themselves quickly, so back off setup
+# retries instead of hammering the API at the normal retry backoff.
+INSUFFICIENT_CREDITS_RETRY_AFTER = timedelta(hours=1).total_seconds()
+
 ENDPOINTS = [
     VehicleDataEndpoint.CHARGE_STATE,
     VehicleDataEndpoint.CLIMATE_STATE,
@@ -183,6 +187,7 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed_insufficient_credits",
+                retry_after=INSUFFICIENT_CREDITS_RETRY_AFTER,
             ) from e
         except Forbidden as e:
             ir.async_create_issue(

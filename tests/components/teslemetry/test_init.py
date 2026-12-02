@@ -1303,6 +1303,34 @@ async def test_insufficient_credits_refresh_fails(
     assert "insufficient command credits" in caplog.text
 
 
+async def test_insufficient_credits_backs_off_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_vehicle_data: AsyncMock,
+    mock_legacy: AsyncMock,
+) -> None:
+    """Test setup without enough command credits waits an hour before retrying."""
+    mock_vehicle_data.side_effect = InsufficientCredits
+
+    entry = await setup_platform(hass)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_vehicle_data.call_count == 1
+
+    mock_vehicle_data.side_effect = None
+    freezer.tick(timedelta(minutes=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_vehicle_data.call_count == 1
+
+    freezer.tick(timedelta(minutes=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert mock_vehicle_data.call_count == 2
+
+
 async def test_vehicle_data_missing_scopes_repair(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
