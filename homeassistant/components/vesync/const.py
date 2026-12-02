@@ -1,6 +1,7 @@
 """Constants for VeSync Component."""
 
 DOMAIN = "vesync"
+# Signal for new devices of one config entry, formatted with its entry ID
 VS_DISCOVERY = "vesync_discovery_{}"
 
 UPDATE_INTERVAL = 60
@@ -22,7 +23,6 @@ exceeds the quota of 7700.
 Energy history is weekly/monthly/yearly and can be updated a lot more infrequently,
 in this case every 6 hours.
 """
-VS_DEVICES = "devices"
 VS_LISTENERS = "listeners"
 VS_NUMBERS = "numbers"
 

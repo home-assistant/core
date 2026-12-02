@@ -1,9 +1,11 @@
 """Tests for the init module."""
 
-from unittest.mock import AsyncMock, patch
+from datetime import timedelta
+from unittest.mock import AsyncMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pyvesync import VeSync
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
@@ -12,11 +14,16 @@ from pyvesync.utils.errors import (
 )
 
 from homeassistant.components.vesync import async_remove_config_entry_device
-from homeassistant.components.vesync.const import DOMAIN
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.components.vesync.const import (
+    DOMAIN,
+    UPDATE_INTERVAL_DEVICES,
+    VS_DISCOVERY,
+)
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 
 @pytest.mark.parametrize(
@@ -198,3 +205,122 @@ async def test_async_remove_config_entry_device_negative(
 
     # Assert it returns False (device matched)
     assert result is False
+
+
+def _fan_entity(entity_registry: er.EntityRegistry, fan: Mock) -> str | None:
+    return entity_registry.async_get_entity_id("fan", DOMAIN, fan.cid)
+
+
+async def test_new_device_added_automatically(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a device added to an account without devices shows up by itself."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    manager.get_devices = AsyncMock(
+        side_effect=lambda: manager._dev_list["fans"].append(fan)
+    )
+
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES - 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert manager.get_devices.call_count == 0
+
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert manager.get_devices.call_count == 1
+    assert _fan_entity(entity_registry, fan)
+
+
+async def test_device_list_error_is_tried_again(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed device list request does no harm and is tried again."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    manager.get_devices = AsyncMock(side_effect=VeSyncServerError("down"))
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert not hass.config_entries.flow.async_progress()
+
+    manager.get_devices = AsyncMock(
+        side_effect=lambda: manager._dev_list["fans"].append(fan)
+    )
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert _fan_entity(entity_registry, fan)
+
+
+async def test_device_list_login_error_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test rejected credentials while fetching the device list start a reauth."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    manager.get_devices = AsyncMock(side_effect=VeSyncLoginError("rejected"))
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_device_list_not_fetched_after_unload(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the device list is no longer fetched once the entry is unloaded."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    manager.get_devices = AsyncMock()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert manager.get_devices.call_count == 0
+
+
+async def test_new_devices_only_go_to_their_config_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test devices found for another VeSync account are not added to this one."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    async_dispatcher_send(hass, VS_DISCOVERY.format("another_entry_id"), [fan])
+    await hass.async_block_till_done()
+    assert _fan_entity(entity_registry, fan) is None
+
+    async_dispatcher_send(hass, VS_DISCOVERY.format(config_entry.entry_id), [fan])
+    await hass.async_block_till_done()
+    assert _fan_entity(entity_registry, fan)

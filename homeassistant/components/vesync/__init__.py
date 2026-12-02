@@ -1,10 +1,12 @@
 """VeSync integration."""
 
+from datetime import datetime, timedelta
 import logging
 
 from pyvesync import VeSync
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
+    VeSyncError,
     VeSyncLoginError,
     VeSyncServerError,
 )
@@ -15,10 +17,11 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
-from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
+from .const import DOMAIN, UPDATE_INTERVAL_DEVICES
+from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator, async_add_new_devices
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -91,6 +94,22 @@ async def async_setup_entry(
         )
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+
+    async def _async_check_devices(_now: datetime) -> None:
+        """Add devices that are new in the VeSync account."""
+        try:
+            await async_add_new_devices(hass, config_entry)
+        except VeSyncLoginError:
+            config_entry.async_start_reauth(hass)
+        except VeSyncError as err:
+            _LOGGER.debug("Error fetching the VeSync device list: %s", err)
+
+    # Its own timer: the coordinator only polls while entities listen to it
+    config_entry.async_on_unload(
+        async_track_time_interval(
+            hass, _async_check_devices, timedelta(seconds=UPDATE_INTERVAL_DEVICES)
+        )
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VesyncConfigEntry) -> None:

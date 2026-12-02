@@ -42,7 +42,7 @@ async def async_new_device_discovery(call: ServiceCall) -> None:
             translation_domain=DOMAIN, translation_key="entry_not_loaded"
         )
     try:
-        await async_add_new_devices(call.hass, config_entry.runtime_data.manager)
+        await async_add_new_devices(call.hass, config_entry)
     except VeSyncError as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="api_response_error"

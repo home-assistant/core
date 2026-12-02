@@ -18,10 +18,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import (
     DOMAIN,
     UPDATE_INTERVAL,
-    UPDATE_INTERVAL_DEVICES,
     UPDATE_INTERVAL_ENERGY,
     UPDATE_INTERVAL_FIRMWARE,
-    VS_DEVICES,
     VS_DISCOVERY,
 )
 
@@ -30,8 +28,11 @@ _LOGGER = logging.getLogger(__name__)
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
 
 
-async def async_add_new_devices(hass: HomeAssistant, manager: VeSync) -> None:
+async def async_add_new_devices(
+    hass: HomeAssistant, config_entry: VesyncConfigEntry
+) -> None:
     """Fetch the device list from the account and add devices that are new."""
+    manager = config_entry.runtime_data.manager
     known_devices = list(manager.devices)
     new_devices: list[VeSyncBaseDevice] = []
     try:
@@ -51,7 +52,9 @@ async def async_add_new_devices(hass: HomeAssistant, manager: VeSync) -> None:
     finally:
         # Devices get_devices added count as known on the next call
         if new_devices:
-            async_dispatcher_send(hass, VS_DISCOVERY.format(VS_DEVICES), new_devices)
+            async_dispatcher_send(
+                hass, VS_DISCOVERY.format(config_entry.entry_id), new_devices
+            )
 
 
 class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
@@ -67,8 +70,6 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         self.manager = manager
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
-        # The device list is fetched during config entry setup
-        self.devices_update_time = time.time()
 
         super().__init__(
             hass,
@@ -89,10 +90,6 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         """Test if the firmware check interval has been exceeded."""
         return time.time() - self.firmware_update_time >= UPDATE_INTERVAL_FIRMWARE
 
-    def should_check_devices(self) -> bool:
-        """Test if the device list check interval has been exceeded."""
-        return time.time() - self.devices_update_time >= UPDATE_INTERVAL_DEVICES
-
     @override
     async def _async_update_data(self) -> None:
         """Fetch data from API endpoint."""
@@ -107,10 +104,6 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
             if self.should_check_firmware():
                 await self.manager.check_firmware()
                 self.firmware_update_time = time.time()
-
-            if self.should_check_devices():
-                await async_add_new_devices(self.hass, self.manager)
-                self.devices_update_time = time.time()
         except VeSyncLoginError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"

@@ -11,14 +11,12 @@ from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
 
 from homeassistant.components.vesync.const import (
     UPDATE_INTERVAL,
-    UPDATE_INTERVAL_DEVICES,
     UPDATE_INTERVAL_ENERGY,
     UPDATE_INTERVAL_FIRMWARE,
 )
 from homeassistant.components.vesync.coordinator import VeSyncDataCoordinator
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 
@@ -109,51 +107,3 @@ async def test_reauth_started_on_login_error(
     flows = list(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
     assert len(flows) == 1
     assert flows[0]["step_id"] == "reauth_confirm"
-
-
-async def test_should_check_devices(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    manager: VeSync,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test the device list is only fetched once per interval."""
-    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
-
-    # The device list was fetched during setup
-    assert not coordinator.should_check_devices()
-
-    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES - 1))
-    assert not coordinator.should_check_devices()
-
-    freezer.tick(timedelta(seconds=1))
-    assert coordinator.should_check_devices()
-
-
-async def test_new_device_added_without_action(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    manager: VeSync,
-    fan,
-    entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test a device added to the account shows up once the list is fetched."""
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    config_entry.runtime_data.async_add_listener(lambda: None)
-
-    manager.get_devices = AsyncMock(
-        side_effect=lambda: manager._dev_list["fans"].append(fan)
-    )
-
-    freezer.tick(timedelta(seconds=UPDATE_INTERVAL))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    assert manager.get_devices.call_count == 0
-
-    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    assert manager.get_devices.call_count == 1
-    assert entity_registry.async_get_entity_id("fan", "vesync", fan.cid)
