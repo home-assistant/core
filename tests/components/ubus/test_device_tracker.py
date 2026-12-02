@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Callable
 from datetime import timedelta
-import threading
 from types import CoroutineType, MappingProxyType
 from typing import Any
 from unittest.mock import MagicMock, call, patch
@@ -82,6 +81,7 @@ from .conftest import (
     MOCK_HOST_C,
     MOCK_HOST_CONFIG_B,
     MOCK_HOST_CONFIG_C,
+    HeldPolls,
     router_subentry_data,
 )
 
@@ -1622,42 +1622,21 @@ async def test_slow_router_does_not_stretch_sighting_times(
     assert await hass.config_entries.async_setup(two_router_hub.entry_id)
     await hass.async_block_till_done()
 
-    slow_release = threading.Event()
-    fast_release = threading.Event()
-    fast_observed = threading.Event()
-
-    def slow_read(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        # Hold the response for twenty seconds, as a slow router.
-        slow_release.wait()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    def fast_read(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        # Hold the response until the test releases it.
-        fast_release.wait()
-        fast_observed.set()
-        return {
-            "clients": {
-                MAC_PHONE: {"authorized": True},
-                MAC_LAPTOP: {"authorized": True},
-            }
-        }
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = slow_read
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = fast_read
-
     # Start the next tick and hold both routers in flight.
-    freezer.tick(timedelta(seconds=31))
-    async_fire_time_changed(hass)
-    # The fast router settles first; wait for its sighting before the
-    # clock advances again, so its observation time is fixed.
-    freezer.tick(timedelta(seconds=10))
-    fast_release.set()
-    assert await hass.async_add_executor_job(fast_observed.wait, 10)
-    # The slow router's late answer settles with the tick completing; it
-    # must not stretch the sighting times the fast router recorded.
-    freezer.tick(timedelta(seconds=10))
-    slow_release.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
+    with HeldPolls(hass) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        # The fast router settles first; the clock has advanced since the
+        # tick started, fixing its observation time.
+        freezer.tick(timedelta(seconds=10))
+        await held.settle(MOCK_HOST_B)
+        # The slow router's late answer settles with the tick completing;
+        # it must not stretch the sighting times the fast router recorded.
+        freezer.tick(timedelta(seconds=10))
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     phone_entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -1678,31 +1657,10 @@ async def test_slow_router_does_not_stretch_sighting_times(
     assert state is not None
     assert state.state == STATE_NOT_HOME
 
-    # The next tick polls both routers fresh.  Their reads are held on
-    # separate releases, so the settlements are sequenced by the clock and
+    # The next tick polls both routers fresh.  Their polls are held on
+    # separate settles, so the settlements are sequenced by the clock and
     # the fast router's sighting is unambiguously newer than the slow
     # router's; the observation time must decide the source.
-    slow_release_2 = threading.Event()
-    fast_release_2 = threading.Event()
-    slow_observed_2 = threading.Event()
-
-    def slow_read_2(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        slow_release_2.wait()
-        slow_observed_2.set()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    def fast_read_2(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        fast_release_2.wait()
-        return {
-            "clients": {
-                MAC_PHONE: {"authorized": True},
-                MAC_LAPTOP: {"authorized": True},
-            }
-        }
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = slow_read_2
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = fast_read_2
-
     coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
     subentry_a = next(
         subentry
@@ -1710,17 +1668,19 @@ async def test_slow_router_does_not_stretch_sighting_times(
         if subentry.data[CONF_HOST] == MOCK_HOST
     )
     stale = coordinator.data[MAC_PHONE][subentry_a.subentry_id].last_seen
-    freezer.tick(timedelta(seconds=10))
-    async_fire_time_changed(hass)
-    slow_release_2.set()
-    # Wait for the slow router's sighting to be stamped before the clock
-    # advances to the fast router's newer one.
-    assert await hass.async_add_executor_job(slow_observed_2.wait, 10)
-    freezer.tick(timedelta(seconds=1))
-    fast_release_2.set()
-    # The tick publishes once at its end, with each router's own
-    # observation time.
-    await hass.async_block_till_done(wait_background_tasks=True)
+    with HeldPolls(hass) as held:
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+        # The slow router's sighting is stamped before the clock advances
+        # to the fast router's newer one.
+        freezer.tick(timedelta(seconds=1))
+        await held.settle(MOCK_HOST_B)
+        # The tick publishes once at its end, with each router's own
+        # observation time.
+        await hass.async_block_till_done(wait_background_tasks=True)
     assert coordinator.data[MAC_PHONE][subentry_a.subentry_id].last_seen != stale
 
     state = hass.states.get(phone_entity_id)
@@ -1764,40 +1724,35 @@ async def test_options_update_signals_published_presence_mid_tick(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    # Gate router A's read so the replacement tick stays in flight while
-    # the options update signals.
-    poll_started = threading.Event()
-    release = threading.Event()
-
-    def gate_clients(interface: str) -> dict[str, Any]:
-        poll_started.set()
-        release.wait(10)
-        return {"clients": {}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_clients
     subentry_b = next(
         subentry
         for subentry in entry.subentries.values()
         if subentry.data[CONF_HOST] == MOCK_HOST_B
     )
-    # Removing B starts the replacement tick, which prunes the stamp
-    # only when it publishes at its end.
-    hass.config_entries.async_remove_subentry(entry, subentry_b.subentry_id)
-    assert await hass.async_add_executor_job(poll_started.wait, 10)
+    with HeldPolls(hass) as held:
+        # Removing B starts the replacement tick, which prunes the stamp
+        # only when it publishes at its end.
+        hass.config_entries.async_remove_subentry(entry, subentry_b.subentry_id)
+        await held.await_started(MOCK_HOST)
 
-    # The options update signals while the tick is in flight: the
-    # published presence still holds the removed router's stamp, so the
-    # laptop stays home, minus its source attribute.
-    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 3600})
-    await hass.async_block_till_done()
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == STATE_HOME
-    assert "source" not in state.attributes
+        # The options update signals while the tick is in flight: the
+        # published presence still holds the removed router's stamp, so
+        # the laptop stays home, minus its source attribute.
+        hass.config_entries.async_update_entry(
+            entry, options={CONF_CONSIDER_HOME: 3600}
+        )
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_HOME
+        assert "source" not in state.attributes
 
-    release.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+        # The replacement tick and the refresh it queued each settle with
+        # the empty view.
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_id).state == STATE_NOT_HOME
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -1835,32 +1790,31 @@ async def test_options_update_signals_shortened_window_mid_tick(
     assert hass.states.get(entity_id).state == STATE_HOME
 
     # Start the next tick and hold the router in flight.
-    release = threading.Event()
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
 
-    def gate_clients(interface: str) -> dict[str, Any]:
-        release.wait(10)
-        return {"clients": {}}
+    with HeldPolls(hass) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        # The sighting still stands within the old window.
+        assert hass.states.get(entity_id).state == STATE_HOME
 
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_clients
-    freezer.tick(timedelta(seconds=31))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    # The sighting still stands within the old window.
-    assert hass.states.get(entity_id).state == STATE_HOME
-
-    # The reconfigure keeps subentries_changed true, so the options
-    # update must signal without waiting on the queued refresh; under
-    # the shortened window the sighting is already expired.
-    subentry = next(iter(entry.subentries.values()))
-    hass.config_entries.async_update_subentry(entry, subentry, title="reconfigured")
-    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 5})
-    await hass.async_block_till_done()
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == STATE_NOT_HOME
-
-    release.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
+        # The reconfigure keeps subentries_changed true, so the options
+        # update must signal without waiting on the queued refresh; under
+        # the shortened window the sighting is already expired.
+        subentry = next(iter(entry.subentries.values()))
+        hass.config_entries.async_update_subentry(entry, subentry, title="reconfigured")
+        hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 5})
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_NOT_HOME
+        # The in-flight tick and each queued follow-up refresh poll the
+        # router once; settle every held poll with the empty view.
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -1954,21 +1908,12 @@ async def test_late_refresh_after_subentry_removal_is_ignored(
     assert state.state == STATE_HOME
     assert state.attributes["source"] == MOCK_HOST_B
 
-    # Router B's next poll is blocked in flight.
-    poll_started = threading.Event()
-    release = threading.Event()
-
-    def _blocked_clients(interface: str) -> dict:
-        poll_started.set()
-        release.wait()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _blocked_clients
-    freezer.tick(timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    # Wait for router B's poll to be in flight, then remove its subentry.
-    try:
-        assert await hass.async_add_executor_job(poll_started.wait, 10)
+    with HeldPolls(hass) as held:
+        # Router B's next poll is held in flight.
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST_B)
+        # Wait for router B's poll to be in flight, then remove its subentry.
         subentry_b = next(
             subentry
             for subentry in two_router_hub.subentries.values()
@@ -1977,10 +1922,13 @@ async def test_late_refresh_after_subentry_removal_is_ignored(
         hass.config_entries.async_remove_subentry(
             two_router_hub, subentry_b.subentry_id
         )
-    finally:
-        # The removal's refresh waits for the in-flight tick.
-        release.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
+        # The removal's refresh waits for the in-flight tick, which
+        # settles with the late result; the refresh then polls the
+        # remaining router once.
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     # The in-flight refresh finishes after the removal; its result for
     # the removed router is ignored, so the remaining healthy router's
@@ -2025,20 +1973,11 @@ async def test_subentry_removal_prunes_stamps_while_poll_in_flight(
     assert state.state == STATE_HOME
     assert state.attributes["source"] == MOCK_HOST_B
 
-    # Router B's next poll is blocked in flight.
-    poll_started = threading.Event()
-    release = threading.Event()
-
-    def _blocked_clients(interface: str) -> dict:
-        poll_started.set()
-        release.wait()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _blocked_clients
-    freezer.tick(timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    try:
-        assert await hass.async_add_executor_job(poll_started.wait, 10)
+    with HeldPolls(hass) as held:
+        # Router B's next poll is held in flight.
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST_B)
         subentry_b = next(
             subentry
             for subentry in two_router_hub.subentries.values()
@@ -2055,9 +1994,13 @@ async def test_subentry_removal_prunes_stamps_while_poll_in_flight(
         assert state is not None
         assert state.state == STATE_HOME
         assert "source" not in state.attributes
-    finally:
-        release.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
+
+        # The tick settles with the late result; the removal's refresh
+        # then polls the remaining router once.
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     # The tick's publication drops the removed router's stamps, and its
     # late poll result must not restore them, so the remaining healthy
@@ -2141,9 +2084,13 @@ async def test_timed_out_tick_repolls_fresh_after_lame_poll_settles(
     """Test a timed-out tick leaves its poll running and repolls fresh.
 
     The poll keeps running in the executor past the tick's deadline, so
-    the tick ends with the router marked unreachable instead of racing
-    the stale poll; its late result is discarded, and the next tick
+    the tick ends with the router marked lame instead of racing the
+    stale poll; its late result is discarded, and the next tick
     issues a fresh poll for the same router.
+
+    The keep-home window is 5 s, so the client's stamp has left it by
+    the time the tick publishes, and the lame router's retained view
+    grounds nothing: the client is unavailable until the fresh poll.
 
     Each tick is observed through the tracker's state, which only changes
     once the tick has finished. The ticks are 31 s apart, as the refresh
@@ -2155,6 +2102,9 @@ async def test_timed_out_tick_repolls_fresh_after_lame_poll_settles(
         "clients": {MAC_PHONE: {"authorized": True}}
     }
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_CONSIDER_HOME: 5}
+    )
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -2165,46 +2115,38 @@ async def test_timed_out_tick_repolls_fresh_after_lame_poll_settles(
     assert hass.states.get(entity_id).state == STATE_HOME
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 1
 
-    # The next poll blocks in the executor until it is released.
-    release = threading.Event()
-    settled = threading.Event()
-
-    def _blocked_clients(interface: str) -> dict:
-        release.wait()
-        settled.set()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _blocked_clients
-
-    try:
-        with patch(
+    with (
+        patch(
             "homeassistant.components.ubus.coordinator.REQUEST_TIMEOUT",
             timedelta(seconds=5),
-        ):
-            # The tick times out while the poll keeps running in the
-            # executor; the failed tick marks the router unhealthy.
-            freezer.tick(timedelta(seconds=31))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
-            # The deadline passes, the poll goes lame, and the tick ends
-            # with the router unreachable.
-            freezer.tick(timedelta(seconds=5))
-            async_fire_time_changed(hass)
-            await _wait_for_tracker_change(hass, entity_id)
-            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-            assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
-            # The lame poll settles late in the executor; its result is
-            # discarded, so the client stays unavailable until the next
-            # tick's fresh poll.
-            release.set()
-            await hass.async_add_executor_job(settled.wait, 10)
-            await hass.async_block_till_done()
-            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-            freezer.tick(timedelta(seconds=31))
-            async_fire_time_changed(hass)
-            await _wait_for_tracker_change(hass, entity_id)
-    finally:
-        release.set()
+        ),
+        HeldPolls(hass) as held,
+    ):
+        # The tick times out while the poll is held; the tick
+        # ends with the router lame.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await hass.async_block_till_done()
+        # The deadline passes, the poll goes lame, and the tick
+        # publishes: the client's stamp has left the 5 s window,
+        # so the client is unavailable.
+        freezer.tick(timedelta(seconds=5))
+        async_fire_time_changed(hass)
+        await _wait_for_tracker_change(hass, entity_id)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        # The lame poll settles late; its result is discarded,
+        # so the client stays unavailable until the next tick's
+        # fresh poll.
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done()
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+        await _wait_for_tracker_change(hass, entity_id)
 
     # One poll ran at setup, one went lame with the timed-out tick, and
     # the next tick polled fresh; re-awaiting the stale poll would have
@@ -2246,43 +2188,34 @@ async def test_late_result_of_lame_poll_is_not_stamped(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    # The next poll blocks in the executor until it is released.
-    release = threading.Event()
-    settled = threading.Event()
-
-    def _blocked_clients(interface: str) -> dict:
-        release.wait()
-        settled.set()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _blocked_clients
-
-    try:
-        with patch(
+    with (
+        patch(
             "homeassistant.components.ubus.coordinator.REQUEST_TIMEOUT",
             timedelta(seconds=5),
-        ):
-            # The tick times out while the poll keeps running in the
-            # executor; the failed tick marks the router unhealthy.
-            freezer.tick(timedelta(seconds=31))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
-            freezer.tick(timedelta(seconds=5))
-            async_fire_time_changed(hass)
-            await _wait_for_tracker_change(hass, entity_id)
-            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-            # The poll settles after the tick ended; the client must stay
-            # unavailable, as the late result is discarded.
-            release.set()
-            await hass.async_add_executor_job(settled.wait, 10)
-            await hass.async_block_till_done()
-            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-            # The next tick's fresh poll grounds the client again.
-            freezer.tick(timedelta(seconds=31))
-            async_fire_time_changed(hass)
-            await _wait_for_tracker_change(hass, entity_id)
-    finally:
-        release.set()
+        ),
+        HeldPolls(hass) as held,
+    ):
+        # The tick times out while the poll is held; the failed tick
+        # marks the router unhealthy.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=5))
+        async_fire_time_changed(hass)
+        await _wait_for_tracker_change(hass, entity_id)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        # The poll settles after the tick ended; the client must stay
+        # unavailable, as the late result is discarded.
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done()
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        # The next tick's fresh poll grounds the client again.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+        await _wait_for_tracker_change(hass, entity_id)
 
     assert hass.states.get(entity_id).state == STATE_HOME
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
@@ -2322,23 +2255,18 @@ async def test_healthy_router_publishes_without_waiting_for_slow_router(
     assert laptop is not None
     assert hass.states.get(laptop).attributes["source"] == MOCK_HOST
 
-    # One router's next poll blocks in the executor until it is released;
-    # the other sees the client again immediately.
-    release = threading.Event()
+    # One router's next poll is held past the tick's deadline; the other
+    # sees the client again immediately.
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
 
-    def _blocked_clients(interface: str) -> dict:
-        release.wait()
-        return {"clients": {}}
-
-    def _settled_clients(interface: str) -> dict:
-        return {"clients": {MAC_LAPTOP: {"authorized": True}}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _blocked_clients
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _settled_clients
-
-    try:
+    with HeldPolls(hass) as held:
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
         await hass.async_block_till_done()
         # The responsive router's poll has settled, but the tick holds
         # its publication until the hanging router's deadline.
@@ -2357,8 +2285,8 @@ async def test_healthy_router_publishes_without_waiting_for_slow_router(
         assert isinstance(
             coordinator._outcome_by_subentry[subentry_a.subentry_id], _UbusHostLame
         )
-    finally:
-        release.set()
+        # The hanging router's late result is discarded.
+        await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
 
 
@@ -2376,7 +2304,11 @@ async def test_router_waiting_for_slot_fails_at_the_tick_deadline(
     router waits its turn in the tick's queue instead of queueing a poll
     that occupies a shared worker; every poll in the tick is awaited
     against the shared deadline, so when it passes the queued router is
-    marked unreachable without its poll ever reaching the executor.
+    marked unpolled without its poll ever reaching the executor.
+
+    The keep-home window is 5 s, so the unpolled router's retained view
+    has left it by the time the tick publishes, and the laptop is
+    unavailable.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -2390,6 +2322,7 @@ async def test_router_waiting_for_slot_fails_at_the_tick_deadline(
         ],
     )
     entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 5})
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
     ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
     ubus[MOCK_HOST_C].get_hostapd_clients.return_value = {
@@ -2423,35 +2356,24 @@ async def test_router_waiting_for_slot_fails_at_the_tick_deadline(
     assert laptop is not None
     assert hass.states.get(laptop).state == STATE_HOME
 
-    release_a = threading.Event()
-    release_b = threading.Event()
-
-    def _stalled_a(interface: str) -> dict:
-        release_a.wait()
-        return {"clients": {}}
-
-    def _stalled_b(interface: str) -> dict:
-        release_b.wait()
-        return {"clients": {}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _stalled_a
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _stalled_b
-
-    freezer.tick(timedelta(seconds=31))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    # A and B hold both poll slots past the tick's shared deadline; the
-    # tick ends at the deadline, C never gets a slot, and its poll never
-    # reaches the shared executor.
-    freezer.tick(REQUEST_TIMEOUT)
-    async_fire_time_changed(hass)
-    # The deadline ends the tick, which runs in the background, so
-    # wait for its publication on the tracker's state change.
-    await _wait_for_tracker_change(hass, laptop)
-    # The deadline ends the tick with A and B lame and C unpolled, so
-    # no router feeds the publication: the presence is empty and
-    # incomplete, and the laptop loses the stamp that grounded it.
-    try:
+    with HeldPolls(hass) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await hass.async_block_till_done()
+        # A and B hold both poll slots past the tick's shared deadline;
+        # the tick ends at the deadline, C never gets a slot, and its
+        # poll never reaches the shared executor.
+        freezer.tick(REQUEST_TIMEOUT)
+        async_fire_time_changed(hass)
+        # The deadline ends the tick, which runs in the background, so
+        # wait for its publication on the tracker's state change.
+        await _wait_for_tracker_change(hass, laptop)
+        # The deadline ends the tick with A and B lame and C unpolled,
+        # and C's retained view has left the keep-home window, so the
+        # presence is empty and incomplete, and the laptop loses the
+        # stamp that grounded it.
         assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 1
         assert isinstance(
             coordinator._outcome_by_subentry[subentry_a.subentry_id], _UbusHostLame
@@ -2467,12 +2389,11 @@ async def test_router_waiting_for_slot_fails_at_the_tick_deadline(
         assert state is not None
         assert state.state == STATE_UNAVAILABLE
         assert "source" not in state.attributes
-    finally:
-        # The lames' polls still run in the executor as tracked background
-        # work, so release them before waiting on the background tasks.
-        release_a.set()
-        release_b.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
+        # The lames' polls are still held, so settle them before waiting
+        # on the background tasks.
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -2490,12 +2411,19 @@ async def test_host_is_not_repollled_until_its_running_poll_settles(
     same router: the two would race on the host's session and lease
     state. The router stays unreachable until the stale poll settles,
     and the first tick after it polls fresh.
+
+    The keep-home window is 5 s, so the client's stamp has left it by
+    the time the tick publishes, and the client is unavailable until
+    the fresh poll.
     """
     _mock, ubus = mock_ubus_by_host
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {
         "clients": {MAC_PHONE: {"authorized": True}}
     }
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_CONSIDER_HOME: 5}
+    )
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -2506,49 +2434,38 @@ async def test_host_is_not_repollled_until_its_running_poll_settles(
     assert hass.states.get(entity_id).state == STATE_HOME
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 1
 
-    # The next poll blocks in the executor until it is released.
-    release = threading.Event()
-    settled = threading.Event()
-
-    def _blocked_clients(interface: str) -> dict:
-        release.wait()
-        settled.set()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _blocked_clients
-
-    try:
-        with patch(
+    with (
+        patch(
             "homeassistant.components.ubus.coordinator.REQUEST_TIMEOUT",
             timedelta(seconds=5),
-        ):
-            # The tick times out while the poll keeps running in the
-            # executor; the failed tick marks the router unreachable.
-            freezer.tick(timedelta(seconds=31))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
-            freezer.tick(timedelta(seconds=5))
-            async_fire_time_changed(hass)
-            await _wait_for_tracker_change(hass, entity_id)
-            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-            assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
-            # The next tick sees the poll still running in the executor,
-            # so it starts no second poll and the router stays
-            # unreachable.
-            freezer.tick(timedelta(seconds=31))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
-            assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
-            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
-            # Once the stale poll settles, the next tick polls fresh.
-            release.set()
-            await hass.async_add_executor_job(settled.wait, 10)
-            await hass.async_block_till_done()
-            freezer.tick(timedelta(seconds=31))
-            async_fire_time_changed(hass)
-            await _wait_for_tracker_change(hass, entity_id)
-    finally:
-        release.set()
+        ),
+        HeldPolls(hass) as held,
+    ):
+        # The tick times out while the poll is held; the tick
+        # ends with the router lame.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=5))
+        async_fire_time_changed(hass)
+        await _wait_for_tracker_change(hass, entity_id)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        # The next tick sees the poll still running, so it starts
+        # no second poll and the router stays unreachable.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert held.submission_count(MOCK_HOST) == 1
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        # Once the stale poll settles, the next tick polls fresh.
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+        await _wait_for_tracker_change(hass, entity_id)
 
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
     assert hass.states.get(entity_id).state == STATE_HOME
@@ -2569,6 +2486,9 @@ async def test_lame_polls_count_against_the_poll_cap(
     workers hold the whole cap, so the router the previous tick left
     unpolled waits as well, and no router is polled again until the
     stale polls settle.
+
+    The keep-home window is 5 s, so no retained view outlives it: the
+    laptop is unavailable while the stale polls hold the cap.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -2582,6 +2502,7 @@ async def test_lame_polls_count_against_the_poll_cap(
         ],
     )
     entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 5})
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
     ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
     ubus[MOCK_HOST_C].get_hostapd_clients.return_value = {
@@ -2615,49 +2536,36 @@ async def test_lame_polls_count_against_the_poll_cap(
     assert laptop is not None
     assert hass.states.get(laptop).state == STATE_HOME
 
-    release_a = threading.Event()
-    release_b = threading.Event()
-
-    def _stalled_a(interface: str) -> dict:
-        release_a.wait()
-        return {"clients": {}}
-
-    def _stalled_b(interface: str) -> dict:
-        release_b.wait()
-        return {"clients": {}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _stalled_a
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _stalled_b
-
-    try:
-        freezer.tick(timedelta(seconds=31))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+    with HeldPolls(hass) as held:
         # A and B hold both poll slots past the tick's shared deadline,
         # so both go lame and C is left unpolled.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
         freezer.tick(REQUEST_TIMEOUT)
         async_fire_time_changed(hass)
         # The deadline ends the tick, which runs in the background, so
         # wait for its publication on the tracker's state change.
         await _wait_for_tracker_change(hass, laptop)
-        # No router fed the tick a fresh view, so the presence is empty
-        # and incomplete, and the laptop loses the stamp that grounded
-        # it.
+        # No router fed the tick a fresh view, and C's retained view has
+        # left the keep-home window, so the presence is empty and
+        # incomplete, and the laptop loses the stamp that grounded it.
         state = hass.states.get(laptop)
         assert state is not None
         assert state.state == STATE_UNAVAILABLE
         assert "source" not in state.attributes
-        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
-        assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
-        assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 1
-        # The lamed routers' workers hold the whole cap, so this tick
+        assert held.submission_count(MOCK_HOST) == 1
+        assert held.submission_count(MOCK_HOST_B) == 1
+        assert held.submission_count(MOCK_HOST_C) == 0
+        # The lamed routers' polls hold the whole cap, so this tick
         # starts no new poll at all, not even for C.
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-        assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
-        assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 2
-        assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 1
+        assert held.submission_count(MOCK_HOST) == 1
+        assert held.submission_count(MOCK_HOST_B) == 1
+        assert held.submission_count(MOCK_HOST_C) == 0
         assert hass.states.get(laptop).state == STATE_UNAVAILABLE
         assert isinstance(
             coordinator._outcome_by_subentry[subentry_a.subentry_id], _UbusHostLame
@@ -2669,44 +2577,45 @@ async def test_lame_polls_count_against_the_poll_cap(
             coordinator._outcome_by_subentry[subentry_c.subentry_id],
             _UbusHostUnpolled,
         )
-        # Once the stale polls settle, the next tick polls every router
-        # fresh.
-        release_a.set()
-        release_b.set()
-        # The released executor threads may not be done by the time the
-        # next tick reconciles; wait for the stale polls to settle, or
-        # the tick would see their futures as still running and start
-        # no poll at all.
-        await asyncio.wait(
-            [
-                outcome.future
-                for outcome in coordinator._outcome_by_subentry.values()
-                if isinstance(outcome, _UbusHostLame) and not outcome.future.done()
-            ]
-        )
+        # Once the stale polls settle, the next tick polls every
+        # router fresh. With the cap at two, two of the polls run and
+        # the third waits for a slot, whichever two the queue starts
+        # first.
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
-        # The laptop regains its grounding when C's fresh poll
-        # publishes.
+        await held.await_started_count(2)
+        first, second = held.held_hosts()
+        third = next(
+            host
+            for host in (MOCK_HOST, MOCK_HOST_B, MOCK_HOST_C)
+            if host not in (first, second)
+        )
+        await held.settle(first)
+        # A settling poll frees a slot for the waiting poll.
+        await held.await_started(third)
+        await held.settle(second)
+        await held.settle(third)
+        # The laptop regains its grounding when the tick publishes.
         await _wait_for_tracker_change(hass, laptop)
         assert hass.states.get(laptop).state == STATE_HOME
-    finally:
-        release_a.set()
-        release_b.set()
+        assert held.submission_count(MOCK_HOST) == 2
+        assert held.submission_count(MOCK_HOST_B) == 2
+        assert held.submission_count(MOCK_HOST_C) == 1
+        assert isinstance(
+            coordinator._outcome_by_subentry[subentry_a.subentry_id],
+            _UbusHostSucceeded,
+        )
+        assert isinstance(
+            coordinator._outcome_by_subentry[subentry_b.subentry_id],
+            _UbusHostSucceeded,
+        )
+        assert isinstance(
+            coordinator._outcome_by_subentry[subentry_c.subentry_id],
+            _UbusHostSucceeded,
+        )
         await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
-    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
-    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 2
-    assert isinstance(
-        coordinator._outcome_by_subentry[subentry_a.subentry_id], _UbusHostSucceeded
-    )
-    assert isinstance(
-        coordinator._outcome_by_subentry[subentry_b.subentry_id], _UbusHostSucceeded
-    )
-    assert isinstance(
-        coordinator._outcome_by_subentry[subentry_c.subentry_id], _UbusHostSucceeded
-    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -2744,29 +2653,26 @@ async def test_subentry_changes_coalesce_into_one_followup_refresh(
         if subentry.data[CONF_HOST] == MOCK_HOST_B
     )
 
-    release = threading.Event()
-
-    def _stalled_a(interface: str) -> dict:
-        release.wait()
-        return {"clients": {}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _stalled_a
-
-    try:
-        # The tick holds the refresh lock while A's poll is stalled.
+    with HeldPolls(hass) as held:
+        # The tick holds the refresh lock while A's poll is held.
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST_B)
         data = dict(subentry_b.data)
         data[CONF_USERNAME] = "changed-once"
         hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
         data[CONF_USERNAME] = "changed-twice"
         hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
-        await hass.async_block_till_done()
-        release.set()
-        await hass.async_block_till_done(wait_background_tasks=True)
-    finally:
-        release.set()
+        # The change spawns an entry-owned follow-up refresh, which
+        # waits for the refresh lock the in-flight tick holds.
+        await held.settle(MOCK_HOST)
+        # The follow-up refresh polls every router again.
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     # The first refresh polled B once, and the two changes rode one
@@ -2909,16 +2815,6 @@ async def test_removed_router_with_running_poll_discards_late_sighting(
     assert phone is not None
     assert hass.states.get(phone).state == STATE_HOME
 
-    release = threading.Event()
-    settled = threading.Event()
-
-    def _stalled_b(interface: str) -> dict:
-        release.wait()
-        settled.set()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _stalled_b
-
     seen: list[str] = []
 
     @callback
@@ -2930,12 +2826,14 @@ async def test_removed_router_with_running_poll_discards_late_sighting(
             seen.append(new_state.state)
 
     unsub = event.async_track_state_change_event(hass, phone, _record_state)
-    try:
+    with HeldPolls(hass) as held:
         freezer.tick(timedelta(seconds=31))
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        # B's poll is blocked in the executor; the tick waits on it, so
-        # remove B's subentry mid-tick. The removal's refresh waits for
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+        # B's poll is still held; the tick waits on it, so remove
+        # B's subentry mid-tick. The removal's refresh waits for
         # the in-flight tick, so the state stands on B's fresh stamp
         # until the tick publishes.
         subentry_b = next(
@@ -2948,20 +2846,19 @@ async def test_removed_router_with_running_poll_discards_late_sighting(
         assert hass.states.get(phone).state == STATE_HOME
         # At the deadline the tick ends with B lame, and B's stamps go
         # with its dropped outcome, so the client is unavailable while
-        # no router holds a fresh stamp. The blocked poll settles late
+        # no router holds a fresh stamp. The held poll settles late
         # with the client still present, but its result must not feed
         # the merge, or the client would report home under a router
         # which no longer exists.
         freezer.tick(REQUEST_TIMEOUT)
         async_fire_time_changed(hass)
-        release.set()
-        await hass.async_add_executor_job(settled.wait, 10)
+        await held.settle(MOCK_HOST_B)
+        # The removal's refresh polls the remaining router.
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
         assert hass.states.get(phone).state == STATE_NOT_HOME
-    finally:
-        unsub()
-        release.set()
-        await hass.async_block_till_done(wait_background_tasks=True)
+    unsub()
 
     # The removed router is never polled again, and the client was
     # never reported home again under it.
@@ -3015,12 +2912,18 @@ async def test_slow_interface_does_not_stretch_earlier_sightings(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    gate = threading.Event()
+    wlan0_read = False
 
     def _clients(interface: str) -> dict:
+        nonlocal wlan0_read
         if interface == "hostapd.wlan0":
+            wlan0_read = True
             return {"clients": {MAC_PHONE: {"authorized": True}}}
-        gate.wait()
+        # The second interface is read only once the frozen clock has
+        # advanced 20 s past the tick's start, so the test can advance
+        # it between the two reads.
+        while dt_util.utcnow() < tick_started + timedelta(seconds=20):
+            pass
         return {"clients": {MAC_LAPTOP: {"authorized": True}}}
 
     router.get_hostapd_clients.side_effect = _clients
@@ -3028,10 +2931,15 @@ async def test_slow_interface_does_not_stretch_earlier_sightings(
     freezer.tick(timedelta(seconds=31))
     tick_started = dt_util.utcnow()
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    # The first interface read at the tick; the second is held back.
+    # The first interface read at the tick; the second waits for the
+    # frozen clock to advance.
+    for _ in range(1000):
+        if wlan0_read:
+            break
+        await asyncio.sleep(0)
+    else:
+        raise AssertionError("the first interface was never read")
     freezer.tick(timedelta(seconds=20))
-    gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
 
     coordinator: UbusDataUpdateCoordinator = mock_config_entry.runtime_data
@@ -3080,19 +2988,8 @@ async def test_removed_router_failed_poll_does_not_log_unretrieved(
         if subentry.data[CONF_HOST] == MOCK_HOST_B
     )
 
-    release = threading.Event()
-    failed = threading.Event()
-
-    def _failing_clients(interface: str) -> dict:
-        failed.set()
-        raise ConnectionError("unreachable")
-
-    def _stalled_failing_clients(interface: str) -> dict:
-        release.wait()
-        raise ConnectionError("unreachable")
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _failing_clients
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _stalled_failing_clients
+    ubus[MOCK_HOST].get_hostapd_clients.side_effect = ConnectionError("unreachable")
+    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = ConnectionError("unreachable")
 
     observed: list[asyncio.Task] = []
     real_create_task = asyncio.create_task
@@ -3105,21 +3002,26 @@ async def test_removed_router_failed_poll_does_not_log_unretrieved(
             observed.append(task)
         return task
 
-    try:
-        with patch("asyncio.create_task", side_effect=_capture_observed):
-            freezer.tick(timedelta(seconds=31))
-            async_fire_time_changed(hass)
-            # A has failed and the tick now waits for B, which is stalled.
-            await hass.async_add_executor_job(failed.wait, 10)
-            # Remove B while its poll is in flight, so the failure settles
-            # into the discard branch after the removal.
-            hass.config_entries.async_remove_subentry(
-                two_router_hub, subentry_b.subentry_id
-            )
-            release.set()
-            await hass.async_block_till_done(wait_background_tasks=True)
-    finally:
-        release.set()
+    with (
+        patch("asyncio.create_task", side_effect=_capture_observed),
+        HeldPolls(hass) as held,
+    ):
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+        # A has failed and the tick now waits for B, which is held.
+        # Remove B while its poll is in flight, so the failure
+        # settles into the discard branch after the removal.
+        hass.config_entries.async_remove_subentry(
+            two_router_hub, subentry_b.subentry_id
+        )
+        await held.settle(MOCK_HOST_B)
+        # The removal's refresh polls the remaining router, which
+        # fails again.
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
     finished = [task for task in observed if task.done() and not task.cancelled()]
     assert finished
@@ -3557,90 +3459,65 @@ async def test_expired_older_sighting_does_not_keep_client_home(
 
     # The next tick settles the routers one at a time, B after A, and
     # B is removed while C is still polling, which sees nothing.
-    release_a = threading.Event()
-    release_b = threading.Event()
-    release_c = threading.Event()
-    release_a2 = threading.Event()
-    release_c2 = threading.Event()
-    a_settled = threading.Event()
-    b_settled = threading.Event()
-
-    def gate_a(interface: str) -> dict[str, Any]:
-        release_a.wait(10)
-        a_settled.set()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    def gate_b(interface: str) -> dict[str, Any]:
-        release_b.wait(10)
-        b_settled.set()
-        return {"clients": {MAC_PHONE: {"authorized": True}}}
-
-    def gate_c(interface: str) -> dict[str, Any]:
-        release_c.wait(10)
-        return {"clients": {}}
-
-    def gate_a2(interface: str) -> dict[str, Any]:
-        release_a2.wait(10)
-        return {"clients": {}}
-
-    def gate_c2(interface: str) -> dict[str, Any]:
-        release_c2.wait(10)
-        return {"clients": {}}
-
     coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     subentry_b = next(
         subentry
         for subentry in entry.subentries.values()
         if subentry.data[CONF_HOST] == MOCK_HOST_B
     )
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_a
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = gate_b
-    ubus[MOCK_HOST_C].get_hostapd_clients.side_effect = gate_c
-    freezer.tick(timedelta(seconds=31))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    release_a.set()
-    # Wait for A's poll to settle, so the clock can advance only before
-    # B stamps its newer sighting.
-    assert await hass.async_add_executor_job(a_settled.wait, 10)
-    freezer.tick(timedelta(seconds=1))
-    release_b.set()
-    assert await hass.async_add_executor_job(b_settled.wait, 10)
-    # The refresh which the removal schedules polls after B's answer, so
-    # gate A and C again to keep the window open; shortening the window
-    # moves A's deadline in front of the next tick.
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = gate_a2
-    ubus[MOCK_HOST_C].get_hostapd_clients.side_effect = gate_c2
-    hass.config_entries.async_remove_subentry(entry, subentry_b.subentry_id)
-    await hass.async_block_till_done()
-    hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 31})
-    await hass.async_block_till_done()
-    release_c.set()
-    # Wait for the tick to finish, as the removal of B's stamp from the
-    # published data only happens in the tick-end publication.
-    for _ in range(1000):
-        if subentry_b.subentry_id not in coordinator.data.get(MAC_PHONE, {}):
-            break
-        await asyncio.sleep(0)
-    assert subentry_b.subentry_id not in coordinator.data.get(MAC_PHONE, {})
-    await hass.async_block_till_done()
+    ubus[MOCK_HOST_C].get_hostapd_clients.return_value = {"clients": {}}
+    with HeldPolls(hass) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.await_started(MOCK_HOST_C)
+        await held.settle(MOCK_HOST)
+        # A's poll settled at the tick; advance the clock only before
+        # B stamps its newer sighting.
+        freezer.tick(timedelta(seconds=1))
+        await held.settle(MOCK_HOST_B)
+        # The refresh which the removal schedules polls after B's
+        # answer, so the window shortening moves A's expiry in front
+        # of the next tick.
+        ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+        hass.config_entries.async_remove_subentry(entry, subentry_b.subentry_id)
+        await hass.async_block_till_done()
+        hass.config_entries.async_update_entry(entry, options={CONF_CONSIDER_HOME: 31})
+        await hass.async_block_till_done()
+        await held.settle(MOCK_HOST_C)
+        # Wait for the tick to finish, as the removal of B's stamp from
+        # the published data only happens in the tick-end publication.
+        for _ in range(1000):
+            if subentry_b.subentry_id not in coordinator.data.get(MAC_PHONE, {}):
+                break
+            await asyncio.sleep(0)
+        assert subentry_b.subentry_id not in coordinator.data.get(MAC_PHONE, {})
+        await hass.async_block_till_done()
 
-    # The tracker is home on A's fresh sighting, but the client's newest
-    # one stood on the removed B.
-    assert hass.states.get(entity_id).state == STATE_HOME
-
-    # Once A's sighting leaves the keep-home window, the client is
-    # not home, but still available on the last complete view.
-    freezer.tick(timedelta(seconds=32))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == STATE_NOT_HOME
-
-    release_a2.set()
-    release_c2.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
+        # The tracker is home on A's fresh sighting, but the client's
+        # newest one stood on the removed B.
+        assert hass.states.get(entity_id).state == STATE_HOME
+        # The removal's refresh polls the remaining routers, held until
+        # after the window expires.
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_C)
+        # Once A's sighting leaves the keep-home window, the client is
+        # not home, but still available on the last complete view.
+        freezer.tick(timedelta(seconds=32))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_NOT_HOME
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_C)
+        # The next tick polls the remaining routers again.
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_C)
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_C)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -5199,8 +5076,8 @@ async def test_late_hub_merge_waits_for_inflight_reload(
     )
     legacy_b.add_to_hass(hass)
 
-    reload_started = threading.Event()
-    reload_release = threading.Event()
+    reload_started = asyncio.Event()
+    reload_release = asyncio.Event()
     real_setup = ConfigEntries.async_setup
 
     async def gated_setup(entry_id: str, _lock: bool = True) -> bool:
@@ -5208,7 +5085,7 @@ async def test_late_hub_merge_waits_for_inflight_reload(
         # races the in-flight hub reload.
         if entry_id == hub.entry_id:
             reload_started.set()
-            await hass.async_add_executor_job(reload_release.wait, 10)
+            await reload_release.wait()
         return await real_setup(hass.config_entries, entry_id, _lock=_lock)
 
     with patch(
@@ -5218,7 +5095,7 @@ async def test_late_hub_merge_waits_for_inflight_reload(
         setup_a = hass.async_create_task(
             hass.config_entries.async_setup(legacy_a.entry_id)
         )
-        assert await hass.async_add_executor_job(reload_started.wait, 10)
+        await reload_started.wait()
         setup_b = hass.async_create_task(
             hass.config_entries.async_setup(legacy_b.entry_id)
         )
@@ -5311,45 +5188,42 @@ async def test_reconfigured_unreachable_router_stays_unhealthy(
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_HOME
 
-    # The router becomes unreachable; its sightings no longer count.
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = ConnectionError
-    freezer.tick(timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    with HeldPolls(hass) as held:
+        # The router becomes unreachable; its sightings no longer count.
+        ubus[MOCK_HOST].get_hostapd_clients.side_effect = ConnectionError
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
-    # Reconfigure the same host while it is unreachable; the reconfigure's
-    # refresh polls it again.
-    poll_started = threading.Event()
-    release = threading.Event()
+        # Reconfigure the same host while it is unreachable; the
+        # reconfigure's refresh polls it again.
+        ubus[MOCK_HOST].get_hostapd_clients.side_effect = ConnectionError("unreachable")
+        subentry = next(iter(mock_config_entry.subentries.values()))
+        data = dict(subentry.data)
+        data[CONF_PASSWORD] = "new-password"
+        hass.config_entries.async_update_subentry(
+            mock_config_entry, subentry, data=data
+        )
+        await held.await_started(MOCK_HOST)
 
-    def _gated_clients(interface: str) -> dict:
-        poll_started.set()
-        release.wait()
-        raise ConnectionError("unreachable")
+        # An unrelated entry update signals the trackers while the
+        # router's poll is still in flight.
+        hass.config_entries.async_update_entry(
+            mock_config_entry, options={CONF_CONSIDER_HOME: 300}
+        )
+        await hass.async_block_till_done()
 
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _gated_clients
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    data = dict(subentry.data)
-    data[CONF_PASSWORD] = "new-password"
-    hass.config_entries.async_update_subentry(mock_config_entry, subentry, data=data)
-    assert await hass.async_add_executor_job(poll_started.wait, 10)
-
-    # An unrelated entry update signals the trackers while the router's
-    # poll is still in flight.
-    hass.config_entries.async_update_entry(
-        mock_config_entry, options={CONF_CONSIDER_HOME: 300}
-    )
-    await hass.async_block_till_done()
-
-    # The router never answered on the new configuration, so its stale
-    # sighting must not publish the client home.
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
-    release.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        # The router never answered on the new configuration, so its
+        # stale sighting must not publish the client home.
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -5630,29 +5504,26 @@ async def test_unloaded_hub_cancels_subentry_refresh(
 
     subentry = next(iter(mock_config_entry.subentries.values()))
 
-    poll_started = threading.Event()
-    release = threading.Event()
-
-    def gated_connect() -> str:
-        poll_started.set()
-        release.wait()
-        raise PermissionError("denied")
-
     # Expire the session so the refresh's poll must log back in.
     ubus[MOCK_HOST].session_id = None
-    ubus[MOCK_HOST].connect.side_effect = gated_connect
+    ubus[MOCK_HOST].connect.side_effect = PermissionError("denied")
 
     # Reconfigure the credentials; the update listener refreshes right
-    # away, and the new login is held in the worker.
+    # away, and the refresh's poll is held.
     data = dict(subentry.data)
     data[CONF_PASSWORD] = "new-password"
-    hass.config_entries.async_update_subentry(mock_config_entry, subentry, data=data)
-    assert await hass.async_add_executor_job(poll_started.wait, 10)
-
-    # Unload the hub while the refresh polls; the owned refresh cancels.
-    await hass.config_entries.async_unload(mock_config_entry.entry_id)
-    release.set()
-    await hass.async_block_till_done(wait_background_tasks=True)
+    with HeldPolls(hass) as held:
+        hass.config_entries.async_update_subentry(
+            mock_config_entry, subentry, data=data
+        )
+        await held.await_started(MOCK_HOST)
+        # Unload the hub while the refresh polls; the owned refresh
+        # cancels.
+        await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        # The refresh is gone; let the held poll fail, as the worker
+        # would have.
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     # The refresh never settled the failed poll, so no repair was created
     # for the unloaded entry.
@@ -5760,37 +5631,13 @@ async def test_cancelled_poll_counts_as_failure(
     assert hass.states.get(laptop).state == STATE_HOME
 
     # Hold the second router's poll, then cancel it while the tick runs.
-    gate = threading.Event()
-
-    def _hold(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        gate.wait(10)
-        return {"clients": {MAC_LAPTOP: {"authorized": True}}}
-
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _hold
-    polls: dict[str, asyncio.Future] = {}
-    original = hass.loop.run_in_executor
-
-    def _capture(*args: Any, **kwargs: Any) -> asyncio.Future:
-        poll = original(*args, **kwargs)
-        if (
-            len(args) >= 3
-            and isinstance(args[2], _UbusHost)
-            and args[2].host == MOCK_HOST_B
-        ):
-            polls[args[2].host] = poll
-        return poll
-
-    with patch.object(hass.loop, "run_in_executor", side_effect=_capture):
+    with HeldPolls(hass) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
-        b_poll = None
-        for _ in range(100):
-            if (b_poll := polls.get(MOCK_HOST_B)) is not None:
-                break
-            await asyncio.sleep(0)
-        assert b_poll is not None
-        b_poll.cancel()
-        gate.set()
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        held.cancel(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     # The cancelled router is unhealthy, so its client loses its grounding.

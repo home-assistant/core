@@ -1,7 +1,8 @@
 """Fixtures for the OpenWrt (ubus) integration tests."""
 
-from collections.abc import Generator
-from typing import Any
+import asyncio
+from collections.abc import Callable, Generator
+from typing import Any, Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -14,6 +15,7 @@ from homeassistant.components.ubus.const import (
     HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
 )
+from homeassistant.components.ubus.coordinator import ClientView, _UbusHost
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -21,6 +23,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
+from homeassistant.core import HomeAssistant
 
 MOCK_HOST = "192.168.1.1"
 MOCK_HOST_B = "192.168.1.2"
@@ -51,6 +54,117 @@ def router_subentry_data(config: dict[str, Any]) -> dict[str, Any]:
         "title": config[CONF_HOST],
         "unique_id": config[CONF_HOST],
     }
+
+
+class HeldPolls:
+    """Hold the tick's poll jobs so the test settles each one itself.
+
+    Each router's poll is submitted to the executor by the tick; this
+    intercepts the loop's run_in_executor and returns, for each poll, a
+    future the test keeps pending, so a poll can outlive its tick's
+    deadline or settle in the order and at the time the test wants,
+    without a blocked executor worker. settle runs the poll's function
+    and completes the future with the poll's own result or exception, so
+    the poll's mock calls and sighting stamps happen when the test
+    settles it, not when the tick submitted it. Settle or cancel every
+    held poll before the next tick starts, as a router is never polled
+    twice in parallel.
+    """
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Hold the polls the ticks submit while the context is active."""
+        self._hass = hass
+        self._executor = hass.loop.run_in_executor
+        self._submissions: dict[str, int] = {}
+        self._polls: dict[
+            str,
+            tuple[Callable[[_UbusHost], Any], _UbusHost, asyncio.Future[ClientView]],
+        ] = {}
+        self._patcher: Any
+
+    def __enter__(self) -> Self:
+        """Start holding the loop's poll submissions."""
+        self._patcher = patch.object(
+            self._hass.loop, "run_in_executor", side_effect=self._intercept
+        )
+        self._patcher.start()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        """Cancel the still-held polls and restore the executor."""
+        for _, _, poll in self._polls.values():
+            poll.cancel()
+        self._patcher.stop()
+
+    def _intercept(self, *args: Any, **kwargs: Any) -> asyncio.Future:
+        if len(args) >= 3 and isinstance(args[2], _UbusHost):
+            poll = self._hass.loop.create_future()
+            host = args[2].host
+            self._submissions[host] = self._submissions.get(host, 0) + 1
+            self._polls[host] = (args[1], args[2], poll)
+            return poll
+        return self._executor(*args, **kwargs)
+
+    def submission_count(self, host: str) -> int:
+        """How many polls the ticks have submitted for the host."""
+        return self._submissions.get(host, 0)
+
+    def held_hosts(self) -> list[str]:
+        """The hosts whose polls are currently held."""
+        return list(self._polls)
+
+    async def _await_poll(
+        self, host: str
+    ) -> tuple[Callable[[_UbusHost], Any], _UbusHost, asyncio.Future[ClientView]]:
+        """Yield until a poll for the host is held, failing fast if not."""
+        for _ in range(1000):
+            if poll := self._polls.get(host):
+                return poll
+            await asyncio.sleep(0)
+        raise AssertionError(f"no poll held for {host}")
+
+    async def await_started(self, host: str) -> None:
+        """Yield until the tick has started a poll for the host."""
+        await self._await_poll(host)
+
+    async def await_started_count(self, count: int) -> None:
+        """Yield until the tick has started at least this many polls."""
+        for _ in range(1000):
+            if len(self._polls) >= count:
+                return
+            await asyncio.sleep(0)
+        raise AssertionError(f"only {len(self._polls)} polls held, wanted {count}")
+
+    async def settle(self, host: str) -> None:
+        """Settle the host's held poll with the poll's own result."""
+        run, poll_host, poll = await self._await_poll(host)
+        del self._polls[host]
+        try:
+            result = run(poll_host)
+        # The poll's exception must reach the future, not the test's task.
+        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001
+            poll.set_exception(exc)
+        else:
+            poll.set_result(result)
+
+    def cancel(self, host: str) -> None:
+        """Cancel the host's held poll, as a cancelled tick would."""
+        _, _, poll = self._polls[host]
+        del self._polls[host]
+        poll.cancel()
+
+    def poll_future(self, host: str) -> asyncio.Future[ClientView]:
+        """The host's held poll future."""
+        return self._polls[host][2]
+
+    async def was_cancelled(self, host: str) -> None:
+        """Yield until the host's held poll has been cancelled."""
+        poll = self.poll_future(host)
+        for _ in range(1000):
+            if poll.cancelled():
+                return
+            await asyncio.sleep(0)
+        raise AssertionError(f"the poll for {host} was not cancelled")
 
 
 @pytest.fixture
