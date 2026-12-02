@@ -12,6 +12,7 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallAuthenticationError,
     PowerwallClient,
     PowerwallCommandError,
+    PowerwallConnectionError,
     PowerwallError,
     PowerwallNotSupportedError,
 )
@@ -37,6 +38,18 @@ GATEWAY_OUT_OF_RANGE = 11
 
 class PowerwallKeyRejectedError(Exception):
     """Signal that the gateway refused a v1r-signed read with our RSA key."""
+
+
+class GatewayMismatchError(PowerwallConnectionError):
+    """The address answers as another gateway than the energy site's own."""
+
+
+def check_gateway_din(din: str, gateway_din: str | None) -> None:
+    """Raise if the connected gateway is not the one the cloud reports."""
+    if gateway_din and din != gateway_din:
+        raise GatewayMismatchError(
+            f"Gateway reports DIN {din} instead of {gateway_din}"
+        )
 
 
 def gateway_issue_id(entry_id: str, site_id: int) -> str:
@@ -82,12 +95,13 @@ async def async_verify_local_gateway(
     key_pem: bytes,
     *,
     legacy_gateway: bool,
+    gateway_din: str | None = None,
 ) -> None:
     """Prove the LAN connection and the RSA key against the gateway."""
     async with create_powerwall_client(
         hass, host, password, key_pem, legacy_gateway=legacy_gateway
     ) as client:
-        await client.connect()
+        check_gateway_din(await client.connect(), gateway_din)
         try:
             # connect() passed the password, so a failure here is key rejection.
             await client.get_status()

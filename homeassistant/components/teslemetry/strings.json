@@ -1464,7 +1464,8 @@
         "error": {
           "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
           "invalid_auth": "The Powerwall system at this address did not accept the saved password. Check that the address belongs to the Powerwall system for this energy site.",
-          "key_not_approved": "[%key:component::teslemetry::config_subentries::energy_site::error::key_not_approved%]"
+          "key_not_approved": "[%key:component::teslemetry::config_subentries::energy_site::error::key_not_approved%]",
+          "wrong_gateway": "The address reaches a different Powerwall system. Enter the address of the Powerwall system for this energy site."
         },
         "step": {
           "host": {

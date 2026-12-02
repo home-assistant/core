@@ -116,8 +116,10 @@ from .coordinator import (
     TeslemetryWallConnectorTotalsCoordinator,
 )
 from .helpers import (
+    GatewayMismatchError,
     async_get_ble_parent,
     async_update_device_sw_version,
+    check_gateway_din,
     create_powerwall_client,
     flatten,
     gateway_issue_id,
@@ -625,18 +627,6 @@ async def _async_resolve_local_control(
     return True, subentry_id, api
 
 
-class GatewayMismatchError(PowerwallConnectionError):
-    """The saved address answers as another gateway than the energy site's own."""
-
-
-def _check_gateway_din(din: str, gateway_din: str | None) -> None:
-    """Raise if the connected gateway is not the one the cloud reports."""
-    if gateway_din and din != gateway_din:
-        raise GatewayMismatchError(
-            f"Gateway reports DIN {din} instead of {gateway_din}"
-        )
-
-
 async def _async_resolve_energy_site_api(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
@@ -660,7 +650,7 @@ async def _async_resolve_energy_site_api(
         legacy_gateway=subentry.data.get(CONF_LEGACY_GATEWAY, False),
     )
     try:
-        _check_gateway_din(await powerwall_client.connect(), gateway_din)
+        check_gateway_din(await powerwall_client.connect(), gateway_din)
     except PowerwallRateLimitError as err:
         LOGGER.debug(
             "Local gateway for energy site %s is rate limiting: %s",
@@ -701,7 +691,7 @@ async def _async_resolve_energy_site_api(
     async def _async_local_gateway_matches() -> bool:
         """Check a gateway first connected by a command before sending it anything."""
         try:
-            _check_gateway_din(await powerwall_client.connect(), gateway_din)
+            check_gateway_din(await powerwall_client.connect(), gateway_din)
         except GatewayMismatchError:
             # Setup looks the gateway up again through the cloud.
             hass.config_entries.async_schedule_reload(entry.entry_id)
@@ -755,7 +745,7 @@ async def _async_rediscover_gateway(
             legacy_gateway=subentry.data.get(CONF_LEGACY_GATEWAY, False),
         )
         try:
-            _check_gateway_din(await client.connect(), gateway_din)
+            check_gateway_din(await client.connect(), gateway_din)
         except PowerwallError as err:
             LOGGER.debug(
                 "Local gateway for energy site %s unreachable at %s: %s",
@@ -790,7 +780,11 @@ async def _async_rediscover_gateway(
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_GATEWAY_NOT_FOUND,
         translation_placeholders={"site": subentry.title},
-        data={"entry_id": entry.entry_id, "subentry_id": subentry.subentry_id},
+        data={
+            "entry_id": entry.entry_id,
+            "subentry_id": subentry.subentry_id,
+            "gateway_din": gateway_din,
+        },
     )
     return stale_client
 

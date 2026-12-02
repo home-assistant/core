@@ -2141,6 +2141,7 @@ async def test_local_gateway_not_found_raises_repair(
     assert issue.data == {
         "entry_id": entry.entry_id,
         "subentry_id": subentry.subentry_id,
+        "gateway_din": GATEWAY_DIN,
     }
 
 
