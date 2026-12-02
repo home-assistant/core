@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+from aiohttp import ClientError
 from aiowithings import (
     DeviceModel,
     DeviceType,
@@ -383,15 +384,17 @@ async def test_measurement_sensors_load_older_reading(
     assert MeasurementType.FAT_MASS_FOR_SEGMENTS not in measurement_types
 
 
+@pytest.mark.parametrize("error", [WithingsError, ClientError])
 async def test_measurement_sensors_older_reading_fails(
     hass: HomeAssistant,
     withings: AsyncMock,
     polling_config_entry: MockConfigEntry,
+    error: type[Exception],
 ) -> None:
     """Test sensors stay unknown when the older readings cannot be loaded."""
     await setup_integration(hass, polling_config_entry, False)
 
-    withings.get_measurement_in_period.side_effect = [[], WithingsError]
+    withings.get_measurement_in_period.side_effect = [[], error]
 
     await hass.config_entries.async_reload(polling_config_entry.entry_id)
     await hass.async_block_till_done()

@@ -4,6 +4,7 @@ from abc import abstractmethod
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, override
 
+from aiohttp import ClientError
 from aiowithings import (
     Activity,
     Device,
@@ -155,7 +156,7 @@ class WithingsMeasurementDataUpdateCoordinator(
                 enddate,
                 sorted({measurement_type for measurement_type, _ in measurements}),
             )
-        except WithingsError as err:
+        except (WithingsError, ClientError) as err:
             LOGGER.debug("Could not load older Withings measurements: %s", err)
             return
         for measurement, value in aggregate_measurements(older_measurements).items():
