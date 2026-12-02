@@ -86,7 +86,6 @@ from .accessories import (
     async_resolve_accessory_type,
     get_accessory,
 )
-from .adaptive_lighting import AdaptiveLightingController
 from .aidmanager import AccessoryAidStorage
 from .const import (
     ATTR_HW_VERSION,
@@ -765,29 +764,11 @@ class HomeKit:
                 state.remove_paired_client(client_uuid)
         self.driver.async_persist()
         self.driver.async_update_advertisement()
-        self._async_disarm_adaptive_lighting()
+        if self.driver.accessory is not None:
+            # Same hook the driver fires when the controller unpairs the
+            # bridge: accessories forget settings of the previous home.
+            self.driver.accessory.reset_accessory_state()
         self._async_show_setup_message()
-
-    @callback
-    def _async_disarm_adaptive_lighting(self) -> None:
-        """Disarm adaptive lighting on every accessory when unpairing.
-
-        Unpairing makes the bridge reachable to a new controller, so any
-        schedule the previous pairing left behind must not survive: the
-        controller drops the transition, clears the persisted state and
-        stops its timers.
-        """
-        accessories: Iterable[HomeAccessory]
-        if self.bridge is not None:
-            accessories = self.bridge.accessories.values()
-        elif self.driver is not None and self.driver.accessory is not None:
-            accessories = (cast(HomeAccessory, self.driver.accessory),)
-        else:
-            return
-        for accessory in accessories:
-            adaptive_lighting = getattr(accessory, "adaptive_lighting", None)
-            if isinstance(adaptive_lighting, AdaptiveLightingController):
-                adaptive_lighting.disable("unpaired")
 
     @callback
     def _async_register_bridge(self) -> None:

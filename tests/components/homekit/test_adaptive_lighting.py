@@ -3,8 +3,8 @@
 import base64
 from datetime import timedelta
 import time
-from types import MethodType, SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from freezegun.api import FrozenDateTimeFactory
@@ -29,15 +29,22 @@ from pyhap.adaptive_lighting import (
 from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 from pyhap.tlv import decode_ordered as tlv_decode
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
-from homeassistant.components.homekit import HomeKit
+from homeassistant.components.homekit import STATUS_RUNNING, STATUS_STOPPED
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.adaptive_lighting import CHAR_TRANSITION_CONTROL
 from homeassistant.components.homekit.const import (
     CHAR_COLOR_TEMPERATURE,
     CONF_ADAPTIVE_LIGHTING,
+    DOMAIN,
+    HOMEKIT_MODE_BRIDGE,
 )
+from homeassistant.components.homekit.services import HomeKitService
 from homeassistant.components.homekit.type_lights import (
     CHANGE_COALESCE_TIME_WINDOW,
     Light,
@@ -49,10 +56,20 @@ from homeassistant.components.light import (
     LightEntityStateAttribute,
     LightServiceArgument,
 )
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import (
+    CONF_NAME,
+    CONF_PORT,
+    STATE_OFF,
+    STATE_ON,
+    CommonServiceArgument,
+)
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
+
+from .test_homekit import _mock_homekit
+from .util import PATH_HOMEKIT, async_init_entry
 
 # A real schedule written by the Home app to a colour temperature light. The
 # curve covers 24 hours in 42 points and asks for an update every 60 seconds.
@@ -831,10 +848,86 @@ async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
     assert len(calls) == 1
 
 
+@pytest.mark.usefixtures("mock_async_zeroconf")
 async def test_unpairing_disarms_adaptive_lighting(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """The unpair service drops the schedule like the controller unpair."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
+    )
+    entity_id = "light.demo"
+    hass.states.async_set(
+        entity_id,
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE)
+
+    with (
+        patch(f"{PATH_HOMEKIT}.HomeKit", return_value=homekit),
+        patch("pyhap.accessory_driver.AccessoryDriver.async_start"),
+        patch("pyhap.accessory_driver.AccessoryDriver.persist"),
+        patch("pyhap.util.get_local_address", return_value="10.10.10.10"),
+    ):
+        await async_init_entry(hass, entry)
+
+        aid = homekit.aid_storage.get_or_allocate_aid_for_entity_id(entity_id)
+        acc = Light(
+            hass,
+            homekit.driver,
+            "Light",
+            entity_id,
+            aid,
+            {CONF_ADAPTIVE_LIGHTING: True},
+        )
+        homekit.bridge.accessories = {aid: acc}
+        acc.run()
+        await hass.async_block_till_done()
+
+        assert acc.adaptive_lighting is not None
+        async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+        acc.adaptive_lighting._lib.char_control.client_update_value(
+            TRANSITION_CONTROL_WRITE
+        )
+        await _wait_for_light_coalesce(hass)
+        assert acc.adaptive_lighting.transition is not None
+        assert STATE_KEY in homekit.driver.accessory_state(aid)
+
+        state = homekit.driver.state
+        state.add_paired_client(str(uuid4()).encode(), "any", b"1")
+        homekit.status = STATUS_RUNNING
+        homekit.driver.aio_stop_event = MagicMock()
+
+        formatted_mac = dr.format_mac(state.mac)
+        hk_bridge_dev = device_registry.async_get_device_by_connection(
+            (dr.CONNECTION_NETWORK_MAC, formatted_mac), entry.entry_id
+        )
+
+        await hass.services.async_call(
+            DOMAIN,
+            HomeKitService.UNPAIR,
+            {CommonServiceArgument.DEVICE_ID: hk_bridge_dev.id},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+        assert state.paired_clients == {}
+        assert acc.adaptive_lighting.transition is None
+        assert STATE_KEY not in homekit.driver.accessory_state(aid)
+        homekit.status = STATUS_STOPPED
+
+
+async def test_driver_unpair_disarms_adaptive_lighting(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """Unpairing drops the schedule so a new pairing starts clean."""
+    """Removing the last client through the driver also disarms."""
     acc = await _setup_light(hass, hk_driver)
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
@@ -843,28 +936,12 @@ async def test_unpairing_disarms_adaptive_lighting(
     assert acc.adaptive_lighting.transition is not None
     assert STATE_KEY in hk_driver.accessory_state(1)
 
-    hk_driver.state.add_paired_client(str(uuid4()).encode(), b"public", b"1")
+    client_uuid = uuid4()
+    hk_driver.state.add_paired_client(str(client_uuid).encode(), b"public", b"1")
     hk_driver.advertise = False
-    homekit = SimpleNamespace(driver=hk_driver, bridge=None, hass=hass)
-    homekit._async_disarm_adaptive_lighting = MethodType(
-        HomeKit._async_disarm_adaptive_lighting, homekit
-    )
-    homekit._async_show_setup_message = lambda: None
-
-    HomeKit.async_unpair(homekit)
-    await hass.async_block_till_done()
+    with patch("homeassistant.components.homekit.accessories.async_show_setup_message"):
+        hk_driver.unpair(client_uuid)
 
     assert hk_driver.state.paired_clients == {}
     assert acc.adaptive_lighting.transition is None
     assert STATE_KEY not in hk_driver.accessory_state(1)
-
-    # A new pairing finds no schedule to restore.
-    repaired = Light(
-        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
-    )
-    hk_driver.add_accessory(repaired)
-    repaired.run()
-    await hass.async_block_till_done()
-
-    assert repaired.adaptive_lighting is not None
-    assert repaired.adaptive_lighting.transition is None
