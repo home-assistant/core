@@ -250,22 +250,24 @@ safe-outputs:
               const unclosed = (body.match(/<details/g) ?? []).length - (body.match(/<\/details>/g) ?? []).length;
               body += "\n\n</details>".repeat(Math.max(unclosed, 0));
 
-              let carried = TEMPLATES[body.split("\n", 1)[0].trim()] ?? NO_TEMPLATE;
+              const carried = TEMPLATES[body.split("\n", 1)[0].trim()] ?? NO_TEMPLATE;
+              // Why the review cannot be posted. A review that says more than its
+              // data can back is dropped as a whole; the translation stays.
+              let rejected = null;
+              const reject = (reason) => {
+                rejected ??= reason;
+              };
               if (carried === NO_TEMPLATE && body && !body.startsWith(TRANSLATION)) {
-                core.warning("The body uses no known template: posting it without its data");
+                reject("it uses no known template");
               }
+              // What the reporter reads without opening the details.
+              const visible = body.split("<details", 1)[0];
+              const names = (number) => new RegExp(`#${number}\\b`).test(body);
 
               // A record that does not exist is dropped. Any other API error fails the
               // job, so that an outage cannot pass for a failed validation.
               const dropIfMissing = (error) => {
                 if (error.status !== undefined && error.status !== 404 && error.status !== 410) throw error;
-              };
-              // A review that says more than its data can back is not posted; the
-              // translation stays.
-              const dropReview = (reason) => {
-                core.warning(`Dropping the review: ${reason}`);
-                body = body.includes(TRANSLATION) ? body.slice(body.indexOf(TRANSLATION)) : "";
-                carried = NO_TEMPLATE;
               };
 
               const list = (value) =>
@@ -274,7 +276,7 @@ safe-outputs:
               const values = (name, carries) => {
                 const given = list(item[name]);
                 if (given.length > 0 && !carries) core.warning(`Dropping ${name}: not part of this template`);
-                return carries ? given : [];
+                return carries && !rejected ? given : [];
               };
 
               const languageValue = String(item.language ?? "").trim().toLowerCase();
@@ -323,31 +325,34 @@ safe-outputs:
                 }
                 return numbers;
               };
+              // The comment argues from these numbers, so it stands only when each
+              // one was accepted and is named in it.
+              const claimed = async (field, carries, options) => {
+                const given = values(field, carries);
+                const accepted = await existing(given, options);
+                if (accepted.length !== given.length || !accepted.every(names)) {
+                  reject(`not every value of ${field} was accepted and named in the comment`);
+                }
+                return accepted;
+              };
 
-              const givenDuplicates = values("duplicates", carried.duplicates);
-              let duplicates = await existing(givenDuplicates, {
+              let duplicates = await claimed("duplicates", carried.duplicates, {
                 pullRequest: false,
                 accept: (number) => number < issueNumber,
                 // One the reporter can follow, or one that was fixed.
                 valid: (data) => data.state === "open" || data.state_reason === "completed",
                 name: "duplicate",
               });
-              // The oldest report is the one to follow.
+              // The oldest report is the one to follow: the first issue the reporter
+              // sees must be that one.
               duplicates.sort((a, b) => a - b);
-              // The comment names the oldest duplicate and argues from all of them.
-              if (
-                carried.duplicates &&
-                (duplicates.length === 0 ||
-                  duplicates.length !== givenDuplicates.length ||
-                  !new RegExp(`#${duplicates[0]}\\b`).test(body))
-              ) {
-                dropReview("its duplicates were not all accepted, or it does not name the oldest");
-                duplicates = [];
+              if (carried.duplicates && Number(visible.match(/#(\d+)/)?.[1]) !== duplicates[0]) {
+                reject("it does not point the reporter to the oldest duplicate");
               }
 
               // One of the other Home Assistant repositories, or the repository of
               // a custom integration: outside the organization, with an issue
-              // tracker and the integration's folder.
+              // tracker and the manifest of the integration the comment names.
               const [belongsInValue = ""] = values("belongs_in", Boolean(carried.belongsIn)).map((value) =>
                 value.toLowerCase().replace(/^https?:\/\/github\.com\//, "").replace(/\/(issues\/?)?$/, ""),
               );
@@ -355,28 +360,47 @@ safe-outputs:
               if (carried.belongsIn === "listed") {
                 belongsIn = OTHER_REPOSITORIES.get(belongsInValue) ?? null;
               } else if (belongsInValue) {
+                const domain = body.match(/custom integration `([a-z0-9_]+)`/)?.[1];
                 const [otherOwner, otherName, ...rest] = belongsInValue.split("/");
                 try {
-                  if (!otherName || rest.length > 0) throw new Error("not owner/repo");
+                  if (!domain || !otherName || rest.length > 0) throw new Error("not accepted");
                   const { data } = await github.rest.repos.get({ owner: otherOwner, repo: otherName });
                   if (data.owner.login.toLowerCase() === owner.toLowerCase() || data.archived || !data.has_issues) {
                     throw new Error("not accepted");
                   }
-                  await github.rest.repos.getContent({ owner: otherOwner, repo: otherName, path: "custom_components" });
+                  const manifest = async (path) => {
+                    const file = await github.rest.repos.getContent({ owner: otherOwner, repo: otherName, path });
+                    return JSON.parse(Buffer.from(file.data.content, "base64").toString());
+                  };
+                  // Where Core looks: the integration's folder, or the repository's root.
+                  const found = await manifest(`custom_components/${domain}/manifest.json`).catch((error) => {
+                    dropIfMissing(error);
+                    return manifest("manifest.json");
+                  });
+                  if (found.domain !== domain) throw new Error("not accepted");
                   belongsIn = data.full_name;
                 } catch (error) {
                   dropIfMissing(error);
                 }
               }
-              // The comment sends the reporter to that repository, so it stands only
-              // when the repository was accepted and is the one the comment names.
-              if (
-                belongsIn
-                  ? !body.toLowerCase().includes(belongsIn.toLowerCase())
-                  : carried.belongsIn === "listed" || Boolean(belongsInValue)
-              ) {
-                dropReview(`its repository "${belongsInValue}" was not accepted, or it names another`);
-                belongsIn = null;
+              // A routing comment sends the reporter to a repository, so it stands
+              // only when that repository was accepted and is the only other one the
+              // comment links.
+              if (carried.belongsIn) {
+                const own = `${owner}/${repo}`.toLowerCase();
+                // The translation is the reporter's own text and may link anything.
+                const review = body.split(TRANSLATION, 1)[0];
+                const linked = [...review.matchAll(/\/\/(?:[\w-]+\.)*github\.com\/([\w.-]+\/[\w.-]+)/gi)]
+                  .map((match) => match[1].toLowerCase())
+                  .filter((name, index, all) => name !== own && all.indexOf(name) === index);
+                const expected = belongsIn ? [belongsIn.toLowerCase()] : [];
+                if (
+                  ((carried.belongsIn === "listed" || belongsInValue) && !belongsIn) ||
+                  linked.length !== expected.length ||
+                  linked[0] !== expected[0]
+                ) {
+                  reject(`its repository "${belongsInValue}" was not accepted, or it links another`);
+                }
               }
 
               const integrations = [];
@@ -398,32 +422,25 @@ safe-outputs:
                 }
               }
 
-              // Without a review, post only what tells the bot something. A re-run
-              // still replaces the earlier review.
-              if (!body && integrations.length === 0 && (language === null || language === "en") && !previous) {
-                core.info("No review, no known integration, and an English issue: nothing to post.");
-                return;
-              }
-
-              const related = await existing(values("related", carried !== NO_TEMPLATE), {
+              let related = await existing(values("related", carried !== NO_TEMPLATE), {
                 pullRequest: false,
                 accept: (number) => !duplicates.includes(number),
                 name: "related issue",
               });
               const merged = (data) => Boolean(data.pull_request.merged_at);
-              const fixPrs = await existing(values("fix_prs", carried.fixPrs), {
+              let fixPrs = await claimed("fix_prs", carried.fixPrs, {
                 pullRequest: true,
                 valid: (data) => data.state === "open" || merged(data),
                 name: "fix",
               });
-              const introducedBy = await existing(values("introduced_by", carried.introducedBy), {
+              let introducedBy = await claimed("introduced_by", carried.introducedBy, {
                 pullRequest: true,
                 valid: merged,
                 name: "introducing pull request",
               });
 
               // A custom integration review always carries its label.
-              const labels =
+              let labels =
                 carried.belongsIn === "outside"
                   ? carried.labels
                   : values("labels", Boolean(carried.labels))
@@ -433,6 +450,20 @@ safe-outputs:
                         core.warning(`Dropping label "${label}"`);
                         return false;
                       });
+
+              if (rejected) {
+                core.warning(`Dropping the review: ${rejected}`);
+                body = body.includes(TRANSLATION) ? body.slice(body.indexOf(TRANSLATION)) : "";
+                duplicates = related = fixPrs = introducedBy = labels = [];
+                belongsIn = null;
+              }
+
+              // Without a review, post only what tells the bot something. A re-run
+              // still replaces the earlier review.
+              if (!body && integrations.length === 0 && (language === null || language === "en") && !previous) {
+                core.info("No review, no known integration, and an English issue: nothing to post.");
+                return;
+              }
 
               const data = {
                 v: 1,
@@ -576,7 +607,7 @@ You triage issue #${{ github.event.issue.number || github.event.inputs.issue_num
 
 ## Step 1: Read the issue
 
-Run `gh issue view <number> --repo home-assistant/core --comments --json number,title,body,state,labels,author,createdAt,comments`.
+Run `gh issue view <number> --repo home-assistant/core --json number,title,body,state,labels,author,createdAt,comments`.
 Ignore comments by `github-actions`: an earlier triage must not steer this
 one.
 
@@ -639,7 +670,8 @@ Otherwise find where the reporter should report it. Take the first that
 works:
 
 1. The log line `create a bug report at <url>`: Core prints the issue tracker
-   from the custom integration's manifest.
+   from the custom integration's manifest. Use it only when it is on
+   `github.com`; a link to another site is removed from the comment.
 2. A link to the integration's repository in the report, such as in the
    documentation field.
 3. A search for the integration's manifest:
@@ -648,7 +680,9 @@ works:
    `gh search repos "<domain> home assistant" --limit 10 --json fullName,description,stargazersCount`.
    Name a repository only after
    `gh api "repos/<owner>/<repo>/contents/custom_components/<domain>/manifest.json" -H "Accept: application/vnd.github.raw"`
-   returned its manifest; use the manifest's `issue_tracker` when it has one.
+   (or `manifest.json` in the root, where some repositories keep the
+   integration) returned a manifest whose `domain` is `<domain>`; use the
+   manifest's `issue_tracker` when it has one on `github.com`.
    Read nothing else from that repository. When more than one repository has
    a manifest for the domain, name none of them: anyone can publish a copy.
    Use the link from item 4 instead.
@@ -849,6 +883,16 @@ The label is `needs-more-information`.
 
 Call `post_triage` once, with the fields the steps above told you to set;
 its inputs describe each one.
+
+The comment and the fields must match, or the comment is not posted:
+
+- start the body with the template's heading exactly as written;
+- name every issue and pull request from `duplicates`, `fix_prs` and
+  `introduced_by` in the comment as `#1234`, and put every pull request the
+  comment names as a fix or as the cause into its field;
+- with template D or E, link no repository other than the one in
+  `belongs_in`. Without a repository, template D links only My Home
+  Assistant.
 
 Write the body for the reporter first: short, friendly, plain language, no
 blame. Write it in English, even when the reporter did not. Put the evidence
