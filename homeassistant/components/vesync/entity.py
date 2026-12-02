@@ -52,7 +52,9 @@ class VeSyncBaseEntity[T: VeSyncBaseDevice](CoordinatorEntity[VeSyncDataCoordina
             and self.device.state.connection_status == ConnectionStatus.ONLINE
         )
 
-    async def _async_send_command(self, command: Awaitable[bool]) -> None:
+    async def _async_send_command(
+        self, command: Awaitable[bool], *, hold: bool = True
+    ) -> None:
         """Await a device command and raise if it fails."""
         # Drop the previous call's response so a stale message is never shown
         self.device.last_response = None
@@ -63,6 +65,8 @@ class VeSyncBaseEntity[T: VeSyncBaseDevice](CoordinatorEntity[VeSyncDataCoordina
                 translation_domain=DOMAIN, translation_key="api_response_error"
             ) from err
         if success:
+            if hold:
+                self.coordinator.async_mark_command(self.device)
             return
         # The VeSync message is untranslated, but often explains the failure
         if (response := self.device.last_response) is not None:

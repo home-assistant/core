@@ -1,15 +1,17 @@
 """Class to manage VeSync data updates."""
 
+import asyncio
 from datetime import timedelta
 import logging
 import time
 from typing import override
 
 from pyvesync import VeSync
+from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -22,7 +24,20 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# The VeSync cloud answers status requests from a copy it refreshes about every
+# 180 s, so a poll in that window after a command would undo the change.
+COMMAND_GRACE_PERIOD = 200
+# Commands that keep arriving must not stop readings and connection status for good
+MAX_COMMAND_HOLD = 600
+
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
+
+
+def _device_key(device: VeSyncBaseDevice) -> str:
+    """Return a key identifying a device, including its sub device number."""
+    if isinstance(device.sub_device_no, int):
+        return f"{device.cid}{device.sub_device_no!s}"
+    return device.cid
 
 
 class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
@@ -36,6 +51,9 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Initialize."""
         self.manager = manager
+        self._held_until: dict[str, float] = {}
+        self._polled_at: dict[str, float] = {}
+        self._failing: set[str] = set()
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
 
@@ -54,6 +72,28 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
 
         return time.time() - self.update_time >= UPDATE_INTERVAL_ENERGY
 
+    @callback
+    def async_mark_command(self, device: VeSyncBaseDevice) -> None:
+        """Hold a device out of polling after a command and refresh its entities."""
+        key = _device_key(device)
+        now = time.monotonic()
+        self._held_until[key] = min(
+            now + COMMAND_GRACE_PERIOD,
+            self._polled_at.setdefault(key, now) + MAX_COMMAND_HOLD,
+        )
+        self.async_update_listeners()
+
+    def _is_held(self, device: VeSyncBaseDevice) -> bool:
+        """Return True if the device was changed from HA too recently to poll."""
+        key = _device_key(device)
+        until = self._held_until.get(key)
+        if until is None:
+            return False
+        if until <= time.monotonic():
+            del self._held_until[key]
+            return False
+        return True
+
     def should_check_firmware(self) -> bool:
         """Test if the firmware check interval has been exceeded."""
         return time.time() - self.firmware_update_time >= UPDATE_INTERVAL_FIRMWARE
@@ -62,7 +102,30 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_data(self) -> None:
         """Fetch data from API endpoint."""
         try:
-            await self.manager.update_all_devices()
+            all_devices = list(self.manager.devices)
+            devices = [device for device in all_devices if not self._is_held(device)]
+            now = time.monotonic()
+            for device in devices:
+                self._polled_at[_device_key(device)] = now
+            results = await asyncio.gather(
+                *(device.update() for device in devices), return_exceptions=True
+            )
+            for device, result in zip(devices, results, strict=True):
+                key = _device_key(device)
+                if isinstance(result, VeSyncError):
+                    if key not in self._failing:
+                        self._failing.add(key)
+                        _LOGGER.info(
+                            "Could not update device %s: %s", device.device_name, result
+                        )
+                elif isinstance(result, BaseException):
+                    raise result
+                elif key in self._failing:
+                    self._failing.remove(key)
+                    _LOGGER.info("Device %s is updating again", device.device_name)
+            errors = [r for r in results if isinstance(r, VeSyncError)]
+            if errors and len(errors) == len(all_devices):
+                raise errors[0]
 
             if self.should_update_energy():
                 self.update_time = time.time()

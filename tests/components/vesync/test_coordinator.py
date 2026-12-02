@@ -2,9 +2,10 @@
 
 from datetime import timedelta
 import time
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pyvesync import VeSync
 from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
@@ -14,7 +15,11 @@ from homeassistant.components.vesync.const import (
     UPDATE_INTERVAL_ENERGY,
     UPDATE_INTERVAL_FIRMWARE,
 )
-from homeassistant.components.vesync.coordinator import VeSyncDataCoordinator
+from homeassistant.components.vesync.coordinator import (
+    COMMAND_GRACE_PERIOD,
+    MAX_COMMAND_HOLD,
+    VeSyncDataCoordinator,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -40,6 +45,156 @@ async def test_should_update_energy(
 
     freezer.tick(timedelta(seconds=1))
     assert coordinator.should_update_energy()
+
+
+async def test_command_holds_device_out_of_polling(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a device changed from HA is not polled until the grace period ends."""
+    held = MagicMock(cid="held", sub_device_no=None, update=AsyncMock())
+    other = MagicMock(cid="other", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([held, other])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+
+    with patch.object(coordinator, "async_update_listeners") as listeners_mock:
+        coordinator.async_mark_command(held)
+    listeners_mock.assert_called_once()
+    await coordinator._async_update_data()
+    held.update.assert_not_called()
+    other.update.assert_called_once()
+
+    freezer.tick(timedelta(seconds=COMMAND_GRACE_PERIOD))
+    await coordinator._async_update_data()
+    held.update.assert_called_once()
+    assert other.update.call_count == 2
+
+
+async def test_repeated_commands_do_not_stop_polling(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a device is polled at least once per maximum hold despite commands."""
+    device = MagicMock(cid="device", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([device])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+    step = COMMAND_GRACE_PERIOD - 20
+    commands = MAX_COMMAND_HOLD // step + 1
+
+    with patch.object(coordinator, "async_update_listeners"):
+        for command in range(commands):
+            if command:
+                freezer.tick(timedelta(seconds=step))
+            coordinator.async_mark_command(device)
+            await coordinator._async_update_data()
+        device.update.assert_not_called()
+
+        # The last command's own grace period has not ended yet
+        last_command = (commands - 1) * step
+        assert last_command + COMMAND_GRACE_PERIOD > MAX_COMMAND_HOLD
+        freezer.tick(timedelta(seconds=MAX_COMMAND_HOLD - last_command))
+        coordinator.async_mark_command(device)
+        await coordinator._async_update_data()
+        device.update.assert_called_once()
+
+        coordinator.async_mark_command(device)
+        await coordinator._async_update_data()
+        device.update.assert_called_once()
+
+
+async def test_update_fails_only_when_every_device_fails(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+) -> None:
+    """Test a full cloud outage raises UpdateFailed but one failing device does not."""
+    first = MagicMock(cid="first", sub_device_no=None, update=AsyncMock())
+    second = MagicMock(cid="second", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([first, second])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+
+    first.update.side_effect = VeSyncError("offline")
+    await coordinator._async_update_data()
+
+    second.update.side_effect = VeSyncError("offline")
+    with pytest.raises(UpdateFailed):
+        await coordinator._async_update_data()
+
+
+async def test_failing_device_logged_once(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failing device is logged when it fails and when it recovers."""
+    device = MagicMock(cid="device", sub_device_no=None, update=AsyncMock())
+    device.device_name = "Purifier"
+    other = MagicMock(cid="other", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([device, other])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+
+    device.update.side_effect = VeSyncError("offline")
+    await coordinator._async_update_data()
+    await coordinator._async_update_data()
+    assert caplog.text.count("Could not update device Purifier: offline") == 1
+
+    device.update.side_effect = None
+    await coordinator._async_update_data()
+    await coordinator._async_update_data()
+    assert caplog.text.count("Device Purifier is updating again") == 1
+
+
+async def test_unexpected_device_error_fails_update(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+) -> None:
+    """Test an error other than VeSyncError from one device is not swallowed."""
+    failing = MagicMock(
+        cid="failing",
+        sub_device_no=None,
+        update=AsyncMock(side_effect=RuntimeError("bug")),
+    )
+    other = MagicMock(cid="other", sub_device_no=None, update=AsyncMock())
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([failing, other])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+
+    with pytest.raises(RuntimeError, match="bug"):
+        await coordinator._async_update_data()
+
+
+async def test_update_does_not_fail_while_a_device_is_held(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+) -> None:
+    """Test a failing poll does not mark a held device unavailable."""
+    held = MagicMock(cid="held", sub_device_no=None, update=AsyncMock())
+    other = MagicMock(
+        cid="other",
+        sub_device_no=None,
+        update=AsyncMock(side_effect=VeSyncError("offline")),
+    )
+    manager = MagicMock()
+    manager.devices.__iter__.side_effect = lambda: iter([held, other])
+    manager.devices.outlets = []
+    coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
+
+    with patch.object(coordinator, "async_update_listeners"):
+        coordinator.async_mark_command(held)
+    await coordinator._async_update_data()
+
+    held.update.assert_not_called()
+    other.update.assert_called_once()
 
 
 async def test_firmware_checked_once_per_interval(
@@ -70,16 +225,18 @@ async def test_update_failed_on_vesync_error(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     manager: VeSync,
+    outlet: Mock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test VeSync errors are surfaced as update failures."""
-    manager.update_all_devices = AsyncMock(side_effect=VeSyncError("API failure"))
+    outlet.update = AsyncMock(side_effect=VeSyncError("API failure"))
+    manager.devices.outlets.append(outlet)
     coordinator = VeSyncDataCoordinator(hass, config_entry, manager)
     coordinator.async_add_listener(lambda: None)
 
     freezer.tick(timedelta(seconds=UPDATE_INTERVAL))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == "update_failed"
@@ -97,7 +254,7 @@ async def test_reauth_started_on_login_error(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    # update_all_devices logs device errors, so update_energy is what can raise
+    # Device poll errors are only logged, so update_energy is what can raise
     outlet.update_energy = AsyncMock(side_effect=VeSyncLoginError("Login failed"))
 
     freezer.tick(timedelta(seconds=UPDATE_INTERVAL_ENERGY))

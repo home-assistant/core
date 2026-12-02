@@ -127,7 +127,9 @@ class VeSyncButtonEntity(ButtonEntity, VeSyncBaseEntity[VeSyncPurifier]):
     @override
     async def async_press(self) -> None:
         """Press the button."""
-        await self._async_send_command(self.entity_description.press_fn(self.device))
+        await self._async_send_command(
+            self.entity_description.press_fn(self.device), hold=False
+        )
         # The filter life sensor reads the new value from the next poll.
         await self.coordinator.async_request_refresh()
 
@@ -159,6 +161,6 @@ class VeSyncFryerButtonEntity(ButtonEntity, VeSyncBaseEntity[VeSyncFryer]):
     async def async_press(self) -> None:
         """Press the button."""
         await self._async_send_command(
-            self.entity_description.press_fn(self.device, self._chamber)
+            self.entity_description.press_fn(self.device, self._chamber), hold=False
         )
         await self.coordinator.async_request_refresh()
