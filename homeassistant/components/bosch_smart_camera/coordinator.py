@@ -368,6 +368,8 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
                     bool(brightness or other.brightness),
                 )
             await self._client.set_light_switch_enabled(camera_id, toggle, enabled)
+            # A poll failing during the toggle may have cleared the cached state.
+            self._record_light_write(camera_id, latest, group, change)
         except BoschCameraAuthError as err:
             self.config_entry.async_start_reauth_if_available(self.hass)
             raise HomeAssistantError(
