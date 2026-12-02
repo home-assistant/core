@@ -446,9 +446,18 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     @callback
     def _async_remove_stale_devices(self, data: dict[str, ProxmoxNodeData]) -> None:
         """Remove devices for nodes/VMs/containers/storages no longer present."""
-        if self.failed_nodes:
-            # A failed node lists nothing, which would remove all its devices
-            return
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        # Without previous data (after a reload) a failed node lists nothing
+        failed_node_device_ids = {
+            device.id
+            for node in self.failed_nodes
+            if (
+                device := registry.async_get_device_by_identifier(
+                    (DOMAIN, f"{entry_id}_node_{data[node].node.id}"), entry_id
+                )
+            )
+        }
         valid_identifiers: set[str] = set()
         for node_data in data.values():
             valid_identifiers.add(
@@ -466,10 +475,11 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 for storage in node_data.storages
             )
 
-        registry = dr.async_get(self.hass)
         for device in dr.async_entries_for_config_entry(
             registry, self.config_entry.entry_id
         ):
+            if failed_node_device_ids & {device.id, device.via_device_id}:
+                continue
             if not any(
                 identifier[0] == DOMAIN and identifier[1] in valid_identifiers
                 for identifier in device.identifiers

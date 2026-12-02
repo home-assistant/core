@@ -408,7 +408,7 @@ async def test_failed_node_keeps_devices_on_reload(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a node failing during a reload keeps its devices and entities."""
+    """Test a node failing during a reload keeps only its own devices."""
     await setup_integration(hass, mock_config_entry)
     entry_id = mock_config_entry.entry_id
     vm_device = device_registry.async_get_device_by_identifier(
@@ -421,6 +421,12 @@ async def test_failed_node_keeps_devices_on_reload(
     mock_pve2_node.qemu_all.side_effect = ProxmoxNodeUnreachableError(
         595, "No route to host", "nodes/pve2/qemu"
     )
+    # VM 100 is deleted from a healthy node during the outage
+    mock_proxmox_client._node_mock.qemu_all.return_value = [
+        QemuResource.from_dict(vm)
+        for vm in await async_load_json_array_fixture(hass, "nodes/qemu.json", DOMAIN)
+        if vm["vmid"] != 100
+    ]
     assert await hass.config_entries.async_reload(entry_id)
     await hass.async_block_till_done()
 
@@ -429,6 +435,12 @@ async def test_failed_node_keeps_devices_on_reload(
         (DOMAIN, f"{entry_id}_vm_300"), entry_id
     )
     assert er.async_entries_for_device(entity_registry, vm_device.id) == vm_entities
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{entry_id}_vm_100"), entry_id
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
