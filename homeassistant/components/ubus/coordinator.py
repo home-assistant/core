@@ -642,6 +642,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # signal always dispatches.
         self._last_signature: tuple | None = None
         self._expiry_handle: asyncio.TimerHandle | None = None
+        # A follow-up refresh for a subentry change, pending or in
+        # flight, or None.
+        self._followup: asyncio.Task[None] | None = None
 
     @callback
     def subentries_changed(self) -> bool:
@@ -672,6 +675,34 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 for subentry_id in self._outcome_by_subentry
             )
         )
+
+    @callback
+    def async_schedule_subentry_refresh(
+        self, hass: HomeAssistant, entry: UbusConfigEntry
+    ) -> None:
+        """Schedule the follow-up refresh of the entry's routers.
+
+        One follow-up is kept pending, as its tick reads the subentries
+        live: a change while it waits for the refresh lock rides the
+        same tick, and a change the tick misses is recorded by its
+        final reconcile, which the next tick polls. The task is owned
+        by the entry, so removing the hub mid-poll cancels it instead
+        of letting the old coordinator finish the tick.
+        """
+        if self._followup is not None:
+            return
+        self._followup = entry.async_create_background_task(
+            hass,
+            self._async_followup_refresh(),
+            name=f"{DOMAIN}_subentry_refresh_{entry.entry_id}",
+        )
+
+    async def _async_followup_refresh(self) -> None:
+        """Run the follow-up refresh, clearing the pending flag on exit."""
+        try:
+            await self.async_refresh()
+        finally:
+            self._followup = None
 
     def _compute_presence(
         self, outcomes: dict[str, _UbusHostOutcome]

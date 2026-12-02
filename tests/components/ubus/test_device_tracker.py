@@ -1567,11 +1567,11 @@ async def test_options_update_signals_published_presence_mid_tick(
         assert state.state == STATE_HOME
         assert "source" not in state.attributes
 
-        # The replacement tick and the refresh it queued each settle with
-        # the empty view.
-        await held.settle(MOCK_HOST)
+        # The replacement tick settles with the empty view; the options
+        # update's refresh rides it, so the router polls only once.
         await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
+        assert held.submission_count(MOCK_HOST) == 1
         assert hass.states.get(entity_id).state == STATE_NOT_HOME
 
 
@@ -1585,9 +1585,9 @@ async def test_options_update_signals_shortened_window_mid_tick(
     """Test a shortened keep-home window applies while a refresh is pending.
 
     A reconfigured router keeps subentries_changed true until its
-    replacement tick polls, so the options update which lands in between
-    must signal on its own: the refresh it schedules is queued behind
-    the in-flight tick, which may hang.
+    replacement tick polls, so the options update which lands in
+    between must signal on its own, as its follow-up refresh rides
+    the reconfigure's pending one, queued behind the in-flight tick.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -1629,9 +1629,8 @@ async def test_options_update_signals_shortened_window_mid_tick(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_NOT_HOME
-        # The in-flight tick and each queued follow-up refresh poll the
-        # router once; settle every held poll with the empty view.
-        await held.settle(MOCK_HOST)
+        # The in-flight tick and the follow-up refresh poll the router
+        # once each; settle every held poll with the empty view.
         await held.settle(MOCK_HOST)
         await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -2170,12 +2169,12 @@ async def test_subentry_changes_coalesce_into_one_followup_refresh(
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test router changes during one burst poll the routers once.
+    """Test two router changes during one burst poll the routers once.
 
     A router change polls right away through an entry-owned follow-up
     refresh, which waits for the refresh lock an in-flight tick holds:
-    a further change in the same burst rides that same follow-up, as
-    the tick reads the subentries live and one refresh per change
+    a further change in the same burst must ride that same follow-up,
+    as the tick reads the subentries live and one refresh per change
     would poll every router once per change.
     """
     _mock, ubus = mock_ubus_by_host
@@ -2209,21 +2208,86 @@ async def test_subentry_changes_coalesce_into_one_followup_refresh(
         data = dict(subentry_b.data)
         data[CONF_USERNAME] = "changed-once"
         hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
+        data = dict(subentry_b.data)
         data[CONF_USERNAME] = "changed-twice"
         hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
-        # The change spawns an entry-owned follow-up refresh, which
-        # waits for the refresh lock the in-flight tick holds.
+        # The first change spawns an entry-owned follow-up refresh,
+        # which waits for the refresh lock the in-flight tick holds.
         await held.settle(MOCK_HOST)
-        # The follow-up refresh polls every router again.
-        await held.await_started(MOCK_HOST)
-        await held.await_started(MOCK_HOST_B)
-        await held.settle(MOCK_HOST)
-        await held.settle(MOCK_HOST_B)
-        await hass.async_block_till_done(wait_background_tasks=True)
+    # The follow-up refresh polls every router again, unheld.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The first refresh polled B once, and the two changes rode one
     # follow-up, which polled it a second time.
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
+    assert subentry_b.data[CONF_USERNAME] == "changed-twice"
+
+
+async def test_subentry_change_after_followup_rides_next_tick(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a router change the follow-up misses is polled on the next tick.
+
+    A change that lands after the follow-up refresh read the
+    subentries cannot ride its poll, as the tick polls what it read;
+    the tick's final reconcile records the new router, so the change
+    waits for the next interval tick instead of queueing a second
+    follow-up behind the first.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    subentry_b = next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_B
+    )
+
+    with HeldPolls(ubus) as held:
+        # The tick holds the refresh lock while A's poll is held.
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST_B)
+        data = dict(subentry_b.data)
+        data[CONF_USERNAME] = "changed-once"
+        hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
+        # The change's follow-up refresh waits for the in-flight tick,
+        # then reads the subentries and polls.
+        await held.settle(MOCK_HOST)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        # A second change lands after the follow-up read the
+        # subentries, so it cannot ride its poll.
+        data = dict(subentry_b.data)
+        data[CONF_USERNAME] = "changed-twice"
+        hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
+    # The burst polled B once on the follow-up; the missed change
+    # waits for the interval tick.
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 3
+    # The interval tick polls the reconfigured router.
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 4
     assert subentry_b.data[CONF_USERNAME] == "changed-twice"
 
 
@@ -3082,14 +3146,8 @@ async def test_expired_older_sighting_does_not_keep_client_home(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_NOT_HOME
-        await held.settle(MOCK_HOST)
-        await held.settle(MOCK_HOST_C)
-        # The interval tick which the fire started coalesces with the
-        # follow-up refresh, and polls the remaining routers again
-        # once it publishes; settle those polls so the refresh
-        # completes.
-        await held.await_started(MOCK_HOST)
-        await held.await_started(MOCK_HOST_C)
+        # The interval tick the fire started coalesces with the
+        # follow-up refresh, which holds the refresh lock.
         await held.settle(MOCK_HOST)
         await held.settle(MOCK_HOST_C)
         await hass.async_block_till_done(wait_background_tasks=True)

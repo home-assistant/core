@@ -38,14 +38,7 @@ async def _async_entry_updated(hass: HomeAssistant, entry: UbusConfigEntry) -> N
     """
     coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     if coordinator.subentries_changed():
-        # The refresh is owned by the entry, so removing the hub mid-poll
-        # cancels it instead of letting the old coordinator finish the
-        # tick and repair a removed entry.
-        entry.async_create_background_task(
-            hass,
-            coordinator.async_refresh(),
-            name=f"{DOMAIN}_subentry_refresh_{entry.entry_id}",
-        )
+        coordinator.async_schedule_subentry_refresh(hass, entry)
     # The signal and the re-arm run even when a refresh was just
     # scheduled, as the change can touch subentries and options at once,
     # and both dedupe on the state the refresh will publish.
