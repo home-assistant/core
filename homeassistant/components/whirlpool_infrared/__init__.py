@@ -20,7 +20,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 
 from .const import CONF_HVAC_MODES, DEFAULT_HVAC_MODES, HA_MODE_TO_LIB
 
-PLATFORMS = [Platform.CLIMATE, Platform.SELECT, Platform.SWITCH]
+PLATFORMS = [Platform.CLIMATE]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -131,6 +131,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: WhirlpoolIrConfigEntry) 
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: WhirlpoolIrConfigEntry
-) -> bool:
+) -> None:
     """Unload a Whirlpool Infrared config entry."""
-    return await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

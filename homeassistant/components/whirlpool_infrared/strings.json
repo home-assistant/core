@@ -38,44 +38,13 @@
       }
     }
   },
-  "entity": {
-    "select": {
-      "convert": {
-        "name": "Convert",
-        "state": {
-          "off": "[%key:common::state::off%]",
-          "c1": "C1",
-          "c2": "C2",
-          "c3": "C3",
-          "c4": "C4"
-        }
-      },
-      "swing_position": {
-        "name": "Vertical swing position",
-        "state": {
-          "off": "[%key:common::state::off%]",
-          "swing": "Swing",
-          "position_1": "Position 1",
-          "position_2": "Position 2",
-          "position_3": "Position 3",
-          "position_4": "Position 4",
-          "position_5": "Position 5"
-        }
-      }
-    },
-    "switch": {
-      "panel_light": {
-        "name": "Display"
-      }
-    }
-  },
   "selector": {
     "hvac_modes": {
       "options": {
-        "heat_cool": "6th Sense (Auto)",
         "cool": "Cool",
         "dry": "Dry",
-        "fan_only": "Fan only"
+        "fan_only": "Fan only",
+        "heat_cool": "6th Sense (Auto)"
       }
     }
   }
