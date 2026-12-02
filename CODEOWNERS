@@ -1541,6 +1541,8 @@ AGENTS.md @home-assistant/core
 /tests/components/picotts/ @rrooggiieerr
 /homeassistant/components/ping/ @jpbede
 /tests/components/ping/ @jpbede
+/homeassistant/components/pironman5/ @ChristophKomenda
+/tests/components/pironman5/ @ChristophKomenda
 /homeassistant/components/plaato/ @JohNan
 /tests/components/plaato/ @JohNan
 /homeassistant/components/playstation_network/ @jackjpowell @tr4nt0r

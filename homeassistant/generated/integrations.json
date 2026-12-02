@@ -11746,6 +11746,18 @@
       ],
       "supported_by": "wyoming"
     },
+    "pironman5": {
+      "name": "Pironman 5",
+      "integration_type": "device",
+      "categories": [
+        "computers_network.monitoring"
+      ],
+      "connectivity": [
+        "network"
+      ],
+      "config_flow": true,
+      "iot_class": "local_polling"
+    },
     "pitsos": {
       "name": "Pitsos",
       "integration_type": "virtual",

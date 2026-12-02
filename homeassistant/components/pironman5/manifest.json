@@ -8,5 +8,6 @@
   "documentation": "https://www.home-assistant.io/integrations/pironman5",
   "integration_type": "device",
   "iot_class": "local_polling",
+  "quality_scale": "bronze",
   "requirements": ["python-pironman==0.4.0"]
 }

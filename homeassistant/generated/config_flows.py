@@ -658,6 +658,7 @@ FLOWS = {
         "picnic",
         "picotts",
         "ping",
+        "pironman5",
         "pjlink",
         "plaato",
         "playstation_network",

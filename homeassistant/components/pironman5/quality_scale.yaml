@@ -9,7 +9,7 @@ rules:
       through a shared coordinator. Validated on two physical
       Pironman 5 Max devices with ten successful polling cycles
       and a maximum observed response time of 221 ms.
-  brands: todo
+  brands: done
   common-modules: done
   config-flow: done
   config-flow-test-coverage: done
@@ -20,9 +20,9 @@ rules:
   docs-conditions:
     status: exempt
     comment: No custom conditions are defined.
-  docs-high-level-description: todo
-  docs-installation-instructions: todo
-  docs-removal-instructions: todo
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: No custom triggers are defined.
