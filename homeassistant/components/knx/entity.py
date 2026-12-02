@@ -294,7 +294,10 @@ class _KnxActorEntity(_KnxEntityBase):
         state = self.state
         context = self._context_for_update(context)
         feedback_context = context
-        if isinstance(context, KnxTelegramContext):
+        if not self.available:
+            # HA publishes unavailable while the device's travel timer can still run.
+            context = Context()
+        elif isinstance(context, KnxTelegramContext):
             old_state = self.hass.states.get(self.entity_id)
             can_attribute = old_state is not None and (
                 (

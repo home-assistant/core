@@ -367,6 +367,7 @@ async def moving_cover(hass: HomeAssistant, knx: KNXTestKit) -> Context:
             "cover": {
                 "name": "test",
                 "move_long_address": ["2/0/1", "2/0/8"],
+                "position_address": "2/0/3",
                 "stop_address": "2/0/2",
                 "position_state_address": "2/0/4",
                 "travelling_time_down": 60,
@@ -1074,6 +1075,42 @@ async def test_cover_feedback_after_reconnection(
     await knx.receive_write("2/0/4", (255,), source="1.1.40")
     assert hass.states.get(COVER_ENTITY_ID).state == "closed"
     assert hass.states.get(COVER_ENTITY_ID).context is moving_cover
+
+
+@pytest.mark.usefixtures("moving_cover")
+async def test_cover_timer_while_unavailable(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An offline timer leaves the wall switch cause for feedback after reconnect."""
+    events = async_capture_events(hass, EVENT_KNX_STATE_CHANGED)
+    await knx.receive_write("2/0/3", (128,), source="1.1.23")
+    assert hass.states.get(COVER_ENTITY_ID).state == "closing"
+    assert not events
+
+    knx.xknx.connection_manager.connection_state_changed(
+        XknxConnectionState.DISCONNECTED
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(COVER_ENTITY_ID).state == "unavailable"
+    freezer.tick(timedelta(seconds=1.1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(COVER_ENTITY_ID).state == "unavailable"
+    assert not events
+
+    knx.xknx.connection_manager.connection_state_changed(
+        XknxConnectionState.CONNECTED, XknxConnectionType.TUNNEL_TCP
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(COVER_ENTITY_ID).state == "closing"
+    assert not events
+    await knx.receive_write("2/0/4", (128,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).state == "open"
+    assert len(events) == 1
+    assert events[0].data["source"] == "1.1.23"
+    assert hass.states.get(COVER_ENTITY_ID).context is events[0].context
 
 
 async def test_cover_confirmed_end_shortens_recent_service_window(
