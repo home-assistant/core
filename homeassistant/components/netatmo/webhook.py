@@ -1,6 +1,7 @@
 """The Netatmo integration."""
 
 import asyncio
+from http import HTTPStatus
 import logging
 import secrets
 from typing import Any
@@ -38,7 +39,10 @@ from .const import (
     MAX_WEBHOOK_RETRY_DELAY,
     NETATMO_EVENT,
     WEBHOOK_DEACTIVATION,
+    WEBHOOK_LIMIT_REACHED_CODE,
     WEBHOOK_PUSH_TYPE,
+    WEBHOOK_REARM_GRACE,
+    WEBHOOK_REARM_PAUSE,
     WEBHOOK_RETRY_DELAY,
 )
 from .coordinator import NetatmoConfigEntry, NetatmoDataHandler
@@ -226,14 +230,69 @@ async def async_register_webhook(
     entry.runtime_data.webhook_registered = True
     entry.runtime_data.webhook_dropped = False
 
+    entry.runtime_data.webhook_registration = None
+
     try:
-        await entry.runtime_data.auth.async_addwebhook(webhook_url)
-    except (pyatmo.ApiError, TimeoutError, aiohttp.ClientError) as err:
+        registration = await entry.runtime_data.auth.async_addwebhook(webhook_url)
+    except pyatmo.ApiError as err:
+        if err.status == HTTPStatus.CONFLICT and err.code == WEBHOOK_LIMIT_REACHED_CODE:
+            return await _async_replace_stale_webhook(entry, webhook_url)
         _LOGGER.error("Error during webhook registration - %s", err)
         return False
-    else:
-        _LOGGER.debug("Register Netatmo webhook: %s", webhook_url)
-        return True
+    except (TimeoutError, aiohttp.ClientError) as err:
+        _LOGGER.error("Error during webhook registration - %s", err)
+        return False
+
+    entry.runtime_data.webhook_registration = registration
+    _LOGGER.debug("Register Netatmo webhook: %s", webhook_url)
+    return True
+
+
+async def _async_replace_stale_webhook(
+    entry: NetatmoConfigEntry, webhook_url: str
+) -> bool:
+    """Replace the webhook Netatmo holds, if it is one this entry registered.
+
+    Netatmo allows one webhook per application. A URL that differs from the
+    current one is replaced only when it is recognisably this entry's, such as
+    the cloudhook from before the cloud subscription ended or the local URL
+    from before the external URL changed. Anything else is left alone.
+    """
+    auth = entry.runtime_data.auth
+
+    try:
+        registered = await auth.async_list_webhooks()
+    except (pyatmo.ApiError, TimeoutError, aiohttp.ClientError) as err:
+        _LOGGER.error("Error listing the registered webhook - %s", err)
+        return False
+
+    # Nothing listed means the registration changed since the conflict
+    if not registered:
+        return False
+
+    if not all(_is_own_webhook_url(entry, url) for url in registered):
+        _LOGGER.warning(
+            "Another webhook is registered for the Netatmo application "
+            "and is left in place"
+        )
+        return False
+
+    try:
+        registration = await auth.async_addwebhook(webhook_url, replace=True)
+    except (pyatmo.ApiError, TimeoutError, aiohttp.ClientError) as err:
+        _LOGGER.error("Error replacing the registered webhook - %s", err)
+        return False
+
+    entry.runtime_data.webhook_registration = registration
+    _LOGGER.debug("Replaced the stale Netatmo webhook")
+    return True
+
+
+def _is_own_webhook_url(entry: NetatmoConfigEntry, url: str) -> bool:
+    """Return whether a registered URL belongs to this entry."""
+    return (
+        url == entry.data.get(CONF_CLOUDHOOK_URL) or entry.data[CONF_WEBHOOK_ID] in url
+    )
 
 
 class NetatmoWebhookManager:
@@ -253,9 +312,19 @@ class NetatmoWebhookManager:
         self._registered = False
         self._attempt_delay = WEBHOOK_RETRY_DELAY
         self._cancel_attempt: CALLBACK_TYPE | None = None
+        self._cancel_rearm: CALLBACK_TYPE | None = None
+        self._rearm_used = False
 
     @callback
     def cancel_pending_attempt(self) -> None:
+        """Drop a scheduled registration attempt or re-arm, if one is pending."""
+        self._cancel_retry()
+        if self._cancel_rearm is not None:
+            self._cancel_rearm()
+            self._cancel_rearm = None
+
+    @callback
+    def _cancel_retry(self) -> None:
         """Drop a scheduled registration attempt, if one is pending."""
         if self._cancel_attempt is not None:
             self._cancel_attempt()
@@ -264,7 +333,7 @@ class NetatmoWebhookManager:
     @callback
     def _schedule_attempt(self) -> None:
         """Arm the next attempt, replacing any already pending."""
-        self.cancel_pending_attempt()
+        self._cancel_retry()
         self._cancel_attempt = async_call_later(
             self.hass, self._attempt_delay, self.async_ensure_registered
         )
@@ -272,7 +341,7 @@ class NetatmoWebhookManager:
     async def async_ensure_registered(self, _: Any = None) -> None:
         """Register the webhook, and keep trying until it sticks."""
         async with self._register_lock:
-            self.cancel_pending_attempt()
+            self._cancel_retry()
             if self._registered:
                 return
 
@@ -287,10 +356,52 @@ class NetatmoWebhookManager:
             if settled:
                 self._registered = True
                 self._attempt_delay = WEBHOOK_RETRY_DELAY
+                self._schedule_rearm()
                 return
 
             self._schedule_attempt()
             self._attempt_delay = min(self._attempt_delay * 2, MAX_WEBHOOK_RETRY_DELAY)
+
+    @callback
+    def _schedule_rearm(self) -> None:
+        """Arm a re-arm for a registration Netatmo had already, once per load.
+
+        Netatmo sends no activation for a registration that is unchanged, so
+        after an unclean restart nothing proves the webhook is delivering.
+        """
+        data_handler = self.entry.runtime_data
+        if (
+            self._rearm_used
+            or data_handler.webhook_registration
+            is not pyatmo.WebhookRegistration.ALREADY_REGISTERED
+            or data_handler.webhook_delivering
+        ):
+            return
+
+        self._cancel_rearm = async_call_later(
+            self.hass, WEBHOOK_REARM_GRACE, self._async_rearm
+        )
+
+    async def _async_rearm(self, _: Any = None) -> None:
+        """Drop the registration and register again, to get an activation."""
+        async with self._register_lock:
+            self._cancel_rearm = None
+            data_handler = self.entry.runtime_data
+            if not self._registered or data_handler.webhook_delivering:
+                return
+
+            self._rearm_used = True
+            _LOGGER.debug("No webhook activation received, registering again")
+
+            try:
+                await data_handler.auth.async_dropwebhook()
+            except pyatmo.ApiError, TimeoutError, aiohttp.ClientError:
+                _LOGGER.debug("The webhook could not be dropped to register again")
+
+            self._registered = False
+            self._attempt_delay = WEBHOOK_REARM_PAUSE
+            self._schedule_attempt()
+            self._attempt_delay = WEBHOOK_RETRY_DELAY
 
     async def async_unregister(self, _: Any = None) -> None:
         """Drop the webhook, waiting out a registration still in flight."""
