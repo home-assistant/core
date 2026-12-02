@@ -196,6 +196,7 @@ TLS_ERRORS = [
         1,
         id="certificate",
     ),
+    pytest.param("NO_CIPHERS_AVAILABLE", "tls_unsupported", 2, id="no_ciphers"),
     pytest.param("connection reset during handshake", "tls_error", 1, id="other"),
 ]
 
@@ -261,10 +262,12 @@ async def test_zeroconf_tls_error(
     assert mock_ipp_config_flow.printer.call_count == attempts
 
 
-HANDSHAKE_FAILURE = IPPConnectionTLSError(
-    "TLS handshake with IPP server failed: SSLV3_ALERT_HANDSHAKE_FAILURE",
-    reason="SSLV3_ALERT_HANDSHAKE_FAILURE",
-)
+def _handshake_failure() -> IPPConnectionTLSError:
+    """Return a new handshake failure, so no traceback is shared between tests."""
+    return IPPConnectionTLSError(
+        "TLS handshake with IPP server failed: SSLV3_ALERT_HANDSHAKE_FAILURE",
+        reason="SSLV3_ALERT_HANDSHAKE_FAILURE",
+    )
 
 
 async def test_user_flow_legacy_tls_fallback(
@@ -275,7 +278,10 @@ async def test_user_flow_legacy_tls_fallback(
     with patch(
         "homeassistant.components.ipp.config_flow.IPP", autospec=True
     ) as ipp_class:
-        ipp_class.return_value.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+        ipp_class.return_value.printer.side_effect = [
+            _handshake_failure(),
+            mock_printer,
+        ]
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_USER}
         )
@@ -300,7 +306,7 @@ async def test_user_flow_no_legacy_tls_fallback_when_verifying(
     mock_printer: Printer,
 ) -> None:
     """Test the older cipher suites are not tried with certificate verification."""
-    mock_ipp_config_flow.printer.side_effect = HANDSHAKE_FAILURE
+    mock_ipp_config_flow.printer.side_effect = _handshake_failure()
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -315,7 +321,7 @@ async def test_user_flow_no_legacy_tls_fallback_when_verifying(
     assert mock_ipp_config_flow.printer.call_count == 1
 
     # Following the advice and turning verification off sets the printer up
-    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+    mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={**MOCK_USER_INPUT, CONF_SSL: True, CONF_VERIFY_SSL: False},
@@ -365,7 +371,7 @@ async def test_zeroconf_legacy_tls_fallback(
     mock_printer: Printer,
 ) -> None:
     """Test a discovered printer that needs older cipher suites is remembered."""
-    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+    mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
 
     discovery_info = dataclasses.replace(MOCK_ZEROCONF_IPPS_SERVICE_INFO)
     result = await hass.config_entries.flow.async_init(
@@ -405,7 +411,7 @@ async def test_user_existing_entry_needs_legacy_tls(
         mock_config_entry, data={**mock_config_entry.data, **IPPS_ENTRY_SETTINGS}
     )
     original = dict(mock_config_entry.data)
-    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+    mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -440,7 +446,7 @@ async def test_user_existing_entry_other_endpoint_needs_legacy_tls(
         mock_config_entry, data={**mock_config_entry.data, **IPPS_ENTRY_SETTINGS}
     )
     original = dict(mock_config_entry.data)
-    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+    mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -467,7 +473,7 @@ async def test_zeroconf_existing_entry_needs_legacy_tls(
         mock_config_entry, data={**mock_config_entry.data, **IPPS_ENTRY_SETTINGS}
     )
     original = dict(mock_config_entry.data)
-    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+    mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
 
     discovery_info = dataclasses.replace(
         MOCK_ZEROCONF_IPPS_SERVICE_INFO, ip_address=ip_address("1.2.3.9")
@@ -1019,7 +1025,7 @@ async def test_reconfigure_flow_enables_legacy_tls(
 ) -> None:
     """Test reconfiguring a printer that needs older cipher suites stores the flag."""
     mock_config_entry.add_to_hass(hass)
-    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+    mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
@@ -1061,7 +1067,7 @@ async def test_reconfigure_flow_no_legacy_tls_fallback_when_verifying(
 ) -> None:
     """Test reconfiguring with verification on does not try older cipher suites."""
     mock_config_entry.add_to_hass(hass)
-    mock_ipp_config_flow.printer.side_effect = HANDSHAKE_FAILURE
+    mock_ipp_config_flow.printer.side_effect = _handshake_failure()
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
@@ -1075,7 +1081,7 @@ async def test_reconfigure_flow_no_legacy_tls_fallback_when_verifying(
     assert mock_ipp_config_flow.printer.call_count == 1
 
     # Following the advice and turning verification off reconfigures the printer
-    mock_ipp_config_flow.printer.side_effect = [HANDSHAKE_FAILURE, mock_printer]
+    mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=RECONFIGURE_INPUT
     )
