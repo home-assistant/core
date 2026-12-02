@@ -118,6 +118,8 @@ safe-outputs:
             but `language` and `integrations` stays empty.
           required: false
           type: string
+          # The default limit of 10,240 bytes is too small for a translation.
+          max-length: 60000
         language:
           description: >-
             The ISO 639-1 code of the language the reporter wrote in, such as
@@ -204,6 +206,14 @@ safe-outputs:
                 "### Custom integration": { labels: ["custom integration"], belongsIn: "outside" },
                 "### Another repository": { belongsIn: "listed" },
               };
+              // A label of the triage template stands only under the assessment
+              // it belongs to.
+              const ASSESSMENTS = {
+                "needs-more-information": "more information needed",
+                "problem in device": "problem in",
+                "problem in dependency": "problem in",
+                "problem in config": "configuration issue",
+              };
               // Without a review, only the integrations are posted.
               const NO_TEMPLATE = { integrations: true };
               const TRANSLATION = "<details><summary>English translation";
@@ -237,32 +247,48 @@ safe-outputs:
               }
 
               let body = (item.body ?? "").trim();
-              // The tool server swaps an oversized body for a notice.
-              if (body.startsWith("[Content too large")) {
-                core.warning("Dropping the body: too large");
-                body = "";
-              }
               if (body.length > MAX_BODY_LENGTH) {
                 core.warning(`Truncating the body from ${body.length} characters`);
                 body = `${body.slice(0, MAX_BODY_LENGTH)}\n\n(truncated)`;
               }
-              // An unclosed block would swallow the footer.
-              const unclosed = (body.match(/<details/g) ?? []).length - (body.match(/<\/details>/g) ?? []).length;
-              body += "\n\n</details>".repeat(Math.max(unclosed, 0));
+              // An unclosed block would swallow what follows it.
+              const closed = (text) => {
+                const unclosed = (text.match(/<details/g) ?? []).length - (text.match(/<\/details>/g) ?? []).length;
+                return text + "\n\n</details>".repeat(Math.max(unclosed, 0));
+              };
+              // The translation is the reporter's own text, which the checks skip.
+              // It closes the comment: text after its block would be posted unchecked.
+              const start = body.indexOf(TRANSLATION);
+              let review = closed((start < 0 ? body : body.slice(0, start)).trim());
+              let translation = "";
+              if (start >= 0) {
+                let depth = 0;
+                let end = body.length;
+                for (const tag of body.slice(start).matchAll(/<(\/?)details[^>]*>/g)) {
+                  depth += tag[1] ? -1 : 1;
+                  if (depth === 0) {
+                    end = start + tag.index + tag[0].length;
+                    break;
+                  }
+                }
+                if (body.slice(end).trim()) core.warning("Dropping the text after the translation");
+                translation = closed(body.slice(start, end));
+              }
 
-              const carried = TEMPLATES[body.split("\n", 1)[0].trim()] ?? NO_TEMPLATE;
+              const heading = review.split("\n", 1)[0].trim();
+              const carried = Object.hasOwn(TEMPLATES, heading) ? TEMPLATES[heading] : NO_TEMPLATE;
               // Why the review cannot be posted. A review that says more than its
               // data can back is dropped as a whole; the translation stays.
               let rejected = null;
               const reject = (reason) => {
                 rejected ??= reason;
               };
-              if (carried === NO_TEMPLATE && body && !body.startsWith(TRANSLATION)) {
+              if (carried === NO_TEMPLATE && review) {
                 reject("it uses no known template");
               }
               // What the reporter reads without opening the details.
-              const visible = body.split("<details", 1)[0];
-              const names = (number) => new RegExp(`#${number}\\b`).test(body);
+              const visible = review.split("<details", 1)[0];
+              const names = (number) => new RegExp(`#${number}\\b`).test(review);
 
               // A record that does not exist is dropped. Any other API error fails the
               // job, so that an outage cannot pass for a failed validation.
@@ -273,11 +299,13 @@ safe-outputs:
               const list = (value) =>
                 [...new Set(String(value ?? "").split(",").map((v) => v.trim()).filter(Boolean))].slice(0, MAX_VALUES);
               // The values of a field, or none when the template does not carry it.
-              const values = (name, carries) => {
+              const carriedValues = (name, carries) => {
                 const given = list(item[name]);
                 if (given.length > 0 && !carries) core.warning(`Dropping ${name}: not part of this template`);
-                return carries && !rejected ? given : [];
+                return carries ? given : [];
               };
+              // A rejected review backs none of its values.
+              const values = (name, carries) => (rejected ? [] : carriedValues(name, carries));
 
               const languageValue = String(item.language ?? "").trim().toLowerCase();
               const language = /^[a-z]{2}$/.test(languageValue) ? languageValue : null;
@@ -360,7 +388,7 @@ safe-outputs:
               if (carried.belongsIn === "listed") {
                 belongsIn = OTHER_REPOSITORIES.get(belongsInValue) ?? null;
               } else if (belongsInValue) {
-                const domain = body.match(/custom integration `([a-z0-9_]+)`/)?.[1];
+                const domain = review.match(/custom integration `([a-z0-9_]+)`/)?.[1];
                 const [otherOwner, otherName, ...rest] = belongsInValue.split("/");
                 try {
                   if (!domain || !otherName || rest.length > 0) throw new Error("not accepted");
@@ -388,8 +416,6 @@ safe-outputs:
               // comment links.
               if (carried.belongsIn) {
                 const own = `${owner}/${repo}`.toLowerCase();
-                // The translation is the reporter's own text and may link anything.
-                const review = body.split(TRANSLATION, 1)[0];
                 const linked = [...review.matchAll(/\/\/(?:[\w-]+\.)*github\.com\/([\w.-]+\/[\w.-]+)/gi)]
                   .map((match) => match[1].toLowerCase())
                   .filter((name, index, all) => name !== own && all.indexOf(name) === index);
@@ -403,8 +429,9 @@ safe-outputs:
                 }
               }
 
+              // The integrations say what the issue is about, with or without a review.
               const integrations = [];
-              for (const domain of values("integrations", carried.integrations).map((d) => d.toLowerCase())) {
+              for (const domain of carriedValues("integrations", carried.integrations).map((d) => d.toLowerCase())) {
                 if (!/^[a-z0-9_]+$/.test(domain)) {
                   core.warning(`Dropping integration "${domain}"`);
                   continue;
@@ -439,6 +466,7 @@ safe-outputs:
                 name: "introducing pull request",
               });
 
+              const assessment = (review.match(/^\*\*Assessment:\*\*(.*)$/m)?.[1] ?? "").trim().toLowerCase();
               // A custom integration review always carries its label.
               let labels =
                 carried.belongsIn === "outside"
@@ -446,17 +474,19 @@ safe-outputs:
                   : values("labels", Boolean(carried.labels))
                       .map((label) => label.toLowerCase())
                       .filter((label) => {
-                        if (carried.labels.includes(label)) return true;
+                        if (carried.labels.includes(label) && assessment.startsWith(ASSESSMENTS[label] ?? "")) return true;
                         core.warning(`Dropping label "${label}"`);
                         return false;
                       });
 
               if (rejected) {
                 core.warning(`Dropping the review: ${rejected}`);
-                body = body.includes(TRANSLATION) ? body.slice(body.indexOf(TRANSLATION)) : "";
+                review = "";
                 duplicates = related = fixPrs = introducedBy = labels = [];
                 belongsIn = null;
               }
+
+              body = [review, translation].filter(Boolean).join("\n\n");
 
               // Without a review, post only what tells the bot something. A re-run
               // still replaces the earlier review.
@@ -860,8 +890,11 @@ Decide which of these the evidence supports:
    gives `0` when that release contains it. A fix that the reporter's version
    already contains did not fix this problem; do not name it. For a fix it
    does not contain, name the release the reporter should update to: the
-   milestone's, or the first release tag that contains it. Write "an upcoming
-   release" only when there is neither.
+   milestone's, or the first release tag that contains it. A milestone can
+   name a release that is not out yet: when
+   `gh api "repos/home-assistant/core/releases/tags/<version>" --jq .published_at`
+   finds none, write that the fix ships in that release, not that it shipped.
+   Write "an upcoming release" only when there is neither.
 
 ## Step 6: Find the steps that fix a configuration or usage problem
 
