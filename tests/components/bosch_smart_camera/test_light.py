@@ -632,3 +632,28 @@ async def test_gen2_poll_started_before_a_write_does_not_overwrite_it(
     await hass.async_block_till_done()
 
     assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 102
+
+
+@pytest.mark.usefixtures("mock_gen2", "mock_set_group", "mock_enable")
+async def test_gen2_write_during_poll_keeps_polled_untouched_groups(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_lighting_switch: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a write during a poll only keeps the group it wrote."""
+    await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    polled = LightingSwitch(LightGroup(0), LightGroup(80), LightGroup(0), {})
+
+    async def read_with_write(*args: Any, **kwargs: Any) -> LightingSwitch:
+        await coordinator.async_set_light_brightness(CAMERA_ID, "front", 40)
+        return polled
+
+    mock_lighting_switch.side_effect = read_with_write
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 102
+    assert hass.states.get(TOP).state == STATE_ON

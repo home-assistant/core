@@ -87,6 +87,7 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         self.light_states: dict[str, LightState] = {}
         self.lighting_switches: dict[str, LightingSwitch] = {}
         self._light_writes: defaultdict[str, int] = defaultdict(int)
+        self._light_groups_written: defaultdict[str, set[str]] = defaultdict(set)
         self._light_unreachable: set[str] = set()
         self._write_seq = 0
         self._written_at: dict[tuple[str, str], int] = {}
@@ -239,6 +240,7 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         self._light_unreachable &= listed
         for camera_id in self._light_writes.keys() - listed:
             del self._light_writes[camera_id]
+            self._light_groups_written.pop(camera_id, None)
         polled: dict[str, tuple[int, LightState | LightingSwitch | None]] = {}
         for camera in cameras:
             if camera.model not in (
@@ -247,6 +249,7 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             ):
                 continue
             writes = self._light_writes[camera.id]
+            self._light_groups_written.pop(camera.id, None)
             state: LightState | LightingSwitch | None
             try:
                 state = await self._async_read_light(camera)
@@ -271,9 +274,22 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         switches: dict[str, LightingSwitch] = {}
         for camera_id, (writes, state) in polled.items():
             if writes != self._light_writes[camera_id]:
-                state = self.light_states.get(camera_id) or self.lighting_switches.get(
+                cached = self.light_states.get(camera_id) or self.lighting_switches.get(
                     camera_id
                 )
+                if isinstance(state, LightingSwitch) and isinstance(
+                    cached, LightingSwitch
+                ):
+                    # Keep the polled value of every group that was not written.
+                    state = replace(
+                        state,
+                        **{
+                            group: getattr(cached, group)
+                            for group in self._light_groups_written[camera_id]
+                        },
+                    )
+                else:
+                    state = cached
             if isinstance(state, LightingSwitch):
                 switches[camera_id] = state
             elif state is not None:
@@ -359,6 +375,7 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
                 translation_domain=DOMAIN, translation_key="light_failed"
             ) from err
         self._light_writes[camera_id] += 1
+        self._light_groups_written[camera_id].add(group)
         latest = self.lighting_switches.get(camera_id, switch)
         self.lighting_switches[camera_id] = replace(latest, **change)
         self.async_update_listeners()
