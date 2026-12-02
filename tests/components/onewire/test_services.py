@@ -46,6 +46,7 @@ from homeassistant.exceptions import (
     Unauthorized,
 )
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_component import async_update_entity
 
 from . import setup_owproxy_mock_devices
 from .const import ATTR_INJECT_READS, MOCK_OWPROXY_DEVICES
@@ -417,27 +418,29 @@ async def test_poll_simultaneous_85c_fallback(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    _enable_uncached_reads(owproxy)
-    reads = owproxy.return_value.read.side_effect
+    reads = _enable_uncached_reads(owproxy)
 
-    recorded: list[str] = []
-
-    async def _record_reads(path: str) -> bytes:
-        recorded.append(path)
-        return await reads(path)
-
-    owproxy.return_value.read.side_effect = _record_reads
-
-    await hass.services.async_call(
-        DOMAIN,
-        OneWireService.POLL_SIMULTANEOUS,
-        blocking=True,
-    )
+    if expected_state == STATE_UNAVAILABLE:
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                OneWireService.POLL_SIMULTANEOUS,
+                blocking=True,
+            )
+        assert exc_info.value.translation_key == "read_failed"
+    else:
+        await hass.services.async_call(
+            DOMAIN,
+            OneWireService.POLL_SIMULTANEOUS,
+            blocking=True,
+        )
 
     assert hass.states.get("sensor.28_111111111111_temperature").state == expected_state
-    if fallback_reads:
-        assert "/uncached/28.111111111111/temperature" in recorded
-        assert "/28.111111111111/temperature" not in recorded
+    expected_fallback_count = 1 if fallback_reads else 0
+    assert (
+        reads.count("/uncached/28.111111111111/temperature") == expected_fallback_count
+    )
+    assert "/28.111111111111/temperature" not in reads
 
 
 async def test_poll_simultaneous_exclude_parasitic_and_non_simultaneous(
@@ -627,13 +630,41 @@ async def test_poll_simultaneous_power_read_error_fallback_and_recovery(
     assert res_recovered == {"powered": 1, "parasitic": 0}
     assert hass.states.get("sensor.28_111111111111_temperature").state == "27.0"
 
+    # Trigger another scan where /power fails -> sensor conservatively reverts to parasitic
+    with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+        mock_scan_reads_2 = owproxy.return_value.read.side_effect
+
+        async def _scan_lost_power(path: str) -> bytes:
+            if path == "/28.111111111111/power":
+                raise OWServerProtocolError
+            if path == "/uncached/28.111111111111/temperature":
+                return b"    27.5"
+            return await mock_scan_reads_2(path)
+
+        owproxy.return_value.read.side_effect = _scan_lost_power
+
+    freezer.tick(_DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    res_lost_power = await hass.services.async_call(
+        DOMAIN,
+        OneWireService.POLL_SIMULTANEOUS,
+        {OneWireServiceArgument.INCLUDE_PARASITIC: True},
+        blocking=True,
+        return_response=True,
+    )
+    assert res_lost_power == {"powered": 0, "parasitic": 1}
+    assert hass.states.get("sensor.28_111111111111_temperature").state == "27.5"
+
 
 async def test_poll_simultaneous_write_failure(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     owproxy: MagicMock,
 ) -> None:
-    """Test OWServerError during simultaneous broadcast raises translated error."""
+    """Test OWServerError during broadcast marks targets unavailable and raises."""
     setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -647,6 +678,9 @@ async def test_poll_simultaneous_write_failure(
         )
     assert exc_info.value.translation_key == "write_failed"
     assert str(exc_info.value) == "Error writing to /simultaneous/temperature"
+    assert (
+        hass.states.get("sensor.28_111111111111_temperature").state == STATE_UNAVAILABLE
+    )
 
 
 async def test_poll_simultaneous_latesttemp_error_marks_unavailable(
@@ -654,7 +688,7 @@ async def test_poll_simultaneous_latesttemp_error_marks_unavailable(
     config_entry: MockConfigEntry,
     owproxy: MagicMock,
 ) -> None:
-    """Test failed latesttemp read marks only that sensor unavailable and recovers."""
+    """Test partial latesttemp failure updates healthy sensors and counts only them."""
     mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
     mock_devices["28.111111111111"][ATTR_INJECT_READS]["/latesttemp"] = [
         OWServerProtocolError,
@@ -672,23 +706,63 @@ async def test_poll_simultaneous_latesttemp_error_marks_unavailable(
 
     _enable_uncached_reads(owproxy)
 
-    await hass.services.async_call(
+    response = await hass.services.async_call(
         DOMAIN,
         OneWireService.POLL_SIMULTANEOUS,
         blocking=True,
+        return_response=True,
     )
+    assert response == {"powered": 1, "parasitic": 0}
     assert (
         hass.states.get("sensor.28_111111111111_temperature").state == STATE_UNAVAILABLE
     )
     assert hass.states.get("sensor.28_222222222222_temperature").state == "23.5"
 
-    await hass.services.async_call(
+    response = await hass.services.async_call(
         DOMAIN,
         OneWireService.POLL_SIMULTANEOUS,
         blocking=True,
+        return_response=True,
     )
+    assert response == {"powered": 2, "parasitic": 0}
     assert hass.states.get("sensor.28_111111111111_temperature").state == "26.75"
     assert hass.states.get("sensor.28_222222222222_temperature").state == "23.75"
+
+
+async def test_poll_simultaneous_all_reads_fail_raises(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    owproxy: MagicMock,
+) -> None:
+    """Test HomeAssistantError is raised only when all targeted sensor reads fail."""
+    mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
+    mock_devices["28.111111111111"][ATTR_INJECT_READS]["/latesttemp"] = [
+        OWServerProtocolError,
+    ]
+    mock_devices["10.111111111111"][ATTR_INJECT_READS]["/temperature"] = [
+        b"    25.123",
+        OWServerProtocolError,
+    ]
+    with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111", "10.111111111111"])
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    _enable_uncached_reads(owproxy)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            OneWireService.POLL_SIMULTANEOUS,
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "read_failed"
+    assert (
+        hass.states.get("sensor.28_111111111111_temperature").state == STATE_UNAVAILABLE
+    )
+    assert (
+        hass.states.get("sensor.10_111111111111_temperature").state == STATE_UNAVAILABLE
+    )
 
 
 async def test_poll_simultaneous_multi_entry_and_scoping(
@@ -883,21 +957,13 @@ async def test_poll_simultaneous_lock_serializes_concurrent_calls(
     ]
 
 
-@pytest.mark.parametrize(
-    "entity_ids",
-    [
-        pytest.param([], id="empty-list"),
-        pytest.param(["sensor.nonexistent_temperature"], id="unknown-entity"),
-    ],
-)
-async def test_poll_simultaneous_empty_or_unknown_entity_id(
+async def test_poll_simultaneous_empty_entity_id(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     owproxy: MagicMock,
     sleep_delays: list[float],
-    entity_ids: list[str],
 ) -> None:
-    """Test empty or unmatched entity_id does not fall back to polling all sensors."""
+    """Test empty entity_id list does not fall back to polling all sensors."""
     setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -905,7 +971,7 @@ async def test_poll_simultaneous_empty_or_unknown_entity_id(
     response = await hass.services.async_call(
         DOMAIN,
         OneWireService.POLL_SIMULTANEOUS,
-        {CommonServiceArgument.ENTITY_ID: entity_ids},
+        {CommonServiceArgument.ENTITY_ID: []},
         blocking=True,
         return_response=True,
     )
@@ -913,6 +979,98 @@ async def test_poll_simultaneous_empty_or_unknown_entity_id(
     assert response == {"powered": 0, "parasitic": 0}
     owproxy.return_value.write.assert_not_awaited()
     assert sleep_delays == []
+
+
+@pytest.mark.parametrize(
+    "entity_ids",
+    [
+        pytest.param(["sensor.nonexistent_temperature"], id="unknown-entity"),
+        pytest.param(["sensor.26_111111111111_temperature"], id="unsupported-ds2438"),
+    ],
+)
+async def test_poll_simultaneous_unsupported_entity_id_raises(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    owproxy: MagicMock,
+    sleep_delays: list[float],
+    entity_ids: list[str],
+) -> None:
+    """Test unknown or unsupported entity_id raises ServiceValidationError."""
+    setup_owproxy_mock_devices(owproxy, ["28.111111111111", "26.111111111111"])
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            OneWireService.POLL_SIMULTANEOUS,
+            {CommonServiceArgument.ENTITY_ID: entity_ids},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "unsupported_entities"
+    owproxy.return_value.write.assert_not_awaited()
+    assert sleep_delays == []
+
+
+async def test_poll_simultaneous_entity_id_across_multiple_hubs(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    owproxy: MagicMock,
+) -> None:
+    """Test entity_id validation spans all resolved hubs without false failure."""
+    mock_devices = deepcopy(MOCK_OWPROXY_DEVICES)
+    mock_devices["28.111111111111"][ATTR_INJECT_READS]["/latesttemp"] = [b"   27.5"]
+    with patch.dict(MOCK_OWPROXY_DEVICES, mock_devices):
+        setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
+        await hass.config_entries.async_setup(config_entry.entry_id)
+
+        entry2 = MockConfigEntry(
+            domain=DOMAIN,
+            source=SOURCE_USER,
+            data={CONF_HOST: "1.2.3.5", CONF_PORT: 1234},
+            entry_id="entry_2",
+        )
+        entry2.add_to_hass(hass)
+        setup_owproxy_mock_devices(owproxy, ["3B.111111111111"])
+        await hass.config_entries.async_setup(entry2.entry_id)
+    await hass.async_block_till_done()
+
+    multi_reads = {
+        "/uncached/28.111111111111/latesttemp": [b"   27.5"],
+        "/uncached/3B.111111111111/latesttemp": [b"   29.0"],
+    }
+
+    async def _multi_read(path: str) -> bytes:
+        return multi_reads[path].pop(0)
+
+    owproxy.return_value.read.side_effect = _multi_read
+
+    res = await hass.services.async_call(
+        DOMAIN,
+        OneWireService.POLL_SIMULTANEOUS,
+        {
+            CommonServiceArgument.ENTITY_ID: [
+                "sensor.28_111111111111_temperature",
+                "sensor.3b_111111111111_temperature",
+            ]
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert res == {"powered": 2, "parasitic": 0}
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            OneWireService.POLL_SIMULTANEOUS,
+            {
+                CommonServiceArgument.CONFIG_ENTRY_ID: config_entry.entry_id,
+                CommonServiceArgument.ENTITY_ID: ["sensor.3b_111111111111_temperature"],
+            },
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "unsupported_entities"
 
 
 async def test_poll_simultaneous_unload_during_wait(
@@ -1013,9 +1171,8 @@ async def test_poll_simultaneous_serializes_with_inflight_entity_update(
 
     owproxy.return_value.read.side_effect = _controlled_read
 
-    entity = next(iter(config_entry.runtime_data._simultaneous_entities.values()))
     regular_task = hass.async_create_task(
-        entity.async_update_ha_state(force_refresh=True)
+        async_update_entity(hass, "sensor.28_111111111111_temperature")
     )
     await regular_started.wait()
 

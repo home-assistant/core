@@ -135,6 +135,12 @@
     "no_loaded_entries": {
       "message": "No loaded 1-Wire integration entry found"
     },
+    "read_failed": {
+      "message": "Error reading temperature sensors from the 1-Wire server"
+    },
+    "unsupported_entities": {
+      "message": "Unsupported or inactive 1-Wire temperature sensor entities: {entity_ids}"
+    },
     "write_failed": {
       "message": "Error writing to {device_file}"
     }

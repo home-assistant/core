@@ -114,6 +114,15 @@ class OneWireHub:
         if entity.unique_id is not None:
             self._simultaneous_entities.pop(entity.unique_id, None)
 
+    @property
+    def supported_simultaneous_entity_ids(self) -> set[str]:
+        """Return active entity IDs eligible for poll_simultaneous."""
+        return {
+            entity.entity_id
+            for entity in self._simultaneous_entities.values()
+            if self._is_entity_active(entity)
+        }
+
     def _is_entity_active(self, entity: OneWireSensorEntity) -> bool:
         """Return True if the entity is still registered, loaded, and enabled."""
         return (
@@ -143,17 +152,8 @@ class OneWireHub:
             parasitic_entities = [e for e in targets if not e.can_poll_simultaneous]
 
             powered_polled = 0
+            powered_failed = 0
             if powered_entities:
-                try:
-                    await self.owproxy.write("/simultaneous/temperature", b"1")
-                except OWServerError as exc:
-                    raise HomeAssistantError(
-                        translation_domain=DOMAIN,
-                        translation_key="write_failed",
-                        translation_placeholders={
-                            "device_file": "/simultaneous/temperature"
-                        },
-                    ) from exc
                 if conversion_wait is not None:
                     wait_s = conversion_wait
                 else:
@@ -164,20 +164,46 @@ class OneWireHub:
                         )
                         for e in powered_entities
                     )
+                try:
+                    await self.owproxy.write("/simultaneous/temperature", b"1")
+                except OWServerError as exc:
+                    for entity in powered_entities:
+                        if self._is_entity_active(entity):
+                            await entity.async_mark_unavailable()
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="write_failed",
+                        translation_placeholders={
+                            "device_file": "/simultaneous/temperature"
+                        },
+                    ) from exc
                 await asyncio.sleep(wait_s)
                 for entity in powered_entities:
                     if not self._is_entity_active(entity):
                         continue
-                    await entity.async_update_simultaneous()
-                    powered_polled += 1
+                    if await entity.async_update_simultaneous():
+                        powered_polled += 1
+                    else:
+                        powered_failed += 1
 
             parasitic_polled = 0
+            parasitic_failed = 0
             if include_parasitic and parasitic_entities:
                 for entity in parasitic_entities:
                     if not self._is_entity_active(entity):
                         continue
-                    await entity.async_update_uncached()
-                    parasitic_polled += 1
+                    if await entity.async_update_uncached():
+                        parasitic_polled += 1
+                    else:
+                        parasitic_failed += 1
+
+            if powered_failed + parasitic_failed > 0 and (
+                powered_polled + parasitic_polled == 0
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="read_failed",
+                )
 
             return {
                 "powered": powered_polled,
@@ -254,15 +280,14 @@ class OneWireHub:
         self.present_device_ids = {device.id for device in devices}
         scanned_by_id = {device.id: device for device in devices}
         for known_device in self.devices:
-            if (
-                known_device.powered is None
-                and (scanned := scanned_by_id.get(known_device.id)) is not None
-                and scanned.powered is not None
-            ):
+            if (scanned := scanned_by_id.get(known_device.id)) is None:
+                continue
+            if scanned.powered != known_device.powered:
                 known_device.powered = scanned.powered
+                new_can_poll = bool(scanned.powered)
                 for entity in self._simultaneous_entities.values():
                     if entity.device_id == known_device.id:
-                        entity.update_powered(scanned.powered)
+                        entity.update_powered(new_can_poll)
         existing_device_ids = [device.id for device in self.devices]
         new_devices = [
             device for device in devices if device.id not in existing_device_ids

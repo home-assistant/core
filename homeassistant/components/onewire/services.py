@@ -74,6 +74,19 @@ async def _handle_poll_simultaneous(call: ServiceCall) -> ServiceResponse:
                 translation_key="no_loaded_entries",
             )
 
+    if entity_ids:
+        supported_entity_ids: set[str] = set()
+        for entry in entries:
+            supported_entity_ids.update(
+                entry.runtime_data.supported_simultaneous_entity_ids
+            )
+        if unsupported := entity_ids - supported_entity_ids:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_entities",
+                translation_placeholders={"entity_ids": ", ".join(sorted(unsupported))},
+            )
+
     results = await asyncio.gather(
         *(
             entry.runtime_data.async_poll_simultaneous(

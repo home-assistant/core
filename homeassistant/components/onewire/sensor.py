@@ -542,7 +542,15 @@ class OneWireSensorEntity(OneWireEntity, SensorEntity):
         except ValueError:
             return False
 
-    async def async_update_simultaneous(self) -> None:
+    async def async_mark_unavailable(self) -> None:
+        """Mark the entity unavailable after a bus-level failure."""
+        async with self._read_lock:
+            self._attr_available = False
+            self._state = None
+            if self._is_registered and self.hass is not None and self.enabled:
+                self.async_write_ha_state()
+
+    async def async_update_simultaneous(self) -> bool:
         """Read uncached latesttemp after a simultaneous conversion."""
         if TYPE_CHECKING:
             assert self._device_dir is not None
@@ -550,10 +558,8 @@ class OneWireSensorEntity(OneWireEntity, SensorEntity):
         latest_path = f"/uncached{self._device_dir}/latesttemp"
         async with self._read_lock:
             prev_state = self._state
-            if (
-                await self._async_read_device_file(latest_path)
-                and self._is_reset_value()
-            ):
+            success = await self._async_read_device_file(latest_path)
+            if success and self._is_reset_value():
                 try:
                     prev_val = float(prev_state) if prev_state is not None else None
                 except ValueError:
@@ -562,16 +568,22 @@ class OneWireSensorEntity(OneWireEntity, SensorEntity):
                     prev_val is None
                     or abs(prev_val - _POR_TEMPERATURE) > _POR_DELTA_THRESHOLD
                 ):
-                    await self._async_read_device_file(f"/uncached{self._device_file}")
+                    success = await self._async_read_device_file(
+                        f"/uncached{self._device_file}"
+                    )
             if self._is_registered and self.hass is not None and self.enabled:
                 self.async_write_ha_state()
+            return success
 
-    async def async_update_uncached(self) -> None:
+    async def async_update_uncached(self) -> bool:
         """Read the uncached device file directly and update entity state."""
         async with self._read_lock:
-            await self._async_read_device_file(f"/uncached{self._device_file}")
+            success = await self._async_read_device_file(
+                f"/uncached{self._device_file}"
+            )
             if self._is_registered and self.hass is not None and self.enabled:
                 self.async_write_ha_state()
+            return success
 
     @property
     @override

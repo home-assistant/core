@@ -113,16 +113,18 @@ class OneWireSelectEntity(OneWireEntity, SelectEntity):
     @override
     async def async_update(self) -> None:
         """Get the latest data from the device and sync hardware resolution."""
-        await super().async_update()
-        if self._hub is not None:
-            self._hub.set_device_resolution(self._device_id, self._state)
+        async with self._read_lock:
+            await self._async_read_device_file(self._device_file)
+            if self._hub is not None:
+                self._hub.set_device_resolution(self._device_id, self._state)
 
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
-        await self._write_value(option.encode("ascii"))
-        if self._hub is not None:
-            self._hub.set_device_resolution(self._device_id, option)
+        async with self._read_lock:
+            await self._write_value(option.encode("ascii"))
+            if self._hub is not None:
+                self._hub.set_device_resolution(self._device_id, option)
 
     @override
     async def async_will_remove_from_hass(self) -> None:
