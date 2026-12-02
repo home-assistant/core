@@ -49,7 +49,7 @@ from .const import (
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
-from .util import cleanup_member_name_for_homekit, get_min_max
+from .util import cleanup_member_name_for_homekit, get_min_max, group_member_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ class MultiLight(HomeAccessory):
 
         # A lightbulb needs the color modes of its light, so we leave out members
         # without a state until they have one and the accessory reloads
-        self.member_ids: list[str] = state.attributes[ATTR_ENTITY_ID]
+        self.member_ids = group_member_ids(state)
         self.lightbulbs: dict[str, Lightbulb] = {}
         for member_id in self.member_ids:
             if (member_state := self.hass.states.get(member_id)) is None:

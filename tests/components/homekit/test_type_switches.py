@@ -183,6 +183,25 @@ async def test_multi_outlet(
     assert acc.member_chars["switch.outlet_1"].value is False
 
 
+async def test_multi_outlet_repeated_member(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a member listed twice in a switch group gets one outlet."""
+    hass.states.async_set("switch.outlet_1", STATE_ON)
+    hass.states.async_set(
+        "switch.strip",
+        STATE_ON,
+        {ATTR_ENTITY_ID: ["switch.outlet_1", "switch.outlet_1"]},
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+    hk_driver.add_accessory(acc)
+
+    assert [serv for serv in acc.services if serv.display_name == SERV_OUTLET] == [
+        acc.member_chars["switch.outlet_1"].service
+    ]
+
+
 @pytest.mark.parametrize(
     ("entity_id", "attrs"),
     [

@@ -256,6 +256,23 @@ async def test_multi_light_members_without_valid_names(
     ]
 
 
+async def test_multi_light_repeated_member(hass: HomeAssistant, hk_driver) -> None:
+    """Test a member listed twice in a light group gets one lightbulb."""
+    attrs = {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
+    hass.states.async_set("light.front", STATE_ON, attrs)
+    hass.states.async_set(
+        "light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front", "light.front"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+
+    assert acc.member_ids == ["light.front"]
+    assert [serv for serv in acc.services if serv.display_name == SERV_LIGHTBULB] == [
+        acc.lightbulbs["light.front"].char_on.service
+    ]
+
+
 @pytest.mark.parametrize(
     "supported_color_modes",
     [[ColorMode.BRIGHTNESS], [ColorMode.HS], [ColorMode.COLOR_TEMP]],

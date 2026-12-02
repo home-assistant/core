@@ -88,7 +88,11 @@ from .const import (
     TYPE_SPRINKLER,
     TYPE_VALVE,
 )
-from .util import cleanup_member_name_for_homekit, cleanup_name_for_homekit
+from .util import (
+    cleanup_member_name_for_homekit,
+    cleanup_name_for_homekit,
+    group_member_ids,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -177,7 +181,7 @@ class MultiOutlet(HomeAccessory):
         self._reload_on_change_attrs.append(ATTR_ENTITY_ID)
 
         self.member_chars: dict[str, Characteristic] = {}
-        for member_id in state.attributes[ATTR_ENTITY_ID]:
+        for member_id in group_member_ids(state):
             member_state = self.hass.states.get(member_id)
             serv_member = self.add_preload_service(
                 service, [CHAR_NAME, CHAR_CONFIGURED_NAME], unique_id=member_id

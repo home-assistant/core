@@ -40,6 +40,7 @@ from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     ATTR_CODE,
+    ATTR_ENTITY_ID,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
@@ -570,6 +571,11 @@ def cleanup_name_for_homekit(name: str | None) -> str:
         .lstrip(INVALID_END_CHARS)[:MAX_NAME_LENGTH]
         .rstrip(INVALID_END_CHARS)
     )
+
+
+def group_member_ids(state: State) -> list[str]:
+    """Return the members of a group once each, since a group can list one twice."""
+    return list(dict.fromkeys(state.attributes.get(ATTR_ENTITY_ID, [])))
 
 
 def cleanup_member_name_for_homekit(name: str | None, entity_id: str) -> str:
