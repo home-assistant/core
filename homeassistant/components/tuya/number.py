@@ -48,7 +48,8 @@ class TuyaNumberEntityDescription(TuyaEntityDescription, NumberEntityDescription
 def _channel_countdowns(channels: int) -> tuple[TuyaNumberEntityDescription, ...]:
     """Build countdown descriptions for indexed switch channels.
 
-    The device runs the countdown itself, so it keeps working without Home Assistant.
+    The device runs the countdown itself and toggles the channel when it reaches
+    zero, so it keeps working without Home Assistant. Setting it to 0 cancels it.
     """
     return tuple(
         TuyaNumberEntityDescription(
