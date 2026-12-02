@@ -233,7 +233,10 @@ class MultiOutlet(HomeAccessory):
     @callback
     @override
     def async_update_state(self, new_state: State) -> None:
-        """Members are tracked separately, so the group state is not used."""
+        """Sync every member, since the group state only says if any is on."""
+        for member_id, char in self.member_chars.items():
+            if (member_state := self.hass.states.get(member_id)) is not None:
+                char.set_value(member_state.state == STATE_ON)
 
 
 @TYPES.register("MultiSwitch")

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import sys
+from unittest.mock import patch
 
 from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 import pytest
@@ -45,6 +46,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -206,6 +208,31 @@ async def test_multi_light(hass: HomeAssistant, hk_driver, events: list[Event]) 
         "light.bar_back": {ATTR_ENTITY_ID: "light.bar_back", ATTR_HS_COLOR: (30, 50)},
     }
     assert len(events) == 2
+
+    # A failed command puts the lightbulb back to the state of its light
+    async_mock_service(
+        hass, LIGHT_DOMAIN, "turn_on", raise_exception=HomeAssistantError("nope")
+    )
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: back.char_hue.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: 60,
+                }
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+    assert back.char_hue.value == 240
+
+    # A member without a state at startup reloads the accessory once it has one
+    with patch.object(acc, "async_reload") as mock_reload:
+        hass.states.async_set("light.missing", STATE_ON, front_attrs)
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
 
 
 @pytest.mark.parametrize(

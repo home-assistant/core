@@ -66,6 +66,7 @@ from homeassistant.const import (
     CommonServiceArgument,
 )
 from homeassistant.core import Event, HomeAssistant, split_entity_id
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 
@@ -172,6 +173,14 @@ async def test_multi_outlet(
     await hass.async_block_till_done()
     assert [call.data[ATTR_ENTITY_ID] for call in call_turn_off] == ["switch.usb_1"]
     assert len(events) == 2
+
+    # A failed toggle puts the service back to the state of its member
+    async_mock_service(
+        hass, SWITCH_DOMAIN, SERVICE_TURN_ON, raise_exception=HomeAssistantError("nope")
+    )
+    acc.member_chars["switch.outlet_1"].client_update_value(True)
+    await hass.async_block_till_done()
+    assert acc.member_chars["switch.outlet_1"].value is False
 
 
 @pytest.mark.parametrize(

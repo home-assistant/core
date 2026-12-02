@@ -138,9 +138,10 @@ class MultiLight(HomeAccessory):
         self._reload_on_change_attrs.append(ATTR_ENTITY_ID)
 
         # A lightbulb needs the color modes of its light, so we leave out members
-        # without a state until the group changes and the accessory reloads
+        # without a state until they have one and the accessory reloads
+        self.member_ids: list[str] = state.attributes[ATTR_ENTITY_ID]
         self.lightbulbs: dict[str, Lightbulb] = {}
-        for member_id in state.attributes[ATTR_ENTITY_ID]:
+        for member_id in self.member_ids:
             if (member_state := self.hass.states.get(member_id)) is None:
                 _LOGGER.warning(
                     "%s: Light state missing: %s", self.entity_id, member_id
@@ -161,7 +162,7 @@ class MultiLight(HomeAccessory):
         self._subscriptions.append(
             async_track_state_change_event(
                 self.hass,
-                list(self.lightbulbs),
+                self.member_ids,
                 self._async_update_member_event,
                 job_type=HassJobType.Callback,
             )
@@ -175,7 +176,7 @@ class MultiLight(HomeAccessory):
         old_state = event.data["old_state"]
         if new_state is None or new_state.state == STATE_UNAVAILABLE:
             return
-        if (
+        if new_state.entity_id not in self.lightbulbs or (
             old_state
             and old_state.state != STATE_UNAVAILABLE
             and any(
@@ -190,7 +191,11 @@ class MultiLight(HomeAccessory):
     @callback
     @override
     def async_update_state(self, new_state: State) -> None:
-        """Members are tracked separately, so the group state is not used."""
+        """Sync every lightbulb, since the group state does not describe them."""
+        for member_id, lightbulb in self.lightbulbs.items():
+            member_state = self.hass.states.get(member_id)
+            if member_state is not None and member_state.state != STATE_UNAVAILABLE:
+                lightbulb.async_update_state(member_state)
 
 
 class Lightbulb:
