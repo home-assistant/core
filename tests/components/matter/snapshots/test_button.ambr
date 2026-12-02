@@ -3821,7 +3821,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[ikea_liljebagge_thermostat][button.liljebagge_radiator_thermostat_calibrate_valve-entry]
+# name: test_buttons[ikea_liljebagge_thermostat][button.liljebagge_radiator_thermostat_calibrate-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3835,7 +3835,7 @@
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'button.liljebagge_radiator_thermostat_calibrate_valve',
+    'entity_id': 'button.liljebagge_radiator_thermostat_calibrate',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3843,12 +3843,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Calibrate valve',
+    'object_id_base': 'Calibrate',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Calibrate valve',
+    'original_name': 'Calibrate',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3858,13 +3858,13 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[ikea_liljebagge_thermostat][button.liljebagge_radiator_thermostat_calibrate_valve-state]
+# name: test_buttons[ikea_liljebagge_thermostat][button.liljebagge_radiator_thermostat_calibrate-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LILJEBAGGE radiator thermostat Calibrate valve',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LILJEBAGGE radiator thermostat Calibrate',
     }),
     'context': <ANY>,
-    'entity_id': 'button.liljebagge_radiator_thermostat_calibrate_valve',
+    'entity_id': 'button.liljebagge_radiator_thermostat_calibrate',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

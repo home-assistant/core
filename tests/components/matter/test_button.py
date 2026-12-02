@@ -133,7 +133,7 @@ async def test_ikea_calibrate_valve_button(
     matter_node: MatterNode,
 ) -> None:
     """Test the IKEA ValveCalibration trigger button."""
-    entity_id = "button.liljebagge_radiator_thermostat_calibrate_valve"
+    entity_id = "button.liljebagge_radiator_thermostat_calibrate"
     assert hass.states.get(entity_id)
     await hass.services.async_call(
         "button", "press", {"entity_id": entity_id}, blocking=True
@@ -161,9 +161,7 @@ async def test_ikea_calibrate_valve_button_not_discovered(
     hass: HomeAssistant,
 ) -> None:
     """Test the button is not created when TriggerCalibration is not accepted."""
-    assert (
-        hass.states.get("button.liljebagge_radiator_thermostat_calibrate_valve") is None
-    )
+    assert hass.states.get("button.liljebagge_radiator_thermostat_calibrate") is None
 
 
 @pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])

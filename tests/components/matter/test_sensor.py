@@ -1112,7 +1112,7 @@ async def test_ikea_valve_calibration_status_sensor(
     matter_node: MatterNode,
 ) -> None:
     """Test the IKEA ValveCalibration status sensor."""
-    entity_id = "sensor.liljebagge_radiator_thermostat_valve_calibration_status"
+    entity_id = "sensor.liljebagge_radiator_thermostat_calibration_status"
     cluster_id = IkeaValveCalibrationCluster.id
     attribute_id = IkeaValveCalibrationCluster.Attributes.CalibrationStatus.attribute_id
 
