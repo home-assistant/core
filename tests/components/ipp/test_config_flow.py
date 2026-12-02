@@ -3,6 +3,7 @@
 import dataclasses
 from ipaddress import ip_address
 import json
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from pyipp import (
@@ -399,13 +400,26 @@ IPPS_ENTRY_SETTINGS = {
 }
 
 
+@pytest.mark.parametrize(
+    ("user_input", "updates"),
+    [
+        pytest.param(
+            {CONF_HOST: "192.168.1.40"},
+            {CONF_HOST: "192.168.1.40", CONF_LEGACY_TLS: True},
+            id="same_endpoint",
+        ),
+        pytest.param({CONF_PORT: 443}, {}, id="other_endpoint"),
+    ],
+)
 async def test_user_existing_entry_needs_legacy_tls(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_ipp_config_flow: MagicMock,
     mock_printer: Printer,
+    user_input: dict[str, Any],
+    updates: dict[str, Any],
 ) -> None:
-    """Test a configured printer that now needs older cipher suites keeps working."""
+    """Test the flag reaches a configured printer only for the checked endpoint."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         mock_config_entry, data={**mock_config_entry.data, **IPPS_ENTRY_SETTINGS}
@@ -418,47 +432,12 @@ async def test_user_existing_entry_needs_legacy_tls(
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={
-            **MOCK_USER_INPUT,
-            **IPPS_ENTRY_SETTINGS,
-            CONF_HOST: "192.168.1.40",
-        },
+        user_input={**MOCK_USER_INPUT, **IPPS_ENTRY_SETTINGS, **user_input},
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert mock_config_entry.data == {
-        **original,
-        CONF_HOST: "192.168.1.40",
-        CONF_LEGACY_TLS: True,
-    }
-
-
-async def test_user_existing_entry_other_endpoint_needs_legacy_tls(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_ipp_config_flow: MagicMock,
-    mock_printer: Printer,
-) -> None:
-    """Test the flag is not applied to an entry with other connection settings."""
-    mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(
-        mock_config_entry, data={**mock_config_entry.data, **IPPS_ENTRY_SETTINGS}
-    )
-    original = dict(mock_config_entry.data)
-    mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={**MOCK_USER_INPUT, **IPPS_ENTRY_SETTINGS, CONF_PORT: 443},
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-    assert mock_config_entry.data == original
+    assert mock_config_entry.data == {**original, **updates}
 
 
 async def test_zeroconf_existing_entry_needs_legacy_tls(
