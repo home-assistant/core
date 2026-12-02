@@ -1,7 +1,9 @@
 """The tests for LG webOS TV automation triggers."""
 
+from typing import Any
 from unittest.mock import patch
 
+import probatio
 import pytest
 from pytest_homeassistant.common import MockEntity, MockEntityPlatform
 
@@ -11,6 +13,7 @@ from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID, SERVICE_RELOAD
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.setup import async_setup_component
 
 from . import setup_webostv
@@ -230,3 +233,40 @@ async def test_trigger_invalid_entity_id(
     )
 
     assert f"Entity {invalid_entity} is not a valid webOS TV entity" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "webostv.turn_on", "entity_id": "bad id"},
+            [
+                (
+                    [0, "entity_id"],
+                    "Entity ID bad id is an invalid entity ID at '[0].entity_id'",
+                )
+            ],
+            id="top_level",
+        ),
+        pytest.param(
+            {"platform": "webostv.turn_on", "options": {"entity_id": "bad id"}},
+            [
+                (
+                    [0, "options", "entity_id"],
+                    "Entity ID bad id is an invalid entity ID at '[0].options.entity_id'",
+                )
+            ],
+            id="options",
+        ),
+    ],
+)
+async def test_turn_on_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
