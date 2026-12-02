@@ -20,12 +20,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lock import (
-    DOMAIN as LOCK_DOMAIN,
-    SERVICE_OPEN,
-    LockService,
-    LockState,
-)
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.webhook import async_generate_url
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -133,7 +128,7 @@ async def test_lock_without_pullspring(
         ServiceNotSupported,
         match=(
             "Entity lock.lock_2c3d does not support action"
-            f" {LOCK_DOMAIN}.{SERVICE_OPEN}"
+            f" {LOCK_DOMAIN}.{LockService.OPEN}"
         ),
     ):
         await hass.services.async_call(

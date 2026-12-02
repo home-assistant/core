@@ -18,14 +18,10 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_TENTHS,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -366,7 +362,7 @@ class ControllerDevice(IZoneCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             temp = _normalize_setpoint(temp)
             await self._async_run_and_update(self.controller.set_temp_setpoint(temp))
 
@@ -502,12 +498,12 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         return self.controller.temp_max
 
     @property
-    def airflow_min(self):
+    def airflow_min(self) -> int:
         """Return the minimum air flow."""
         return self._zone.airflow_min
 
     @property
-    def airflow_max(self):
+    def airflow_max(self) -> int:
         """Return the maximum air flow."""
         return self._zone.airflow_max
 
@@ -524,7 +520,7 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             temp = _normalize_setpoint(temp)
             await self._async_run_and_update(self._zone.set_temp_setpoint(temp))
 
@@ -548,7 +544,7 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         await self._async_run_and_update(self._zone.set_mode(Zone.Mode.CLOSE))
 
     @property
-    def zone_index(self):
+    def zone_index(self) -> int:
         """Return the zone index for matching to CtrlZone."""
         return self._zone.index
 

@@ -25,7 +25,6 @@ from music_assistant_models.player_queue import PlayerQueue
 
 from homeassistant.components import media_source, tts
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_EXTRA,
     BrowseError,
     BrowseMedia,
     MediaClass,
@@ -33,6 +32,7 @@ from homeassistant.components.media_player import (
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType as HAMediaType,
     RepeatMode,
@@ -401,7 +401,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
     @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Send new volume_level to device."""
-        volume = int(volume * 100)
+        volume = round(volume * 100)
         await self.mass.players.player_command_volume_set(self.player_id, volume)
 
     @catch_musicassistant_error
@@ -479,9 +479,15 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         if announce:
             await self._async_handle_play_announcement(
                 media_id,
-                use_pre_announce=kwargs[ATTR_MEDIA_EXTRA].get("use_pre_announce"),
-                pre_announce_url=kwargs[ATTR_MEDIA_EXTRA].get("pre_announce_url"),
-                announce_volume=kwargs[ATTR_MEDIA_EXTRA].get("announce_volume"),
+                use_pre_announce=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "use_pre_announce"
+                ),
+                pre_announce_url=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "pre_announce_url"
+                ),
+                announce_volume=kwargs[MediaPlayerServiceArgument.EXTRA].get(
+                    "announce_volume"
+                ),
             )
             return
 
@@ -490,7 +496,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             media_id=[media_id],
             enqueue=enqueue,
             media_type=media_type,
-            radio_mode=kwargs[ATTR_MEDIA_EXTRA].get(ATTR_RADIO_MODE),
+            radio_mode=kwargs[MediaPlayerServiceArgument.EXTRA].get(ATTR_RADIO_MODE),
         )
 
     @catch_musicassistant_error
@@ -749,6 +755,26 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             }
         )
         return response
+
+    @catch_musicassistant_error
+    async def _async_handle_play_queue_item(
+        self, queue_item_id: str, username: str | None = None
+    ) -> None:
+        """Play an item of the active queue."""
+        if not self.active_queue:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
+        with catch_user_not_found(username):
+            await self.mass.player_queues.play_index(
+                self.active_queue.queue_id,
+                queue_item_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
 
     @override
     async def async_browse_media(

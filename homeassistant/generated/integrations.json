@@ -1656,7 +1656,7 @@
       "iot_class": "local_polling"
     },
     "blebox": {
-      "name": "BleBox devices",
+      "name": "BleBox",
       "integration_type": "device",
       "categories": [
         "plugs_switches",
@@ -2490,15 +2490,6 @@
       "config_flow": true,
       "iot_class": "cloud_polling"
     },
-    "collection_image": {
-      "integration_type": "service",
-      "categories": [
-        "helpers",
-        "productivity_information.documents_photos"
-      ],
-      "config_flow": true,
-      "iot_class": "calculated"
-    },
     "colmo": {
       "name": "Colmo",
       "integration_type": "virtual",
@@ -3032,7 +3023,7 @@
         "network"
       ],
       "config_flow": true,
-      "iot_class": "local_polling"
+      "iot_class": "local_push"
     },
     "device_sun_light_trigger": {
       "name": "Presence-based lights",
@@ -3417,6 +3408,15 @@
         "cloud"
       ],
       "supported_by": "opower"
+    },
+    "dvla": {
+      "name": "DVLA Vehicle Enquiry Service",
+      "integration_type": "service",
+      "categories": [
+        "vehicles_transport.cars_evs"
+      ],
+      "config_flow": true,
+      "iot_class": "cloud_polling"
     },
     "dwd_weather_warnings": {
       "name": "Deutscher Wetterdienst (DWD) Weather Warnings",
@@ -4801,7 +4801,7 @@
       "iot_class": "cloud_polling"
     },
     "foreca": {
-      "name": "Foreca",
+      "name": "Foreca Weather",
       "integration_type": "service",
       "categories": [
         "weather_alerts.forecasts"
@@ -15594,7 +15594,7 @@
         "cloud"
       ],
       "config_flow": true,
-      "iot_class": "cloud_push"
+      "iot_class": "cloud_polling"
     },
     "tibber": {
       "name": "Tibber",
@@ -17855,6 +17855,15 @@
     }
   },
   "helper": {
+    "collection_image": {
+      "integration_type": "helper",
+      "categories": [
+        "helpers",
+        "productivity_information.documents_photos"
+      ],
+      "config_flow": true,
+      "iot_class": "calculated"
+    },
     "compensation": {
       "name": "Compensation",
       "integration_type": "helper",

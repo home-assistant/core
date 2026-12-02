@@ -366,6 +366,7 @@ def _receive(
         ),
     ],
 )
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("mock_infrared_emitter_entity", "mock_benq_to_command")
 async def test_receiver_power_codes_update_state(
@@ -400,6 +401,9 @@ async def test_receiver_power_codes_update_state(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == expected_state
+    receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
 
 
 @pytest.mark.parametrize(
@@ -486,6 +490,7 @@ async def test_receiver_power_off_confirmation_expires(
     assert state.state == MediaPlayerState.OFF
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_power_toggle_ignored_when_state_unknown(
@@ -499,6 +504,9 @@ async def test_receiver_power_toggle_ignored_when_state_unknown(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])
@@ -537,29 +545,34 @@ async def test_receiver_source_codes_update_source(
 
 
 @pytest.mark.parametrize(
-    "timings",
+    ("timings", "expected_receiver_state"),
     [
         pytest.param(
             NECCommand(address=0x7C87, command=0x4F).get_raw_timings(),
+            STATE_UNKNOWN,
             id="other_address",
         ),
         pytest.param(
             NECCommand(address=0x3000, command=0x01).get_raw_timings(),
+            "2026-01-01T12:00:00.000+00:00",
             id="unknown_command",
         ),
         pytest.param(
             NECCommand(address=0x3000, command=0x82).get_raw_timings(),
+            "2026-01-01T12:00:00.000+00:00",
             id="untracked_command",
         ),
-        pytest.param([1, 2, 3, 4], id="not_nec"),
+        pytest.param([1, 2, 3, 4], STATE_UNKNOWN, id="not_nec"),
     ],
 )
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_ignores_other_signals(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
     timings: list[int],
+    expected_receiver_state: str,
 ) -> None:
     """Signals that are not BenQ power or source codes leave the state alone."""
     mock_infrared_receiver_entity._handle_received_signal(
@@ -571,6 +584,9 @@ async def test_receiver_ignores_other_signals(
     assert state is not None
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == expected_receiver_state
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])
@@ -735,6 +751,7 @@ async def test_turn_on_when_on_does_not_start_warm_up(
     ]
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_ignored_while_warming_up(
@@ -754,6 +771,9 @@ async def test_receiver_ignored_while_warming_up(
     assert state is not None
     assert state.state == MediaPlayerState.ON
     assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
 
     freezer.tick(timedelta(seconds=60))
     _receive(mock_infrared_receiver_entity, 0x58)
