@@ -2398,3 +2398,111 @@ async def test_energy_production_sensors(
 
         for attr in state_data.get("missing_attributes", []):
             assert attr not in state.attributes
+
+
+async def test_energy_production_sensor_count(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the number of Energy Production sensors and their units for a node."""
+    unique_id_prefix = (
+        f"{client.driver.controller.home_id}.{energy_production.node_id}-144-"
+    )
+    units = Counter(
+        entry.unit_of_measurement
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+        if entry.domain == Platform.SENSOR
+        and entry.unique_id.startswith(unique_id_prefix)
+    )
+    assert units == {
+        UnitOfPower.WATT: 1,
+        UnitOfEnergy.WATT_HOUR: 2,
+        UnitOfTime.SECONDS: 1,
+    }
+
+
+async def test_energy_production_sensor_state_update(
+    hass: HomeAssistant,
+    energy_production: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an Energy Production sensor state update."""
+    entity_id = "sensor.node_2_energy_production_today"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "123.45"
+
+    event = Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": energy_production.node_id,
+            "args": {
+                "commandClassName": "Energy Production",
+                "commandClass": 144,
+                "endpoint": 0,
+                "property": "value",
+                "propertyKey": 2,
+                "newValue": 150.5,
+                "prevValue": 123.45,
+                "propertyName": "value",
+                "propertyKeyName": "2",
+            },
+        },
+    )
+    energy_production.receive_event(event)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "150.5"
+
+
+@pytest.fixture(name="energy_production_hours")
+def energy_production_hours_fixture(
+    client: MagicMock, energy_production_state: dict[str, Any]
+) -> Node:
+    """Load the Energy Production node with the total time value in hours."""
+    node_state = copy.deepcopy(energy_production_state)
+    value = next(
+        value
+        for value in node_state["values"]
+        if value["commandClass"] == 144 and value["propertyKey"] == 3
+    )
+    value["metadata"]["ccSpecific"]["scale"] = 1
+    value["metadata"]["unit"] = "hours"
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+async def test_energy_production_time_hours(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production_hours: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the Energy Production total time sensor with the hours scale."""
+    # The hours description has no name, so the entity is named after the value.
+    entity_id = "sensor.node_2_total_time"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "123456.0"
+    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.DURATION
+    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTime.HOURS
+    assert ATTR_STATE_CLASS not in state.attributes
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.unique_id == (
+        f"{client.driver.controller.home_id}.2-144-0-value-3"
+    )
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
