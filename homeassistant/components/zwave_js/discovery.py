@@ -948,53 +948,6 @@ DISCOVERY_SCHEMAS = [
             ),
         ],
     ),
-    # binary sensors
-    # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
-    # be enabled by default
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        device_class_generic={"Binary Sensor"},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_BINARY},
-            type={ValueType.BOOLEAN},
-        ),
-    ),
-    # Legacy binary sensors are phased out (replaced by notification sensors)
-    # Disable by default to not confuse users
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_BINARY},
-            type={ValueType.BOOLEAN},
-        ),
-        entity_registry_enabled_default=False,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.BATTERY,
-                CommandClass.SENSOR_ALARM,
-            },
-            type={ValueType.BOOLEAN},
-        ),
-    ),
-    # binary sensor for Indicator CC
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.BOOLEAN},
-            readable=True,
-            writeable=False,
-        ),
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
     # generic text sensors
     ZWaveDiscoverySchema(
         platform=Platform.SENSOR,

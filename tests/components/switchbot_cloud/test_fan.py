@@ -18,21 +18,14 @@ from switchbot_api.fan import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
 from homeassistant.components.switchbot_cloud.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -114,7 +107,7 @@ async def test_fan_status(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_PRESET_MODE] == status["mode"]
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == status["mode"]
     assert state.attributes.get("percentage") == expected_percentage
 
 
@@ -142,9 +135,9 @@ async def test_fan_controls(
         for service, data in (
             (FanService.TURN_ON, {}),
             (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 12}),
-            (FanService.TURN_ON, {ATTR_PRESET_MODE: preset}),
+            (FanService.TURN_ON, {FanServiceArgument.PRESET_MODE: preset}),
             (FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 32}),
-            (FanService.SET_PRESET_MODE, {ATTR_PRESET_MODE: preset}),
+            (FanService.SET_PRESET_MODE, {FanServiceArgument.PRESET_MODE: preset}),
             (FanService.TURN_OFF, {}),
             (FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 0}),
             (FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 0}),
@@ -214,7 +207,7 @@ async def test_air_purifier_unknown_mode(
 
     state = hass.states.get("fan.air_purifier_1")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
 
 
 @pytest.mark.parametrize(
@@ -273,7 +266,7 @@ async def test_air_purifier_controller(
         await hass.services.async_call(
             FAN_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: fan_id},
+            {**service_data, TargetKey.ENTITY_ID: fan_id},
             blocking=True,
         )
 

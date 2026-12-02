@@ -7,7 +7,11 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    load_json_object_fixture,
+)
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
@@ -42,6 +46,8 @@ from .common import (
     TAMPER_SENSOR,
     NodeDataType,
 )
+
+INDICATOR_BINARY_SENSOR = "binary_sensor.this_is_a_fake_device_binary_sensor"
 
 
 def _add_door_tilt_state_value(node_state: dict[str, Any]) -> dict[str, Any]:
@@ -474,6 +480,70 @@ async def test_battery_sensors(
         assert state.state == STATE_OFF
 
 
+@pytest.fixture(name="zooz_zse44_sensor_alarm")
+def zooz_zse44_sensor_alarm_fixture(client: MagicMock) -> Node:
+    """Load Zooz ZSE44 node with an added Sensor Alarm boolean value."""
+    node_state = load_json_object_fixture("zooz_zse44_state.json", DOMAIN)
+    node_state["values"].append(
+        {
+            "endpoint": 0,
+            "commandClass": 156,
+            "commandClassName": "Alarm Sensor",
+            "property": "state",
+            "propertyKey": 0,
+            "propertyName": "state",
+            "propertyKeyName": "General Purpose",
+            "ccVersion": 1,
+            "metadata": {
+                "type": "boolean",
+                "readable": True,
+                "writeable": False,
+                "label": "General Purpose state",
+                "stateful": True,
+                "secret": False,
+            },
+            "value": True,
+        }
+    )
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "expected_state"),
+    [
+        pytest.param(
+            "binary_sensor.2nd_floor_sensor_battery_temperature_is_low",
+            STATE_UNKNOWN,
+            id="battery",
+        ),
+        pytest.param(
+            "binary_sensor.2nd_floor_sensor_general_purpose_state",
+            STATE_ON,
+            id="sensor_alarm",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("zooz_zse44_sensor_alarm", "integration")
+async def test_generic_boolean_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entity_id: str,
+    expected_state: str,
+) -> None:
+    """Test generic Battery CC and Sensor Alarm CC boolean binary sensors."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+    assert ATTR_DEVICE_CLASS not in state.attributes
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
+
 async def test_enabled_legacy_sensor(
     hass: HomeAssistant, ecolink_door_sensor, integration
 ) -> None:
@@ -555,6 +625,100 @@ async def test_disabled_legacy_sensor(
     )
     assert updated_entry != entry
     assert updated_entry.disabled is False
+
+
+async def test_indicator_binary_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    indicator_test: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test Indicator CC binary sensor."""
+    entity_entry = entity_registry.async_get(INDICATOR_BINARY_SENSOR)
+    assert entity_entry
+    assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert entity_entry.original_device_class is None
+    assert hass.states.get(INDICATOR_BINARY_SENSOR) is None
+
+    entity_registry.async_update_entity(INDICATOR_BINARY_SENSOR, disabled_by=None)
+    async_fire_time_changed(
+        hass,
+        dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1),
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(INDICATOR_BINARY_SENSOR)
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes[ATTR_FRIENDLY_NAME] == "This is a fake device Binary Sensor"
+
+    indicator_test.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": indicator_test.node_id,
+                "args": {
+                    "commandClassName": "Indicator",
+                    "commandClass": 135,
+                    "endpoint": 0,
+                    "property": "Test",
+                    "propertyKey": "Binary Sensor",
+                    "newValue": True,
+                    "prevValue": False,
+                    "propertyName": "Test",
+                    "propertyKeyName": "Binary Sensor",
+                },
+            },
+        )
+    )
+
+    state = hass.states.get(INDICATOR_BINARY_SENSOR)
+    assert state
+    assert state.state == STATE_ON
+
+
+@pytest.fixture(name="generic_boolean_node")
+def generic_boolean_node_fixture(request: pytest.FixtureRequest) -> Node:
+    """Load the node fixture named by the test parameter."""
+    return request.getfixturevalue(request.param)
+
+
+@pytest.mark.parametrize(
+    ("generic_boolean_node", "disabled_by"),
+    [
+        pytest.param("ecolink_door_sensor", None, id="sensor_binary_enabled"),
+        pytest.param(
+            "multisensor_6",
+            er.RegistryEntryDisabler.INTEGRATION,
+            id="sensor_binary_legacy",
+        ),
+        pytest.param(
+            "indicator_test", er.RegistryEntryDisabler.INTEGRATION, id="indicator"
+        ),
+    ],
+    indirect=["generic_boolean_node"],
+)
+async def test_sensor_binary_and_indicator_sensors_count(
+    entity_registry: er.EntityRegistry,
+    generic_boolean_node: Node,
+    integration: MockConfigEntry,
+    disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """Test the number of Binary Sensor CC and Indicator CC binary sensors."""
+    entries = [
+        entry
+        for entry in entity_registry.entities.values()
+        if entry.domain == BINARY_SENSOR_DOMAIN
+        and any(
+            f".{generic_boolean_node.node_id}-{command_class}-" in entry.unique_id
+            for command_class in (48, 135)
+        )
+    ]
+    assert len(entries) == 1
+    assert entries[0].disabled_by is disabled_by
 
 
 async def test_notification_sensor(

@@ -17,7 +17,11 @@ from homeassistant.components.homekit.const import (
     SERV_STATELESS_PROGRAMMABLE_SWITCH,
 )
 from homeassistant.components.homekit.type_locks import Lock
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockState
+from homeassistant.components.lock import (
+    DOMAIN as LOCK_DOMAIN,
+    LockServiceArgument,
+    LockState,
+)
 from homeassistant.const import (
     ATTR_CODE,
     ATTR_DEVICE_CLASS,
@@ -114,7 +118,7 @@ async def test_lock_unlock(hass: HomeAssistant, hk_driver, events: list[Event]) 
     await hass.async_block_till_done()
     assert call_lock
     assert call_lock[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_lock[0].data[ATTR_CODE] == code
+    assert call_lock[0].data[LockServiceArgument.CODE] == code
     assert acc.char_target_state.value == 1
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
@@ -123,7 +127,7 @@ async def test_lock_unlock(hass: HomeAssistant, hk_driver, events: list[Event]) 
     await hass.async_block_till_done()
     assert call_unlock
     assert call_unlock[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_unlock[0].data[ATTR_CODE] == code
+    assert call_unlock[0].data[LockServiceArgument.CODE] == code
     assert acc.char_target_state.value == 0
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
@@ -147,7 +151,7 @@ async def test_no_code(
     await hass.async_block_till_done()
     assert call_lock
     assert call_lock[0].data[ATTR_ENTITY_ID] == entity_id
-    assert ATTR_CODE not in call_lock[0].data
+    assert LockServiceArgument.CODE not in call_lock[0].data
     assert acc.char_target_state.value == 1
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None

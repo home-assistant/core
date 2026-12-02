@@ -13,7 +13,6 @@ from homeassistant.components.waze_travel_time.const import DEFAULT_OPTIONS, DOM
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
-from homeassistant.setup import async_setup_component
 
 from .const import MOCK_CONFIG
 
@@ -55,7 +54,8 @@ async def test_polling_interval(
     entries = route_entries[:route_count]
     for entry in entries:
         entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    # Setting up one entry sets up the integration, which sets up all entries.
+    assert await hass.config_entries.async_setup(entries[0].entry_id)
     await hass.async_block_till_done()
     assert mock_update.call_count == route_count
     assert all(
@@ -94,7 +94,8 @@ async def test_polling_round_budget(
     """Repeated polling rounds never exceed the budget within a two-hour window."""
     for entry in route_entries[:route_count]:
         entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    # Setting up one entry sets up the integration, which sets up all entries.
+    assert await hass.config_entries.async_setup(route_entries[0].entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_update.call_count == route_count
 
@@ -235,7 +236,8 @@ async def test_too_many_polling_routes_issue(
         config_entry=extra,
         disabled_by=disable_sensor,
     )
-    assert await async_setup_component(hass, DOMAIN, {})
+    # Setting up one entry sets up the integration, which sets up all entries.
+    assert await hass.config_entries.async_setup(route_entries[0].entry_id)
     await hass.async_block_till_done()
     assert not issue_registry.issues
 

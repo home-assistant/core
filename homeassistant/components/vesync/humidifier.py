@@ -15,12 +15,13 @@ from homeassistant.components.humidifier import (
     HumidifierEntityFeature,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .common import is_humidifier
 from .const import (
+    DOMAIN,
     VS_DEVICES,
     VS_DISCOVERY,
     VS_HUMIDIFIER_MODE_AUTO,
@@ -176,12 +177,14 @@ class VeSyncHumidifierHA(VeSyncBaseEntity[VeSyncHumidifier], HumidifierEntity):
     async def async_set_mode(self, mode: str) -> None:
         """Set the mode of the device."""
         if mode not in self.available_modes:
-            raise HomeAssistantError(
-                f"Invalid mode {mode}. Available modes: {self.available_modes}"
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_mode",
+                translation_placeholders={
+                    "mode": mode,
+                    "available_modes": ", ".join(self.available_modes),
+                },
             )
-        set_mode = self._get_vs_mode(mode)
-        if set_mode is None:
-            raise HomeAssistantError(f"Could not map mode {mode} to VeSync mode.")
         await self._async_send_command(self.device.set_mode(self._get_vs_mode(mode)))
 
         if mode == MODE_SLEEP:
