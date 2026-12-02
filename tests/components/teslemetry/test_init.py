@@ -1048,6 +1048,26 @@ async def test_vehicle_polling_version_update(
 
 
 @pytest.mark.usefixtures("mock_legacy")
+async def test_vehicle_pushed_data_version_update(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_add_listener: MagicMock,
+) -> None:
+    """Test vehicle sw_version updates from vehicle data pushed by the stream."""
+    entry = await setup_platform(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    pushed_data = deepcopy(VEHICLE_DATA["response"])
+    pushed_data["vehicle_state"]["car_version"] = "2026.2.0 def456"
+    mock_add_listener.send({"vin": VIN, "vehicle_data": pushed_data})
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier((DOMAIN, VIN), entry.entry_id)
+    assert device is not None
+    assert device.sw_version == "2026.2.0"
+
+
+@pytest.mark.usefixtures("mock_legacy")
 async def test_polling_vehicle_skips_stream_setup(
     hass: HomeAssistant,
     mock_stream_get_config: AsyncMock,

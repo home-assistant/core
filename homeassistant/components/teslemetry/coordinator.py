@@ -222,14 +222,24 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass, DOMAIN, f"{ISSUE_MISSING_SCOPES}_{self.config_entry.entry_id}"
         )
         data = flatten(data)
+        self._async_update_sw_version(data)
+        return data
+
+    @override
+    @callback
+    def async_set_updated_data(self, data: dict[str, Any]) -> None:
+        """Update the firmware from pushed vehicle data too."""
+        self._async_update_sw_version(data)
+        super().async_set_updated_data(data)
+
+    @callback
+    def _async_update_sw_version(self, data: dict[str, Any]) -> None:
+        """Update the device firmware from vehicle data."""
         if version := data.get("vehicle_state_car_version"):
-            # Consume firmware opportunistically rather than through a listener
-            # that would keep this coordinator polling after every entity is
-            # disabled. Drop the build suffix (e.g. "2024.44.25 x" -> "2024.44.25").
+            # Drop the build suffix (e.g. "2024.44.25 x" -> "2024.44.25").
             async_update_device_sw_version(
                 self.hass, self.vin, self.config_entry.entry_id, version.split(" ")[0]
             )
-        return data
 
 
 def _index_wall_connectors(data: dict[str, Any]) -> dict[str, Any]:
