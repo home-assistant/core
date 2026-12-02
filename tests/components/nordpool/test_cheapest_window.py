@@ -265,3 +265,34 @@ def test_cheapest_window_dst(
     assert window.end == expected_start + timedelta(hours=2)
     assert window.end - window.start == timedelta(hours=2)
     assert window.average_price == pytest.approx(0.2)
+
+
+def test_cheapest_window_dst_requires_full_coverage() -> None:
+    """Test a missing price interval invalidates the 25-hour DST day."""
+    search_start = datetime(2025, 10, 25, 22, 0, tzinfo=UTC)
+    search_end = datetime(2025, 10, 26, 23, 0, tzinfo=UTC)
+
+    # The autumn DST day contains 100 quarter-hour intervals.
+    # Remove one interval during the repeated local hour.
+    entries = [
+        DeliveryPeriodEntry(
+            start=search_start + timedelta(minutes=15 * index),
+            end=search_start + timedelta(minutes=15 * (index + 1)),
+            entry={"SE3": 100.0},
+        )
+        for index in range(100)
+        if index != 12
+    ]
+
+    assert len(entries) == 99
+    assert search_end - search_start == timedelta(hours=25)
+
+    window = find_cheapest_window(
+        entries,
+        "SE3",
+        search_start,
+        search_end,
+        timedelta(hours=2),
+    )
+
+    assert window is None
