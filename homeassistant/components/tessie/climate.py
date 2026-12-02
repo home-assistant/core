@@ -13,12 +13,12 @@ from tessie_api import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
+from homeassistant.const import PRECISION_HALVES, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -136,10 +136,10 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             await self.async_set_hvac_mode(mode)
 
-        if temp := kwargs.get(ATTR_TEMPERATURE):
+        if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
             await self.run(set_temperature, temperature=temp)
             self.set(("climate_state_driver_temp_setting", temp))
 

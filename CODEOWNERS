@@ -549,8 +549,8 @@ AGENTS.md @home-assistant/core
 /tests/components/energenie_power_sockets/ @gnumpi
 /homeassistant/components/energieleser/ @AjinkyaGokhale @NiccoFink @rohit0407org
 /tests/components/energieleser/ @AjinkyaGokhale @NiccoFink @rohit0407org
-/homeassistant/components/energy/ @home-assistant/core
-/tests/components/energy/ @home-assistant/core
+/homeassistant/components/energy/ @home-assistant/frontend
+/tests/components/energy/ @home-assistant/frontend
 /homeassistant/components/energyid/ @JrtPec @Molier
 /tests/components/energyid/ @JrtPec @Molier
 /homeassistant/components/energyzero/ @klaasnicolaas

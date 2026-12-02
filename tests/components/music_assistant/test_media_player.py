@@ -219,9 +219,21 @@ async def test_media_player_seek_action(
     )
 
 
+@pytest.mark.parametrize(
+    ("volume_level", "expected_volume"),
+    [
+        (0.5, 50),
+        # these would land 1% low if truncated (0.29 * 100 == 28.999...)
+        (0.29, 29),
+        (0.57, 57),
+        (0.58, 58),
+    ],
+)
 async def test_media_player_volume_set_action(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
+    volume_level: float,
+    expected_volume: int,
 ) -> None:
     """Test media_player entity volume_set action."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
@@ -234,13 +246,15 @@ async def test_media_player_volume_set_action(
         MediaPlayerService.VOLUME_SET,
         {
             TargetKey.ENTITY_ID: entity_id,
-            MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5,
+            MediaPlayerServiceArgument.VOLUME_LEVEL: volume_level,
         },
         blocking=True,
     )
     assert music_assistant_client.send_command.call_count == 1
     assert music_assistant_client.send_command.call_args == call(
-        "players/cmd/volume_set", player_id=mass_player_id, volume_level=50
+        "players/cmd/volume_set",
+        player_id=mass_player_id,
+        volume_level=expected_volume,
     )
 
 
