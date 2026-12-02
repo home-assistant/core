@@ -14,7 +14,6 @@ from xknx.remote_value.remote_value_setpoint_shift import SetpointShiftMode
 
 from homeassistant import config_entries
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
@@ -23,6 +22,7 @@ from homeassistant.components.climate import (
     SWING_ON,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     HVACAction,
     HVACMode,
 )
@@ -650,7 +650,9 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
         # preset_mode is only available if operation modes are writable
         # inverse of the preset_mode property: operation_mode.name.lower()
         operation_mode = HVACOperationMode.__members__.get(
-            str(last_state.attributes.get(ATTR_PRESET_MODE)).upper()
+            str(
+                last_state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE)
+            ).upper()
         )
         if operation_mode is not None and operation_mode in mode.operation_modes:
             mode.operation_mode = operation_mode
