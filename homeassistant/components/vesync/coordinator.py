@@ -10,7 +10,7 @@ from pyvesync import VeSync
 from pyvesync.base_devices import VeSyncBaseDevice
 from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -48,14 +48,19 @@ async def async_add_new_devices(
             for device in new_devices:
                 try:
                     await device.update()
+                except VeSyncLoginError as err:
+                    # Rejected credentials matter more than any other error
+                    if not isinstance(update_error, VeSyncLoginError):
+                        update_error = err
                 except VeSyncError as err:
                     if update_error is None:
                         update_error = err
             if update_error is not None:
                 raise update_error
         finally:
-            # Devices get_devices added count as known on the next call
-            if new_devices:
+            # Devices get_devices added count as known on the next call. The
+            # platforms are gone once the entry started to unload.
+            if new_devices and config_entry.state is ConfigEntryState.LOADED:
                 async_dispatcher_send(
                     hass, VS_DISCOVERY.format(config_entry.entry_id), new_devices
                 )

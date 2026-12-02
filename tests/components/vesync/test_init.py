@@ -8,6 +8,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pyvesync import VeSync
+from pyvesync.base_devices.fan_base import VeSyncFanBase
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
     VeSyncLoginError,
@@ -209,7 +210,7 @@ async def test_async_remove_config_entry_device_negative(
 
 
 def _fan_entity(entity_registry: er.EntityRegistry, fan: Mock) -> str | None:
-    return entity_registry.async_get_entity_id("fan", DOMAIN, fan.cid)
+    return entity_registry.async_get_entity_id(Platform.FAN, DOMAIN, fan.cid)
 
 
 async def test_new_device_added_automatically(
@@ -420,3 +421,77 @@ async def test_overlapping_device_checks_add_a_device_once(
     assert manager.get_devices.call_count == 2
     assert _fan_entity(entity_registry, fan)
     assert "does not generate unique IDs" not in caplog.text
+
+
+async def test_login_error_of_a_new_device_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test rejected credentials win over another new device's error."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    other_fan = Mock(
+        VeSyncFanBase,
+        cid="other-fan",
+        device_type="fan",
+        device_name="Other Fan",
+        product_type="fan",
+        modes=[],
+        current_firm_version="1.0.0",
+        update=AsyncMock(side_effect=VeSyncLoginError("rejected")),
+    )
+    fan.update = AsyncMock(side_effect=VeSyncServerError("offline"))
+    manager.get_devices = AsyncMock(
+        side_effect=lambda: manager._dev_list["fans"].extend([fan, other_fan])
+    )
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.parametrize(
+    "get_devices_error", [None, VeSyncLoginError("rejected")], ids=["found", "login"]
+)
+async def test_device_check_finishing_while_unloading_does_nothing(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    get_devices_error: Exception | None,
+) -> None:
+    """Test a device check that finishes during unload adds nothing and asks nothing."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_get_devices() -> None:
+        started.set()
+        await release.wait()
+        if get_devices_error:
+            raise get_devices_error
+        manager._dev_list["fans"].append(fan)
+
+    manager.get_devices = AsyncMock(side_effect=slow_get_devices)
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await started.wait()
+
+    # The platforms are being unloaded while the request is still running
+    config_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert _fan_entity(entity_registry, fan) is None
+    assert not hass.config_entries.flow.async_progress()

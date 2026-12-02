@@ -11,6 +11,7 @@ from pyvesync.utils.errors import (
     VeSyncServerError,
 )
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
@@ -100,7 +101,8 @@ async def async_setup_entry(
         try:
             await async_add_new_devices(hass, config_entry)
         except VeSyncLoginError:
-            config_entry.async_start_reauth(hass)
+            if config_entry.state is ConfigEntryState.LOADED:
+                config_entry.async_start_reauth(hass)
         except VeSyncError as err:
             _LOGGER.debug("Error fetching the VeSync device list: %s", err)
 
