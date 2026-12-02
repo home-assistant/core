@@ -377,6 +377,16 @@ def test_common_repo_data_json_schema_bad_data(
             does_not_raise(),
             id="broken-categories-keep-the-repository",
         ),
+        pytest.param(
+            GOOD_INTEGRATION_DATA | {"connectivity": ["zigbee", "cloud"]},
+            does_not_raise(),
+            id="connectivity",
+        ),
+        pytest.param(
+            GOOD_INTEGRATION_DATA | {"connectivity": "zigbee"},
+            does_not_raise(),
+            id="broken-connectivity-keeps-the-repository",
+        ),
     ],
 )
 def test_integration_repo_data_json_schema_bad_data(
