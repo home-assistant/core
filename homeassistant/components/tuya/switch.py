@@ -30,16 +30,7 @@ from homeassistant.helpers.issue_registry import (
 from .const import DOMAIN, TUYA_DISCOVERY_NEW, DeviceCategory, DPCode
 from .coordinator import TuyaConfigEntry
 from .entity import TuyaEntity, TuyaEntityDescription, get_child_device_info
-
-
-def _has_multiple_switch_channels(device: CustomerDevice, channels: int) -> bool:
-    """Return if the device reports more than one indexed switch channel."""
-    return (
-        sum(
-            f"switch_{index}" in device.status_range for index in range(1, channels + 1)
-        )
-        > 1
-    )
+from .util import has_multiple_switch_channels
 
 
 def _channel_switches(
@@ -55,7 +46,7 @@ def _channel_switches(
             translation_key=translation_key,
             device_class=device_class,
             channel_index=index,
-            channel_condition=lambda device: _has_multiple_switch_channels(
+            channel_condition=lambda device: has_multiple_switch_channels(
                 device, channels
             ),
         )

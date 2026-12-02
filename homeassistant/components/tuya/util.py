@@ -84,3 +84,13 @@ def get_device_info(device: CustomerDevice) -> DeviceInfo:
         model=model,
         model_id=model_id,
     )
+
+
+def has_multiple_switch_channels(device: CustomerDevice, channels: int) -> bool:
+    """Return if the device reports more than one indexed switch channel."""
+    return (
+        sum(
+            f"switch_{index}" in device.status_range for index in range(1, channels + 1)
+        )
+        > 1
+    )

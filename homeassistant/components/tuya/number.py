@@ -37,12 +37,32 @@ from .const import (
 )
 from .coordinator import TuyaConfigEntry
 from .entity import TuyaEntity, TuyaEntityDescription, get_child_device_info
-from .util import get_device_temp_unit_convert
+from .util import get_device_temp_unit_convert, has_multiple_switch_channels
 
 
 @dataclass(frozen=True)
 class TuyaNumberEntityDescription(TuyaEntityDescription, NumberEntityDescription):
     """Describes a Tuya number entity."""
+
+
+def _channel_countdowns(channels: int) -> tuple[TuyaNumberEntityDescription, ...]:
+    """Build countdown descriptions for indexed switch channels.
+
+    The device runs the countdown itself, so it keeps working without Home Assistant.
+    """
+    return tuple(
+        TuyaNumberEntityDescription(
+            key=f"countdown_{index}",
+            translation_key="countdown",
+            device_class=NumberDeviceClass.DURATION,
+            entity_category=EntityCategory.CONFIG,
+            channel_index=index,
+            channel_condition=lambda device: has_multiple_switch_channels(
+                device, channels
+            ),
+        )
+        for index in range(1, channels + 1)
+    )
 
 
 NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
@@ -121,6 +141,7 @@ NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
             channel_index=2,
             channel_condition=lambda device: DPCode.WARN_POWER2 in device.status_range,
         ),
+        *_channel_countdowns(6),
     ),
     DeviceCategory.DGHSXJ: (
         TuyaNumberEntityDescription(
