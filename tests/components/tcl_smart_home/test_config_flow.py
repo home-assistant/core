@@ -1,5 +1,6 @@
 """Test the TCL Smart Home config flow."""
 
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,6 +13,7 @@ from homeassistant.components.tcl_smart_home.const import (
     CONF_REFRESH_TOKEN,
     CONF_TOKEN_EXPIRES,
     DOMAIN,
+    QR_VALIDITY_SECONDS,
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
@@ -260,7 +262,7 @@ async def test_qr_fetch_unavailable_then_recover(
     assert result["step_id"] == "authorize_unavailable"
     assert result["menu_options"] == ["refresh_qr"]
 
-    # Checking while the code is empty starts another QR fetch.
+    # Unavailable menus only expose refresh; that fetches a replacement code.
     mock_api.async_get_qr = AsyncMock(
         return_value={
             "code": "recovered",
@@ -268,7 +270,7 @@ async def test_qr_fetch_unavailable_then_recover(
         }
     )
     recovered = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={"next_step_id": "check_authorization"}
+        result["flow_id"], user_input={"next_step_id": "refresh_qr"}
     )
     assert recovered["type"] is FlowResultType.MENU
     assert "check_authorization" in recovered["menu_options"]
@@ -291,7 +293,7 @@ async def test_local_qr_expiry_refreshes_code(
         result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
     )
     flow = hass.config_entries.flow._progress[result["flow_id"]]
-    flow._qr_created_at = 0.0
+    flow._qr_created_at = time.monotonic() - QR_VALIDITY_SECONDS - 1
 
     mock_api.async_get_qr = AsyncMock(
         return_value={

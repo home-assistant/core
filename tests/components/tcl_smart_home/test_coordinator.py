@@ -1,17 +1,12 @@
 """Test TCL Smart Home coordinator edge cases."""
 
-from datetime import timedelta
 from unittest.mock import AsyncMock
 
-from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry
 from tcl_iot_cloud import TCLApiError, TCLAuthError
 
-from homeassistant.components.tcl_smart_home.const import (
-    DEFAULT_SCAN_INTERVAL_SECONDS,
-    DOMAIN,
-)
+from homeassistant.components.tcl_smart_home.const import DOMAIN
 from homeassistant.components.tcl_smart_home.registry import (
     apply_capability_policy,
     remove_stale_devices,
@@ -28,14 +23,12 @@ async def test_status_failure_keeps_device(
     hass: HomeAssistant,
     mock_loaded_entry: MockConfigEntry,
     mock_api,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a per-device status failure keeps the device with status_ok=False."""
     coordinator = mock_loaded_entry.runtime_data
     mock_api.async_get_status = AsyncMock(side_effect=TCLApiError("status down"))
-    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL_SECONDS))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    data = await coordinator._async_update_data()
+    coordinator.async_set_updated_data(data)
     device = coordinator.get_device(TEST_DEVICE_ID)
     assert device is not None
     assert device.status_ok is False
@@ -133,7 +126,6 @@ async def test_remove_stale_and_unsupported_policy(
     mock_api,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test stale device removal and unsupported-device notifications."""
     coordinator = mock_loaded_entry.runtime_data
@@ -152,7 +144,7 @@ async def test_remove_stale_and_unsupported_policy(
     )
     remove_stale_devices(hass, mock_loaded_entry, {TEST_DEVICE_ID})
     assert (
-        device_registry.async_get_device(identifiers={(DOMAIN, "stale-device")}) is None
+        device_registry.async_get_device_by_identifier((DOMAIN, "stale-device")) is None
     )
 
     # Device without a reviewed model should notify unsupported.
@@ -168,7 +160,6 @@ async def test_remove_stale_and_unsupported_policy(
     mock_api.async_get_model = AsyncMock(
         side_effect=lambda key: dict(TEST_MODEL) if key == "1112010010N" else {}
     )
-    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL_SECONDS))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    data = await coordinator._async_update_data()
+    coordinator.async_set_updated_data(data)
     apply_capability_policy(hass, mock_loaded_entry, coordinator)

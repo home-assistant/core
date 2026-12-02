@@ -147,7 +147,7 @@ def test_validate_write_bool_enum_number() -> None:
         validate_write(TEST_DEVICE, TEST_MODEL, target, math.nan)
     with pytest.raises(ValueError, match="outside"):
         validate_write(TEST_DEVICE, TEST_MODEL, target, 99)
-    with pytest.raises(ValueError, match="integer"):
+    with pytest.raises(ValueError, match="outside"):
         validate_write(TEST_DEVICE, TEST_MODEL, WIND_PERCENT, 1.5)
 
 

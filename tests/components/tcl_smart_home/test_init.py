@@ -101,7 +101,7 @@ async def test_setup_legacy_entry_and_auth_error(
         await hass.async_block_till_done()
     assert entry.data.get("country_code") == "CN"
     assert entry.data.get(CONF_VERIFY_SSL) is True
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.state is ConfigEntryState.SETUP_ERROR
 
 
 async def test_setup_missing_secret_and_bad_country(

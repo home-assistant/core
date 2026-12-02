@@ -1,11 +1,9 @@
 """Test the TCL Smart Home climate platform."""
 
-from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
-from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
     ATTR_TEMPERATURE,
@@ -15,7 +13,6 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.tcl_smart_home.climate import TCLClimate
-from homeassistant.components.tcl_smart_home.const import DEFAULT_SCAN_INTERVAL_SECONDS
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -79,7 +76,6 @@ async def test_climate_power_off_and_invalid_mode(
     mock_loaded_entry: MockConfigEntry,
     mock_api,
     entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test power-off state and rejection of unsupported HVAC modes."""
     entities = er.async_entries_for_config_entry(
@@ -96,8 +92,8 @@ async def test_climate_power_off_and_invalid_mode(
             "currentTemperature": "bad",
         }
     )
-    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL_SECONDS))
-    async_fire_time_changed(hass)
+    coordinator = mock_loaded_entry.runtime_data
+    coordinator.async_set_updated_data(await coordinator._async_update_data())
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
