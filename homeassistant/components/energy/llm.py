@@ -198,7 +198,10 @@ _PARAMETERS = probatio.Schema(
                 "month or year. The amount per period, in the currency of Home "
                 "Assistant, is the number in number_amount or the state of the "
                 "entity in entity_amount. id identifies an existing fixed cost: "
-                "keep it to change that fixed cost, leave it out to add a new one."
+                "send it back to change that fixed cost and keep its history. "
+                "Without id, a fixed cost takes the id of the current one with the "
+                "same type and name when it is clear which one that is. Send a new "
+                "id to start a fixed cost with a new history."
             ),
         ): [_FIXED_COST],
     }
