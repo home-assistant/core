@@ -96,8 +96,7 @@ def apply_capability_policy(hass, entry, coordinator) -> None:
 
 def remove_stale_devices(
     hass: HomeAssistant,
-    entry: "TCLConfigEntry",
-
+    entry: TCLConfigEntry,
     active_device_ids: Iterable[str],
 ) -> None:
     """Remove TCL entities and devices no longer returned by the cloud API."""
