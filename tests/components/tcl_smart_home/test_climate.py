@@ -20,10 +20,12 @@ async def test_climate_state_and_services(
     hass: HomeAssistant,
     mock_loaded_entry: MockConfigEntry,
     mock_api,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test climate state and temperature/mode services."""
-    registry = er.async_get(hass)
-    entities = er.async_entries_for_config_entry(registry, mock_loaded_entry.entry_id)
+    entities = er.async_entries_for_config_entry(
+        entity_registry, mock_loaded_entry.entry_id
+    )
     climate = next(item for item in entities if item.domain == CLIMATE_DOMAIN)
     entity_id = climate.entity_id
 

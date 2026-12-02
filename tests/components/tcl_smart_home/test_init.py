@@ -14,11 +14,13 @@ from homeassistant.helpers import entity_registry as er
 async def test_setup_and_unload(
     hass: HomeAssistant,
     mock_loaded_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test setting up and unloading the integration creates climate."""
     assert mock_loaded_entry.state is ConfigEntryState.LOADED
-    registry = er.async_get(hass)
-    entities = er.async_entries_for_config_entry(registry, mock_loaded_entry.entry_id)
+    entities = er.async_entries_for_config_entry(
+        entity_registry, mock_loaded_entry.entry_id
+    )
     climate = [item for item in entities if item.domain == CLIMATE_DOMAIN]
     assert len(climate) == 1
     assert hass.states.get(climate[0].entity_id) is not None

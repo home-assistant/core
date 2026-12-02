@@ -26,21 +26,22 @@ TEST_DEVICE = {
 }
 
 TEST_MODEL = {
-    "productKey": TEST_PRODUCT_KEY,
+    "productKey": "1112010010N",
     "properties": [
         {
             "identifier": "powerSwitch",
             "accessMode": "rw",
             "dataType": {
-                "type": "bool",
+                "mappingType": "bool",
                 "specs": {"0": "关闭", "1": "开启"},
+                "type": "bool",
             },
         },
         {
             "identifier": "workMode",
             "accessMode": "rw",
             "dataType": {
-                "type": "enum",
+                "mappingType": "enum",
                 "specs": {
                     "0": "自动",
                     "1": "制冷",
@@ -48,28 +49,28 @@ TEST_MODEL = {
                     "3": "送风",
                     "4": "制热",
                 },
+                "type": "enum",
             },
         },
         {
             "identifier": "targetTemperature",
             "accessMode": "rw",
             "dataType": {
-                "type": "double",
+                "mappingType": "int32_100",
                 "specs": {
-                    "min": "16",
                     "max": "31",
-                    "step": "1",
+                    "min": "16",
+                    "step": "0.5",
                     "unit": "°C",
+                    "unitName": "摄氏度",
                 },
+                "type": "double",
             },
         },
         {
             "identifier": "currentTemperature",
             "accessMode": "r",
-            "dataType": {
-                "type": "double",
-                "specs": {"unit": "°C"},
-            },
+            "dataType": {"type": "double", "specs": {"unit": "°C"}},
         },
     ],
 }
