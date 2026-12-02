@@ -12,10 +12,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import fan, template
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     FanEntityCapabilityAttribute,
@@ -120,10 +116,10 @@ def _verify(
     state = hass.states.get(TEST_FAN.entity_id)
     attributes = state.attributes
     assert state.state == str(expected_state)
-    assert attributes.get(ATTR_PERCENTAGE) == expected_percentage
-    assert attributes.get(ATTR_OSCILLATING) == expected_oscillating
-    assert attributes.get(ATTR_DIRECTION) == expected_direction
-    assert attributes.get(ATTR_PRESET_MODE) == expected_preset_mode
+    assert attributes.get(FanEntityStateAttribute.PERCENTAGE) == expected_percentage
+    assert attributes.get(FanEntityStateAttribute.OSCILLATING) == expected_oscillating
+    assert attributes.get(FanEntityStateAttribute.DIRECTION) == expected_direction
+    assert attributes.get(FanEntityStateAttribute.PRESET_MODE) == expected_preset_mode
 
 
 @pytest.fixture

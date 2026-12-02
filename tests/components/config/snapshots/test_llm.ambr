@@ -70,6 +70,12 @@
           'format': 'strip',
           'type': 'string',
         }),
+        'occupancy_entity_id': dict({
+          'description': 'The motion or occupancy binary sensor that tells if the area is occupied. null removes it.',
+          'format': 'strip',
+          'nullable': True,
+          'type': 'string',
+        }),
         'temperature_entity_id': dict({
           'description': 'The sensor that gives the temperature of the area. null removes it.',
           'format': 'strip',
@@ -466,6 +472,12 @@
         }),
         'name': dict({
           'format': 'strip',
+          'type': 'string',
+        }),
+        'occupancy_entity_id': dict({
+          'description': 'The motion or occupancy binary sensor that tells if the area is occupied. null removes it.',
+          'format': 'strip',
+          'nullable': True,
           'type': 'string',
         }),
         'temperature_entity_id': dict({
