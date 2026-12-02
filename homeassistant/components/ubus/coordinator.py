@@ -40,10 +40,6 @@ _LOGGER = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = timedelta(seconds=30)
 LEASE_REREAD_INTERVAL = timedelta(minutes=10)
-# A poll's deadline budget, and the per-request ubus timeout: a router
-# that responds slower than this times out, and every poll is budgeted
-# against it from the moment it is handed to the executor.
-REQUEST_TIMEOUT = UPDATE_INTERVAL - timedelta(seconds=2)
 # The shared executor serves every integration, so a tick's polls are
 # capped: a router beyond the cap waits its turn in the tick's queue
 # instead of queueing a poll that occupies a shared worker.
@@ -57,6 +53,10 @@ type UbusConfigEntry = ConfigEntry["UbusDataUpdateCoordinator"]
 
 class InvalidCredentialsError(UpdateFailed):
     """The router rejected the configured credentials."""
+
+
+class DeadlineExceeded(UpdateFailed):
+    """The poll did not finish before the tick's deadline passed."""
 
 
 class ClientStamp(NamedTuple):
@@ -179,7 +179,7 @@ class _UbusHost:
             data[CONF_USERNAME],
             data[CONF_PASSWORD],
             verify=data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
-            timeout=REQUEST_TIMEOUT.total_seconds(),
+            timeout=UPDATE_INTERVAL.total_seconds(),
         )
         self._poll_deadline: datetime | None = None
         self.mac2name: dict[str, str] | None = None
@@ -188,15 +188,18 @@ class _UbusHost:
         self.signature = subentry_signature(subentry)
 
     def _adjust_ubus_timeout_to_deadline(self) -> None:
-        """Set the ubus timeout to the time left before the poll's deadline.
+        """Clamp the ubus timeout to the time left before the tick's deadline.
 
         A poll without a deadline leaves the timeout as configured, and
-        a passed deadline floors the timeout at 0.1 seconds, so a late
-        call fails fast instead of running a full request timeout.
+        a passed deadline raises DeadlineExceeded, so no request starts
+        after the deadline and the poll fails at the next call boundary.
         """
         if (deadline := self._poll_deadline) is None:
             return
-        self.ubus.timeout = max((deadline - dt_util.utcnow()).total_seconds(), 0.1)
+        remaining = (deadline - dt_util.utcnow()).total_seconds()
+        if remaining <= 0:
+            raise DeadlineExceeded("Poll deadline exceeded")
+        self.ubus.timeout = remaining
 
     def poll(self, deadline: datetime | None = None) -> ClientView:
         """Query the router, re-authenticating once if the session expired.
@@ -215,6 +218,11 @@ class _UbusHost:
         respond slowly.  Plans are underway to change the client library
         to work in an async context and with a proper deadline but, for
         now, this (admittedly less than elegant) workaround must suffice.
+
+        The deadline is shared by every poll of the tick, and if it
+        passes mid-poll, the next API call boundary raises
+        DeadlineExceeded, so no request starts after the deadline and
+        the poll fails.
         """
         saved_timeout: float | None = None
         if deadline is not None:
@@ -499,15 +507,15 @@ class _UbusHostFailed(_UbusHostOutcome):
         self.exception = exception
 
 
-# The order a tick polls its routers: the unpolled first, so a fixed
-# host order cannot starve the routers a slow wave leaves behind, then
-# the answered, and last the failed. Within a class the stalest view
-# goes first, so a capacity deficit is shared fairly instead of going
-# to the hosts that happen to sort first.
+# The order a tick polls its routers: the failed first, so the routers
+# that were slow or left unserved last tick get the tick's freshest
+# budget, then the unpolled, and last the answered. Within a class the
+# stalest view goes first, so a capacity deficit is shared fairly
+# instead of going to the hosts that happen to sort first.
 _OUTCOME_ORDER = {
-    _UbusHostUnpolled: 0,
-    _UbusHostSucceeded: 1,
-    _UbusHostFailed: 2,
+    _UbusHostFailed: 0,
+    _UbusHostUnpolled: 1,
+    _UbusHostSucceeded: 2,
 }
 
 
@@ -518,9 +526,10 @@ class _PollQueue:
     polled and gets every one back: the queue fills its concurrency
     slots from the submitted outcomes, then awaits and yields one
     outcome per settled poll, feeding one more poll per yielded one,
-    until every outcome has gone through the loop. Each poll is
-    bounded by its own deadline, so no poll is cut short by the tick,
-    and the drain takes as long as the fleet's slowest wave.
+    until every outcome has gone through the loop. Every poll is
+    bounded by the tick's shared deadline, so the drain stays within
+    the tick's polling budget and takes as long as the fleet's
+    slowest wave.
     """
 
     def __init__(
@@ -528,24 +537,24 @@ class _PollQueue:
         hass: HomeAssistant,
         outcomes: Sequence[_UbusHostOutcome],
         concurrency: int,
+        deadline: datetime,
     ) -> None:
         self._hass = hass
         self._queued: deque[_UbusHostOutcome] = deque(outcomes)
         self._inflight: dict[asyncio.Future[ClientView], _UbusHostOutcome] = {}
         self._concurrency = concurrency
+        self._deadline = deadline
 
     def _start(self, outcome: _UbusHostOutcome) -> None:
-        """Submit one outcome's poll to the executor, bounded by its deadline."""
+        """Submit one outcome's poll to the executor, bounded by the tick's deadline."""
 
         def _settled_poll(host: _UbusHost, deadline: datetime) -> ClientView:
             """Fetch one router's client view, stamped per client."""
             return host.poll(deadline)
 
-        # Each poll budgets its blocking calls against its own
-        # deadline, so a poll in a later wave still gets the full
-        # request timeout.
-        deadline = dt_util.utcnow() + REQUEST_TIMEOUT
-        poll = self._hass.async_add_executor_job(_settled_poll, outcome.host, deadline)
+        poll = self._hass.async_add_executor_job(
+            _settled_poll, outcome.host, self._deadline
+        )
 
         # A poll whose tick is cancelled while it runs is never
         # awaited again, so a cancelled tick would leave its failure
@@ -591,7 +600,7 @@ class _PollQueue:
         finally:
             # An exception may have taken place.  We will cancel any
             # in-flight polls; the polls that still run in the executor
-            # keep running to their own deadlines, and their failures are
+            # keep running to the tick's deadline, and their failures are
             # retrieved by the done callbacks.
             for poll in self._inflight:
                 poll.cancel()
@@ -704,9 +713,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     async def _async_update_data(self) -> ClientPresence:
         """Poll every router and merge the client views as they settle.
 
-        Every submitted poll is awaited to settlement, so no poll
-        outlives its tick: the drain takes as long as the fleet's
-        slowest wave, each poll bounded by its own deadline, and the
+        Every poll of the tick is bounded by one shared deadline, the
+        tick's polling budget computed before the first poll is fed, so
+        the drain stays within the polling interval. Every submitted
+        poll is awaited to settlement, so no poll outlives its tick:
+        the drain takes as long as the fleet's slowest wave, and the
         phase-anchored interval clamps the next tick to the round's
         end.
 
@@ -714,6 +725,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         as a subentry added, removed or rehosted mid-tick must not leave
         a stale or orphaned outcome behind.
         """
+        # Two seconds short of the interval, so the drain's overrun
+        # margin ends the round before the next tick's nominal start.
+        deadline = dt_util.utcnow() + UPDATE_INTERVAL - timedelta(seconds=2)
         outcomes = self._reconcile_outcomes(dict(self._outcome_by_subentry))
         if not outcomes:
             # No routers configured; nothing to fetch, and the clients
@@ -730,7 +744,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             ),
         )
 
-        queue = _PollQueue(self.hass, poll_order, MAX_CONCURRENT_POLLS)
+        queue = _PollQueue(self.hass, poll_order, MAX_CONCURRENT_POLLS, deadline)
 
         async for outcome in queue:
             old_outcome = self._outcome_by_subentry.get(outcome.host.subentry_id)

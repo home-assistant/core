@@ -2404,25 +2404,25 @@ async def test_subentry_changes_coalesce_into_one_followup_refresh(
     assert subentry_b.data[CONF_USERNAME] == "changed-twice"
 
 
-async def test_failed_router_is_ordered_behind_answered_routers(
+async def test_failed_router_is_ordered_ahead_of_answered_routers(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     monkeypatch: pytest.MonkeyPatch,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a failed router is ordered behind the answered routers.
+    """Test a failed router is ordered ahead of the answered routers.
 
-    With one poll slot, the tick polls the stalest router first, and
-    the poll queue feeds the queued router once the running poll
-    settles, so both routers are polled by every tick. The first
-    router's poll is held in its client call, where it fails: its
-    failure is what the next tick orders behind the router which
-    answered.
+    With one poll slot, the tick polls its failed router first, so the
+    router that was slow or left unserved last tick gets the tick's
+    freshest budget; the queue feeds the answered router once the
+    failed poll settles, so both routers are polled by every tick.
+    The first router's poll is held in its client call, where it
+    fails: its failure is what the next tick orders ahead of the
+    router which answered.
 
-    Over three ticks the first polled router must rotate, A, B, A:
-    if a failure were folded into the answered class, both routers
-    would tie on it and the subentry id tie-break could keep polling
-    one, starving the other.
+    Over three ticks the first polled router must stay the failing
+    one: if a failure were ordered behind the answered class, the
+    first polled router would rotate away from it instead.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -2471,10 +2471,10 @@ async def test_failed_router_is_ordered_behind_answered_routers(
             )
             await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The first polled router rotates away from a fixed host order:
-    # each tick polled first the router the previous tick answered.
-    assert poll_order == [poll_order[0], poll_order[1], poll_order[0]]
-    assert poll_order[0] != poll_order[1]
+    # The failed router is fed first on every tick, so the router the
+    # previous tick left failed keeps the tick's freshest budget,
+    # instead of rotating behind the answered one.
+    assert poll_order == [poll_order[0]] * 3
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

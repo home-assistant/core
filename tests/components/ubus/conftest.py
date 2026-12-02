@@ -15,7 +15,7 @@ from homeassistant.components.ubus.const import (
     HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
 )
-from homeassistant.components.ubus.coordinator import REQUEST_TIMEOUT
+from homeassistant.components.ubus.coordinator import UPDATE_INTERVAL
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -318,7 +318,7 @@ def mock_ubus() -> Generator[MagicMock]:
         instance.session_id = None
         # The autospec'd instance only offers the class's attributes, so
         # mirror the real Ubus constructor, which stores the timeout.
-        instance.timeout = REQUEST_TIMEOUT.total_seconds()
+        instance.timeout = UPDATE_INTERVAL.total_seconds()
 
         def _connect() -> str:
             instance.session_id = "session-id"

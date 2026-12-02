@@ -3,7 +3,6 @@
 import asyncio
 from datetime import datetime, timedelta
 import logging
-import time
 from types import MappingProxyType
 from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
@@ -23,7 +22,8 @@ from homeassistant.components.ubus.const import (
     SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.components.ubus.coordinator import (
-    REQUEST_TIMEOUT,
+    UPDATE_INTERVAL,
+    DeadlineExceeded,
     UbusDataUpdateCoordinator,
     _UbusHost,
 )
@@ -1692,6 +1692,7 @@ async def test_overrun_tick_keeps_polling(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a tick which overruns its interval keeps polling automatically.
 
@@ -1700,28 +1701,29 @@ async def test_overrun_tick_keeps_polling(
     does not stop until a manual refresh.
     """
     _mock, ubus = mock_ubus_by_host
-    reads = 0
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
-    def read(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        nonlocal reads
-        reads += 1
-        if reads == 2:
-            time.sleep(0.7)
-        return {"clients": {}}
+    # Start the next tick on the period, and hold its poll past the
+    # tick's interval, so the round overruns it.
+    with HeldPolls(ubus) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        # The held poll settles one second past the tick's interval.
+        freezer.tick(timedelta(seconds=31))
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 2
 
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = read
-    with patch(
-        "homeassistant.components.ubus.coordinator.UPDATE_INTERVAL",
-        timedelta(seconds=0.5),
-    ):
-        mock_config_entry.add_to_hass(hass)
-        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-        # The second tick takes longer than the interval; the third
-        # must fire on its own, without a manual refresh.
-        async with asyncio.timeout(5):
-            while reads < 3:
-                await asyncio.sleep(0.05)
+    # The overrun tick's next tick is clamped to a small positive
+    # delay from the round's end, so it fires right away, without a
+    # manual refresh.
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 3
 
 
 async def test_lease_reread_does_not_stretch_sighting_time(
@@ -2068,7 +2070,7 @@ async def test_ubus_client_construction(
         "root",
         "password",
         verify=verify_ssl,
-        timeout=REQUEST_TIMEOUT.total_seconds(),
+        timeout=UPDATE_INTERVAL.total_seconds(),
     )
 
 
@@ -2092,7 +2094,7 @@ async def test_ubus_client_defaults_without_ssl_options(
         "root",
         "password",
         verify=True,
-        timeout=REQUEST_TIMEOUT.total_seconds(),
+        timeout=UPDATE_INTERVAL.total_seconds(),
     )
 
 
@@ -2139,7 +2141,7 @@ def _host_with_recording_client() -> tuple[
     host = _UbusHost(subentry)
     client = MagicMock()
     client.session_id = None
-    client.timeout = REQUEST_TIMEOUT.total_seconds()
+    client.timeout = UPDATE_INTERVAL.total_seconds()
     client.connect.return_value = "session-id"
     client.get_hostapd.return_value = {"hostapd.wlan0": {}}
     client.get_hostapd_clients.return_value = {"clients": {}}
@@ -2170,9 +2172,9 @@ def _host_with_recording_client() -> tuple[
 def test_poll_deadline_shrinks_timeout_before_each_call(
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test each blocking call sees the time left before the poll's deadline."""
+    """Test each blocking call sees the time left before the deadline."""
     host, client, timeouts, _ = _host_with_recording_client()
-    horizon = REQUEST_TIMEOUT - timedelta(seconds=2)
+    horizon = UPDATE_INTERVAL - timedelta(seconds=4)
 
     host.poll(dt_util.utcnow() + horizon)
 
@@ -2186,21 +2188,21 @@ def test_poll_deadline_shrinks_timeout_before_each_call(
     # The frozen clock leaves the full horizon before every call.
     assert all(timeout == horizon.total_seconds() for _, timeout in timeouts), timeouts
     # The poll ends with the client's timeout as configured.
-    assert client.timeout == REQUEST_TIMEOUT.total_seconds()
+    assert client.timeout == UPDATE_INTERVAL.total_seconds()
 
 
-def test_poll_deadline_floors_timeout_at_minimum(
+def test_poll_deadline_passed_raises_deadline_exceeded(
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a passed poll deadline floors the ubus timeout at 0.1 seconds."""
+    """Test a passed deadline fails the poll at the next call boundary."""
     host, client, _, _ = _host_with_recording_client()
     host._poll_deadline = dt_util.utcnow() + timedelta(seconds=2)
 
     host._adjust_ubus_timeout_to_deadline()
     assert client.timeout == 2.0
     freezer.tick(timedelta(seconds=2))
-    host._adjust_ubus_timeout_to_deadline()
-    assert client.timeout == 0.1
+    with pytest.raises(DeadlineExceeded):
+        host._adjust_ubus_timeout_to_deadline()
 
 
 def test_poll_without_deadline_keeps_configured_timeout(
@@ -2211,10 +2213,10 @@ def test_poll_without_deadline_keeps_configured_timeout(
 
     host.poll()
 
-    assert all(timeout == REQUEST_TIMEOUT.total_seconds() for _, timeout in timeouts), (
+    assert all(timeout == UPDATE_INTERVAL.total_seconds() for _, timeout in timeouts), (
         timeouts
     )
-    assert client.timeout == REQUEST_TIMEOUT.total_seconds()
+    assert client.timeout == UPDATE_INTERVAL.total_seconds()
 
 
 def test_poll_deadline_restores_timeout_when_poll_fails(
@@ -2225,19 +2227,19 @@ def test_poll_deadline_restores_timeout_when_poll_fails(
     callers["connect"].side_effect = ConnectionError("down")
 
     with pytest.raises(UpdateFailed):
-        host.poll(dt_util.utcnow() + REQUEST_TIMEOUT)
+        host.poll(dt_util.utcnow() + UPDATE_INTERVAL - timedelta(seconds=2))
 
-    assert client.timeout == REQUEST_TIMEOUT.total_seconds()
+    assert client.timeout == UPDATE_INTERVAL.total_seconds()
     assert host._poll_deadline is None
 
 
-async def test_poll_is_bounded_by_its_own_request_timeout(
+@pytest.mark.usefixtures("freezer")
+async def test_tick_hands_its_polls_one_shared_deadline(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
+    two_router_hub: MockConfigEntry,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
-    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a tick hands each poll a deadline a request timeout out."""
+    """Test every poll of a tick is handed the tick's shared deadline."""
     _mock, _ubus = mock_ubus_by_host
     submitted: list[datetime] = []
     original_add_job = hass.async_add_executor_job
@@ -2248,13 +2250,14 @@ async def test_poll_is_bounded_by_its_own_request_timeout(
         return original_add_job(target, *args)
 
     hass.async_add_executor_job = capture_add_job
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    two_router_hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     hass.async_add_executor_job = original_add_job
 
-    assert submitted, "the tick did not submit a poll"
-    assert submitted[0] - dt_util.utcnow() == REQUEST_TIMEOUT
+    assert len(submitted) == 2, "the tick did not submit both routers' polls"
+    assert all(deadline == submitted[0] for deadline in submitted)
+    assert submitted[0] - dt_util.utcnow() == UPDATE_INTERVAL - timedelta(seconds=2)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
