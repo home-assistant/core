@@ -721,6 +721,7 @@ homeassistant.components.webhook.*
 homeassistant.components.webostv.*
 homeassistant.components.websocket_api.*
 homeassistant.components.wemo.*
+homeassistant.components.whirlpool_infrared.*
 homeassistant.components.whois.*
 homeassistant.components.wiim.*
 homeassistant.components.withings.*

@@ -17056,6 +17056,18 @@
       "config_flow": true,
       "iot_class": "cloud_push"
     },
+    "whirlpool_infrared": {
+      "name": "Whirlpool Infrared",
+      "integration_type": "device",
+      "categories": [
+        "climate.heat_pumps_air_conditioning"
+      ],
+      "connectivity": [
+        "infrared"
+      ],
+      "config_flow": true,
+      "iot_class": "assumed_state"
+    },
     "whisper": {
       "name": "Whisper",
       "integration_type": "virtual",

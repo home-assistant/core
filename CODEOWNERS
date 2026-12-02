@@ -2248,6 +2248,8 @@ AGENTS.md @home-assistant/core
 /tests/components/wemo/ @esev
 /homeassistant/components/whirlpool/ @abmantis @mkmer
 /tests/components/whirlpool/ @abmantis @mkmer
+/homeassistant/components/whirlpool_infrared/ @rishabmehta7
+/tests/components/whirlpool_infrared/ @rishabmehta7
 /homeassistant/components/whois/ @frenck
 /tests/components/whois/ @frenck
 /homeassistant/components/wiffi/ @mampfes

@@ -962,6 +962,7 @@ FLOWS = {
         "weheat",
         "wemo",
         "whirlpool",
+        "whirlpool_infrared",
         "whois",
         "wiffi",
         "wiim",
