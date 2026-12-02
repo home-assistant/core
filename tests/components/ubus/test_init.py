@@ -121,7 +121,7 @@ async def test_router_added_during_first_refresh_polls_immediately(
 
     # Hold the first refresh's poll while the second router is added,
     # so the addition lands while the first refresh polls.
-    with HeldPolls(hass) as held:
+    with HeldPolls(ubus, hass) as held:
         setup_task = asyncio.create_task(
             hass.config_entries.async_setup(entry.entry_id)
         )
@@ -1558,7 +1558,7 @@ async def test_credentials_change_during_tick_keeps_sightings(
     assert state.state == STATE_NOT_HOME
 
     # Start the next tick and hold its poll in flight.
-    with HeldPolls(hass) as held:
+    with HeldPolls(ubus, hass) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
@@ -1651,7 +1651,7 @@ async def test_slow_router_does_not_stretch_refresh_interval(
 
     # Start the next tick on the period, and hold the slow router's
     # poll in flight while the router takes twenty seconds to answer.
-    with HeldPolls(hass) as held:
+    with HeldPolls(ubus, hass) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
@@ -1803,7 +1803,7 @@ async def test_router_addition_refreshes_while_tick_in_flight(
     await hass.async_block_till_done()
 
     # Start the next tick and hold its poll in flight.
-    with HeldPolls(hass) as held:
+    with HeldPolls(ubus, hass) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
@@ -1972,7 +1972,7 @@ async def test_midtick_subentry_removal_keeps_client_on_older_stamp(
     # Start the next tick; both routers read in parallel. Remove the
     # second router while its result is still held, so the result
     # settles in a later batch and is discarded.
-    with HeldPolls(hass) as held:
+    with HeldPolls(ubus, hass) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)

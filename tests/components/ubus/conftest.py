@@ -1,9 +1,9 @@
 """Fixtures for the OpenWrt (ubus) integration tests."""
 
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from typing import Any, Self
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -15,7 +15,6 @@ from homeassistant.components.ubus.const import (
     HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
 )
-from homeassistant.components.ubus.coordinator import ClientView, _UbusHost
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -56,115 +55,193 @@ def router_subentry_data(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-class HeldPolls:
-    """Hold the tick's poll jobs so the test settles each one itself.
+class _Hold:
+    """One host's held client call, and how it settles.
 
-    Each router's poll is submitted to the executor by the tick; this
-    intercepts the loop's run_in_executor and returns, for each poll, a
-    future the test keeps pending, so a poll can outlive its tick's
-    deadline or settle in the order and at the time the test wants,
-    without a blocked executor worker. settle runs the poll's function
-    and completes the future with the poll's own result or exception, so
-    the poll's mock calls and sighting stamps happen when the test
-    settles it, not when the tick submitted it. Settle or cancel every
-    held poll before the next tick starts, as a router is never polled
+    The client call runs in an executor worker, but the hold is
+    signalled through the loop with asyncio primitives: the worker
+    bridges with run_coroutine_threadsafe, and every state the test
+    waits on is set and awaited on the loop.
+    """
+
+    def __init__(
+        self,
+        method: MagicMock,
+        loop: asyncio.AbstractEventLoop,
+        cond: asyncio.Condition,
+    ) -> None:
+        """Hold the host's client-read mock until the test settles it."""
+        self.method = method
+        self.prev: Any = None
+        self.effect: Any = None
+        self.loop = loop
+        self.cond = cond
+        self.starts = 0
+        self.awaited = 0
+        self.holding = False
+        self.released = asyncio.Event()
+        self.finished = asyncio.Event()
+        self.poll_future: asyncio.Future | None = None
+
+    def install(self) -> None:
+        """Hold the client call; remember the mock's prior effect."""
+        self.prev = self.method.side_effect
+        self.method.side_effect = self._held
+
+    def uninstall(self) -> None:
+        """Restore the mock's prior effect."""
+        self.method.side_effect = self.prev
+
+    def _held(self, *args: Any, **kwargs: Any) -> Any:
+        # A router is never polled twice in parallel, so every client
+        # call is held in its worker until the test settles it.
+        return asyncio.run_coroutine_threadsafe(
+            self._settle(args, kwargs), self.loop
+        ).result()
+
+    async def _settle(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        if self.holding:
+            # A previous poll of this host still holds the client call,
+            # so this one answers immediately instead of holding behind
+            # it: a tick polls a host whose older poll has not settled
+            # yet only across ticks, and holding here would stall the
+            # new tick past its deadline.
+            return self._answer(args, kwargs)
+        async with self.cond:
+            self.starts += 1
+            self.holding = True
+            self.cond.notify_all()
+        try:
+            await self.released.wait()
+            return self._answer(args, kwargs)
+        finally:
+            async with self.cond:
+                self.holding = False
+                self.cond.notify_all()
+            self.finished.set()
+
+    def _answer(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        """Answer with the mock's configured value or effect."""
+        effect = self.effect if self.effect is not None else self.prev
+        self.effect = None
+        if effect is not None:
+            if isinstance(effect, BaseException):
+                raise effect
+            if isinstance(effect, type) and issubclass(effect, BaseException):
+                raise effect()
+            if (result := effect(*args, **kwargs)) is not DEFAULT:
+                return result
+        return self.method.return_value
+
+
+class HeldPolls:
+    """Hold the tick's polls in each router's mocked Ubus client.
+
+    A tick's poll reads a router's clients through that router's own
+    mocked Ubus client, so holding the client call holds the poll in
+    its executor worker: a poll can outlive its tick's deadline, and
+    settles in the order and at the time the test wants. settle
+    releases the held call, which then answers with whatever the mock
+    is configured with, so the poll's result or failure happens when
+    the test settles it, not when the tick submitted it. Settle every
+    held poll before leaving the context, as a router is never polled
     twice in parallel.
     """
 
-    def __init__(self, hass: HomeAssistant) -> None:
-        """Hold the polls the ticks submit while the context is active."""
+    def __init__(
+        self,
+        ubus_by_host: dict[str, MagicMock],
+        hass: HomeAssistant,
+    ) -> None:
+        """Hold the client calls of every mocked router host."""
+        loop = asyncio.get_running_loop()
         self._hass = hass
-        self._executor = hass.loop.run_in_executor
-        self._submissions: dict[str, int] = {}
-        self._polls: dict[
-            str,
-            tuple[Callable[[_UbusHost], Any], _UbusHost, asyncio.Future[ClientView]],
-        ] = {}
-        self._patcher: Any
+        self._cond = asyncio.Condition()
+        self._original_add_job: Any = None
+        self._holds = {
+            host: _Hold(ubus_by_host[host].get_hostapd_clients, loop, self._cond)
+            for host in ubus_by_host
+        }
 
     def __enter__(self) -> Self:
-        """Start holding the loop's poll submissions."""
-        self._patcher = patch.object(
-            self._hass.loop, "run_in_executor", side_effect=self._intercept
-        )
-        self._patcher.start()
+        """Start holding every host's client call."""
+        for hold in self._holds.values():
+            hold.install()
+        # Track each held host's poll executor job, so settle can wait for
+        # the poll's worker to finish before the test advances the clock.
+        self._original_add_job = self._hass.async_add_executor_job
+        self._hass.async_add_executor_job = self._tracking_add_job
         return self
 
+    def _tracking_add_job(self, target: Any, *args: Any) -> Any:
+        """Record the held host's poll future alongside the real job."""
+        future = self._original_add_job(target, *args)
+        if len(args) == 1 and (hold := self._holds.get(getattr(args[0], "host", None))):
+            hold.poll_future = future
+        return future
+
     def __exit__(self, *exc_info: object) -> None:
-        """Cancel the still-held polls and restore the executor."""
-        for _, _, poll in self._polls.values():
-            poll.cancel()
-        self._patcher.stop()
+        """Release the still-held polls and restore the mocks."""
+        for hold in self._holds.values():
+            hold.released.set()
+            hold.uninstall()
+        if self._original_add_job is not None:
+            self._hass.async_add_executor_job = self._original_add_job
+            self._original_add_job = None
 
-    def _intercept(self, *args: Any, **kwargs: Any) -> asyncio.Future:
-        if len(args) >= 3 and isinstance(args[2], _UbusHost):
-            poll = self._hass.loop.create_future()
-            host = args[2].host
-            self._submissions[host] = self._submissions.get(host, 0) + 1
-            self._polls[host] = (args[1], args[2], poll)
-            return poll
-        return self._executor(*args, **kwargs)
+    async def await_started(self, host: str) -> None:
+        """Yield until the host's poll has reached its held call."""
+        hold = self._holds[host]
+        async with self._cond:
+            await self._cond.wait_for(lambda: hold.starts > hold.awaited)
+            hold.awaited = hold.starts
 
-    def submission_count(self, host: str) -> int:
-        """How many polls the ticks have submitted for the host."""
-        return self._submissions.get(host, 0)
+    async def await_started_count(self, count: int) -> None:
+        """Yield until at least this many polls are held."""
+        async with self._cond:
+            await self._cond.wait_for(lambda: len(self.held_hosts()) >= count)
+
+    async def started_host(self) -> str:
+        """Yield until any poll starts, returning the host it started on."""
+        async with self._cond:
+            await self._cond.wait_for(
+                lambda: any(hold.starts > hold.awaited for hold in self._holds.values())
+            )
+            for host, hold in self._holds.items():
+                if hold.starts > hold.awaited:
+                    hold.awaited = hold.starts
+                    return host
+            raise AssertionError("no poll started")
 
     def held_hosts(self) -> list[str]:
         """The hosts whose polls are currently held."""
-        return list(self._polls)
+        return [host for host, hold in self._holds.items() if hold.holding]
 
-    async def _await_poll(
-        self, host: str
-    ) -> tuple[Callable[[_UbusHost], Any], _UbusHost, asyncio.Future[ClientView]]:
-        """Yield until a poll for the host is held, failing fast if not."""
-        for _ in range(1000):
-            if poll := self._polls.get(host):
-                return poll
-            await asyncio.sleep(0)
-        raise AssertionError(f"no poll held for {host}")
+    def submission_count(self, host: str) -> int:
+        """How many polls the ticks have started for the host."""
+        return self._holds[host].starts
 
-    async def await_started(self, host: str) -> None:
-        """Yield until the tick has started a poll for the host."""
-        await self._await_poll(host)
-
-    async def await_started_count(self, count: int) -> None:
-        """Yield until the tick has started at least this many polls."""
-        for _ in range(1000):
-            if len(self._polls) >= count:
-                return
-            await asyncio.sleep(0)
-        raise AssertionError(f"only {len(self._polls)} polls held, wanted {count}")
+    def fail(self, host: str, effect: Any) -> None:
+        """Make the host's next settled poll raise or run this effect."""
+        self._holds[host].effect = effect
 
     async def settle(self, host: str) -> None:
-        """Settle the host's held poll with the poll's own result."""
-        run, poll_host, poll = await self._await_poll(host)
-        del self._polls[host]
-        try:
-            result = run(poll_host)
-        # The poll's exception must reach the future, not the test's task.
-        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001
-            poll.set_exception(exc)
-        else:
-            poll.set_result(result)
+        """Release the host's held poll and wait until it has fully settled.
 
-    def cancel(self, host: str) -> None:
-        """Cancel the host's held poll, as a cancelled tick would."""
-        _, _, poll = self._polls[host]
-        del self._polls[host]
-        poll.cancel()
-
-    def poll_future(self, host: str) -> asyncio.Future[ClientView]:
-        """The host's held poll future."""
-        return self._polls[host][2]
-
-    async def was_cancelled(self, host: str) -> None:
-        """Yield until the host's held poll has been cancelled."""
-        poll = self.poll_future(host)
-        for _ in range(1000):
-            if poll.cancelled():
-                return
-            await asyncio.sleep(0)
-        raise AssertionError(f"the poll for {host} was not cancelled")
+        Waiting for the poll's worker to finish keeps the poll's sighting
+        stamp on the clock the test froze at settle time: the worker
+        captures its observation time only after the hold is released, and
+        would otherwise read whatever clock the test has advanced to.
+        """
+        hold = self._holds[host]
+        async with self._cond:
+            await self._cond.wait_for(lambda: hold.holding)
+        hold.released.set()
+        await hold.finished.wait()
+        hold.finished.clear()
+        hold.released.clear()
+        if hold.poll_future is not None:
+            await asyncio.wait([hold.poll_future])
 
 
 @pytest.fixture
