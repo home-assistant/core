@@ -27,6 +27,7 @@ from homeassistant.components.device_tracker import (
     ATTR_MAC,
     ATTR_SOURCE_TYPE,
     CONNECTED_DEVICE_REGISTERED,
+    ConnectedDeviceData,
     SourceType,
 )
 from homeassistant.components.dhcp.const import DOMAIN
@@ -895,7 +896,9 @@ async def test_device_tracker_registered(hass: HomeAssistant) -> None:
         async_dispatcher_send(
             hass,
             CONNECTED_DEVICE_REGISTERED,
-            {"ip": "192.168.210.56", "mac": "b8b7f16db533", "host_name": "connect"},
+            ConnectedDeviceData(
+                ip="192.168.210.56", mac="b8b7f16db533", host_name="connect"
+            ),
         )
         await hass.async_block_till_done()
 
@@ -932,7 +935,9 @@ async def test_device_tracker_registered_hostname_none(hass: HomeAssistant) -> N
         async_dispatcher_send(
             hass,
             CONNECTED_DEVICE_REGISTERED,
-            {"ip": "192.168.210.56", "mac": "b8b7f16db533", "host_name": None},
+            ConnectedDeviceData(
+                ip="192.168.210.56", mac="b8b7f16db533", host_name=None
+            ),
         )
         await hass.async_block_till_done()
 

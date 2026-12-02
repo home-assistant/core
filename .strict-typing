@@ -239,6 +239,7 @@ homeassistant.components.flexit.*
 homeassistant.components.flexit_bacnet.*
 homeassistant.components.flic_button.*
 homeassistant.components.flow_it.*
+homeassistant.components.fluss.*
 homeassistant.components.flux_led.*
 homeassistant.components.folder_watcher.*
 homeassistant.components.foreca.*
@@ -358,6 +359,7 @@ homeassistant.components.isal.*
 homeassistant.components.iseo_argo_ble.*
 homeassistant.components.islamic_prayer_times.*
 homeassistant.components.isy994.*
+homeassistant.components.izone.*
 homeassistant.components.jellyfin.*
 homeassistant.components.jewish_calendar.*
 homeassistant.components.jvc_projector.*
@@ -458,6 +460,7 @@ homeassistant.components.network.*
 homeassistant.components.nextdns.*
 homeassistant.components.nfandroidtv.*
 homeassistant.components.nightscout.*
+homeassistant.components.nina.*
 homeassistant.components.nissan_leaf.*
 homeassistant.components.no_ip.*
 homeassistant.components.nobo_hub.*
