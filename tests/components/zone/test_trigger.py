@@ -991,3 +991,43 @@ async def test_zone_occupancy_trigger_for_duration(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert len(service_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "zone", "entity_id": "person.a", "zone": 5},
+            [([0, "zone"], "Entity ID 5 is an invalid entity ID at '[0].zone'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"platform": "zone", "entity_id": "person.a", "zone": 5, "event": "bad"},
+            [
+                ([0, "zone"], "Entity ID 5 is an invalid entity ID at '[0].zone'"),
+                ([0, "event"], "expected 'enter' or 'leave' at '[0].event'"),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"platform": "zone", "options": {"entity_id": "person.a", "zone": 5}},
+            [
+                (
+                    [0, "options", "zone"],
+                    "Entity ID 5 is an invalid entity ID at '[0].options.zone'",
+                )
+            ],
+            id="options",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
