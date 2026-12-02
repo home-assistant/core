@@ -245,6 +245,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
         "solar_sources": 1,
         "battery_sources": 1,
         "device_consumption_water": 1,
+        "fixed_costs": 0,
     }
     assert validation["solar_sources"][0] == [
         {

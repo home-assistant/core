@@ -1976,8 +1976,6 @@ AGENTS.md @home-assistant/core
 /tests/components/systemmonitor/ @gjohansson-ST
 /homeassistant/components/systemnexa2/ @konsulten
 /tests/components/systemnexa2/ @konsulten
-/homeassistant/components/tado/ @erwindouna
-/tests/components/tado/ @erwindouna
 /homeassistant/components/tag/ @home-assistant/core
 /tests/components/tag/ @home-assistant/core
 /homeassistant/components/tailscale/ @frenck

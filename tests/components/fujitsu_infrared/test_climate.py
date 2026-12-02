@@ -3,11 +3,13 @@
 from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 from infrared_protocols.codes.fujitsu.ac import FujitsuACCode
 from infrared_protocols.commands.fujitsu_ac import (
     MIN_TEMP,
     FujitsuAcCommand,
     FujitsuAcFanSpeed,
+    FujitsuAcFixedCommand,
     FujitsuAcMode,
     FujitsuAcProtocol,
     FujitsuAcSwing,
@@ -62,6 +64,7 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
     UnitOfTemperature,
 )
@@ -75,6 +78,7 @@ from homeassistant.util.unit_system import (
 )
 
 _CLIMATE_ENTITY_ID = "climate.fujitsu_ac"
+_RECEIVED_AT = "2026-01-01T12:00:00.000+00:00"
 
 _ALL_MODES = [
     HVACMode.COOL,
@@ -561,6 +565,7 @@ async def test_set_swing_no_command_when_off(
         pytest.param(FujitsuAcFanSpeed.HIGH, FAN_HIGH, id="high"),
     ],
 )
+@pytest.mark.freeze_time(_RECEIVED_AT)
 async def test_receiver_updates_state_on_cool_signal(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
@@ -586,6 +591,10 @@ async def test_receiver_updates_state_on_cool_signal(
     assert state.attributes[ATTR_FAN_MODE] == expected_fan_mode
     assert state.attributes[ATTR_TEMPERATURE] == 24.0
     assert state.attributes[ATTR_SWING_MODE] == SWING_BOTH
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
 
 
 @pytest.mark.parametrize("protocol", [PROTOCOL_EXTENDED])
@@ -619,7 +628,9 @@ async def test_receiver_converts_a_fahrenheit_signal(
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_updates_state_on_off_signal(
-    hass: HomeAssistant, mock_infrared_receiver_entity: MockInfraredReceiverEntity
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a received off signal sets mode to off, preserving the other state.
 
@@ -636,6 +647,7 @@ async def test_receiver_updates_state_on_off_signal(
     )
     await hass.async_block_till_done()
 
+    freezer.move_to(_RECEIVED_AT)
     mock_infrared_receiver_entity._handle_received_signal(
         InfraredReceivedSignal(
             timings=FujitsuACCode.POWER_OFF.to_command().get_raw_timings()
@@ -649,9 +661,14 @@ async def test_receiver_updates_state_on_off_signal(
     assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM
     assert state.attributes[ATTR_TEMPERATURE] == 24.0
 
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
+
 
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.freeze_time(_RECEIVED_AT)
 async def test_receiver_ignores_unconfigured_hvac_mode(
     hass: HomeAssistant, mock_infrared_receiver_entity: MockInfraredReceiverEntity
 ) -> None:
@@ -671,6 +688,11 @@ async def test_receiver_ignores_unconfigured_hvac_mode(
     assert state is not None
     assert state.state == HVACMode.OFF
     assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
+
+    # The frame is still from this unit's remote, so it is recognized.
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -700,21 +722,68 @@ async def test_receiver_ignores_another_protocol_family(
     assert state.state == HVACMode.OFF
     assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
 
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
+
 
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
-async def test_receiver_ignores_unrecognised_signal(
+@pytest.mark.freeze_time(_RECEIVED_AT)
+async def test_receiver_recognizes_fixed_code_without_state_change(
     hass: HomeAssistant, mock_infrared_receiver_entity: MockInfraredReceiverEntity
+) -> None:
+    """Test a known fixed code other than power off is recognized but changes nothing."""
+    initial_state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert initial_state is not None
+
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(
+            timings=FujitsuACCode.ECONOMY.to_command().get_raw_timings()
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.state == initial_state.state
+    assert state.attributes == initial_state.attributes
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    "timings",
+    [
+        pytest.param([500, -500, 300, -300], id="noise"),
+        pytest.param(
+            FujitsuAcFixedCommand(code=0x01).get_raw_timings(),
+            id="unknown_fixed_code",
+        ),
+    ],
+)
+async def test_receiver_ignores_unrecognised_signal(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    timings: list[int],
 ) -> None:
     """Test an unrecognised IR signal does not change state."""
     mock_infrared_receiver_entity._handle_received_signal(
-        InfraredReceivedSignal(timings=[500, -500, 300, -300])
+        InfraredReceivedSignal(timings=timings)
     )
     await hass.async_block_till_done()
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize(

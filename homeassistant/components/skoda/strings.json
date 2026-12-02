@@ -108,6 +108,7 @@
         "name": "Charging state",
         "state": {
           "charging": "Charging",
+          "charging_error": "Charging error",
           "charging_interrupted": "Charging interrupted",
           "connect_cable": "Cable not connected",
           "conserving": "Conserving",
