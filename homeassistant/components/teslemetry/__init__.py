@@ -1486,7 +1486,9 @@ def create_handle_vehicle_stream(
         """Handle vehicle data from the stream."""
         if "vehicle_data" in data:
             LOGGER.debug("Streaming received vehicle data from %s", vin)
-            coordinator.async_set_updated_data(flatten(data["vehicle_data"]))
+            vehicle_data = flatten(data["vehicle_data"])
+            coordinator.async_update_sw_version(vehicle_data)
+            coordinator.async_set_updated_data(vehicle_data)
         elif "state" in data:
             LOGGER.debug("Streaming received state from %s", vin)
             coordinator.data["state"] = data["state"]

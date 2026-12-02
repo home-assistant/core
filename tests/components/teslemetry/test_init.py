@@ -1068,6 +1068,17 @@ async def test_vehicle_pushed_data_version_update(
     assert device is not None
     assert device.sw_version == "2026.2.0"
 
+    # A state-only push must not restore the cached firmware over a newer one.
+    device_registry.async_update_device(device.id, sw_version="2026.3.0")
+    mock_add_listener.send({"vin": VIN, "state": "online"})
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == "2026.3.0"
+
 
 @pytest.mark.usefixtures("mock_legacy")
 async def test_polling_vehicle_skips_stream_setup(

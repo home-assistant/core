@@ -222,20 +222,19 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass, DOMAIN, f"{ISSUE_MISSING_SCOPES}_{self.config_entry.entry_id}"
         )
         data = flatten(data)
-        self._async_update_sw_version(data)
+        self.async_update_sw_version(data)
         return data
 
     @override
     @callback
     def async_set_updated_data(self, data: dict[str, Any]) -> None:
-        """Log recovery and update the firmware from pushed vehicle data."""
+        """Log recovery when pushed data restores the coordinator."""
         if not self.last_update_success:
             self.logger.info("Fetching %s data recovered", self.name)
-        self._async_update_sw_version(data)
         super().async_set_updated_data(data)
 
     @callback
-    def _async_update_sw_version(self, data: dict[str, Any]) -> None:
+    def async_update_sw_version(self, data: dict[str, Any]) -> None:
         """Update the device firmware from vehicle data."""
         if version := data.get("vehicle_state_car_version"):
             # Drop the build suffix (e.g. "2024.44.25 x" -> "2024.44.25").
