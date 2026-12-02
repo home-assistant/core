@@ -32,6 +32,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from homeassistant.components.device_automation import (
     DOMAIN as DEVICE_AUTOMATION_DOMAIN,
+    InvalidDeviceAutomationConfig,
 )
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.recorder import Recorder, get_instance, history
@@ -40,9 +41,7 @@ from homeassistant.components.sun import DOMAIN as SUN_DOMAIN
 from homeassistant.components.system_health import DOMAIN as SYSTEM_HEALTH_DOMAIN
 from homeassistant.const import (
     ATTR_AREA_ID,
-    ATTR_DEVICE_CLASS,
     ATTR_LABEL_ID,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_CONDITION,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
@@ -57,6 +56,8 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
@@ -75,6 +76,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.automation import (
     DomainSpec,
     move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.condition import (
     ATTR_BEHAVIOR,
@@ -96,7 +98,7 @@ from homeassistant.helpers.condition import (
     make_entity_state_condition,
 )
 from homeassistant.helpers.template import Template
-from homeassistant.helpers.typing import UNDEFINED, ConfigType, UndefinedType
+from homeassistant.helpers.typing import ConfigType, Undefined
 from homeassistant.loader import Integration, async_get_integration
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -217,6 +219,176 @@ async def test_unknown_condition(hass: HomeAssistant, config: dict, error: str) 
     config = cv.CONDITION_SCHEMA(config)
     with pytest.raises(HomeAssistantError, match=error):
         await condition.async_from_config(hass, config)
+
+
+_VALID_CONDITION = {"condition": "state", "entity_id": "light.kitchen", "state": "on"}
+_INVALID_CONDITION = {
+    "condition": "state",
+    "entity_id": "0123456789abcdef0123456789abcdef",
+    "state": "on",
+}
+_INVALID_CONDITION_ERROR = (
+    "Unknown entity registry entry 0123456789abcdef0123456789abcdef"
+)
+
+
+@pytest.mark.parametrize(
+    ("conditions", "expected_exception", "expected_error", "expected_path"),
+    [
+        pytest.param(
+            [_VALID_CONDITION, _INVALID_CONDITION],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [1],
+            id="condition_list",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "and",
+                    "conditions": [_VALID_CONDITION, _INVALID_CONDITION],
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="and",
+        ),
+        pytest.param(
+            [{"condition": "or", "conditions": [_VALID_CONDITION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="or",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "not",
+                    "conditions": [_VALID_CONDITION, _INVALID_CONDITION],
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="not",
+        ),
+        pytest.param(
+            [_VALID_CONDITION, {"and": [_VALID_CONDITION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [1, "conditions", 1],
+            id="and_shorthand",
+        ),
+        pytest.param(
+            [{"condition": [_VALID_CONDITION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="list_shorthand",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "or",
+                    "conditions": [
+                        {
+                            "condition": "and",
+                            "conditions": [
+                                _VALID_CONDITION,
+                                {
+                                    "condition": "not",
+                                    "conditions": [_INVALID_CONDITION],
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 0, "conditions", 1, "conditions", 0],
+            id="nested",
+        ),
+        pytest.param(
+            [_VALID_CONDITION, {"condition": "sun"}],
+            probatio.MultipleInvalid,
+            "at least one of ['before', 'after'] is required",
+            [1, "options"],
+            id="platform_path",
+        ),
+    ],
+)
+async def test_validate_conditions_config_error_path(
+    hass: HomeAssistant,
+    conditions: list[ConfigType],
+    expected_exception: type[probatio.Invalid],
+    expected_error: str,
+    expected_path: list[str | int],
+) -> None:
+    """Test a probatio.Invalid error is located in the validated conditions."""
+    config = cv.CONDITIONS_SCHEMA(conditions)
+
+    with pytest.raises(probatio.Invalid) as exc_info:
+        await condition.async_validate_conditions_config(hass, config)
+
+    assert type(exc_info.value) is expected_exception
+    assert exc_info.value.error_message == expected_error
+    assert exc_info.value.path == expected_path
+
+
+async def test_validate_condition_config_error_path(hass: HomeAssistant) -> None:
+    """Test a probatio.Invalid error is located in a validated condition."""
+    config = cv.CONDITION_SCHEMA(
+        {"condition": "or", "conditions": [_VALID_CONDITION, _INVALID_CONDITION]}
+    )
+
+    with pytest.raises(probatio.Invalid) as exc_info:
+        await condition.async_validate_condition_config(hass, config)
+
+    assert type(exc_info.value) is probatio.Invalid
+    assert exc_info.value.error_message == _INVALID_CONDITION_ERROR
+    assert exc_info.value.path == ["conditions", 1]
+
+
+@pytest.mark.parametrize(
+    ("conditions", "expected_exception", "expected_error"),
+    [
+        pytest.param(
+            [_VALID_CONDITION, {"condition": "non_existing"}],
+            HomeAssistantError,
+            'Invalid condition "non_existing" specified',
+            id="condition_list",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "and",
+                    "conditions": [
+                        {"condition": "device", "domain": "light", "device_id": "abc"}
+                    ],
+                }
+            ],
+            InvalidDeviceAutomationConfig,
+            "Unknown device 'abc'",
+            id="nested",
+        ),
+    ],
+)
+async def test_validate_conditions_config_homeassistant_error(
+    hass: HomeAssistant,
+    conditions: list[ConfigType],
+    expected_exception: type[HomeAssistantError],
+    expected_error: str,
+) -> None:
+    """Test a HomeAssistantError keeps its type and message."""
+    config = cv.CONDITIONS_SCHEMA(conditions)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await condition.async_validate_conditions_config(hass, config)
+
+    assert type(exc_info.value) is expected_exception
+    assert str(exc_info.value) == expected_error
 
 
 async def test_and_condition(hass: HomeAssistant) -> None:
@@ -1279,17 +1451,17 @@ async def test_time_using_sensor(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.am",
         "2021-06-03 13:00:00.000000+00:00",  # 6 am local time
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
     )
     hass.states.async_set(
         "sensor.pm",
         "2020-06-01 01:00:00.000000+00:00",  # 6 pm local time
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
     )
     hass.states.async_set(
         "sensor.uptime_am",
         "2021-06-03 13:00:00.000000+00:00",  # 6 am local time
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.UPTIME},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.UPTIME},
     )
     hass.states.async_set(
         "sensor.no_device_class",
@@ -1298,7 +1470,7 @@ async def test_time_using_sensor(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.invalid_timestamp",
         "This is not a timestamp",
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
     )
 
     with patch(
@@ -2251,6 +2423,10 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
                             "entity_id": "sensor.temperature_4",
                             "below": 110,
                         },
+                        {
+                            "condition": "test.modern",
+                            "options": {"entity_id": "sensor.options_not"},
+                        },
                     ],
                 },
                 {
@@ -2306,6 +2482,18 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
                     "condition": "time",
                     "after": "08:00:00",
                 },
+                {
+                    "condition": "test.modern",
+                    "options": {"entity_id": ["sensor.options_1", "sensor.options_2"]},
+                },
+                {
+                    "condition": "test.modern",
+                    "options": {"entity_id": "sensor.options_single"},
+                },
+                {
+                    "condition": "test.modern",
+                    "options": {},
+                },
                 Template("{{ is_state('light.example', 'on') }}", hass),
             ],
         }
@@ -2315,6 +2503,10 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
         "input_datetime.start",
         "person.paulus",
         "sensor.end",
+        "sensor.options_1",
+        "sensor.options_2",
+        "sensor.options_not",
+        "sensor.options_single",
         "sensor.temperature",
         "sensor.temperature_2",
         "sensor.temperature_3",
@@ -2365,6 +2557,10 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                     "state": "100",
                 },
                 {
+                    "condition": "test.modern",
+                    "options": {"device_id": ["abcd_options", "qwer_options"]},
+                },
+                {
                     "condition": "not",
                     "conditions": [
                         {
@@ -2376,6 +2572,10 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                             "condition": "device",
                             "device_id": "qwer_not",
                             "domain": "switch",
+                        },
+                        {
+                            "condition": "test.modern",
+                            "options": {"device_id": "abcd_not_options"},
                         },
                     ],
                 },
@@ -2397,7 +2597,17 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                 Template("{{ is_state('light.example', 'on') }}", hass),
             ],
         }
-    ) == {"abcd", "qwer", "abcd_not", "qwer_not", "abcd_or", "qwer_or"}
+    ) == {
+        "abcd",
+        "qwer",
+        "abcd_not",
+        "qwer_not",
+        "abcd_or",
+        "qwer_or",
+        "abcd_options",
+        "qwer_options",
+        "abcd_not_options",
+    }
 
 
 async def test_condition_template_error(hass: HomeAssistant) -> None:
@@ -2673,6 +2883,87 @@ async def test_platform_migrate_condition(hass: HomeAssistant) -> None:
         await async_validate_condition_config(hass, config_2_migrated)
         == config_2_migrated
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "test", "option_1": "value_1", "option_2": "x"},
+            [(["option_2"], "expected int at 'option_2'")],
+            id="field_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "test", "option_1": 1, "option_2": "x"},
+            [
+                (["option_1"], "expected str at 'option_1'"),
+                (["option_2"], "expected int at 'option_2'"),
+            ],
+            id="multiple_fields_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "test", "option_2": 2},
+            [
+                (
+                    ["options", "option_1"],
+                    "required key not provided at 'options.option_1'",
+                )
+            ],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [(["options", "option_2"], "expected int at 'options.option_2'")],
+            id="field_in_options",
+        ),
+    ],
+)
+async def test_platform_migrate_condition_error_paths(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of migrated conditions are reported where the fields were set."""
+
+    OPTIONS_SCHEMA_DICT = {
+        probatio.Required("option_1"): str,
+        probatio.Optional("option_2"): int,
+    }
+
+    class MockCondition(Condition):
+        """Mock condition."""
+
+        @classmethod
+        async def async_validate_complete_config(
+            cls, hass: HomeAssistant, complete_config: ConfigType
+        ) -> ConfigType:
+            """Validate complete config."""
+            with validate_top_level_schema_fields_in_options(
+                complete_config, OPTIONS_SCHEMA_DICT
+            ) as moved_config:
+                return await super().async_validate_complete_config(hass, moved_config)
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return probatio.Schema({"options": OPTIONS_SCHEMA_DICT})(config)
+
+    async def async_get_conditions(hass: HomeAssistant) -> dict[str, type[Condition]]:
+        return {
+            "_": MockCondition,
+        }
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass, "test.condition", Mock(async_get_conditions=async_get_conditions)
+    )
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_condition_config(hass, config)
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
 
 
 async def test_platform_backwards_compatibility_for_new_style_configs(
@@ -3391,7 +3682,7 @@ async def _setup_numerical_condition(
     condition_options: dict[str, Any],
     target_config: dict[str, Any],
     domain_specs: Mapping[str, DomainSpec] | None = None,
-    valid_unit: str | UndefinedType | None = UNDEFINED,
+    valid_unit: str | Undefined | None = Undefined,
     primary_entities_only: bool = True,
 ) -> condition.ConditionChecker:
     """Set up a numerical condition via a mock platform and return the test."""
@@ -3646,15 +3937,15 @@ async def test_numerical_condition_attribute_value_source_skips_unit_check(
         # valid_unit=None — only entities without unit pass
         (None, None, True),
         (None, "%", False),
-        # valid_unit=UNDEFINED (default) — any unit passes
-        (UNDEFINED, None, True),
-        (UNDEFINED, "%", True),
-        (UNDEFINED, "°C", True),
+        # valid_unit=Undefined (default) — any unit passes
+        (Undefined, None, True),
+        (Undefined, "%", True),
+        (Undefined, "°C", True),
     ],
 )
 async def test_numerical_condition_valid_unit(
     hass: HomeAssistant,
-    valid_unit: str | UndefinedType | None,
+    valid_unit: str | Undefined | None,
     entity_unit: str | None,
     expected: bool,
 ) -> None:
@@ -3666,7 +3957,9 @@ async def test_numerical_condition_valid_unit(
         valid_unit=valid_unit,
     )
 
-    attrs = {ATTR_UNIT_OF_MEASUREMENT: entity_unit} if entity_unit else {}
+    attrs = (
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: entity_unit} if entity_unit else {}
+    )
     hass.states.async_set("test.entity_1", "75", attrs)
     assert test.async_check() is expected
 
@@ -3725,7 +4018,7 @@ async def test_numerical_condition_schema_requires_above_or_below(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {},
     }
     with pytest.raises(probatio.Invalid):
@@ -3760,7 +4053,7 @@ async def test_numerical_condition_schema_above_must_be_less_than_below(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "between",
@@ -3801,7 +4094,7 @@ async def _setup_numerical_condition_with_unit(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_ids},
         CONF_OPTIONS: condition_options,
     }
 
@@ -3934,7 +4227,7 @@ async def test_numerical_condition_with_unit_thresholds(
     hass.states.async_set(
         "test.entity_1",
         state_value,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is expected
 
@@ -3956,12 +4249,12 @@ async def test_numerical_condition_with_unit_entity_reference(
     hass.states.async_set(
         "test.entity_1",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "sensor.temp_limit",
         "75",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
     assert test.async_check() is True
 
@@ -3969,7 +4262,7 @@ async def test_numerical_condition_with_unit_entity_reference(
     hass.states.async_set(
         "test.entity_1",
         "20",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is False
 
@@ -3989,13 +4282,13 @@ async def test_numerical_condition_with_unit_entity_reference_incompatible_unit(
     hass.states.async_set(
         "test.entity_1",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     # "%" is not a temperature unit → conversion fails → condition false
     hass.states.async_set(
         "sensor.bad_limit",
         "75",
-        {ATTR_UNIT_OF_MEASUREMENT: "%"},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"},
     )
     assert test.async_check() is False
 
@@ -4019,7 +4312,7 @@ async def test_numerical_condition_with_unit_tracked_value_conversion(
     hass.states.async_set(
         "test.entity_1",
         "80",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
     assert test.async_check() is True
 
@@ -4027,7 +4320,7 @@ async def test_numerical_condition_with_unit_tracked_value_conversion(
     hass.states.async_set(
         "test.entity_1",
         "50",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
     assert test.async_check() is False
 
@@ -4056,7 +4349,7 @@ async def test_numerical_condition_with_unit_attribute_value_source(
         "on",
         {
             "temperature": 25,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     assert test.async_check() is True
@@ -4067,7 +4360,7 @@ async def test_numerical_condition_with_unit_attribute_value_source(
         "on",
         {
             "temperature": 20,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     assert test.async_check() is False
@@ -4104,7 +4397,7 @@ async def test_numerical_condition_with_unit_get_entity_unit_override(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: ["test.entity_1"]},
+        CONF_TARGET: {TargetKey.ENTITY_ID: ["test.entity_1"]},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4147,7 +4440,7 @@ async def test_numerical_condition_with_unit_schema_accepts_valid_units(
     # Valid unit
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4180,7 +4473,7 @@ async def test_numerical_condition_with_unit_schema_rejects_invalid_units(
     # Invalid unit
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4214,7 +4507,7 @@ async def test_numerical_condition_with_unit_invalid_state(
     hass.states.async_set(
         "test.entity_1",
         state_value,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is False
 
@@ -4234,7 +4527,7 @@ async def test_numerical_condition_with_unit_missing_entity_reference(
     hass.states.async_set(
         "test.entity_1",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is False
 
@@ -4268,12 +4561,12 @@ async def test_numerical_condition_with_unit_behavior(
     hass.states.async_set(
         "test.entity_1",
         "75",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "test.entity_2",
         "80",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is True
 
@@ -4281,7 +4574,7 @@ async def test_numerical_condition_with_unit_behavior(
     hass.states.async_set(
         "test.entity_2",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is one_match_expected
 
@@ -4289,7 +4582,7 @@ async def test_numerical_condition_with_unit_behavior(
     hass.states.async_set(
         "test.entity_1",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is False
 
@@ -4940,7 +5233,7 @@ async def _setup_attr_state_condition(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_ids},
         CONF_OPTIONS: condition_options or {},
     }
 
@@ -5236,7 +5529,7 @@ async def test_state_condition_attr_duration_entity_added_to_target(
     # Create condition targeting the label
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={CONF_FOR: {"seconds": 5}},
     )
@@ -5283,7 +5576,7 @@ async def test_state_condition_attr_duration_entity_removed_from_target(
 
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={
             ATTR_BEHAVIOR: BEHAVIOR_ALL,
@@ -5339,7 +5632,7 @@ async def test_state_condition_attr_duration_entity_added_then_state_changes(
     # Create condition targeting the label
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={CONF_FOR: {"seconds": 5}},
     )
@@ -5700,7 +5993,7 @@ async def test_state_condition_attr_duration_history_loaded_for_added_entity(
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -5754,7 +6047,7 @@ async def test_state_condition_attr_duration_not_counted_while_history_loads(
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -5806,7 +6099,7 @@ async def test_state_condition_attr_duration_benign_change_during_load_keeps_his
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -5866,7 +6159,7 @@ async def test_state_condition_attr_duration_invalidation_during_load_discards_h
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -5936,7 +6229,7 @@ async def test_state_condition_attr_duration_overlapping_loads_latest_wins(
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -6604,7 +6897,7 @@ async def test_state_condition_state_valid_since_anchors_duration(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {CONF_FOR: {"seconds": 5}},
     }
     config = await async_validate_condition_config(hass, config)
@@ -6774,7 +7067,7 @@ async def test_condition_target_exclude_only_invalid(hass: HomeAssistant) -> Non
             hass,
             {
                 CONF_CONDITION: "test",
-                CONF_TARGET: {CONF_EXCLUDE: {CONF_ENTITY_ID: "test.excluded"}},
+                CONF_TARGET: {CONF_EXCLUDE: {TargetKey.ENTITY_ID: "test.excluded"}},
             },
         )
 
@@ -6847,8 +7140,8 @@ async def test_state_condition_target_exclude_registry_update(
     test = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: [_INCLUDED_ENTITY_ID, _EXCLUDED_ENTITY_ID],
-            CONF_EXCLUDE: {ATTR_LABEL_ID: excluded_label.label_id},
+            TargetKey.ENTITY_ID: [_INCLUDED_ENTITY_ID, _EXCLUDED_ENTITY_ID],
+            CONF_EXCLUDE: {TargetKey.LABEL_ID: excluded_label.label_id},
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL},
@@ -7005,7 +7298,7 @@ def _make_condition(
             return True
 
     config = ConditionConfig(
-        target={CONF_ENTITY_ID: []}, options={ATTR_BEHAVIOR: BEHAVIOR_ANY}
+        target={TargetKey.ENTITY_ID: []}, options={ATTR_BEHAVIOR: BEHAVIOR_ANY}
     )
     return _SimpleCondition(hass, config)
 
@@ -7029,9 +7322,11 @@ async def test_condition_entity_filter_by_device_class(hass: HomeAssistant) -> N
     """Test entity_filter filters by device_class when specified."""
     cond = _make_condition(hass, {"sensor": DomainSpec(device_class="humidity")})
 
-    hass.states.async_set("sensor.humidity_1", "50", {ATTR_DEVICE_CLASS: "humidity"})
     hass.states.async_set(
-        "sensor.temperature_1", "22", {ATTR_DEVICE_CLASS: "temperature"}
+        "sensor.humidity_1", "50", {EntityStateAttribute.DEVICE_CLASS: "humidity"}
+    )
+    hass.states.async_set(
+        "sensor.temperature_1", "22", {EntityStateAttribute.DEVICE_CLASS: "temperature"}
     )
     hass.states.async_set("sensor.no_class", "10", {})
 
@@ -7064,9 +7359,11 @@ async def test_condition_entity_filter_multiple_domains_with_device_class(
         },
     )
 
-    hass.states.async_set("sensor.humidity", "60", {ATTR_DEVICE_CLASS: "humidity"})
     hass.states.async_set(
-        "sensor.temperature", "20", {ATTR_DEVICE_CLASS: "temperature"}
+        "sensor.humidity", "60", {EntityStateAttribute.DEVICE_CLASS: "humidity"}
+    )
+    hass.states.async_set(
+        "sensor.temperature", "20", {EntityStateAttribute.DEVICE_CLASS: "temperature"}
     )
     hass.states.async_set("climate.hvac", "heat", {})
     hass.states.async_set("weather.home", "sunny", {})
@@ -7091,8 +7388,12 @@ async def test_condition_entity_filter_no_device_class_means_match_all_in_domain
     """Test that DomainSpec without device_class matches all entities in the domain."""
     cond = _make_condition(hass, {"cover": DomainSpec()})
 
-    hass.states.async_set("cover.door", "open", {ATTR_DEVICE_CLASS: "door"})
-    hass.states.async_set("cover.garage", "closed", {ATTR_DEVICE_CLASS: "garage"})
+    hass.states.async_set(
+        "cover.door", "open", {EntityStateAttribute.DEVICE_CLASS: "door"}
+    )
+    hass.states.async_set(
+        "cover.garage", "closed", {EntityStateAttribute.DEVICE_CLASS: "garage"}
+    )
     hass.states.async_set("cover.plain", "open", {})
 
     entities = {"cover.door", "cover.garage", "cover.plain"}

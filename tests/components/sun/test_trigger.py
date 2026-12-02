@@ -1085,3 +1085,46 @@ async def test_golden_blue_hour_period_validation(
     config = {"platform": trigger_key, "options": {"period": period}}
     with expectation:
         await async_validate_trigger_config(hass, [config])
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "sun", "event": "bad"},
+            [([0, "event"], "expected 'sunset' or 'sunrise' at '[0].event'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"platform": "sun", "event": "bad", "offset": "bad"},
+            [
+                ([0, "event"], "expected 'sunset' or 'sunrise' at '[0].event'"),
+                (
+                    [0, "offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at '[0].offset'",
+                ),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"platform": "sun", "options": {"event": "bad"}},
+            [
+                (
+                    [0, "options", "event"],
+                    "expected 'sunset' or 'sunrise' at '[0].options.event'",
+                )
+            ],
+            id="options",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

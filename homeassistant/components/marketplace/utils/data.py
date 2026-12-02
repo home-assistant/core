@@ -24,7 +24,11 @@ from .backup import backed_up_paths
 from .identity import one_stored_entry_per_name
 from .logger import LOGGER
 from .path import is_safe
-from .storage import async_load_from_storage, async_save_to_storage
+from .storage import (
+    async_load_from_storage,
+    async_save_to_storage,
+    corrupt_copy_of_missing_file,
+)
 
 if TYPE_CHECKING:
     from ..base import MarketplaceManager
@@ -45,6 +49,7 @@ EXPORTED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     ("hide", False),
     ("integration_categories", []),
     ("last_updated", 0),
+    ("manifest_name", None),
     ("stargazers_count", 0),
     ("topics", []),
 )
@@ -60,7 +65,6 @@ EXPORTED_INSTALLED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     ("installed", False),
     ("last_commit", None),
     ("last_version", None),
-    ("manifest_name", None),
     ("open_issues", 0),
     ("prerelease", None),
     ("published_tags", []),
@@ -135,9 +139,12 @@ class MarketplaceData:
     def async_store_repository_data(self, repository: Repository) -> None:
         """Store the repository data."""
         # Copies, the data is encoded in the executor while the loop moves on
-        data: dict[str, Any] = {
-            "repository_manifest": dict(repository.repository_manifest.manifest)
-        }
+        manifest = dict(repository.repository_manifest.manifest)
+        if not repository.data.installed:
+            manifest.pop("name", None)
+            if (name := repository.repository_manifest.name) is not None:
+                manifest["name"] = name
+        data: dict[str, Any] = {"repository_manifest": manifest}
 
         for key, default in (
             EXPORTED_INSTALLED_REPOSITORY_DATA
@@ -151,6 +158,14 @@ class MarketplaceData:
             data["version_installed"] = repository.data.installed_version
         if repository.data.last_fetched:
             data["last_fetched"] = repository.data.last_fetched.timestamp()
+        # Kept for a start without the catalog, the next catalog fetch decides
+        if self.marketplace.repositories.is_default(repository.data.id):
+            data["default"] = True
+            # What an install without the GitHub API needs, installed ones have it
+            if not repository.data.installed:
+                for key in ("last_version", "last_commit"):
+                    if (value := getattr(repository.data, key)) is not None:
+                        data[key] = value
 
         self.content[repository.data.id] = data
 
@@ -170,6 +185,19 @@ class MarketplaceData:
 
         if data is None:
             return {}
+        # A corrupt file is renamed by the storage helper and loads as nothing,
+        # just like a missing one on a first setup. Taken as a first setup, the
+        # next save would make the empty state permanent.
+        if not data and (
+            corrupt_copy := await self.marketplace.hass.async_add_executor_job(
+                corrupt_copy_of_missing_file, path
+            )
+        ):
+            self._log_unreadable(
+                f"{path} could not be parsed and was moved to {corrupt_copy};"
+                " remove that copy to start without the stored data"
+            )
+            return None
         if not isinstance(data, dict):
             self._log_unreadable(f"{path} does not hold an object")
             return None
@@ -447,3 +475,6 @@ class MarketplaceData:
         # Every removal checks it is safe again, resolving here would block
         if repository.localpath is not None:
             repository.content.path.local = repository.localpath
+
+        if repository_data.get("default") is True:
+            self.marketplace.repositories.mark_default(repository)

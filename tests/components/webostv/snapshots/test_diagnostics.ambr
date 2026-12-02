@@ -75,6 +75,7 @@
         'muted': False,
         'power_state': dict({
         }),
+        'screen_state_reported': None,
         'sound_output': 'speaker',
         'volume': 37,
         'volume_status': dict({

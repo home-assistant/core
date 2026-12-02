@@ -5,7 +5,6 @@ from collections.abc import Awaitable, Callable
 import copy
 from datetime import timedelta
 import json
-import logging
 from pathlib import Path
 import re
 from typing import Any
@@ -1725,6 +1724,40 @@ async def test_rapid_reconfigure(
     assert events[2].data["new_state"].attributes["friendly_name"] == "Wine"
 
 
+async def test_discovery_update_unsubscribes_removed_topics(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test topics removed by a discovery update are unsubscribed."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/cover/bla/config",
+        '{ "name": "test", "command_topic": "command-topic",'
+        ' "state_topic": "state-topic", "json_attributes_topic": "attr-topic" }',
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "state-topic", "open")
+    state = hass.states.get("cover.test")
+    assert state is not None
+    assert state.state == "open"
+
+    # Only the attributes subscription remains after the update
+    async_fire_mqtt_message(
+        hass,
+        "homeassistant/cover/bla/config",
+        '{ "name": "test", "command_topic": "command-topic",'
+        ' "json_attributes_topic": "attr-topic" }',
+    )
+    await hass.async_block_till_done()
+
+    async_fire_mqtt_message(hass, "state-topic", "closed")
+    async_fire_mqtt_message(hass, "attr-topic", '{ "val": "100" }')
+    state = hass.states.get("cover.test")
+    assert state is not None
+    assert state.state == "open"
+    assert state.attributes["val"] == "100"
+
+
 async def test_discovery_update_queued_until_initial_state(
     hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
 ) -> None:
@@ -2622,8 +2655,11 @@ ABBREVIATIONS_WHITE_LIST = [
     "CONF_WS_HEADERS",
     "CONF_WILL_MESSAGE",
     "CONF_CERTIFICATE",
+    "CONF_CERTIFICATE_FILE",
     "CONF_CLIENT_KEY",
+    "CONF_CLIENT_KEY_FILE",
     "CONF_CLIENT_CERT",
+    "CONF_CLIENT_CERT_FILE",
     "CONF_TLS_INSECURE",
 ]
 
@@ -2851,13 +2887,10 @@ async def test_mqtt_discovery_flow_starts_once(
         assert mqtt_data_flow_calls[0].payload == "initial message"
 
         # Test we can ignore updates if they are the same
-        with caplog.at_level(logging.DEBUG):
-            async_fire_mqtt_message(
-                hass, "comp/discovery/bla/config1", "initial message"
-            )
-            await hass.async_block_till_done(wait_background_tasks=True)
-            assert "Ignoring already processed discovery message" in caplog.text
-            assert len(mqtt_data_flow_calls) == 1
+        async_fire_mqtt_message(hass, "comp/discovery/bla/config1", "initial message")
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert "Ignoring already processed discovery message" in caplog.text
+        assert len(mqtt_data_flow_calls) == 1
 
         # Test we can apply updates
         async_fire_mqtt_message(hass, "comp/discovery/bla/config1", "update message")

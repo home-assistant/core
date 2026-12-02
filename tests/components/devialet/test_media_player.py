@@ -47,6 +47,7 @@ from homeassistant.const import (
     SERVICE_VOLUME_SET,
     SERVICE_VOLUME_UP,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -129,8 +130,8 @@ async def test_media_player_playing(
     assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "1 (Remastered)"
     assert state.attributes[ATTR_MEDIA_TITLE] == "Hey Jude - Remastered 2015"
     assert state.attributes[ATTR_ENTITY_PICTURE] is not None
-    assert state.attributes[ATTR_MEDIA_DURATION] == 425653
-    assert state.attributes[ATTR_MEDIA_POSITION] == 123102
+    assert state.attributes[ATTR_MEDIA_DURATION] == 425.653
+    assert state.attributes[ATTR_MEDIA_POSITION] == 123.102
     assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] is not None
     assert state.attributes[ATTR_SUPPORTED_FEATURES] is not None
     assert state.attributes[ATTR_INPUT_SOURCE] is not None
@@ -273,7 +274,7 @@ async def test_media_player_services(
 
     assert entry.state is ConfigEntryState.LOADED
 
-    target = {ATTR_ENTITY_ID: hass.states.get(f"{MP_DOMAIN}.{NAME}").entity_id}
+    target = {TargetKey.ENTITY_ID: hass.states.get(f"{MP_DOMAIN}.{NAME}").entity_id}
 
     for i, (service, urls) in enumerate(SERVICE_TO_URL.items()):
         for url in urls:

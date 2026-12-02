@@ -130,8 +130,6 @@ class QbusMultiColor(QbusEntity, LightEntity):
 
         super().__init__(mqtt_output)
 
-        self._attr_supported_features |= LightEntityFeature.TRANSITION
-
         preset_movie: dict = mqtt_output.properties.get(
             MultiColorStateProperty.PRESET_MOVIE, {}
         )

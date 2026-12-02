@@ -11,11 +11,14 @@ from fritzconnection.core.exceptions import (
     FritzConnectionException,
     FritzSecurityError,
 )
+from fritzconnection.lib.fritzhosts import FritzHosts
 from fritzconnection.lib.fritzstatus import FritzStatus
 from fritzconnection.lib.fritztools import ArgumentNamespace
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.fritz.const import (
     CONF_FEATURE_DEVICE_TRACKING,
     CONF_OLD_DISCOVERY,
@@ -47,6 +50,7 @@ from .conftest import FritzConnectionMock, FritzServiceMock
 from .const import (
     MOCK_HOST_FRITZBOX,
     MOCK_HOST_PRINTER,
+    MOCK_MESH_MASTER_MAC,
     MOCK_SERIAL_NUMBER,
     MOCK_STATUS_DEVICE_INFO_DATA,
     MOCK_USER_DATA,
@@ -153,31 +157,6 @@ async def test_clear_connection_cache(
     fc_class_mock.return_value.clear_cache()
 
     assert "Cleared FritzConnection call action cache" in caplog.text
-
-
-async def test_no_connection(
-    hass: HomeAssistant,
-    caplog: pytest.LogCaptureFixture,
-    fc_class_mock,
-    fh_class_mock,
-    fs_class_mock,
-) -> None:
-    """Test no connection established."""
-
-    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
-    entry.add_to_hass(hass)
-
-    with patch(
-        "homeassistant.components.fritz.coordinator.FritzConnectionCached",
-        return_value=None,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-        assert (
-            f"Unable to establish a connection with {MOCK_USER_DATA[CONF_HOST]}"
-            in caplog.text
-        )
 
 
 async def test_no_software_version(
@@ -703,6 +682,62 @@ async def test_async_trigger_cleanup(
     assert entity_registry.async_get("switch.printer_internet_access")
 
 
+async def test_async_trigger_cleanup_removes_tracked_device_entities(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    snapshot: SnapshotAssertion,
+    fc_class_mock,
+    fh_class_mock,
+    fs_class_mock,
+) -> None:
+    """Test cleanup removes all entities of a dropped host and keeps box entities."""
+    fh_class_mock.get_hosts_attributes.return_value = [
+        MOCK_HOST_PRINTER,
+        MOCK_HOST_FRITZBOX,
+    ]
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+
+    printer_device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:00:11:22"), entry.entry_id
+    )
+    assert printer_device
+    printer_entries = er.async_entries_for_device(
+        entity_registry, printer_device.id, include_disabled_entities=True
+    )
+    assert sorted(e.unique_id for e in printer_entries) == snapshot
+
+    box_entity_ids = {
+        e.entity_id
+        for e in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    } - {e.entity_id for e in printer_entries}
+
+    # The box never tracks itself, so a tracker for its own MAC is stale
+    entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        f"{MOCK_MESH_MASTER_MAC}_tracker",
+        config_entry=entry,
+    )
+
+    fh_class_mock.get_hosts_attributes.return_value = [MOCK_HOST_FRITZBOX]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_registry.async_get(printer_device.id) is None
+    assert {
+        e.entity_id
+        for e in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    } == box_entity_ids
+
+
 async def test_async_trigger_cleanup_preserves_fritz_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -737,6 +772,71 @@ async def test_async_trigger_cleanup_preserves_fritz_device(
     )
     assert fritz_device_after is not None
     assert fritz_device_after.id == fritz_device.id
+
+
+@pytest.mark.usefixtures("fc_class_mock", "fs_class_mock")
+async def test_hosts_not_fetched_without_mesh_topology_access(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    fh_class_mock: type[FritzHosts],
+) -> None:
+    """Test hosts are never fetched when the device has no access to the mesh topology."""
+    fh_class_mock.get_mesh_topology.side_effect = FritzActionError(
+        "Error 404: Device has no access to topology information."
+    )
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.async_entity_ids("device_tracker") == []
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The topology is retried on every update, but hosts are never fetched
+    fh_class_mock.get_hosts_attributes.assert_not_called()
+    assert fh_class_mock.get_mesh_topology.call_count == 2
+    assert hass.states.async_entity_ids("device_tracker") == []
+
+
+@pytest.mark.usefixtures("fc_class_mock", "fs_class_mock")
+async def test_cleanup_keeps_clients_on_mesh_topology_error(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    fh_class_mock: type[FritzHosts],
+) -> None:
+    """Test a failing mesh topology fetch does not remove tracked clients."""
+    fh_class_mock.get_hosts_attributes.return_value = [
+        MOCK_HOST_PRINTER,
+        MOCK_HOST_FRITZBOX,
+    ]
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entity_registry.async_get("device_tracker.printer")
+    assert hass.states.get("switch.printer_internet_access")
+
+    fh_class_mock.get_mesh_topology.side_effect = FritzActionError(
+        "Error 500: Device has no access to topology information."
+    )
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:00:11:22"), entry.entry_id
+    )
+    assert entity_registry.async_get("device_tracker.printer")
+    assert entity_registry.async_get("switch.printer_internet_access")
+    assert hass.states.get("switch.printer_internet_access")
 
 
 async def test_old_discovery_does_not_self_reference_box(

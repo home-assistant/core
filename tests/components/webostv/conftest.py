@@ -1,7 +1,7 @@
 """Common fixtures and objects for the LG webOS TV integration tests."""
 
 from collections.abc import Generator
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiowebostv import WebOsTvInfo, WebOsTvState
 import pytest
@@ -17,6 +17,23 @@ from .const import (
     MOCK_INPUTS,
     TV_MODEL,
 )
+
+
+@pytest.fixture(autouse=True)
+def ssdp_scanner_mock() -> Generator[MagicMock]:
+    """Mock the SSDP scanner."""
+    with patch("homeassistant.components.ssdp.Scanner", autospec=True) as mock_scanner:
+        mock_scanner.return_value.async_register_callback.return_value = Mock(
+            return_value=None
+        )
+        yield mock_scanner.return_value
+
+
+@pytest.fixture(autouse=True)
+def ssdp_server_mock() -> Generator[None]:
+    """Mock the SSDP server."""
+    with patch("homeassistant.components.ssdp.Server", autospec=True):
+        yield
 
 
 @pytest.fixture
@@ -64,6 +81,7 @@ def client_fixture():
             media_state=[{"playState": ""}],
         )
 
+        client.screen_state_assumed = False
         client.is_registered = Mock(return_value=True)
         client.is_connected = Mock(return_value=True)
 
