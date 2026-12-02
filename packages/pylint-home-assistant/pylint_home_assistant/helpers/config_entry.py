@@ -29,8 +29,15 @@ def typed_config_entries(integration_dir: Path) -> tuple[str, ...]:
     names: set[str] = set()
     for source in integration_dir.rglob("*.py"):
         try:
-            module = astroid.parse(source.read_text())
-        except astroid.exceptions.AstroidSyntaxError, OSError:
+            text = source.read_text()
+        except OSError:
+            continue
+        # Most files don't define an alias, and parsing them is slow
+        if "ConfigEntry[" not in text:
+            continue
+        try:
+            module = astroid.parse(text)
+        except astroid.exceptions.AstroidSyntaxError:
             continue
         for node in module.body:
             match node:
