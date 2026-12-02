@@ -152,7 +152,7 @@ async def test_lifaair_fan_unknown_mode(hass: HomeAssistant) -> None:
     mock_api = device.get_mock_api()
     mock_api.get_state.return_value = {
         "fan_mode": blk.lifaair.FanMode.UNKNOWN,
-        "fan_speed": 60,
+        "fan_speed": 61,
         "purifier_online": True,
     }
 
@@ -266,12 +266,12 @@ async def test_lifaair_fan_set_percentage(hass: HomeAssistant) -> None:
     fan_mode = blk.lifaair.FanMode
     mock_api.get_state.return_value = {
         "fan_mode": fan_mode.AUTO,
-        "fan_speed": 60,
+        "fan_speed": 61,
         "purifier_online": True,
     }
     mock_api.set_fan_speed.return_value = {
         "fan_mode": fan_mode.MANUAL,
-        "fan_speed": 60,
+        "fan_speed": 61,
         "purifier_online": True,
     }
 

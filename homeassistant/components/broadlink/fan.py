@@ -10,6 +10,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.percentage import (
+    percentage_to_ranged_value,
+    ranged_value_to_percentage,
+)
 
 from .const import BROADLINK_DATA, DOMAINS_AND_TYPES
 from .device import BroadlinkDevice
@@ -31,7 +35,7 @@ async def async_setup_entry(
 class BroadlinkLifaAirPurifierFan(BroadlinkEntity, FanEntity):
     """Representation of the LIFAair purifier fan."""
 
-    _MAX_FAN_SPEED = 121
+    _SPEED_RANGE = (1, 121)  # 0 is off
 
     _attr_has_entity_name = True
     _attr_name = None
@@ -51,20 +55,11 @@ class BroadlinkLifaAirPurifierFan(BroadlinkEntity, FanEntity):
             lifaair.FanMode.ANTI_ALLERGY,
         )
     ]
-    _attr_speed_count = 100
 
     def __init__(self, device: BroadlinkDevice) -> None:
         """Initialize the LIFAair fan entity."""
         super().__init__(device)
         self._attr_unique_id = device.unique_id
-
-    @staticmethod
-    def _fan_percentage_to_speed(percentage: int) -> int:
-        return round(BroadlinkLifaAirPurifierFan._MAX_FAN_SPEED * percentage / 100)
-
-    @staticmethod
-    def _fan_speed_to_percentage(fan_speed: int) -> int:
-        return round(100 * fan_speed / BroadlinkLifaAirPurifierFan._MAX_FAN_SPEED)
 
     @staticmethod
     def _fan_mode_to_name(fan_mode: lifaair.FanMode) -> str:
@@ -88,7 +83,9 @@ class BroadlinkLifaAirPurifierFan(BroadlinkEntity, FanEntity):
         fan_mode = data["fan_mode"]
         fan_speed = data["fan_speed"]
         percentage = (
-            self._fan_speed_to_percentage(fan_speed) if fan_speed is not None else None
+            ranged_value_to_percentage(self._SPEED_RANGE, fan_speed)
+            if fan_speed is not None
+            else None
         )
         if fan_mode is None or fan_mode == lifaair.FanMode.OFF:
             self._attr_preset_mode = None
@@ -122,7 +119,7 @@ class BroadlinkLifaAirPurifierFan(BroadlinkEntity, FanEntity):
             await self.async_turn_off()
             return
         await self._async_turn_on_if_needed()
-        fan_speed = self._fan_percentage_to_speed(percentage)
+        fan_speed = round(percentage_to_ranged_value(self._SPEED_RANGE, percentage))
         await self._async_request(self._device.api.set_fan_speed, fan_speed)
 
     @override
