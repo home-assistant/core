@@ -2257,6 +2257,53 @@ async def test_poll_deadline_is_inside_tick_deadline(
     assert submitted[0] - dt_util.utcnow() == REQUEST_TIMEOUT - timedelta(seconds=2)
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_new_router_interface_is_discovered_on_next_poll(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an interface added to the router is discovered on the next poll."""
+    _mock, ubus = mock_ubus_by_host
+    router = ubus[MOCK_HOST]
+    router.get_hostapd.return_value = {"hostapd.wlan0": {}}
+    router.get_hostapd_clients.return_value = {
+        "clients": {MAC_PHONE: {"authorized": True}}
+    }
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    phone_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert phone_id is not None
+
+    # The router gains a second interface, with the laptop on it.
+    router.get_hostapd.return_value = {"hostapd.wlan0": {}, "hostapd.wlan1": {}}
+
+    def clients(interface: str) -> dict:
+        if interface == "hostapd.wlan1":
+            return {"clients": {MAC_LAPTOP: {"authorized": True}}}
+        return {"clients": {MAC_PHONE: {"authorized": True}}}
+
+    router.get_hostapd_clients.side_effect = clients
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The interface list was re-read, so the laptop is now tracked.
+    laptop_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert laptop_id is not None
+    state = hass.states.get(laptop_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+
+
 async def test_unload_entry(
     hass: HomeAssistant,
     mock_ubus: MagicMock,

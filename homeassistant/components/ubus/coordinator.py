@@ -182,7 +182,6 @@ class _UbusHost:
             timeout=REQUEST_TIMEOUT.total_seconds(),
         )
         self._poll_deadline: datetime | None = None
-        self.hostapd: list[str] = []
         self.leasefile: str | None = None
         self.mac2name: dict[str, str] | None = None
         self.unnamed: set[str] = set()
@@ -310,13 +309,14 @@ class _UbusHost:
         ones.
         """
         try:
-            if not self.hostapd:
-                self._adjust_ubus_timeout_to_deadline()
-                if not (hostapd := self.ubus.get_hostapd()):
-                    raise UpdateFailed(f"No hostapd data from ubus at {self.host}")
-                self.hostapd = list(hostapd)
+            # The interface list is re-read on every poll, as the
+            # router's wireless configuration can change without the
+            # subentry's, and a cached list would miss new interfaces.
+            self._adjust_ubus_timeout_to_deadline()
+            if not (hostapd := self.ubus.get_hostapd()):
+                raise UpdateFailed(f"No hostapd data from ubus at {self.host}")
             clients: list[dict] = []
-            for interface in self.hostapd:
+            for interface in hostapd:
                 self._adjust_ubus_timeout_to_deadline()
                 if result := self.ubus.get_hostapd_clients(interface):
                     observed_at = dt_util.utcnow()
