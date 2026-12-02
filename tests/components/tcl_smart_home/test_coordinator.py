@@ -144,7 +144,10 @@ async def test_remove_stale_and_unsupported_policy(
     )
     remove_stale_devices(hass, mock_loaded_entry, {TEST_DEVICE_ID})
     assert (
-        device_registry.async_get_device_by_identifier((DOMAIN, "stale-device")) is None
+        device_registry.async_get_device_by_identifier(
+            mock_loaded_entry.entry_id, (DOMAIN, "stale-device")
+        )
+        is None
     )
 
     # Device without a reviewed model should notify unsupported.
