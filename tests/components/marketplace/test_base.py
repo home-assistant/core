@@ -243,6 +243,48 @@ async def test_catalog_integration_categories(
     assert repository.data.integration_categories == expected
 
 
+@pytest.mark.parametrize(
+    ("connectivity", "expected"),
+    [
+        pytest.param(["zigbee", "cloud"], ["zigbee", "cloud"], id="connectivity"),
+        pytest.param(None, [], id="removed"),
+        pytest.param("zigbee", [], id="not-a-list"),
+        pytest.param([1], [], id="not-strings"),
+    ],
+)
+@pytest.mark.parametrize("newer", [True, False], ids=["newer", "same-entry"])
+async def test_catalog_integration_connectivity(
+    marketplace: MarketplaceManager,
+    connectivity: Any,
+    expected: list[str],
+    newer: bool,
+) -> None:
+    """Test the catalog sets the connectivity of an integration.
+
+    A broken value only loses it. It does not wait for a newer entry: storage
+    from before it existed has none.
+    """
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.connectivity = ["bluetooth"]
+
+    entry = {
+        "domain": repository.data.domain,
+        "full_name": repository.data.full_name,
+        "last_fetched": repository.data.last_fetched.timestamp() + int(newer),
+        "manifest": {},
+        "manifest_name": "Example",
+    }
+    if connectivity is not None:
+        entry["connectivity"] = connectivity
+    feed = {repository.data.id: entry}
+    with patch.object(marketplace.data_client, "async_get_category", return_value=feed):
+        await marketplace.async_get_category_repositories_from_catalog(
+            RepositoryCategory.INTEGRATION
+        )
+
+    assert repository.data.connectivity == expected
+
+
 OTHER_INTEGRATION_FEED = {
     "99": {
         "full_name": "owner/other-integration",

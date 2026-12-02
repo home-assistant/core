@@ -127,6 +127,8 @@ Every check has a code following the
 | `R7404` | [`home-assistant-tests-registry-fixtures`](#r7404-home-assistant-tests-registry-fixtures) | Use the registry fixture instead of calling `<registry>.async_get(hass)` directly in tests |
 | `R7405` | [`home-assistant-tests-user-flow-no-data`](#r7405-home-assistant-tests-user-flow-no-data) | User config flow init in tests must not pass `data` |
 | `R7406` | [`home-assistant-tests-snapshot-enable-entities`](#r7406-home-assistant-tests-snapshot-enable-entities) | Use the `entity_registry_enabled_by_default` fixture instead of enabling entities before `snapshot_platform` |
+| `R7407` | [`home-assistant-tests-redundant-caplog-level`](#r7407-home-assistant-tests-redundant-caplog-level) | Do not set the root `caplog` level to DEBUG, the fixture already does |
+| `R7408` | [`home-assistant-redundant-entity-init`](#r7408-home-assistant-redundant-entity-init) | Entity `__init__` only forwards its arguments to `super().__init__` |
 | `W7401` | [`home-assistant-deprecated-import`](#w7401-home-assistant-deprecated-import) | Import uses a deprecated path |
 | `W7402` | [`home-assistant-async-callback-decorator`](#w7402-home-assistant-async-callback-decorator) | Coroutine should not be decorated with `@callback` |
 | `W7403` | [`home-assistant-pytest-fixture-decorator`](#w7403-home-assistant-pytest-fixture-decorator) | Pytest fixture has invalid scope or autouse config |
@@ -372,8 +374,7 @@ event loop, where it must not do blocking I/O:
 ```python
 class MyEntity(CoordinatorEntity[MyCoordinator]):
     @callback
-    def _handle_coordinator_update(self) -> None:
-        ...
+    def _handle_coordinator_update(self) -> None: ...
 ```
 
 
@@ -463,8 +464,7 @@ it for the `config_entry` class annotation and `__init__` argument, so
 class MyCoordinator(DataUpdateCoordinator[MyData]):
     config_entry: MyConfigEntry
 
-    def __init__(self, hass: HomeAssistant, config_entry: MyConfigEntry) -> None:
-        ...
+    def __init__(self, hass: HomeAssistant, config_entry: MyConfigEntry) -> None: ...
 ```
 
 When the alias lives in `__init__.py`, import it in the coordinator under
@@ -839,9 +839,7 @@ cause and finish the flow, so the test proves the flow recovers:
 assert result["errors"] == {"base": "cannot_connect"}
 
 mock_client.connect.side_effect = None
-result = await hass.config_entries.flow.async_configure(
-    result["flow_id"], USER_INPUT
-)
+result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
 assert result["type"] is FlowResultType.CREATE_ENTRY
 ```
 
@@ -1053,6 +1051,62 @@ literal defaults `None`, `True`, and `False` are checked; other default
 values are not flagged.
 
 
+## `home_assistant_redundant_entity_init` checker
+
+Detects entity constructors whose whole body is a `super().__init__()` call
+that forwards every parameter through unchanged. Deleting the override leaves
+the inherited constructor in place, with identical runtime behaviour.
+
+Pylint's own `useless-parent-delegation` (`W0246`) already covers overrides
+that repeat the parent's signature verbatim, but it bails out as soon as the
+annotations differ. Narrowing the annotations is precisely what these
+constructors do -- `EntityDescription` becomes a platform-specific
+description, a base coordinator type becomes the integration's own -- so
+`W0246` never fires on them.
+
+### `R7408`: `home-assistant-redundant-entity-init`
+
+The `__init__` of a class inheriting from `Entity` does nothing but pass its
+own parameters to `super().__init__()`. Remove the method:
+
+```python
+class AriaQVmcSensor(AriaQVmcEntity, SensorEntity):
+    # `__init__` is redundant, the base class already takes these three
+    def __init__(
+        self,
+        coordinator: AriaQCoordinator,
+        vmc: FlowItVMCMachine,
+        entity_description: AriaQVmcSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, vmc, entity_description)
+```
+
+A parameter counts as forwarded when it reaches the parent under its own
+name, either positionally in declaration order or as `name=name`; `*args`
+and `**kwargs` must be forwarded as such. Anything else -- a reordering, a
+renamed keyword, a transformed value, an extra or a missing argument, or any
+further statement in the body -- means the constructor does work of its own
+and is not flagged.
+
+Removing the override must leave existing call sites working. The checker
+finds the `__init__` the class would inherit, which is the one
+`super().__init__` already calls, and compares the signatures. Positional
+parameters must line up by index. A parameter that callers can pass by
+keyword, or that the override forwards by keyword, must keep its name and
+stay keyword-capable in the parent. Keyword-only parameters only need to
+exist in the parent. Extra parameters in the parent are fine.
+
+The checker skips these cases:
+
+- A constructor with **default values**, because the parent's defaults may differ.
+- A **decorated** `__init__`, because the decorator can give the override a purpose.
+- A **decorated inherited** `__init__`, such as an `@abstractmethod` constructor.
+- A constructor in a **decorated class**, such as a `@dataclass`, which makes its own `__init__`.
+- An **overloaded** `__init__`.
+- A class whose `super().__init__` call a **subclass in the same module** sends to another `__init__`.
+
+
 ## `home_assistant_redundant_translation_key` checker
 
 Detects entity descriptions and entity classes whose `translation_key` only
@@ -1198,10 +1252,10 @@ such as `CONF_USERNAME`. Integrations that need a constant can use a dedicated
 
 ```python
 # Bad
-description_placeholders={CONF_USERNAME: entry.data[CONF_USERNAME]}
+description_placeholders = {CONF_USERNAME: entry.data[CONF_USERNAME]}
 
 # Good
-description_placeholders={"username": entry.data[CONF_USERNAME]}
+description_placeholders = {"username": entry.data[CONF_USERNAME]}
 
 # Bad
 self.context["title_placeholders"] = {CONF_HOST: discovery_info.host}
@@ -1368,9 +1422,7 @@ async def test_all_entities(
             entry.entity_id, disabled_by=None
         )
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await snapshot_platform(
-        hass, entity_registry, snapshot, mock_config_entry.entry_id
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 ```
 
 Use the fixture instead:
@@ -1384,15 +1436,61 @@ async def test_all_entities(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     await setup_integration(hass, mock_config_entry)
-    await snapshot_platform(
-        hass, entity_registry, snapshot, mock_config_entry.entry_id
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 ```
 
 Calls in nested helpers defined inside the test are checked too. Tests
 that enable an entity without calling `snapshot_platform` (for example,
 to test what happens when a user enables it) are not flagged. The checker
 is scoped to test modules.
+
+
+## `home_assistant_tests_redundant_caplog_level` checker
+
+Detects tests that set the root `caplog` level to DEBUG. The `caplog`
+fixture of `pytest_homeassistant` already calls
+`caplog.set_level(logging.DEBUG)`, so every test that uses `caplog` captures
+all log records at DEBUG and above.
+
+### `R7407`: `home-assistant-tests-redundant-caplog-level`
+
+A `caplog.set_level(...)` or `caplog.at_level(...)` call sets the level to
+DEBUG without a `logger` argument. The level is recognized as
+`logging.DEBUG`, `DEBUG` imported from `logging`, or the string `"DEBUG"`:
+
+```python
+async def test_something(hass: HomeAssistant, caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.DEBUG)  # <-- flagged
+    with caplog.at_level(logging.DEBUG):  # <-- flagged
+        ...
+```
+
+Calls with a `logger` argument, or with unpacked arguments, are not
+flagged, as some code sets the level of its own loggers. Other levels, like
+INFO or WARNING, raise the level and are not checked either.
+`caplog.at_level` is only checked when it is used directly in a `with`
+statement, as only then is the block it applies to visible.
+Only tests, fixtures and functions nested in them are checked. A helper
+function starts at whatever level its caller left, which is not visible.
+
+Both methods also set the level of the shared capture handler, even with a
+`logger`, and set the root logger level and undo `logging.disable`. A DEBUG
+call is not flagged when the level may be different at that point. A
+persistent change to another level is a `caplog.set_level`, a
+`caplog.at_level` that is not used directly in a `with` statement, a
+`setLevel` on a logger that may be the root logger, or `logging.disable`,
+however it is imported. The level may be different when the DEBUG call:
+
+* follows a persistent change in the same function,
+* is inside a `with caplog.at_level(...)` block with another level,
+* is in a loop whose body makes a persistent change,
+* is in a function nested in one that sets another level, or
+* is a `with caplog.at_level(logging.DEBUG)` block whose body makes a
+  persistent change, which the block undoes on exit.
+
+The checker cannot see what a fixture does to the level. Use a disable
+comment when a fixture raises it. The checker is scoped to test modules.
+
 
 ## `home_assistant_test_determinism` checker
 

@@ -2747,6 +2747,62 @@ async def test_area_influences_entity_id(
     )
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="The registry strips only the user-set device name from legacy names",
+)
+async def test_legacy_entity_added_to_user_renamed_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a legacy entity added to a user-renamed device gets one device name."""
+    config_entry = MockConfigEntry(entry_id="super-mock-id")
+    config_entry.add_to_hass(hass)
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "abcd")},
+        identifiers={("hue", "1234")},
+        name="Kitchen Plug",
+    )
+    device_registry.async_update_device(device.id, name_by_user="Espresso")
+
+    async def async_setup_entry(
+        hass: HomeAssistant,
+        config_entry: ConfigEntry,
+        async_add_entities: AddConfigEntryEntitiesCallback,
+    ) -> None:
+        """Mock setup entry method."""
+        async_add_entities(
+            [
+                MockEntity(
+                    unique_id="frequency",
+                    device_info={
+                        "identifiers": {("hue", "1234")},
+                        "connections": {(dr.CONNECTION_NETWORK_MAC, "abcd")},
+                        "name": "Kitchen Plug",
+                    },
+                    has_entity_name=False,
+                    name="Kitchen Plug Frequency",
+                ),
+            ],
+        )
+
+    platform = MockPlatform(async_setup_entry=async_setup_entry)
+    entity_platform = MockEntityPlatform(
+        hass, platform_name=config_entry.domain, platform=platform
+    )
+
+    assert await entity_platform.async_setup_entry(config_entry)
+    await hass.async_block_till_done()
+
+    states = hass.states.async_all()
+    assert [(state.entity_id, state.name) for state in states] == [
+        ("test_domain.espresso_frequency", "Espresso Frequency")
+    ]
+
+
 @pytest.mark.parametrize(
     ("language", "has_entity_name", "expected_entity_id"),
     [
@@ -3357,3 +3413,21 @@ async def test_device_info_parent_device_id_routing(
         )
         is None
     )
+
+
+async def test_reset_cancels_polling_timer_without_entities(
+    hass: HomeAssistant,
+) -> None:
+    """Test reset stops polling when every entity was removed beforehand."""
+    platform = MockEntityPlatform(hass)
+    entity = MockEntity(name="test", should_poll=True)
+    await platform.async_add_entities([entity])
+    assert platform._async_polling_timer is not None
+
+    await entity.async_remove()
+    assert not platform.entities
+    assert platform._async_polling_timer is not None
+
+    await platform.async_reset()
+
+    assert platform._async_polling_timer is None

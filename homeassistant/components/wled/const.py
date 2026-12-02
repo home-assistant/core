@@ -21,9 +21,11 @@ CONF_WARM_WHITE_KELVIN = "warm_white_kelvin"
 CONF_COLD_WHITE_KELVIN = "cold_white_kelvin"
 
 # Attributes
+ATTR_BRIGHTNESS = "brightness"
 ATTR_CCT = "cct"
 ATTR_COLOR_PRIMARY = "color_primary"
 ATTR_DURATION = "duration"
+ATTR_EFFECT = "effect"
 ATTR_FADE = "fade"
 ATTR_INTENSITY = "intensity"
 ATTR_ON = "on"
@@ -31,6 +33,7 @@ ATTR_SEGMENT_ID = "segment_id"
 ATTR_SOFTWARE_VERSION = "sw_version"
 ATTR_SPEED = "speed"
 ATTR_TARGET_BRIGHTNESS = "target_brightness"
+ATTR_TRANSITION = "transition"
 ATTR_UDP_PORT = "udp_port"
 
 # Static values
