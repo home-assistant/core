@@ -2188,6 +2188,58 @@ async def test_sticky_preset_names_survive_reload(
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_preset_added_while_offline_does_not_steal_restored_name(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """A lower-handle preset added while Home Assistant was stopped can't collide with a restored name.
+
+    The cold-start naming pass that runs before the restored assignments are
+    applied sees this preset for the first time, alongside the one the
+    previous session already named "sleep", and would hand it that same
+    plain name on its own merit (lowest handle). The restore must replace
+    that guess rather than add to it, or both presets end up named "sleep".
+    """
+    night = _preset(b"\x10", 3, "Night")
+    await _set_presets(hass, matter_client, matter_node, [night])
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert "sleep" in state.attributes["preset_modes"]
+
+    # Added directly on the node mock, with no subscription callback fired,
+    # so the entity only sees it on its next cold start, as if it had been
+    # added while Home Assistant was stopped.
+    nap = _preset(b"\x05", 3, "Nap")
+    set_node_attribute(
+        matter_node, 1, THERMOSTAT_CLUSTER_ID, PRESETS_ATTRIBUTE_ID, [nap, night]
+    )
+
+    entry = hass.config_entries.async_entries("matter")[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"].count("sleep") == 1
+    assert "sleep (Nap)" in state.attributes["preset_modes"]
+
+    await hass.services.async_call(
+        "climate",
+        "set_preset_mode",
+        {ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID, ATTR_PRESET_MODE: "sleep"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.Thermostat.Commands.SetActivePresetRequest(
+            presetHandle=b"\x10"
+        ),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 async def test_user_defined_preset_named_like_scenario_without_collision(
     hass: HomeAssistant,
     matter_client: MagicMock,

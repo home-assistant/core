@@ -421,14 +421,20 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         """Re-apply a previous session's handle-to-name preset assignments.
 
         Runs after this entity's own cold-start naming pass (`__init__` calls
-        `_update_from_device()` before `async_added_to_hass`), so a restored
-        assignment only changes a handle still present with the same identity;
-        any other handle keeps the name that cold-start pass already gave it.
+        `_update_from_device()` before `async_added_to_hass`), whose guesses
+        this replaces outright rather than layers onto: a handle added while
+        Home Assistant was stopped has no restored entry, so if that guess
+        were kept, a lower-handle addition could claim the same plain name
+        the restored data is about to hand back to its previous owner. The
+        following `_update_presets()` call then names that handle fresh,
+        around the restored assignments.
         """
         restored_identities: dict[str, Any] | None = data.get("preset_identities")
         restored_names: dict[str, str] | None = data.get("preset_names")
         if not restored_identities or not restored_names:
             return
+        self._preset_identity_by_handle = {}
+        self._preset_name_by_handle = {}
         for handle_hex, name in restored_names.items():
             if (identity := restored_identities.get(handle_hex)) is None:
                 continue
