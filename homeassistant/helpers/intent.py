@@ -512,7 +512,21 @@ def _filter_by_features(
     A tuple lists alternative feature masks. A candidate matches if it supports
     every feature in at least one mask.
     """
-    feature_sets = (features,) if isinstance(features, int) else features
+    if isinstance(features, int):
+        for candidate in candidates:
+            if candidate.entity is not None and (
+                candidate.entity.supported_features & features == features
+            ):
+                yield candidate
+                continue
+
+            state_features = candidate.state.attributes.get(
+                EntityStateAttribute.SUPPORTED_FEATURES, 0
+            )
+            if state_features & features == features:
+                yield candidate
+        return
+
     for candidate in candidates:
         state_features = candidate.state.attributes.get(
             EntityStateAttribute.SUPPORTED_FEATURES, 0
@@ -521,7 +535,7 @@ def _filter_by_features(
         if any(
             supported_features & mask == mask
             for supported_features in (entity_features, state_features)
-            for mask in feature_sets
+            for mask in features
         ):
             yield candidate
 
