@@ -235,9 +235,11 @@ class Light(HomeAccessory):
         if self.adaptive_lighting:
             self.adaptive_lighting.start()
             self.adaptive_lighting.schedule_restore()
-        elif self.aid is not None:
+        elif self.aid is not None and not self.config.get(CONF_ADAPTIVE_LIGHTING):
             # Adaptive lighting is off for this entity: drop the persisted
             # transition so re-enabling cannot resurrect an old schedule.
+            # An enabled option that lost its capability check (e.g. the
+            # entity reports no colour modes yet) keeps the schedule.
             accessory_state = self.driver.accessory_state(self.aid)
             if STATE_KEY in accessory_state:
                 del accessory_state[STATE_KEY]

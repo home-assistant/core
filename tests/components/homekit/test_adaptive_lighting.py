@@ -570,6 +570,39 @@ async def test_disabling_adaptive_lighting_drops_the_stored_schedule(
     assert re_enabled.adaptive_lighting.transition is None
 
 
+async def test_missing_capability_at_boot_keeps_the_stored_schedule(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """An enabled option without colour capability must not drop the schedule."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+    # The entity reports no colour modes yet, so the option cannot arm the
+    # controller, but the stored schedule must survive until it can.
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.BRIGHTNESS
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    await hass.async_block_till_done()
+    degraded = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(degraded)
+    degraded.run()
+    await hass.async_block_till_done()
+
+    assert degraded.adaptive_lighting is None
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+
 async def test_stopping_the_accessory_cancels_the_updates(
     hass: HomeAssistant, hk_driver
 ) -> None:
