@@ -4,6 +4,8 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
 from homeassistant.components.tcl_smart_home.const import (
     CONF_ACCESS_TOKEN,
     CONF_COUNTRY_CODE,
@@ -12,7 +14,6 @@ from homeassistant.components.tcl_smart_home.const import (
     DOMAIN,
 )
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant.common import MockConfigEntry
 
 TEST_DEVICE_ID = "tcl-device-1"
 TEST_PRODUCT_KEY = "1112010010N"

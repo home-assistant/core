@@ -2,19 +2,18 @@
 
 from unittest.mock import AsyncMock
 
+from pytest_homeassistant.common import MockConfigEntry
+
 from homeassistant.components.climate import (
     ATTR_TEMPERATURE,
+    DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.components.climate import (
-    DOMAIN as CLIMATE_DOMAIN,
-)
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant.common import MockConfigEntry
 
 
 async def test_climate_state_and_services(
