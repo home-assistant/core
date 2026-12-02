@@ -1,7 +1,7 @@
 """Helpers for template integration."""
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 import logging
 from typing import Any
 
@@ -261,6 +261,17 @@ async def async_setup_template_platform(
         )
 
 
+def migrate_entry_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return config entry options of an older version in the current format."""
+    migrated = dict(options)
+    # The "advanced_options" section was renamed to "additional_options"
+    if (additional := migrated.pop("advanced_options", None)) is not None:
+        migrated[CONF_ADDITIONAL_OPTIONS] = additional
+    # Options in UI sections are stored flat
+    migrated |= migrated.pop(CONF_ADDITIONAL_OPTIONS, {})
+    return migrated
+
+
 async def async_setup_template_entry(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
@@ -273,9 +284,6 @@ async def async_setup_template_entry(
     """Setup the Template from a config entry."""
     options = dict(config_entry.options)
     options.pop("template_type")
-
-    if additional_options := options.pop(CONF_ADDITIONAL_OPTIONS, None):
-        options = {**options, **additional_options}
 
     if replace_value_template and CONF_VALUE_TEMPLATE in options:
         options[CONF_STATE] = options.pop(CONF_VALUE_TEMPLATE)
