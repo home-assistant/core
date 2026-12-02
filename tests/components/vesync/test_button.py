@@ -18,9 +18,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.vesync.const import DOMAIN
+from homeassistant.components.vesync.fryer import cook_recipe
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 
@@ -332,3 +333,83 @@ async def test_dual_fryer_button_press(
         )
 
     method_mock.assert_called_once_with(chamber)
+
+
+@pytest.mark.parametrize(
+    ("device_name", "device_class", "entity_id", "chamber"),
+    [
+        (
+            "CS158-AF Air Fryer Standby",
+            FRYER_CLASS,
+            "button.cs158_af_air_fryer_standby_send_to_fryer",
+            1,
+        ),
+        (
+            "Dual Air Fryer",
+            DUAL_FRYER_CLASS,
+            "button.dual_air_fryer_basket_2_send_to_fryer",
+            2,
+        ),
+    ],
+)
+async def test_fryer_send_cook(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    device_name: str,
+    device_class: str,
+    entity_id: str,
+    chamber: int,
+) -> None:
+    """Test sending the selected cook waits for the start button on the fryer."""
+    mock_devices_response(aioclient_mock, device_name)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = config_entry.runtime_data
+    fryer = coordinator.manager.devices.air_fryers[0]
+    settings = coordinator.fryer_cook_settings(fryer, chamber)
+
+    with (
+        patch(f"{device_class}.set_mode_from_recipe", return_value=True) as send_mock,
+        patch(UPDATE_ALL_DEVICES),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+
+    send_mock.assert_called_once_with(
+        cook_recipe(fryer, settings), chamber=chamber, ready_start=True
+    )
+    recipe = send_mock.call_args.args[0]
+    assert recipe.target_temp == settings.temperature
+    assert recipe.cook_time == settings.cook_time
+
+
+async def test_fryer_send_cook_busy(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a cook is not sent to a basket that is already cooking."""
+    mock_devices_response(aioclient_mock, FRYER)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(f"{FRYER_CLASS}.set_mode_from_recipe") as send_mock,
+        pytest.raises(ServiceValidationError, match="already cooking"),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.cs158_af_air_fryer_cooking_send_to_fryer"},
+            blocking=True,
+        )
+
+    send_mock.assert_not_called()

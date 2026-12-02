@@ -3,6 +3,7 @@
 from collections.abc import Awaitable
 from typing import override
 
+from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import ConnectionStatus
 from pyvesync.utils.errors import VeSyncError
@@ -74,3 +75,26 @@ class VeSyncBaseEntity[T: VeSyncBaseDevice](CoordinatorEntity[VeSyncDataCoordina
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="command_failed_no_response"
         )
+
+
+class VeSyncFryerBasketEntity(VeSyncBaseEntity[VeSyncFryer]):
+    """Base class for an air fryer entity that acts on one basket."""
+
+    def __init__(
+        self,
+        device: VeSyncFryer,
+        coordinator: VeSyncDataCoordinator,
+        key: str,
+        translation_key: str | None,
+        chamber: int,
+    ) -> None:
+        """Initialize the entity for one basket."""
+        super().__init__(device, coordinator)
+        self._chamber = chamber
+        self._attr_unique_id = f"{super().unique_id}-{key}"
+        self._attr_translation_key = translation_key
+        if device.is_dual_chamber:
+            self._attr_translation_key = f"{translation_key}_basket"
+            self._attr_translation_placeholders = {"basket": str(chamber)}
+        if chamber == 2:
+            self._attr_unique_id += "-chamber_2"

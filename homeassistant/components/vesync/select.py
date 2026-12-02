@@ -6,6 +6,7 @@ import logging
 from typing import Any, override
 
 from pyvesync.base_devices import VeSyncBaseDevice
+from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.const import PurifierAutoPreference
 from pyvesync.device_container import DeviceContainer
 
@@ -16,7 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .common import is_humidifier, is_outlet, is_purifier, rgetattr
+from .common import is_air_fryer, is_humidifier, is_outlet, is_purifier, rgetattr
 from .const import (
     DOMAIN,
     HUMIDIFIER_NIGHT_LIGHT_LEVEL_BRIGHT,
@@ -32,7 +33,8 @@ from .const import (
     VS_DISCOVERY,
 )
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
-from .entity import VeSyncBaseEntity
+from .entity import VeSyncBaseEntity, VeSyncFryerBasketEntity
+from .fryer import fryer_chambers, mode_settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -200,12 +202,19 @@ def _setup_entities(
 ) -> None:
     """Add select entities."""
 
-    async_add_entities(
+    entities: list[SelectEntity] = [
         VeSyncSelectEntity(dev, description, coordinator)
         for dev in devices
         for description in SELECT_DESCRIPTIONS
         if description.exists_fn(dev)
+    ]
+    entities.extend(
+        VeSyncFryerCookModeSelectEntity(dev, coordinator, chamber)
+        for dev in devices
+        if is_air_fryer(dev) and dev.cook_modes
+        for chamber in fryer_chambers(dev)
     )
+    async_add_entities(entities)
 
 
 class VeSyncSelectEntity(VeSyncBaseEntity[VeSyncBaseDevice], SelectEntity):
@@ -237,3 +246,32 @@ class VeSyncSelectEntity(VeSyncBaseEntity[VeSyncBaseDevice], SelectEntity):
             self.entity_description.select_option_fn(self.device, option)
         )
         self.async_write_ha_state()
+
+
+class VeSyncFryerCookModeSelectEntity(SelectEntity, VeSyncFryerBasketEntity):
+    """Cooking mode to send to one basket of an air fryer."""
+
+    def __init__(
+        self,
+        device: VeSyncFryer,
+        coordinator: VeSyncDataCoordinator,
+        chamber: int,
+    ) -> None:
+        """Initialize the select."""
+        super().__init__(device, coordinator, "cook_mode", "cook_mode", chamber)
+        self._attr_options = [str(mode) for mode in device.cook_modes]
+
+    @property
+    @override
+    def current_option(self) -> str:
+        """Return the selected cooking mode."""
+        return self.coordinator.fryer_cook_settings(
+            self.device, self._chamber
+        ).cook_mode
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Select a cooking mode with its default temperature and time."""
+        self.coordinator.set_fryer_cook_settings(
+            self.device, self._chamber, mode_settings(self.device, option)
+        )
