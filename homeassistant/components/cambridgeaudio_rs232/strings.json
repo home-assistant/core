@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": {
+          "device": "[%key:common::config_flow::data::port%]"
+        },
+        "data_description": {
+          "device": "The serial port or ESPHome serial proxy connected to the receiver."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+    }
+  },
+  "entity": {
+    "media_player": {
+      "receiver": {
+        "state_attributes": {
+          "source": {
+            "state": {
+              "tuner": "Tuner",
+              "dvd": "DVD",
+              "video1": "Video 1",
+              "video2": "Video 2",
+              "video3": "Video 3",
+              "rec1": "Rec 1",
+              "aux": "Aux",
+              "cd": "CD",
+              "rec2": "Rec 2",
+              "direct_7_1": "7.1 Direct In"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Error connecting to Cambridge Audio receiver at {port}"
+    },
+    "invalid_source": {
+      "message": "{source} is not a valid input source"
+    }
+  }
+}

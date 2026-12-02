@@ -1,0 +1,14 @@
+{
+  "domain": "cambridgeaudio_rs232",
+  "name": "Cambridge Audio RS-232",
+  "categories": ["media_entertainment.speakers_audio"],
+  "codeowners": ["@ferarias"],
+  "config_flow": true,
+  "connectivity": ["serial"],
+  "dependencies": ["usb"],
+  "documentation": "https://www.home-assistant.io/integrations/cambridgeaudio_rs232",
+  "integration_type": "hub",
+  "iot_class": "assumed_state",
+  "quality_scale": "bronze",
+  "requirements": ["cambridgeaudio-rs232==0.1.0"]
+}
