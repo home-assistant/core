@@ -744,7 +744,11 @@ async def test_streaming_several_tool_call_deltas_in_one_chunk(
         )
         yield _chunk(_tool_call_delta(1, '{"param1": "call2'))
         yield _chunk(
-            deltas(_tool_call_delta(1, '"'), _tool_call_delta(1, "}")),
+            deltas(
+                _tool_call_delta(1, '"'),
+                ChoiceDelta(tool_calls=[ChoiceDeltaToolCall(index=1)]),
+                _tool_call_delta(1, "}"),
+            ),
             finish_reason="tool_calls",
         )
 
