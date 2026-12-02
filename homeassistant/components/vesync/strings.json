@@ -81,6 +81,12 @@
       "send_cook_basket": {
         "name": "Basket {basket} send to fryer"
       },
+      "start_cook": {
+        "name": "Start cooking"
+      },
+      "start_cook_basket": {
+        "name": "Basket {basket} start cooking"
+      },
       "stop_cooking": {
         "name": "Stop cooking"
       },

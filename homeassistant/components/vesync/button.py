@@ -107,8 +107,11 @@ async def async_setup_entry(
                 )
                 if dev.cook_modes:
                     entities.extend(
-                        VeSyncFryerSendCookButtonEntity(dev, coordinator, chamber)
+                        VeSyncFryerCookButtonEntity(
+                            dev, coordinator, chamber, ready_start=ready_start
+                        )
                         for chamber in chambers
+                        for ready_start in (True, False)
                     )
         async_add_entities(entities)
 
@@ -170,17 +173,23 @@ class VeSyncFryerButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
         await self.coordinator.async_request_refresh()
 
 
-class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
-    """Send the selected cook to one basket; it starts on the fryer."""
+class VeSyncFryerCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
+    """Send the selected cook to one basket, or start it right away."""
 
     def __init__(
         self,
         device: VeSyncFryer,
         coordinator: VeSyncDataCoordinator,
         chamber: int,
+        *,
+        ready_start: bool,
     ) -> None:
         """Initialize the button."""
-        super().__init__(device, coordinator, "send_cook", "send_cook", chamber)
+        key = "send_cook" if ready_start else "start_cook"
+        super().__init__(device, coordinator, key, key, chamber)
+        self._ready_start = ready_start
+        # Starting from afar heats the fryer with no one at it; opt in only
+        self._attr_entity_registry_enabled_default = ready_start
 
     @override
     async def async_press(self) -> None:
@@ -214,7 +223,7 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
             self.device.set_mode_from_recipe(
                 cook_recipe(self.device, settings),
                 chamber=self._chamber,
-                ready_start=True,
+                ready_start=self._ready_start,
             )
         )
         await self.coordinator.async_request_refresh()
