@@ -665,7 +665,7 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
             return
         if hvac_mode != HVACMode.OFF or not self._device.supports_on_off:
             self._restore_controller_mode(mode, hvac_mode)
-        # a mode that is not writable doesn't replace the stored last hvac mode
+        # a mode turn_on can't use doesn't replace the stored last hvac mode
         self._set_last_hvac_mode(mode, hvac_mode)
 
         # the preset_mode state attribute only exists when operation modes are writable
@@ -677,13 +677,21 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
         )
         if (
             operation_mode is not None
-            and operation_mode in mode.operation_modes
-            # binary operation mode addresses without standby address report standby
-            # as all zero, which xknx ignores - the restored preset would never update
+            and operation_mode in mode.gather_operation_modes(only_writable=False)
+            # binary operation mode addresses report standby as all zero, which xknx
+            # ignores - without other standby feedback the preset would never update
             and (
-                mode.remote_value_operation_mode.initialized
-                or mode.remote_value_controller_status.initialized
+                mode.remote_value_operation_mode.readable
+                or mode.remote_value_controller_status.readable
                 or mode.remote_value_operation_mode_standby.initialized
+                or not any(
+                    remote_value.initialized
+                    for remote_value in (
+                        mode.remote_value_operation_mode_comfort,
+                        mode.remote_value_operation_mode_economy,
+                        mode.remote_value_operation_mode_protection,
+                    )
+                )
             )
         ):
             mode.operation_mode = operation_mode

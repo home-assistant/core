@@ -808,8 +808,8 @@ async def test_climate_restore_unsupported_modes(
 ) -> None:
     """Test restoring modes not writable by the current configuration.
 
-    The controller mode is shown like a value received from the bus, but not
-    used for turn_on. The preset mode is only restored if it is writable.
+    Controller and preset mode are shown like values received from the bus. The
+    controller mode is not used for turn_on.
     """
     mock_restore_cache(
         hass,
@@ -829,7 +829,7 @@ async def test_climate_restore_unsupported_modes(
             }
         }
     )
-    knx.assert_state("climate.test", HVACMode.COOL, preset_mode="standby")
+    knx.assert_state("climate.test", HVACMode.COOL, preset_mode="economy")
 
     await knx.assert_read("1/2/3")
     await knx.assert_read("1/2/5")
@@ -983,11 +983,11 @@ async def test_climate_restore_preset_mode(
     ("extra_config", "restored_preset", "responses"),
     [
         # standby is reported as all zero, which can't update a restored preset
-        ({}, "standby", [("1/2/6", False), ("1/2/7", False), ("1/2/8", False)]),
+        ({}, "standby", [("1/2/6", False), ("1/2/7", False)]),
         (
-            {ClimateSchema.CONF_OPERATION_MODE_STANDBY_ADDRESS: "1/2/9"},
+            {ClimateSchema.CONF_OPERATION_MODE_STANDBY_ADDRESS: "1/2/8"},
             "comfort",
-            [("1/2/6", False), ("1/2/7", False), ("1/2/8", False), ("1/2/9", True)],
+            [("1/2/6", False), ("1/2/7", False), ("1/2/8", True)],
         ),
         (
             {ClimateSchema.CONF_CONTROLLER_STATUS_STATE_ADDRESS: "1/2/10"},
@@ -996,8 +996,22 @@ async def test_climate_restore_preset_mode(
                 ("1/2/10", (0x22,)),  # standby, heat
                 ("1/2/6", False),
                 ("1/2/7", False),
-                ("1/2/8", False),
             ],
+        ),
+        (
+            {ClimateSchema.CONF_OPERATION_MODE_STATE_ADDRESS: "1/2/11"},
+            "comfort",
+            [
+                ("1/2/11", (0x02,)),  # standby
+                ("1/2/6", False),
+                ("1/2/7", False),
+            ],
+        ),
+        # a write-only operation mode address doesn't report standby
+        (
+            {ClimateSchema.CONF_OPERATION_MODE_ADDRESS: "1/2/11"},
+            "standby",
+            [("1/2/6", False), ("1/2/7", False)],
         ),
     ],
 )
@@ -1022,7 +1036,6 @@ async def test_climate_restore_preset_mode_binary(
                 ClimateSchema.CONF_TARGET_TEMPERATURE_STATE_ADDRESS: "1/2/5",
                 ClimateSchema.CONF_OPERATION_MODE_COMFORT_ADDRESS: "1/2/6",
                 ClimateSchema.CONF_OPERATION_MODE_NIGHT_ADDRESS: "1/2/7",
-                ClimateSchema.CONF_OPERATION_MODE_FROST_PROTECTION_ADDRESS: "1/2/8",
             }
             | extra_config
         }
