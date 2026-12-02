@@ -71,7 +71,7 @@ async def test_climate_commands_and_receiver_sync(
         blocking=True,
     )
 
-    last_sent = mock_infrared_emitter_entity.sent_commands[-1]
+    last_sent = mock_infrared_emitter_entity.send_command_calls[-1]
     decoded = WhirlpoolWlpCommand.from_raw_timings(last_sent.get_raw_timings())
     assert decoded is not None
     assert decoded.state.power is True
@@ -81,8 +81,12 @@ async def test_climate_commands_and_receiver_sync(
     assert decoded.state.swing_v is WhirlpoolWlpSwingV.SWING
     assert decoded.state.turbo is True
 
-    mock_infrared_receiver_entity.simulate_signal(
-        WhirlpoolWlpCommand(power=False, mode=None, temperature=24).get_raw_timings()
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(
+            timings=WhirlpoolWlpCommand(
+                power=False, mode=None, temperature=24
+            ).get_raw_timings()
+        )
     )
     await hass.async_block_till_done()
     state = hass.states.get(_CLIMATE_ENTITY_ID)
