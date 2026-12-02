@@ -1110,12 +1110,20 @@ async def test_rpc_reconnect_error_after_ota_reboot_completed(
     assert RECONNECT_ERROR in caplog.text
 
 
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(DeviceConnectionError, id="device_connection_error"),
+        pytest.param(RpcCallError(-109, "shutting down"), id="rpc_call_error"),
+    ],
+)
 async def test_rpc_error_running_connected_events(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_rpc_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    exc: Exception,
 ) -> None:
     """Test RPC error while running connected events."""
     entity_id = "switch.test_name_test_switch_0"
@@ -1123,7 +1131,7 @@ async def test_rpc_error_running_connected_events(
     monkeypatch.setitem(mock_rpc_device.status["sys"], "relay_in_thermostat", False)
     with patch(
         "homeassistant.components.shelly.coordinator.async_ensure_ble_enabled",
-        side_effect=DeviceConnectionError,
+        side_effect=exc,
     ):
         await init_integration(
             hass, 2, options={CONF_BLE_SCANNER_MODE: BLEScannerMode.ACTIVE}
