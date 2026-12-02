@@ -418,7 +418,7 @@ async def test_setup_retry_after_onboarding_does_not_enable_auto_update(
         assert OPTION_CORE_AUTO_UPDATE not in entry.options
 
         supervisor_root_info.side_effect = None
-        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
