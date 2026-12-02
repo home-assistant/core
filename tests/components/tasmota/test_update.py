@@ -32,12 +32,7 @@ from homeassistant.components.tasmota.const import (
     DOMAIN,
 )
 from homeassistant.components.tasmota.coordinator import RETRY_AFTER_UPDATE_FAILURE
-from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_URL,
-    DATA_COMPONENT,
-)
+from homeassistant.components.update import DATA_COMPONENT, UpdateEntityStateAttribute
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -148,11 +143,14 @@ async def test_device_update_entity(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == INSTALLED_VERSION
+    )
     assert state.attributes[
-        ATTR_LATEST_VERSION
+        UpdateEntityStateAttribute.LATEST_VERSION
     ] == mock_github_latest_release.removeprefix("v")
-    assert state.attributes[ATTR_RELEASE_URL]
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
     assert state.state == expected_update_state
 
     update_entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
@@ -197,8 +195,11 @@ async def test_device_update_entity_rediscovered(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
-    assert state.attributes[ATTR_LATEST_VERSION] == NEWER_VERSION
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == INSTALLED_VERSION
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == NEWER_VERSION
 
 
 @pytest.fixture
@@ -267,9 +268,12 @@ async def test_device_update_entity_github_failure(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
-    assert state.attributes[ATTR_LATEST_VERSION] == NEWER_VERSION
-    assert state.attributes[ATTR_RELEASE_URL] == (
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == INSTALLED_VERSION
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == NEWER_VERSION
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] == (
         f"https://github.com/arendst/Tasmota/releases/tag/v{NEWER_VERSION}"
     )
 
@@ -296,7 +300,10 @@ async def test_device_update_entity_refreshes_on_firmware_change(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == INSTALLED_VERSION
+    )
 
     # Device reports a newer firmware version over MQTT
     updated_config = copy.deepcopy(config)
@@ -306,7 +313,9 @@ async def test_device_update_entity_refreshes_on_firmware_change(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] == NEWER_VERSION
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == NEWER_VERSION
+    )
     assert state.state == STATE_OFF
 
 
@@ -356,8 +365,11 @@ async def test_setup_not_blocked_by_slow_github_refresh(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_INSTALLED_VERSION] == INSTALLED_VERSION
-    assert state.attributes[ATTR_LATEST_VERSION] == NEWER_VERSION
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == INSTALLED_VERSION
+    )
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == NEWER_VERSION
 
 
 @pytest.mark.parametrize(
