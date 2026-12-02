@@ -75,7 +75,7 @@ class WaviotCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         try:
             return await self.account.async_get_statuses(self.devices)
         except (WaviotSessionExpiredError, WaviotAuthError) as err:
-            raise UpdateFailed(
+            raise ConfigEntryError(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from err
         except (aiohttp.ClientError, TimeoutError) as err:

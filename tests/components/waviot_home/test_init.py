@@ -82,7 +82,7 @@ async def test_tokens_are_persisted(
         (
             "async_get_statuses",
             WaviotSessionExpiredError(),
-            ConfigEntryState.SETUP_RETRY,
+            ConfigEntryState.SETUP_ERROR,
         ),
     ],
 )

@@ -3,7 +3,7 @@
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-from aiowaviot_home import WaviotApiError
+from aiowaviot_home import WaviotApiError, WaviotSessionExpiredError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -76,4 +76,23 @@ async def test_update_failure_makes_entities_unavailable(
     assert (
         hass.states.get("sensor.electricity_meter_1001_energy").state
         == STATE_UNAVAILABLE
+    )
+
+
+async def test_rejected_session_makes_entities_unavailable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_account: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a rejected session after setup makes all entities unavailable."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_account.async_get_statuses.side_effect = WaviotSessionExpiredError
+    freezer.tick(UPDATE_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.electricity_meter_1001_energy").state == (
+        STATE_UNAVAILABLE
     )
