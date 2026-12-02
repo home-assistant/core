@@ -109,6 +109,7 @@ async def test_pack_that_stops_answering(
     freezer: FrozenDateTimeFactory,
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A pack that stops answering goes unavailable alone, then comes back."""
     await setup_integration(hass, mock_config_entry)
@@ -116,6 +117,10 @@ async def test_pack_that_stops_answering(
     pack = mock_modbus_connection.for_unit(43)
     pack.fail_requests(ModbusTimeoutError("timed out"))
     await _tick(hass, freezer)
+    await _tick(hass, freezer)
+
+    # Logged once, however many polls the pack misses.
+    assert caplog.text.count("Battery pack at unit 43 is unavailable") == 1
 
     state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
@@ -126,10 +131,12 @@ async def test_pack_that_stops_answering(
 
     pack.fail_requests(None)
     await _tick(hass, freezer)
+    await _tick(hass, freezer)
 
     state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
     assert state.state == "79"
+    assert caplog.text.count("Battery pack at unit 43 is back online") == 1
 
 
 @pytest.mark.parametrize(

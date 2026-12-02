@@ -43,6 +43,7 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Each expansion pack's values, by unit ID, for the packs that answered
         # the last poll.
         self.pack_values: dict[int, dict[str, Any]] = {}
+        self._unavailable_packs: set[int] = set()
         super().__init__(
             hass,
             _LOGGER,
@@ -92,10 +93,15 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 await pack.async_update_with_single_retry()
             except ModbusError as err:
-                _LOGGER.debug(
-                    "Battery pack at unit %s did not answer: %s", unit_id, err
-                )
+                if unit_id not in self._unavailable_packs:
+                    _LOGGER.info(
+                        "Battery pack at unit %s is unavailable: %s", unit_id, err
+                    )
+                    self._unavailable_packs.add(unit_id)
                 continue
+            if unit_id in self._unavailable_packs:
+                _LOGGER.info("Battery pack at unit %s is back online", unit_id)
+                self._unavailable_packs.discard(unit_id)
             pack_values[unit_id] = pack.values
         self.pack_values = pack_values
 
