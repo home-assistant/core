@@ -17,6 +17,7 @@ from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon 
 from homeassistant.components.thread import async_add_dataset, async_get_dataset
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_CHANNEL, DOMAIN, EPHEMERAL_KEY_LIFETIME_MS
 from .util import (
@@ -230,7 +231,7 @@ async def websocket_create_ephemeral_key(
 ) -> None:
     """Create an ephemeral key for sharing the Thread network credentials."""
     try:
-        ephemeral_key, port = await data.activate_ephemeral_key(
+        ephemeral_key, port, expires = await data.activate_ephemeral_key(
             EPHEMERAL_KEY_LIFETIME_MS
         )
     except EphemeralKeyNotSupported:
@@ -257,7 +258,8 @@ async def websocket_create_ephemeral_key(
         msg["id"],
         {
             "ephemeral_key": ephemeral_key,
-            "lifetime": EPHEMERAL_KEY_LIFETIME_MS // 1000,
+            # The router may have started the lifetime well before it responded
+            "lifetime": int((expires - dt_util.utcnow()).total_seconds()),
             "port": port,
         },
     )

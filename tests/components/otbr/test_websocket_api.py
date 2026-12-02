@@ -933,7 +933,7 @@ EPHEMERAL_KEY_COMMANDS = [
 ]
 
 
-@pytest.mark.usefixtures("otbr_config_entry_multipan")
+@pytest.mark.usefixtures("otbr_config_entry_multipan", "freezer")
 async def test_create_ephemeral_key(
     aioclient_mock: AiohttpClientMocker,
     websocket_client: MockHAClientWebSocket,
@@ -1464,7 +1464,7 @@ async def test_ephemeral_key_lifetime_counts_from_request(
                 "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
             }
         )
-        assert (await websocket_client.receive_json())["success"]
+        created = await websocket_client.receive_json()
         # Past the lifetime counted from the request, not from the response
         freezer.tick(timedelta(minutes=5) - timedelta(seconds=5))
         await websocket_client.send_json_auto_id(
@@ -1476,6 +1476,8 @@ async def test_ephemeral_key_lifetime_counts_from_request(
         )
         msg = await websocket_client.receive_json()
 
+    # The dialog counts down from what is left of the key's lifetime
+    assert created["result"]["lifetime"] == 290
     assert msg["success"]
     # Another controller may own the router's active key by now
     assert not any(call[0] == "DELETE" for call in aioclient_mock.mock_calls)

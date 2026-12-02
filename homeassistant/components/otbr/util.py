@@ -192,8 +192,8 @@ class OTBRData:
         return True
 
     @_handle_otbr_error
-    async def activate_ephemeral_key(self, lifetime: int) -> tuple[str, int]:
-        """Activate ephemeral key mode, returning the passcode and its UDP port.
+    async def activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, datetime]:
+        """Activate ephemeral key mode, returning the passcode, port and expiry.
 
         The lifetime is in milliseconds, as the OpenThread border agent API
         takes it.
@@ -204,7 +204,7 @@ class OTBRData:
             except python_otbr_api.EphemeralKeyNotSupportedError as exc:
                 raise EphemeralKeyNotSupported from exc
 
-    async def _activate_ephemeral_key(self, lifetime: int) -> tuple[str, int]:
+    async def _activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, datetime]:
         """Activate ephemeral key mode while holding the lock."""
         if self.unloading:
             raise HomeAssistantError("OTBR entry is unloading")
@@ -240,7 +240,7 @@ class OTBRData:
             raise
         self.active_ephemeral_key = activation.tap
         self.active_ephemeral_key_expires = expires
-        return activation.tap, activation.port
+        return activation.tap, activation.port, expires
 
     @_handle_otbr_error
     async def deactivate_ephemeral_key(
