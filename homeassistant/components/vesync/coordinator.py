@@ -1,5 +1,6 @@
 """Class to manage VeSync data updates."""
 
+import asyncio
 from datetime import timedelta
 import logging
 import time
@@ -32,29 +33,32 @@ async def async_add_new_devices(
     hass: HomeAssistant, config_entry: VesyncConfigEntry
 ) -> None:
     """Fetch the device list from the account and add devices that are new."""
-    manager = config_entry.runtime_data.manager
-    known_devices = list(manager.devices)
-    new_devices: list[VeSyncBaseDevice] = []
-    try:
-        await manager.get_devices()
-        new_devices = [
-            device for device in manager.devices if device not in known_devices
-        ]
-        update_error: VeSyncError | None = None
-        for device in new_devices:
-            try:
-                await device.update()
-            except VeSyncError as err:
-                if update_error is None:
-                    update_error = err
-        if update_error is not None:
-            raise update_error
-    finally:
-        # Devices get_devices added count as known on the next call
-        if new_devices:
-            async_dispatcher_send(
-                hass, VS_DISCOVERY.format(config_entry.entry_id), new_devices
-            )
+    coordinator = config_entry.runtime_data
+    manager = coordinator.manager
+    # One check at a time, so the action and the timer never add a device twice
+    async with coordinator.device_list_lock:
+        known_devices = list(manager.devices)
+        new_devices: list[VeSyncBaseDevice] = []
+        try:
+            await manager.get_devices()
+            new_devices = [
+                device for device in manager.devices if device not in known_devices
+            ]
+            update_error: VeSyncError | None = None
+            for device in new_devices:
+                try:
+                    await device.update()
+                except VeSyncError as err:
+                    if update_error is None:
+                        update_error = err
+            if update_error is not None:
+                raise update_error
+        finally:
+            # Devices get_devices added count as known on the next call
+            if new_devices:
+                async_dispatcher_send(
+                    hass, VS_DISCOVERY.format(config_entry.entry_id), new_devices
+                )
 
 
 class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
@@ -70,6 +74,7 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         self.manager = manager
         # Firmware is checked during config entry setup
         self.firmware_update_time = time.time()
+        self.device_list_lock = asyncio.Lock()
 
         super().__init__(
             hass,

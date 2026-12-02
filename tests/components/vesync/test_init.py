@@ -20,6 +20,7 @@ from homeassistant.components.vesync.const import (
     UPDATE_INTERVAL_DEVICES,
     VS_DISCOVERY,
 )
+from homeassistant.components.vesync.coordinator import async_add_new_devices
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -377,3 +378,42 @@ async def test_pending_device_list_request_cancelled_on_unload(
 
     assert fan not in manager._dev_list["fans"]
     assert _fan_entity(entity_registry, fan) is None
+
+
+async def test_overlapping_device_checks_add_a_device_once(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the action running during a device check doesn't add a device twice."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_get_devices() -> None:
+        if fan not in manager._dev_list["fans"]:
+            started.set()
+            await release.wait()
+            manager._dev_list["fans"].append(fan)
+
+    manager.get_devices = AsyncMock(side_effect=slow_get_devices)
+
+    with patch(
+        "homeassistant.components.vesync.coordinator.async_dispatcher_send",
+        wraps=async_dispatcher_send,
+    ) as send_mock:
+        first = hass.async_create_task(async_add_new_devices(hass, config_entry))
+        await started.wait()
+        second = hass.async_create_task(async_add_new_devices(hass, config_entry))
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(first, second)
+        await hass.async_block_till_done()
+
+    assert manager.get_devices.call_count == 2
+    assert send_mock.call_count == 1
+    assert _fan_entity(entity_registry, fan)
