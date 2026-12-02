@@ -26,6 +26,7 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     HVACMode,
 )
+from homeassistant.components.infrared import InfraredReceivedSignal
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
 
