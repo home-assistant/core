@@ -98,10 +98,12 @@ async def test_get_info(
 
 
 @pytest.mark.parametrize(
-    ("ephemeral_key_probe_status", "ephemeral_key_supported"),
+    ("ephemeral_key_probe_status", "ephemeral_key_supported", "probes_sent"),
     [
-        pytest.param(HTTPStatus.OK, True, id="supported"),
-        pytest.param(HTTPStatus.NOT_FOUND, False, id="not_supported"),
+        pytest.param(HTTPStatus.OK, True, 1, id="supported"),
+        pytest.param(HTTPStatus.NOT_FOUND, False, 1, id="not_supported"),
+        # A transient failure must not hide the feature until the entry reloads
+        pytest.param(HTTPStatus.INTERNAL_SERVER_ERROR, False, 2, id="probe_error"),
     ],
 )
 async def test_get_info_probes_ephemeral_key_support(
@@ -110,6 +112,7 @@ async def test_get_info_probes_ephemeral_key_support(
     otbr_config_entry_multipan: str,
     websocket_client: MockHAClientWebSocket,
     ephemeral_key_supported: bool,
+    probes_sent: int,
 ) -> None:
     """Test otbr/info probes for ephemeral key support while it is unknown."""
     entry = hass.config_entries.async_get_entry(otbr_config_entry_multipan)
@@ -142,9 +145,9 @@ async def test_get_info_probes_ephemeral_key_support(
     result = msg["result"][TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex()]
     assert result["ephemeral_key_supported"] is ephemeral_key_supported
     assert msg2["result"] == msg["result"]
-    # Probed once, then remembered
+    # Probed until the router gave a definite answer, which is then remembered
     assert len([call for call in aioclient_mock.mock_calls if call[0] == "GET"]) == (
-        probes + 1
+        probes + probes_sent
     )
 
 
@@ -1156,6 +1159,48 @@ async def test_unload_revokes_ephemeral_key_being_created(
     assert msg["success"]
     assert [call[0] for call in aioclient_mock.mock_calls[-2:]] == ["POST", "DELETE"]
     assert otbrdata.active_ephemeral_key is None
+
+
+async def test_create_ephemeral_key_rejected_once_unloading(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    otbr_config_entry_multipan: str,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """Test a key requested before unloading started is not created after it."""
+    aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
+    aioclient_mock.post(
+        f"{BASE_URL}/node/ba-epskc/key", json={"tap": "700855744", "port": 49154}
+    )
+    looking_up = asyncio.Event()
+    release = asyncio.Event()
+
+    async def get_extended_address() -> bytes:
+        # The request found the loaded entry before it gets here
+        looking_up.set()
+        await release.wait()
+        return TEST_BORDER_AGENT_EXTENDED_ADDRESS
+
+    calls_before = len(aioclient_mock.mock_calls)
+
+    with patch(
+        "python_otbr_api.OTBR.get_extended_address", side_effect=get_extended_address
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/create_ephemeral_key",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+            }
+        )
+        await looking_up.wait()
+        assert await hass.config_entries.async_unload(otbr_config_entry_multipan)
+        release.set()
+        msg = await websocket_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "create_ephemeral_key_failed"
+    # A key created now could no longer be revoked by anything
+    assert aioclient_mock.mock_calls[calls_before:] == []
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
