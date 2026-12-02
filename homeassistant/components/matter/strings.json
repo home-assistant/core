@@ -186,7 +186,7 @@
     },
     "button": {
       "calibrate_valve": {
-        "name": "Calibrate valve"
+        "name": "Calibrate"
       },
       "cancel_boost": {
         "name": "Cancel boost"
@@ -806,7 +806,7 @@
         }
       },
       "valve_calibration_status": {
-        "name": "Valve calibration status",
+        "name": "Calibration status",
         "state": {
           "calibrated": "Calibrated",
           "in_progress": "In progress",
