@@ -19,7 +19,11 @@ import probatio
 
 from homeassistant import data_entry_flow
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.llm import ToolResult, substitute_translation_placeholders
+from homeassistant.helpers.llm import (
+    SHORT_ID_MIN_LENGTH,
+    ToolResult,
+    substitute_translation_placeholders,
+)
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 
@@ -89,7 +93,6 @@ def format_result(
     when provided, are merged beneath the step's own `description_placeholders`.
     `fallback_title` and `fallback_abort_description` are used when the
     corresponding keys are absent from `translations`.
-    `next_flow_type` and `next_flow_id` are expanded from `next_flow` if present.
     """
     flow_type = result["type"]
     step_placeholders: Mapping[str, Any] | None = result.get("description_placeholders")
@@ -185,10 +188,19 @@ def format_result(
         if abort_text := substitute_translation_placeholders(abort_msg, placeholders):
             formatted["description"] = abort_text
 
-    if not TYPE_CHECKING and "next_flow" in result:
-        next_flow_type, next_flow_id = result["next_flow"]
-        formatted["next_flow_id"] = next_flow_id
-        formatted["next_flow_type"] = next_flow_type
+    if "next_flow" in result and "result" in result:
+        next_flow_type, next_flow_id = result["next_flow"]  # type: ignore[typeddict-item]
+        domain: str | None = (
+            result["result"].domain  # type: ignore[typeddict-item]
+            if next_flow_type != "repair_flow"
+            else None
+        )
+        formatted["next_flow"] = {
+            "flow_id": f"{domain}:{next_flow_id[-SHORT_ID_MIN_LENGTH:]}"
+            if domain is not None
+            else next_flow_id,
+            "type": next_flow_type,
+        }
 
     return formatted
 

@@ -128,6 +128,7 @@ def test_format_result_form_sections_and_errors() -> None:
                 "flow_id": "flow1234",
                 "handler": "test",
                 "title": "Next flow",
+                "result": MagicMock(domain="fake_integration"),
                 "next_flow": (FlowType.CONFIG_FLOW, "flow2345"),
             },
             {"component.test.flow.create_entry.default": "Created entry."},
@@ -137,10 +138,35 @@ def test_format_result_form_sections_and_errors() -> None:
                 "type": "create_entry",
                 "title": "Next flow",
                 "description": "Created entry.",
-                "next_flow_type": "config_flow",
-                "next_flow_id": "flow2345",
+                "next_flow": {
+                    "flow_id": "fake_integration:2345",
+                    "type": "config_flow",
+                },
             },
-            id="create_entry_next_flow",
+            id="create_entry_next_flow_config_flow",
+        ),
+        pytest.param(
+            {
+                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
+                "flow_id": "flow1234",
+                "handler": "test",
+                "title": "Next flow",
+                "result": MagicMock(issue_id="fake_issue"),
+                "next_flow": ("repair_flow", "flow2345"),
+            },
+            {"component.test.flow.create_entry.default": "Created entry."},
+            {},
+            {
+                "flow_id": "flow1234",
+                "type": "create_entry",
+                "title": "Next flow",
+                "description": "Created entry.",
+                "next_flow": {
+                    "flow_id": "flow2345",
+                    "type": "repair_flow",
+                },
+            },
+            id="create_entry_next_flow_repairs_flow",
         ),
         pytest.param(
             {
