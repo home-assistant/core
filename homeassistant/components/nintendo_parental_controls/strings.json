@@ -77,6 +77,9 @@
     }
   },
   "exceptions": {
+    "add_bonus_time_failed": {
+      "message": "Nintendo did not add the bonus time (status: {status})."
+    },
     "auth_expired": {
       "message": "Authentication token expired."
     },

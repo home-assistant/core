@@ -55,7 +55,7 @@ class ActionExceptionsChecker(BaseChecker):
     name = "home_assistant_action_exceptions"
     priority = -1
     msgs = {
-        "W7464": (
+        "W7466": (
             "Quality scale rule `action-exceptions` is exempt, but the `%s` "
             "platform provides entity actions "
             "(https://contributors.home-assistant.io/core/"
