@@ -40,10 +40,9 @@ _LOGGER = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = timedelta(seconds=30)
 LEASE_REREAD_INTERVAL = timedelta(minutes=10)
-# A tick's shared poll deadline, and the per-request ubus timeout: a
-# router that responds slower than this times out, and every poll in a
-# tick is awaited against the tick start plus this, so the tick itself
-# cannot run past the poll interval.
+# A poll's deadline budget, and the per-request ubus timeout: a router
+# that responds slower than this times out, and every poll is budgeted
+# against it from the moment it is handed to the executor.
 REQUEST_TIMEOUT = UPDATE_INTERVAL - timedelta(seconds=2)
 # The shared executor serves every integration, so a tick's polls are
 # capped: a router beyond the cap waits its turn in the tick's queue
@@ -92,9 +91,10 @@ class ClientView(dict[str, ClientStamp]):
 class ClientPresence(dict[str, dict[str, ClientStamp]]):
     """The merged presence: MAC -> subentry id -> stamp.
 
-    Failed routers feed no view; unpolled and lame routers keep feeding
-    their retained views, so every stamp stands within the keep-home
-    window, whatever tick its router last answered on.
+    Only the routers that answered this tick feed, each with its fresh
+    view merged with the retained sightings of earlier polls, so every
+    stamp stands within the keep-home window, whatever tick its router
+    last answered on.
     """
 
     def __init__(self, complete: bool = False) -> None:
@@ -406,9 +406,7 @@ class _UbusHostOutcome:
 
     The outcome travels between the coordinator and the tick's poll
     queue, and back: the coordinator submits its outcomes in the order
-    it wants them polled, and gets every one of them back, so the
-    state of a poll which outlived its tick is neither lost nor
-    double-pollable.
+    it wants them polled, and gets every one of them back.
     """
 
     __slots__ = ("host", "result")
@@ -438,14 +436,6 @@ class _UbusHostOutcome:
             # be deemed as unpolled.  Otherwise we run the risk of the
             # sightings from the old router be reused to mark clients as
             # not_home instead of unavailable (incorrectly).
-            if isinstance(self, _UbusHostLame):
-                # In this case, we keep this state instead of creating
-                # a new state.  This prevents the host from being polled
-                # until the future is done, counting against the concurrency
-                # budget calculated by the coordinator.
-                self.host = host
-                self.result = None
-                return self
             return self.fresh_from_host(host)
         self.host = host
         return self
@@ -469,9 +459,7 @@ class _UbusHostOutcome:
 class _UbusHostUnpolled(_UbusHostOutcome):
     """The router did not get a fresh poll on the last tick.
 
-    A poll which settled after the deadline with a result counts as
-    unpolled, its late view discarded. Preserve the last result if
-    any.
+    Preserve the last result if any.
     """
 
     __slots__ = ()
@@ -511,173 +499,71 @@ class _UbusHostFailed(_UbusHostOutcome):
         self.exception = exception
 
 
-class _UbusHostLame(_UbusHostOutcome):
-    """The router's poll still runs in the executor past its tick's deadline.
-
-    Result contains the last good poll before the router went lame.
-    """
-
-    __slots__ = ("future",)
-
-    def __init__(
-        self, host: _UbusHostOutcome, future: asyncio.Future[ClientView]
-    ) -> None:
-        super().__init__(host.host, host.result)
-        self.future = future
-
-    def delamify_if_possibly(
-        self,
-    ) -> _UbusHostLame | _UbusHostUnpolled | _UbusHostFailed:
-        # By the time this is called, it is too late to merge any
-        # successful results into the view, so we discard the view.
-        # Doing otherwise opens a gap whereby presence data points
-        # would not retrigger the recomputation of the notify
-        # deadline for signals updated.
-        # TL;DR: we don't accept even useful outcomes when outside
-        # the poll deadline — it'd be an invariant-breaking action.
-        # The settled poll's own outcome decides the router's: a late
-        # failure keeps its failure, and is deprioritized and excluded
-        # from presence with every other failure; a late success goes
-        # unpolled, as nothing is wrong with it, its poll merely
-        # finished late, and its retained view keeps feeding presence
-        # under the keep-home window.
-        if not self.future.done():
-            return self
-        if self.future.cancelled():
-            return _UbusHostFailed(self, asyncio.CancelledError())
-        if (exc := self.future.exception()) is not None:
-            return _UbusHostFailed(self, exc)
-        _LOGGER.error(
-            "Router %s is slow: its poll settled after the deadline",
-            self.host.host,
-        )
-        return _UbusHostUnpolled(self)
-
-
 # The order a tick polls its routers: the unpolled first, so a fixed
-# host order cannot starve the routers a stalled queue keeps behind
-# the cap, then the answered, the failed, and last the lame, whose
-# previous poll still holds a shared executor worker. Within a class
-# the stalest view goes first, so a capacity deficit is shared fairly
-# instead of going to the hosts that happen to sort first.
+# host order cannot starve the routers a slow wave leaves behind, then
+# the answered, and last the failed. Within a class the stalest view
+# goes first, so a capacity deficit is shared fairly instead of going
+# to the hosts that happen to sort first.
 _OUTCOME_ORDER = {
     _UbusHostUnpolled: 0,
     _UbusHostSucceeded: 1,
     _UbusHostFailed: 2,
-    _UbusHostLame: 3,
 }
 
 
 class _PollQueue:
-    """Run a tick's router polls, bounded, against the tick's deadline.
+    """Run a tick's router polls, draining until every outcome has settled.
 
     The coordinator submits its outcomes in the order it wants them
-    polled and gets every one back: a poll which settles before the
-    deadline comes back as its result or failure, a poll still
-    running at the deadline comes back as lame holding its running
-    future, and an outcome which never got a poll slot comes back as
-    it was. At most `concurrency` of the tick's own polls run at
-    once; the coordinator subtracts the still-running lame polls from
-    MAX_CONCURRENT_POLLS before submitting, so a host is never polled
-    twice in parallel, and its stale worker holds no slot of the
-    tick's.
+    polled and gets every one back: the queue fills its concurrency
+    slots from the submitted outcomes, then awaits and yields one
+    outcome per settled poll, feeding one more poll per yielded one,
+    until every outcome has gone through the loop. Each poll is
+    bounded by its own deadline, so no poll is cut short by the tick,
+    and the drain takes as long as the fleet's slowest wave.
     """
 
     def __init__(
         self,
         hass: HomeAssistant,
         outcomes: Sequence[_UbusHostOutcome],
-        deadline: float,
         concurrency: int,
     ) -> None:
         self._hass = hass
         self._queued: deque[_UbusHostOutcome] = deque(outcomes)
-        self._inflight: dict[
-            asyncio.Task[ClientView],
-            tuple[_UbusHostOutcome, asyncio.Future[ClientView]],
-        ] = {}
-        self._lame: list[_UbusHostOutcome] = []
-        self._deadline = deadline
+        self._inflight: dict[asyncio.Future[ClientView], _UbusHostOutcome] = {}
         self._concurrency = concurrency
 
-    def _feed(self) -> None:
-        """Start the next queued polls while slots are free."""
-        loop = self._hass.loop
-        while self._queued and len(self._inflight) < self._concurrency:
-            if self._deadline - loop.time() <= 0:
-                # A poll started now cannot settle before the
-                # deadline; the rest comes back as it was.
-                return
-            outcome = self._queued.popleft()
-            if isinstance(outcome, _UbusHostLame) and not outcome.future.done():
-                # The host's previous poll still runs in the executor
-                # and holds the host's session and lease state, so
-                # this tick cannot start a second one: the host goes
-                # lame again, and the worker's slot is already
-                # counted against the cap.
-                self._lame.append(outcome)
-                continue
+    def _start(self, outcome: _UbusHostOutcome) -> None:
+        """Submit one outcome's poll to the executor, bounded by its deadline."""
 
-            # Each poll budgets its blocking calls against its own
-            # deadline, two seconds inside the tick's, so a poll can
-            # settle before the tick's deadline even when it starts late.
-            deadline = dt_util.utcnow() + REQUEST_TIMEOUT - timedelta(seconds=2)
+        def _settled_poll(host: _UbusHost, deadline: datetime) -> ClientView:
+            """Fetch one router's client view, stamped per client."""
+            return host.poll(deadline)
 
-            def _settled_poll(host: _UbusHost, deadline: datetime) -> ClientView:
-                """Fetch one router's client view, stamped per client.
+        # Each poll budgets its blocking calls against its own
+        # deadline, so a poll in a later wave still gets the full
+        # request timeout.
+        deadline = dt_util.utcnow() + REQUEST_TIMEOUT
+        poll = self._hass.async_add_executor_job(_settled_poll, outcome.host, deadline)
 
-                The per-client timestamps are captured when each interface is read,
-                as a slow later interface must not stretch the earlier sightings.
-                """
-                return host.poll(deadline)
+        # A poll whose tick is cancelled while it runs is never
+        # awaited again, so a cancelled tick would leave its failure
+        # unreported without this.
+        def _poll_exception_retrieved(poll: asyncio.Future) -> None:
+            """Mark a finished poll's exception as retrieved."""
+            with contextlib.suppress(asyncio.CancelledError):
+                poll.exception()
 
-            poll = self._hass.async_add_executor_job(
-                _settled_poll, outcome.host, deadline
-            )
-
-            # A poll which goes lame is never awaited again, so a
-            # cancelled tick would leave its failure unreported
-            # without this.
-            def _poll_exception_retrieved(poll: asyncio.Future) -> None:
-                """Mark a finished poll's exception as retrieved.
-
-                A poll whose router is removed or reconfigured while it runs is never
-                awaited again; without this its failure would be logged as an unhandled
-                exception.
-                """
-                with contextlib.suppress(asyncio.CancelledError):
-                    poll.exception()
-
-            poll.add_done_callback(_poll_exception_retrieved)
-            self._inflight[asyncio.create_task(self._awaited(poll))] = (
-                outcome,
-                poll,
-            )
-
-    async def _awaited(self, poll: asyncio.Future[ClientView]) -> ClientView:
-        """Await one poll until the tick's deadline."""
-        remaining = self._deadline - self._hass.loop.time()
-        if remaining <= 0:
-            raise TimeoutError
-        return await asyncio.wait_for(asyncio.shield(poll), remaining)
+        poll.add_done_callback(_poll_exception_retrieved)
+        self._inflight[poll] = outcome
 
     def _settled(
         self,
         outcome: _UbusHostOutcome,
         poll: asyncio.Future[ClientView],
-        task: asyncio.Task[ClientView],
     ) -> _UbusHostOutcome:
-        """Classify a settled wait, as the poll's own future decides.
-
-        The deadline wait may time out while the poll settles the
-        same instant, so only the poll's own future decides: a poll
-        which outlived the deadline goes lame with its running
-        future, and is not polled again until it settles.
-        """
-        with contextlib.suppress(asyncio.CancelledError):
-            task.exception()
-        if not poll.done():
-            return _UbusHostLame(outcome, poll)
+        """Classify a settled poll, as the poll's own future decides."""
         if poll.cancelled():
             return _UbusHostFailed(outcome, asyncio.CancelledError())
         if (exc := poll.exception()) is not None:
@@ -685,41 +571,30 @@ class _PollQueue:
         return _UbusHostSucceeded(outcome, poll.result())
 
     def __aiter__(self) -> AsyncIterator[_UbusHostOutcome]:
-        """Iterate the outcomes as the polls settle, the rest at the end."""
+        """Iterate the outcomes as the polls settle."""
         return self._pump()
 
     async def _pump(self) -> AsyncIterator[_UbusHostOutcome]:
-        self._feed()
+        # Fill the concurrency slots from the queued outcomes.
+        while self._queued and len(self._inflight) < self._concurrency:
+            self._start(self._queued.popleft())
         try:
             while self._inflight:
                 done, _ = await asyncio.wait(
                     set(self._inflight), return_when=asyncio.FIRST_COMPLETED
                 )
-                for task in done:
-                    outcome, poll = self._inflight.pop(task)
-                    yield self._settled(outcome, poll, task)
-                    self._feed()
-            # Every poll the tick started has come back; the rest
-            # never got a slot, and comes back as it was: a stale
-            # result counts as unpolled, a still-running poll stays
-            # lame.
-            while self._queued:
-                outcome = self._queued.popleft()
-                if not isinstance(outcome, _UbusHostLame):
-                    outcome = _UbusHostUnpolled(outcome)
-                yield outcome
-            for outcome in self._lame:
-                yield outcome
+                for poll in done:
+                    outcome = self._inflight.pop(poll)
+                    yield self._settled(outcome, poll)
+                    if self._queued:
+                        self._start(self._queued.popleft())
         finally:
-            # The tick is done or cancelled, so the deadline waits are
-            # abandoned; the polls they shield keep running to their
-            # own request timeouts, and their failures are retrieved
-            # by the done callbacks.
-            inflight = list(self._inflight)
-            for task in inflight:
-                task.cancel()
-            if inflight:
-                await asyncio.gather(*inflight, return_exceptions=True)
+            # An exception may have taken place.  We will cancel any
+            # in-flight polls; the polls that still run in the executor
+            # keep running to their own deadlines, and their failures are
+            # retrieved by the done callbacks.
+            for poll in self._inflight:
+                poll.cancel()
 
 
 class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
@@ -757,7 +632,6 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         # signal always dispatches.
         self._last_signature: tuple | None = None
         self._expiry_handle: asyncio.TimerHandle | None = None
-        self._abandoned_but_still_running_lame_outcomes: list[_UbusHostLame] = []
 
     @callback
     def subentries_changed(self) -> bool:
@@ -795,9 +669,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         The routers report MACs in whatever case they keep, so the
         presence is keyed by lowercase MAC, as the trackers are.
         Failed hosts feed nothing, as their retained views are
-        unverifiable; unpolled and lame hosts keep feeding theirs, so
-        a host's staleness is bounded by the keep-home window, not by
-        the tick that last polled it.
+        unverifiable; each answered host feeds its fresh view merged
+        with its retained sightings, so a host's staleness is bounded
+        by the keep-home window, not by the tick that last polled it.
         """
         complete = bool(self._outcome_by_subentry) and all(
             isinstance(outcome, _UbusHostSucceeded)
@@ -830,12 +704,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
     async def _async_update_data(self) -> ClientPresence:
         """Poll every router and merge the client views as they settle.
 
-        The polls run bounded against the tick's deadline, so a router
-        that hangs holds up no other router's sighting, and the tick
-        itself cannot run past the poll interval. A poll which outlives
-        the deadline keeps running in the executor, and its host is not
-        polled again until it settles, or its late result would race a
-        fresh poll on the host's session and lease state.
+        Every submitted poll is awaited to settlement, so no poll
+        outlives its tick: the drain takes as long as the fleet's
+        slowest wave, each poll bounded by its own deadline, and the
+        phase-anchored interval clamps the next tick to the round's
+        end.
 
         The outcomes are published once, when every poll has come back,
         as a subentry added, removed or rehosted mid-tick must not leave
@@ -857,56 +730,28 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             ),
         )
 
-        # Count still-running lame outcomes, even ones deleted in the past.
-        lame_count = sum(isinstance(o, _UbusHostLame) for o in poll_order) + len(
-            self._abandoned_but_still_running_lame_outcomes
-        )
-        poll_concurrency = max(0, MAX_CONCURRENT_POLLS - lame_count)
+        queue = _PollQueue(self.hass, poll_order, MAX_CONCURRENT_POLLS)
 
-        if poll_concurrency:
-            queue = _PollQueue(
-                self.hass,
-                poll_order,
-                self.hass.loop.time() + REQUEST_TIMEOUT.total_seconds(),
-                poll_concurrency,
-            )
+        async for outcome in queue:
+            old_outcome = self._outcome_by_subentry.get(outcome.host.subentry_id)
+            if isinstance(outcome, _UbusHostFailed):
+                if (
+                    not isinstance(old_outcome, _UbusHostFailed)
+                    or outcome.exception.__class__ != old_outcome.exception.__class__
+                ):
+                    _LOGGER.error(
+                        "Router %s failed to update: %s",
+                        outcome.host.host,
+                        outcome.exception,
+                    )
+                if isinstance(outcome.exception, InvalidCredentialsError):
+                    self._async_create_credentials_issue(outcome.host)
+            elif isinstance(outcome, _UbusHostSucceeded):
+                self._async_delete_credentials_issue(outcome.host.subentry_id)
+                if not isinstance(old_outcome, _UbusHostSucceeded):
+                    _LOGGER.info("Router %s is reachable", outcome.host.host)
 
-            async for outcome in queue:
-                old_outcome = self._outcome_by_subentry.get(outcome.host.subentry_id)
-                if isinstance(outcome, _UbusHostFailed):
-                    if (
-                        not isinstance(old_outcome, _UbusHostFailed)
-                        or outcome.exception.__class__
-                        != old_outcome.exception.__class__
-                    ):
-                        _LOGGER.error(
-                            "Router %s failed to update: %s",
-                            outcome.host.host,
-                            outcome.exception,
-                        )
-                    if isinstance(outcome.exception, InvalidCredentialsError):
-                        self._async_create_credentials_issue(outcome.host)
-                elif isinstance(outcome, _UbusHostLame):
-                    if not isinstance(old_outcome, _UbusHostLame):
-                        _LOGGER.error(
-                            "Router %s did not finish updating", outcome.host.host
-                        )
-                elif isinstance(outcome, _UbusHostSucceeded):
-                    self._async_delete_credentials_issue(outcome.host.subentry_id)
-                    if not isinstance(old_outcome, _UbusHostSucceeded):
-                        _LOGGER.info("Router %s is reachable", outcome.host.host)
-
-                outcomes[outcome.host.subentry_id] = outcome
-        else:
-            # No budget for running more polls, so all routers that would have
-            # been polled (due to not being lame) become unpolled.
-            for subentry_id, outcome in outcomes.items():
-                if not isinstance(outcome, _UbusHostLame):
-                    outcomes[subentry_id] = _UbusHostUnpolled(outcome)
-            _LOGGER.error(
-                "%d routers did not finish updating last round, so this update round is skipped",
-                lame_count,
-            )
+            outcomes[outcome.host.subentry_id] = outcome
 
         # A subentry may have been added, removed or rehosted while the
         # tick polled; reconcile against the live subentries before
@@ -923,20 +768,12 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         Drops the state of gone routers, releasing their credential
         issues, adds an unpolled outcome for each new router, and
         replaces the host of a router whose data changed, potentially
-        clearing the router's sightings (if the CONF_HOST changed); a
-        still-running poll keeps its future, and a poll which has since
-        settled goes failed with its failure, or unpolled if it
-        succeeded, its late result discarded either way.
+        clearing the router's sightings (if the CONF_HOST changed).
         """
         subentries = self.config_entry.subentries
         for subentry_id in list(outcomes):
             if subentry_id not in subentries:
-                maybe_lame = outcomes.pop(subentry_id)
-                if (
-                    isinstance(maybe_lame, _UbusHostLame)
-                    and not maybe_lame.future.done()
-                ):
-                    self._abandoned_but_still_running_lame_outcomes.append(maybe_lame)
+                outcomes.pop(subentry_id)
                 self._async_delete_credentials_issue(subentry_id)
 
         # Figure out if router config changed, then adapt.
@@ -951,18 +788,6 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                 # New router config!
                 outcomes[subentry_id] = outcome.replace_host(_UbusHost(subentry))
                 self._async_delete_credentials_issue(subentry_id)
-
-        # Restore routers that were lame and their poll finished finally.
-        for subentry_id, outcome in outcomes.items():
-            if isinstance(outcome, _UbusHostLame):
-                outcomes[subentry_id] = outcome.delamify_if_possibly()
-
-        # Clean up deleted lame outcomes that finished.
-        self._abandoned_but_still_running_lame_outcomes = [
-            outcome
-            for outcome in self._abandoned_but_still_running_lame_outcomes
-            if not outcome.future.done()
-        ]
 
         return outcomes
 
