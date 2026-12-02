@@ -85,6 +85,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     _quality = DEFAULT_QUALITY
     _attr_name = None
     _override_connection: bool | None = None
+    _monitoring: bool = True
 
     def __init__(
         self,
@@ -136,8 +137,10 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     @property
     @override
     def is_on(self) -> bool:
-        """Return true if camera is in monitoring capable status."""
-        return self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
+        """Return true if effective monitoring is enabled for the camera."""
+        return (
+            self._monitoring and self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
+        )
 
     @property
     @override
@@ -161,7 +164,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
         """Return entity specific state attributes."""
         return {
             "id": self.device.entity_id,
-            "monitoring": self.is_on,
+            "monitoring": self._monitoring,
             "sd_status": self.device.sd_status,
             "alim_status": self.device.alim_status,
             "is_local": self.device.is_local,
@@ -398,6 +401,21 @@ class NetatmoCamera(NetatmoBaseCamera):
             self.async_write_ha_state()
             return
 
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return entity specific state attributes."""
+        return {
+            "id": self.device.entity_id,
+            "monitoring": self._is_monitoring,
+            "sd_status": self.device.sd_status,
+            "alim_status": self.device.alim_status,
+            "is_local": self.device.is_local,
+            "vpn_url": self.device.vpn_url,
+            "local_url": self.device.local_url,
+            "light_state": self._light_state,
+        }
+
     @callback
     @override
     def async_home_update_callback(self) -> None:
@@ -424,7 +442,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     @property
     @override
     def is_on(self) -> bool:
-        """Return true if camera is on (monitoring)."""
+        """Return true if effective monitoring is enabled for the camera (power also allows)."""
         return (
             self._is_monitoring
             and self.device.alim_status == NETATMO_ALIM_STATUS_ONLINE
