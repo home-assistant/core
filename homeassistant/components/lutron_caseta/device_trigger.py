@@ -359,15 +359,12 @@ LEAP_TO_DEVICE_TYPE_SUBTYPE_MAP: dict[str, dict[int, str]] = {
     k: _reverse_dict(v) for k, v in DEVICE_TYPE_SUBTYPE_MAP_TO_LEAP.items()
 }
 
-TRIGGER_SCHEMA = probatio.Any(
-    PICO_2_BUTTON_TRIGGER_SCHEMA,
-    PICO_3_BUTTON_RAISE_LOWER_TRIGGER_SCHEMA,
-    PICO_4_BUTTON_TRIGGER_SCHEMA,
-    PICO_4_BUTTON_SCENE_TRIGGER_SCHEMA,
-    PICO_4_BUTTON_ZONE_TRIGGER_SCHEMA,
-    PICO_4_BUTTON_2_GROUP_TRIGGER_SCHEMA,
-    FOUR_GROUP_REMOTE_TRIGGER_SCHEMA,
-    PADDLE_SWITCH_PICO_TRIGGER_SCHEMA,
+# Button names of keypads are only known from the bridge, so any subtype is
+# accepted; async_validate_trigger_config narrows it when the bridge is loaded.
+TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
+    {
+        probatio.Required(CONF_SUBTYPE): str,
+    }
 )
 
 
@@ -375,6 +372,7 @@ async def async_validate_trigger_config(
     hass: HomeAssistant, config: ConfigType
 ) -> ConfigType:
     """Validate trigger config."""
+    config = TRIGGER_SCHEMA(config)
 
     device_id = config[CONF_DEVICE_ID]
     subtype = config[CONF_SUBTYPE]
