@@ -367,6 +367,7 @@ class NetatmoCamera(NetatmoBaseCamera):
                     event_type,
                 )
                 self._override_connection = False
+                self._override_on = False
                 self.device.mark_unreachable()
             elif event_type == EVENT_TYPE_OFF:
                 _LOGGER.debug(
@@ -382,6 +383,7 @@ class NetatmoCamera(NetatmoBaseCamera):
                     event_type,
                 )
                 self._override_connection = True
+                self._override_on = None
             elif event_type == EVENT_TYPE_ON:
                 _LOGGER.debug(
                     "Camera %s has received %s event, turning monitoring on",
