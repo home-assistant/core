@@ -4,6 +4,7 @@ import asyncio
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.group import DOMAIN
 from homeassistant.components.media_player import (
@@ -856,3 +857,83 @@ async def test_first_available_service_calls(hass: HomeAssistant) -> None:
         hass.states.get("media_player.bedroom").attributes.get(ATTR_MEDIA_VOLUME_LEVEL)
         != 0.3
     )
+
+
+async def test_first_available_partial_features(hass: HomeAssistant) -> None:
+    """Test only the features of the selected member itself are offered."""
+    await async_setup_component(
+        hass,
+        MEDIA_DOMAIN,
+        {
+            MEDIA_DOMAIN: {
+                "platform": DOMAIN,
+                "entities": ["media_player.player_1", "media_player.player_2"],
+                "mode": "first_available",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    hass.states.async_set(
+        "media_player.player_1",
+        STATE_IDLE,
+        {
+            ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.STOP
+            | MediaPlayerEntityFeature.TURN_ON
+            | MediaPlayerEntityFeature.VOLUME_STEP
+        },
+    )
+    hass.states.async_set(
+        "media_player.player_2",
+        STATE_IDLE,
+        {ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY},
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("media_player.media_group")
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+        MediaPlayerEntityFeature.STOP
+        | MediaPlayerEntityFeature.TURN_ON
+        | MediaPlayerEntityFeature.VOLUME_STEP
+    )
+
+
+async def test_first_available_volume_step(hass: HomeAssistant) -> None:
+    """Test volume up and down are forwarded to the selected member."""
+    await async_setup_component(
+        hass,
+        MEDIA_DOMAIN,
+        {
+            MEDIA_DOMAIN: {
+                "platform": DOMAIN,
+                "entities": ["media_player.player_1", "media_player.player_2"],
+                "mode": "first_available",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    hass.states.async_set("media_player.player_1", STATE_UNAVAILABLE)
+    hass.states.async_set(
+        "media_player.player_2",
+        STATE_IDLE,
+        {ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.VOLUME_STEP},
+    )
+    await hass.async_block_till_done()
+
+    volume_up_calls = async_mock_service(
+        hass, MEDIA_DOMAIN, MediaPlayerService.VOLUME_UP
+    )
+    volume_down_calls = async_mock_service(
+        hass, MEDIA_DOMAIN, MediaPlayerService.VOLUME_DOWN
+    )
+    group = hass.data[MEDIA_DOMAIN].get_entity("media_player.media_group")
+
+    await group.async_volume_up()
+    await group.async_volume_down()
+    await hass.async_block_till_done()
+
+    assert len(volume_up_calls) == 1
+    assert volume_up_calls[0].data[ATTR_ENTITY_ID] == {"media_player.player_2"}
+    assert len(volume_down_calls) == 1
+    assert volume_down_calls[0].data[ATTR_ENTITY_ID] == {"media_player.player_2"}

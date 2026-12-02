@@ -473,6 +473,9 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_volume_up(self) -> None:
         """Turn volume up for media player(s)."""
+        if self._first_available:
+            await self._async_forward_volume_step(MediaPlayerService.VOLUME_UP)
+            return
         for entity in self._targets(KEY_VOLUME):
             volume_level = self.hass.states.get(entity).attributes[  # type: ignore[union-attr]
                 MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
@@ -483,12 +486,26 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_volume_down(self) -> None:
         """Turn volume down for media player(s)."""
+        if self._first_available:
+            await self._async_forward_volume_step(MediaPlayerService.VOLUME_DOWN)
+            return
         for entity in self._targets(KEY_VOLUME):
             volume_level = self.hass.states.get(entity).attributes[  # type: ignore[union-attr]
                 MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
             ]
             if volume_level > 0:
                 await self.async_set_volume_level(max(0, volume_level - 0.1))
+
+    async def _async_forward_volume_step(self, service: MediaPlayerService) -> None:
+        """Forward a volume step to the first available member.
+
+        The member applies its own volume step, which also works for members
+        that only support stepping the volume.
+        """
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_VOLUME)}
+        await self.hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN, service, data, context=self._context
+        )
 
     @callback
     def async_update_group_state(self) -> None:
@@ -587,5 +604,17 @@ class MediaPlayerGroup(MediaPlayerEntity):
             supported_features |= MediaPlayerEntityFeature.MEDIA_ANNOUNCE
         if self._targets(KEY_ENQUEUE):
             supported_features |= MediaPlayerEntityFeature.MEDIA_ENQUEUE
+
+        if self._first_available:
+            # Only offer what the selected member supports itself, as the
+            # feature groups above combine several features each.
+            member_features = 0
+            if self._first_available_entity_id is not None and (
+                state := self.hass.states.get(self._first_available_entity_id)
+            ):
+                member_features = state.attributes.get(
+                    EntityStateAttribute.SUPPORTED_FEATURES, 0
+                )
+            supported_features &= member_features
 
         self._attr_supported_features = supported_features
