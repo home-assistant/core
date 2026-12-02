@@ -174,20 +174,15 @@ class MultiLight(HomeAccessory):
     def _async_update_member_event(self, event: Event[EventStateChangedData]) -> None:
         """Handle state change event listener callback."""
         new_state = event.data["new_state"]
-        old_state = event.data["old_state"]
         if new_state is None or new_state.state == STATE_UNAVAILABLE:
             return
-        if new_state.entity_id not in self.lightbulbs or (
-            old_state
-            and old_state.state != STATE_UNAVAILABLE
-            and any(
-                old_state.attributes.get(attr) != new_state.attributes.get(attr)
-                for attr in RELOAD_ON_CHANGE_ATTRS
-            )
-        ):
+        # We compare with the state the lightbulb was built from, because a light that
+        # was unavailable at startup gets its color modes once it comes back
+        lightbulb = self.lightbulbs.get(new_state.entity_id)
+        if lightbulb is None or lightbulb.capabilities != light_capabilities(new_state):
             self.async_reload()
             return
-        self.lightbulbs[new_state.entity_id].async_update_state(new_state)
+        lightbulb.async_update_state(new_state)
 
     @callback
     @override
@@ -203,6 +198,11 @@ class MultiLight(HomeAccessory):
                 lightbulb.async_update_state(member_state)
 
 
+def light_capabilities(state: State) -> tuple[Any, ...]:
+    """Return the light attributes that decide which characteristics a lightbulb has."""
+    return tuple(state.attributes.get(attr) for attr in RELOAD_ON_CHANGE_ATTRS)
+
+
 class Lightbulb:
     """Sync a Lightbulb service of an accessory with a light entity."""
 
@@ -216,6 +216,7 @@ class Lightbulb:
         self.accessory = accessory
         self.hass = accessory.hass
         self.entity_id = state.entity_id
+        self.capabilities = light_capabilities(state)
         self.chars: list[str] = []
         self._event_timer: CALLBACK_TYPE | None = None
         self._pending_events: dict[str, Any] = {}

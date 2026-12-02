@@ -267,6 +267,37 @@ async def test_multi_light_members_without_valid_names(
     ]
 
 
+async def test_multi_light_member_recovers_with_new_capabilities(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """Test a member unavailable at startup reloads once it reports its color modes."""
+    attrs = {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
+    hass.states.async_set("light.front", STATE_ON, attrs)
+    hass.states.async_set("light.back", STATE_UNAVAILABLE)
+    hass.states.async_set(
+        "light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front", "light.back"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    # A light that comes back the way it was built does not reload the accessory
+    with patch.object(acc, "async_reload") as mock_reload:
+        hass.states.async_set("light.front", STATE_UNAVAILABLE)
+        await hass.async_block_till_done()
+        hass.states.async_set("light.front", STATE_OFF, attrs)
+        await hass.async_block_till_done()
+        mock_reload.assert_not_called()
+
+        hass.states.async_set(
+            "light.back", STATE_ON, {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS]}
+        )
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+
+
 async def test_multi_light_repeated_member(hass: HomeAssistant, hk_driver) -> None:
     """Test a member listed twice in a light group gets one lightbulb."""
     attrs = {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
