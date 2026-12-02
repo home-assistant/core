@@ -73,15 +73,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: TasmotaConfigEntry) -> N
         mqtt_client=tasmota_mqtt,
     )
 
-    # Do a fire-and-forget first background refresh of firmware update availability.
-    # This is of secondary importance for this integration,
-    # and we don't want it to delay the setup even if it happens to take some time.
-    entry.async_create_background_task(
-        hass,
-        entry.runtime_data.coordinator.async_refresh(),
-        name="Tasmota latest release refresh",
-    )
-
     async def async_discover_device(config: TasmotaDeviceConfig, mac: str) -> None:
         """Discover and add a Tasmota device."""
         await async_setup_device(
