@@ -12,6 +12,7 @@ import os
 from socket import gethostbyaddr
 from typing import Any, Concatenate, Final, TypedDict
 
+from aiohttp import hdrs
 from aiohttp.web import (
     AppKey,
     Application,
@@ -60,7 +61,10 @@ ISSUE_IP_BANS_YAML_IMPORT_ERROR: Final = "ip_bans_yaml_import_error"
 ISSUE_IP_BANS_YAML_IGNORED: Final = "ip_bans_yaml_ignored"
 # Bound the reverse DNS lookup so a slow resolver cannot stall the response
 REVERSE_DNS_TIMEOUT: Final = 1
+MAX_USER_AGENT_LENGTH: Final = 256
 ATTR_BANNED_AT: Final = "banned_at"
+ATTR_HOSTNAME: Final = "hostname"
+ATTR_USER_AGENT: Final = "user_agent"
 ATTR_YAML_MIGRATION_DONE: Final = "yaml_migration_done"
 
 SCHEMA_IP_BAN_ENTRY: Final = probatio.Schema(
@@ -70,6 +74,8 @@ SCHEMA_STORED_IP_BAN: Final = probatio.Schema(
     {
         probatio.Required(ATTR_IP_ADDRESS): str,
         probatio.Required(ATTR_BANNED_AT): cv.datetime,
+        probatio.Optional(ATTR_HOSTNAME, default=None): probatio.Any(None, str),
+        probatio.Optional(ATTR_USER_AGENT, default=None): probatio.Any(None, str),
     }
 )
 SCHEMA_STORE: Final = probatio.Schema(
@@ -86,6 +92,8 @@ class StoredIpBan(TypedDict):
 
     ip_address: str
     banned_at: str
+    hostname: str | None
+    user_agent: str | None
 
 
 class IpBanStoreData(TypedDict):
@@ -176,24 +184,25 @@ async def process_wrong_login(request: Request) -> None:
 
     assert request.remote
     remote_addr = ip_address(request.remote)
+    # Unsanitized input, so it stays out of the notification
+    user_agent = request.headers.get(hdrs.USER_AGENT)
     # Before the reverse DNS lookup, so a ban already applies to the next request.
-    banned = await _async_count_wrong_login(request.app, hass, remote_addr)
+    banned = await _async_count_wrong_login(request.app, hass, remote_addr, user_agent)
 
     remote_host = request.remote
-    # The hostname only feeds the log and notification below
     with suppress(TimeoutError, OSError, UnicodeError):
         async with asyncio.timeout(REVERSE_DNS_TIMEOUT):
             remote_host, _, _ = await hass.async_add_executor_job(
                 gethostbyaddr, request.remote
             )
+    if banned and remote_host != request.remote:
+        await request.app[KEY_BAN_MANAGER].async_set_hostname(remote_addr, remote_host)
 
     base_msg = (
         "Login attempt or request with invalid authentication from"
         f" {remote_host} ({remote_addr})."
     )
 
-    # The user-agent is unsanitized input so we only include it in the log
-    user_agent = request.headers.get("user-agent")
     log_msg = f"{base_msg} Requested URL: '{request.rel_url}'. ({user_agent})"
 
     notification_msg = f"{base_msg} See the log for details."
@@ -219,7 +228,10 @@ async def process_wrong_login(request: Request) -> None:
 
 
 async def _async_count_wrong_login(
-    app: Application, hass: HomeAssistant, remote_addr: IPv4Address | IPv6Address
+    app: Application,
+    hass: HomeAssistant,
+    remote_addr: IPv4Address | IPv6Address,
+    user_agent: str | None,
 ) -> bool:
     """Count a wrong login attempt and return if it got the address banned."""
     # Check if ban middleware is loaded
@@ -235,7 +247,7 @@ async def _async_count_wrong_login(
     if app[KEY_FAILED_LOGIN_ATTEMPTS][remote_addr] < app[KEY_LOGIN_THRESHOLD]:
         return False
 
-    await app[KEY_BAN_MANAGER].async_add_ban(remote_addr)
+    await app[KEY_BAN_MANAGER].async_add_ban(remote_addr, user_agent)
     return True
 
 
@@ -266,9 +278,14 @@ class IpBan:
         self,
         ip_ban: str | IPv4Address | IPv6Address,
         banned_at: datetime | None = None,
+        hostname: str | None = None,
+        user_agent: str | None = None,
     ) -> None:
         """Initialize IP Ban object."""
         self.ip_address = ip_address(ip_ban)
+        self.hostname = hostname
+        # Bounded so unsanitized input cannot bloat the store
+        self.user_agent = user_agent[:MAX_USER_AGENT_LENGTH] if user_agent else None
         if banned_at is None:
             banned_at = dt_util.utcnow()
         elif banned_at.tzinfo is None:
@@ -281,6 +298,8 @@ class IpBan:
         return {
             ATTR_IP_ADDRESS: str(self.ip_address),
             ATTR_BANNED_AT: self.banned_at.isoformat(),
+            ATTR_HOSTNAME: self.hostname,
+            ATTR_USER_AGENT: self.user_agent,
         }
 
 
@@ -323,7 +342,12 @@ class IpBanManager:
             for entry in data[ATTR_IP_BANS]:
                 try:
                     entry = SCHEMA_STORED_IP_BAN(entry)
-                    ban = IpBan(entry[ATTR_IP_ADDRESS], entry[ATTR_BANNED_AT])
+                    ban = IpBan(
+                        entry[ATTR_IP_ADDRESS],
+                        entry[ATTR_BANNED_AT],
+                        entry[ATTR_HOSTNAME],
+                        entry[ATTR_USER_AGENT],
+                    )
                 except probatio.Invalid, ValueError:
                     _LOGGER.error("Failed to load IP ban %s", entry)
                     continue
@@ -402,11 +426,22 @@ class IpBanManager:
             }
         )
 
-    async def async_add_ban(self, remote_addr: IPv4Address | IPv6Address) -> None:
+    async def async_add_ban(
+        self, remote_addr: IPv4Address | IPv6Address, user_agent: str | None = None
+    ) -> None:
         """Add a new IP address to the banned list."""
         if remote_addr not in self.ip_bans_lookup:
             # Applies right away; a failed save is logged by the store
-            self.ip_bans_lookup[remote_addr] = IpBan(remote_addr)
+            self.ip_bans_lookup[remote_addr] = IpBan(remote_addr, user_agent=user_agent)
+            await self._async_save()
+
+    async def async_set_hostname(
+        self, remote_addr: IPv4Address | IPv6Address, hostname: str
+    ) -> None:
+        """Store the hostname resolved after banning an address."""
+        # The ban may have been lifted during the lookup
+        if (ban := self.ip_bans_lookup.get(remote_addr)) is not None:
+            ban.hostname = hostname
             await self._async_save()
 
     async def async_remove_ban(self, remote_addr: IPv4Address | IPv6Address) -> bool:

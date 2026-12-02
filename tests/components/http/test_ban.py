@@ -45,6 +45,10 @@ from tests.test_util import mock_real_ip
 SUPERVISOR_IP = "1.2.3.4"
 BANNED_IPS = ["200.201.202.203", "100.64.0.2"]
 BANNED_IPS_WITH_SUPERVISOR = [*BANNED_IPS, SUPERVISOR_IP]
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 
 def stored_bans(
@@ -57,7 +61,12 @@ def stored_bans(
         "key": STORAGE_KEY,
         "data": {
             "ip_bans": [
-                {"ip_address": ip, "banned_at": banned_at}
+                {
+                    "ip_address": ip,
+                    "banned_at": banned_at,
+                    "hostname": None,
+                    "user_agent": None,
+                }
                 for ip, banned_at in bans.items()
             ],
             "yaml_migration_done": yaml_migration_done,
@@ -265,15 +274,19 @@ async def test_ip_ban_stored(
     assert resp.status == HTTPStatus.UNAUTHORIZED
     assert len(manager.ip_bans_lookup) == len(BANNED_IPS)
 
-    resp = await client.get("/example")
+    resp = await client.get("/example", headers={"User-Agent": USER_AGENT})
     assert resp.status == HTTPStatus.UNAUTHORIZED
     assert len(manager.ip_bans_lookup) == len(BANNED_IPS) + 1
-    assert hass_storage[STORAGE_KEY] == stored_bans(
+    expected = stored_bans(dict.fromkeys(BANNED_IPS, "2016-11-16T19:20:03+00:00"))
+    expected["data"]["ip_bans"].append(
         {
-            **dict.fromkeys(BANNED_IPS, "2016-11-16T19:20:03+00:00"),
-            "200.201.202.204": "2026-11-27T10:15:00+00:00",
+            "ip_address": "200.201.202.204",
+            "banned_at": "2026-11-27T10:15:00+00:00",
+            "hostname": "example.com",
+            "user_agent": USER_AGENT,
         }
     )
+    assert hass_storage[STORAGE_KEY] == expected
 
     resp = await client.get("/example")
     assert resp.status == HTTPStatus.FORBIDDEN
@@ -475,9 +488,13 @@ async def test_failed_login_attempts_counter_reverse_dns_unicode_decode_error(
 
 
 async def test_wrong_login_is_counted_before_the_reverse_dns_lookup(
-    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    aiohttp_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a wrong login is counted and banned before the slow host lookup."""
+    """Test a wrong login is counted, banned and stored before the slow host lookup."""
+    freezer.move_to("2026-11-27T10:15:00+00:00")
     app = web.Application()
     app[KEY_HASS] = hass
 
@@ -490,23 +507,35 @@ async def test_wrong_login_is_counted_before_the_reverse_dns_lookup(
     remote_ip = ip_address("200.201.202.204")
     mock_real_ip(app)("200.201.202.204")
     manager = app[KEY_BAN_MANAGER]
-    seen_during_lookup: list[tuple[int, bool]] = []
+    seen_during_lookup: list[tuple[int, bool, dict[str, Any]]] = []
 
     def gethostbyaddr(ip_addr: str) -> tuple[str, list[str], list[str]]:
         seen_during_lookup.append(
             (
                 app[KEY_FAILED_LOGIN_ATTEMPTS][remote_ip],
                 remote_ip in manager.ip_bans_lookup,
+                hass_storage[STORAGE_KEY]["data"]["ip_bans"][0],
             )
         )
         return ("example.com", [], [])
 
     with patch("homeassistant.components.http.ban.gethostbyaddr", gethostbyaddr):
         client = await aiohttp_client(app)
-        resp = await client.get("/example")
+        resp = await client.get("/example", headers={"User-Agent": USER_AGENT})
 
     assert resp.status == HTTPStatus.UNAUTHORIZED
-    assert seen_during_lookup == [(1, True)]
+    assert seen_during_lookup == [
+        (
+            1,
+            True,
+            {
+                "ip_address": "200.201.202.204",
+                "banned_at": "2026-11-27T10:15:00+00:00",
+                "hostname": None,
+                "user_agent": USER_AGENT,
+            },
+        )
+    ]
 
 
 async def test_ban_applies_when_the_store_cannot_be_written(
@@ -568,6 +597,87 @@ async def test_single_ban_entry(
         await manager.async_add_ban(remote_ip)
 
     assert mock_save.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("user_agent", "lookup_error", "expected_hostname", "expected_user_agent"),
+    [
+        pytest.param(USER_AGENT, None, "example.com", USER_AGENT, id="details"),
+        pytest.param("x" * 300, None, "example.com", "x" * 256, id="long_user_agent"),
+        pytest.param(
+            USER_AGENT, herror(1, "Unknown host"), None, USER_AGENT, id="no_hostname"
+        ),
+    ],
+)
+async def test_ban_details_stored(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    aiohttp_client: ClientSessionGenerator,
+    user_agent: str,
+    lookup_error: Exception | None,
+    expected_hostname: str | None,
+    expected_user_agent: str,
+) -> None:
+    """Test the hostname and user agent of the banning attempt are stored."""
+    app = web.Application()
+    app[KEY_HASS] = hass
+
+    async def unauth_handler(request: web.Request) -> NoReturn:
+        """Return a mock web response."""
+        raise HTTPUnauthorized
+
+    app.router.add_get("/example", unauth_handler)
+    setup_bans(hass, app, 1)
+    mock_real_ip(app)("200.201.202.204")
+    client = await aiohttp_client(app)
+
+    with patch(
+        "homeassistant.components.http.ban.gethostbyaddr",
+        side_effect=lookup_error,
+        return_value=("example.com", [], []),
+    ):
+        resp = await client.get("/example", headers={"User-Agent": user_agent})
+
+    assert resp.status == HTTPStatus.UNAUTHORIZED
+    [stored] = hass_storage[STORAGE_KEY]["data"]["ip_bans"]
+    assert stored["hostname"] == expected_hostname
+    assert stored["user_agent"] == expected_user_agent
+
+
+async def test_hostname_not_saved_without_ban(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    aiohttp_client: ClientSessionGenerator,
+) -> None:
+    """Test a wrong login below the threshold does not save the hostname."""
+    app = web.Application()
+    app[KEY_HASS] = hass
+
+    async def unauth_handler(request: web.Request) -> NoReturn:
+        """Return a mock web response."""
+        raise HTTPUnauthorized
+
+    app.router.add_get("/example", unauth_handler)
+    setup_bans(hass, app, 2)
+    mock_real_ip(app)("200.201.202.204")
+    client = await aiohttp_client(app)
+
+    with patch.object(Store, "async_save") as mock_save:
+        resp = await client.get("/example")
+
+    assert resp.status == HTTPStatus.UNAUTHORIZED
+    assert not mock_save.called
+
+
+async def test_set_hostname_after_unban(hass: HomeAssistant) -> None:
+    """Test a hostname resolved after the ban was lifted does not re-add it."""
+    manager = IpBanManager(hass, defaultdict(int))
+
+    with patch.object(Store, "async_save") as mock_save:
+        await manager.async_set_hostname(ip_address("200.201.202.204"), "example.com")
+
+    assert not manager.ip_bans_lookup
+    assert not mock_save.called
 
 
 @pytest.mark.usefixtures("banned_ips")
@@ -908,8 +1018,14 @@ async def test_websocket_list_ip_bans(
         {
             "100.64.0.2": "2016-11-16T19:20:03",
             "203.0.113.7": "2026-11-27T10:15:00+00:00",
-            "2001:db8::1": "2026-11-20T08:00:00+01:00",
         }
+    )
+    hass_storage[STORAGE_KEY]["data"]["ip_bans"][1].update(
+        hostname="phone.example.com", user_agent=USER_AGENT
+    )
+    # Entries without details load as well
+    hass_storage[STORAGE_KEY]["data"]["ip_bans"].append(
+        {"ip_address": "2001:db8::1", "banned_at": "2026-11-20T08:00:00+01:00"}
     )
     assert await async_setup_component(hass, DOMAIN, {})
     assert await async_setup_component(hass, "websocket_api", {})
@@ -921,9 +1037,24 @@ async def test_websocket_list_ip_bans(
     assert response["success"]
     assert response["result"] == {
         "ip_bans": [
-            {"ip_address": "203.0.113.7", "banned_at": "2026-11-27T10:15:00+00:00"},
-            {"ip_address": "2001:db8::1", "banned_at": "2026-11-20T07:00:00+00:00"},
-            {"ip_address": "100.64.0.2", "banned_at": "2016-11-16T19:20:03+00:00"},
+            {
+                "ip_address": "203.0.113.7",
+                "banned_at": "2026-11-27T10:15:00+00:00",
+                "hostname": "phone.example.com",
+                "user_agent": USER_AGENT,
+            },
+            {
+                "ip_address": "2001:db8::1",
+                "banned_at": "2026-11-20T07:00:00+00:00",
+                "hostname": None,
+                "user_agent": None,
+            },
+            {
+                "ip_address": "100.64.0.2",
+                "banned_at": "2016-11-16T19:20:03+00:00",
+                "hostname": None,
+                "user_agent": None,
+            },
         ]
     }
 
