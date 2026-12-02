@@ -19,22 +19,20 @@ from hatasmota.utils import (
     get_topic_tele_will,
 )
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_mqtt_message,
-    async_fire_time_changed,
-)
+from pytest_homeassistant.common import async_fire_mqtt_message, async_fire_time_changed
 from pytest_homeassistant.typing import MqttMockHAClient
 
 from homeassistant.components.tasmota import discovery
-from homeassistant.components.tasmota.const import (
-    CONF_DISCOVERY_PREFIX,
-    DEFAULT_PREFIX,
-    DOMAIN,
-)
+from homeassistant.components.tasmota.const import DEFAULT_PREFIX, DOMAIN
 from homeassistant.components.tasmota.coordinator import RETRY_AFTER_UPDATE_FAILURE
 from homeassistant.components.update import DATA_COMPONENT, UpdateEntityStateAttribute
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -335,14 +333,64 @@ async def test_device_update_entity_refreshes_on_firmware_change(
     assert state.state == STATE_OFF
 
 
-async def test_setup_not_blocked_by_slow_github_refresh(
+async def test_latest_release_fetched_only_with_update_entities(
     hass: HomeAssistant,
     mqtt_mock: MqttMockHAClient,
     entity_registry: er.EntityRegistry,
     mock_github_api: AsyncMock,
 ) -> None:
-    """Test integration setup is not delayed by a slow GitHub refresh."""
+    """Test the latest release is only fetched while there are update entities."""
+    latest = mock_github_api.repos.releases.latest
+    await setup_tasmota_helper(hass)
 
+    config = copy.deepcopy(DEVICE_CONFIG)
+    mac = config["mac"]
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+    await async_report_firmware(hass, config, f"{INSTALLED_VERSION}(tasmota)")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # A self-built firmware gets no update entity, so there is nothing to fetch for
+    assert get_update_entity_id(entity_registry, mac) is None
+    assert latest.await_count == 0
+
+    # The first update entity fetches the latest release
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert get_update_entity_id(entity_registry, mac) is not None
+    assert latest.await_count == 1
+
+    # Another update entity uses the release already fetched
+    config2 = copy.deepcopy(DEVICE_CONFIG)
+    config2["mac"] = mac2 = "00000049A3BD"
+    config2["t"] = "tasmota_49A3BD"
+    async_fire_mqtt_message(
+        hass, f"{DEFAULT_PREFIX}/{mac2}/config", json.dumps(config2)
+    )
+    await hass.async_block_till_done()
+    await async_report_firmware(hass, config2, RELEASE_FIRMWARE)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert get_update_entity_id(entity_registry, mac2) is not None
+    assert latest.await_count == 1
+
+    # Once the last update entity is gone, a new one fetches again
+    await async_report_firmware(hass, config, f"{INSTALLED_VERSION}(tasmota)")
+    await async_report_firmware(hass, config2, f"{INSTALLED_VERSION}(tasmota)")
+    assert get_update_entity_id(entity_registry, mac) is None
+    assert get_update_entity_id(entity_registry, mac2) is None
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert get_update_entity_id(entity_registry, mac) is not None
+    assert latest.await_count == 2
+
+
+async def test_update_entity_not_blocked_by_slow_github_refresh(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    mock_github_api: AsyncMock,
+) -> None:
+    """Test the update entity is added while the latest release is still fetched."""
     refresh_started = asyncio.Event()
     refresh_proceed = asyncio.Event()
 
@@ -352,39 +400,33 @@ async def test_setup_not_blocked_by_slow_github_refresh(
         return AsyncMock(data=mock_github_release(NEWER_VERSION))
 
     mock_github_api.repos.releases.latest.side_effect = slow_latest
-
-    hass.config.components.add("tasmota")
-
-    entry = MockConfigEntry(
-        data={CONF_DISCOVERY_PREFIX: DEFAULT_PREFIX},
-        domain=DOMAIN,
-        title="Tasmota",
-    )
-    entry.add_to_hass(hass)
-
-    assert await hass.config_entries.async_setup(entry.entry_id)
-
-    assert not refresh_proceed.is_set()
-    await asyncio.wait_for(refresh_started.wait(), timeout=10)
-
-    refresh_proceed.set()
-    await hass.async_block_till_done()
+    await setup_tasmota_helper(hass)
 
     config = copy.deepcopy(DEVICE_CONFIG)
     mac = config["mac"]
     async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
     await hass.async_block_till_done()
     await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+    await asyncio.wait_for(refresh_started.wait(), timeout=10)
 
     entity_id = get_update_entity_id(entity_registry, mac)
     assert entity_id is not None
-
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.coordinator
+    assert coordinator.data is None
     state = hass.states.get(entity_id)
     assert state is not None
+    assert state.state == STATE_UNKNOWN
     assert (
         state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
         == INSTALLED_VERSION
     )
+
+    refresh_proceed.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == NEWER_VERSION
 
 
