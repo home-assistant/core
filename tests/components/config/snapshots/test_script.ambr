@@ -110,6 +110,44 @@
     'message': 'Message malformed: Failed to load blueprint: Unable to find not_found.yaml',
   })
 # ---
+# name: test_update_script_config_with_error[invalid-field-selector-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': 'Unknown selector type unknown_selector found',
+        'path': list([
+          'fields',
+          'cover',
+          'selector',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Unknown selector type unknown_selector found at 'fields.cover.selector'",
+  })
+# ---
+# name: test_update_script_config_with_error[invalid-fields-type-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': 'not_a_dictionary',
+        'message': 'expected a mapping',
+        'path': list([
+          'fields',
+        ]),
+        'translation_domain': None,
+        'translation_key': 'expected_mapping',
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: expected a mapping at 'fields'",
+  })
+# ---
 # name: test_update_script_config_with_error[missing_key-script_config0]
   dict({
     'errors': list([

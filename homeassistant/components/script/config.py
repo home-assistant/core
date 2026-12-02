@@ -91,7 +91,15 @@ SCRIPT_ENTITY_SCHEMA = make_script_schema(
         probatio.Required(CONF_SEQUENCE): cv.SCRIPT_SCHEMA,
         probatio.Optional(CONF_DESCRIPTION, default=""): cv.string,
         probatio.Optional(CONF_VARIABLES): cv.SCRIPT_VARIABLES_SCHEMA,
-        probatio.Optional(CONF_FIELDS, default={}): {
+        probatio.Optional(CONF_FIELDS, default={}): cv.match_all,
+    },
+    SCRIPT_MODE_SINGLE,
+)
+
+
+_SCRIPT_FIELDS_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_FIELDS): {
             cv.string: {
                 probatio.Optional(CONF_ADVANCED, default=False): cv.boolean,
                 probatio.Optional(CONF_DEFAULT): cv.match_all,
@@ -103,7 +111,6 @@ SCRIPT_ENTITY_SCHEMA = make_script_schema(
             }
         },
     },
-    SCRIPT_MODE_SINGLE,
 )
 
 
@@ -241,6 +248,12 @@ async def _async_validate_config_item(  # noqa: C901
     fail_fast_error: probatio.Invalid | HomeAssistantError | None = None
     try:
         validated_config = SCRIPT_ENTITY_SCHEMA(config)
+        if CONF_FIELDS in config:
+            validated_config.update(
+                await hass.async_add_executor_job(
+                    _SCRIPT_FIELDS_SCHEMA, {CONF_FIELDS: validated_config[CONF_FIELDS]}
+                )
+            )
     except probatio.Invalid as err:
         if raise_on_errors:
             _log_invalid_script(err, script_name, "could not be validated", config)
@@ -324,6 +337,22 @@ async def _async_collect_errors(
         errors = list(iter_validation_errors(err))
     else:
         errors = []
+
+    if isinstance(config, dict) and CONF_FIELDS in config:
+        try:
+            await hass.async_add_executor_job(
+                _SCRIPT_FIELDS_SCHEMA, {CONF_FIELDS: config[CONF_FIELDS]}
+            )
+        except probatio.Invalid as err:
+            errors.extend(iter_validation_errors(err))
+            key_order = {key: index for index, key in enumerate(config)}
+            errors.sort(
+                key=lambda info: (
+                    key_order.get(info.path[0], len(config))
+                    if info.path
+                    else len(config)
+                )
+            )
 
     if not isinstance(config, dict) or CONF_SEQUENCE not in config:
         return errors
