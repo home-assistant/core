@@ -12,6 +12,7 @@ from pyrisco import (
 )
 from pyrisco.common import Partition, System, Zone
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -19,9 +20,10 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_TYPE,
     CONF_USERNAME,
+    EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -40,7 +42,11 @@ from .const import (
     SYSTEM_UPDATE_SIGNAL,
     TYPE_LOCAL,
 )
-from .coordinator import RiscoDataUpdateCoordinator, RiscoEventsDataUpdateCoordinator
+from .coordinator import (
+    RiscoDataUpdateCoordinator,
+    RiscoEventsDataUpdateCoordinator,
+    last_event_store,
+)
 from .models import CloudData, LocalData, RiscoConfigEntry, RiscoData
 from .services import async_setup_services
 
@@ -89,6 +95,18 @@ async def _async_setup_local_entry(
         concurrency=concurrency,
     )
 
+    if hass.is_stopping:
+        # A listener added now could miss the stop event.
+        raise ConfigEntryNotReady
+
+    async def _disconnect_at_stop(event: Event) -> None:
+        # Entries are not unloaded at shutdown; this also stops a connect() in progress.
+        await risco.disconnect()
+
+    entry.async_on_unload(
+        hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _disconnect_at_stop)
+    )
+
     try:
         await risco.connect()
     except CannotConnectError as error:
@@ -100,7 +118,23 @@ async def _async_setup_local_entry(
         ) from error
 
     async def _error(error: Exception) -> None:
-        if isinstance(error, OperationError) and CLOCK_TIMEOUT_ERROR_FRAGMENT in str(
+        if isinstance(error, ConnectionResetError):
+            # ConnectionLostError is also a ConnectionResetError.
+            # Also reload a connection lost before platform setup finishes.
+            if hass.is_stopping or entry.state not in (
+                ConfigEntryState.LOADED,
+                ConfigEntryState.SETUP_IN_PROGRESS,
+            ):
+                return
+            _LOGGER.warning(
+                "Lost connection to Risco panel for entry %s (host: %s): %s",
+                entry.title,
+                data.get(CONF_HOST, "unknown"),
+                error,
+            )
+            _LOGGER.debug("Disconnected from panel. Reloading integration")
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+        elif isinstance(error, OperationError) and CLOCK_TIMEOUT_ERROR_FRAGMENT in str(
             error
         ):
             _LOGGER.warning(
@@ -108,14 +142,18 @@ async def _async_setup_local_entry(
                 entry.title,
                 data.get(CONF_HOST, "unknown"),
             )
+        elif isinstance(error, OperationError):
+            _LOGGER.warning(
+                "Risco panel problem for entry %s (host: %s): %s",
+                entry.title,
+                data.get(CONF_HOST, "unknown"),
+                error,
+            )
         else:
             _LOGGER.error(
                 "Error in Risco library",
                 exc_info=error,
             )
-            if isinstance(error, ConnectionResetError) and not hass.is_stopping:
-                _LOGGER.debug("Disconnected from panel. Reloading integration")
-                hass.async_create_task(hass.config_entries.async_reload(entry.entry_id))
 
     entry.async_on_unload(risco.add_error_handler(_error))
 
@@ -197,6 +235,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: RiscoConfigEntry) -> No
                 entry.title,
                 entry.data.get(CONF_HOST, "unknown"),
             )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: RiscoConfigEntry) -> None:
+    """Remove the stored last event timestamp."""
+    await last_event_store(hass, entry.entry_id).async_remove()
 
 
 async def _update_listener(hass: HomeAssistant, entry: RiscoConfigEntry) -> None:
