@@ -203,7 +203,7 @@ def setup_home_connect_entry(
 
     @callback
     def _remove_listeners() -> None:
-        """Remove the option listeners of appliances that are still paired."""
+        """Remove the listeners of appliances that are still paired."""
         for listeners in listener_remove_callbacks.values():
             for listener in listeners:
                 listener()
