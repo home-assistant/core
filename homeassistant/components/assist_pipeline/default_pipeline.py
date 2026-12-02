@@ -29,6 +29,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     intent,
 )
+from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
 from .audio_enhancer import AudioEnhancer, EnhancedAudioChunk, MicroVadSpeexEnhancer
@@ -77,17 +78,30 @@ RUN_COMMAND_TIMEOUT_MS = 15_000
 """The segmenter's cap, kept while a run says where the command ends."""
 
 
-async def _skip_audio(
+async def _take_audio(
     audio_stream: AsyncIterable[bytes], num_bytes: int
-) -> AsyncGenerator[bytes]:
-    """Yield the audio after the first num_bytes."""
-    async for chunk in audio_stream:
-        if num_bytes > 0:
-            skipped = min(num_bytes, len(chunk))
-            chunk = chunk[skipped:]
-            num_bytes -= skipped
-        if chunk:
-            yield chunk
+) -> tuple[bytes, AsyncIterable[bytes]]:
+    """Read the first num_bytes of a stream now; return them and the rest."""
+    stream = aiter(audio_stream)
+    taken = bytearray()
+    rest = b""
+    while len(taken) < num_bytes:
+        try:
+            chunk = await anext(stream)
+        except StopAsyncIteration:
+            break
+        needed = num_bytes - len(taken)
+        taken += chunk[:needed]
+        rest = chunk[needed:]
+
+    async def _rest_of_stream() -> AsyncGenerator[bytes]:
+        if rest:
+            yield rest
+        async for chunk in stream:
+            if chunk:
+                yield chunk
+
+    return bytes(taken), _rest_of_stream()
 
 
 @callback
@@ -1260,6 +1274,31 @@ class _DefaultPipelineProcessor:
         finally:
             await self._async_close_audio_run()
 
+    async def _async_split_wake_word_audio(
+        self,
+        stt_stream: AsyncIterable[bytes],
+        num_bytes: int,
+        wake_word_phrase: str | None,
+    ) -> AsyncIterable[bytes]:
+        """Take the wake word audio off the start of the stream; return the rest."""
+        # Read the wake word audio now, so it is captured (and saved to its own
+        # debug recording) as when the pipeline detects the wake word itself
+        try:
+            wake_word_audio, stt_stream = await _take_audio(stt_stream, num_bytes)
+        except asyncio.CancelledError, TimeoutError:
+            raise
+        except Exception as src_error:
+            _LOGGER.exception("Unexpected error during speech-to-text")
+            raise SpeechToTextError(
+                code="stt-stream-failed",
+                message="Unexpected error during speech-to-text",
+            ) from src_error
+        self.host.start_debug_recording(
+            f"00_wake-{slugify(wake_word_phrase or 'satellite')}"
+        )
+        self.host.capture_audio(wake_word_audio)
+        return stt_stream
+
     async def _async_execute(self, request: _PipelineProcessorRequest) -> None:
         """Run the stages."""
         current_stage: PipelineStage | None = self.host.start_stage
@@ -1295,10 +1334,23 @@ class _DefaultPipelineProcessor:
                     wake_word_audio_ms = wake_word_verdict.wake_word_audio_ms
 
             if wake_word_audio_ms is not None:
+                # Settle the wake word before reading its audio, so a refused or
+                # duplicate detection never waits on the stream
+                if (request.wake_word_phrase is not None) and (
+                    not self._accept_wake_word_audio(
+                        request.wake_word_phrase,
+                        wake_word_audio_ms,
+                        wake_word_verdict,
+                    )
+                ):
+                    self.cleanup()
+                    return
                 # Whole chunks only, since the partial chunk at the end is dropped
                 skipped_ms = (wake_word_audio_ms // MS_PER_CHUNK) * MS_PER_CHUNK
-                stt_stream = _skip_audio(
-                    stt_stream, skipped_ms * BYTES_PER_CHUNK // MS_PER_CHUNK
+                stt_stream = await self._async_split_wake_word_audio(
+                    stt_stream,
+                    skipped_ms * BYTES_PER_CHUNK // MS_PER_CHUNK,
+                    request.wake_word_phrase,
                 )
 
         if stt_stream is not None:
@@ -1335,15 +1387,8 @@ class _DefaultPipelineProcessor:
             if (self.host.start_stage == PipelineStage.STT) and (
                 request.wake_word_phrase is not None
             ):
-                if wake_word_audio_ms is not None:
-                    if not self._accept_wake_word_audio(
-                        request.wake_word_phrase,
-                        wake_word_audio_ms,
-                        wake_word_verdict,
-                    ):
-                        self.cleanup()
-                        return
-                else:
+                if wake_word_audio_ms is None:
+                    # Satellites that send the wake word audio were accepted above
                     self.host.accept_wake_word(request.wake_word_phrase)
 
             stt_input_stream = stt_processed_stream
