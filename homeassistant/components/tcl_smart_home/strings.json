@@ -6,6 +6,9 @@
         "description": "Select the country or region where your TCL account and devices are registered. TCL Smart Home automatically chooses the matching account center and IoT cloud endpoint. Do not choose a server manually.",
         "data": {
           "country_code": "Account country or region"
+        },
+        "data_description": {
+          "country_code": "Choose the country or region used by your TCL account. The matching account center is selected automatically."
         }
       },
       "authorize": {
@@ -83,17 +86,6 @@
     },
     "control_not_allowed": {
       "message": "This control or value is not allowed by the capability policy. No command was sent."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "TCL Smart Home options",
-        "description": "A shorter interval gives faster updates but increases cloud API traffic.",
-        "data": {
-          "scan_interval": "Polling interval (seconds)"
-        }
-      }
     }
   }
 }

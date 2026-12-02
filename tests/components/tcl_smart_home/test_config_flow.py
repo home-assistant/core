@@ -17,12 +17,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from tcl_iot_cloud import TCLApiError, TCLAuthError, TCLConnectionError
 
-pytestmark = pytest.mark.usefixtures("mock_setup_entry", "mock_qr_frontend")
+pytestmark = pytest.mark.usefixtures(
+    "mock_setup_entry", "mock_qr_frontend", "mock_create_api"
+)
 
 
 async def test_user_form(
     hass: HomeAssistant,
-    mock_create_api: MagicMock,
     mock_api: MagicMock,
 ) -> None:
     """Test we get the country form then a QR menu, and can create an entry."""
@@ -53,21 +54,35 @@ async def test_user_form(
 
 
 async def test_user_invalid_country(hass: HomeAssistant) -> None:
-    """Test unknown country codes are rejected."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={CONF_COUNTRY_CODE: "ZZ"}
-    )
+    """Test route lookup failures surface as invalid_country."""
+    with patch(
+        "homeassistant.components.tcl_smart_home.config_flow.get_country_route",
+        side_effect=ValueError("unknown"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
+        )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"]["base"] == "invalid_country"
+
+    # Recover by accepting a valid country after the error.
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
+    )
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "check_authorization"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == f"{DOMAIN}_cn"
 
 
 async def test_already_configured(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_create_api: MagicMock,
 ) -> None:
     """Test aborting when the country unique id is already configured."""
     mock_config_entry.add_to_hass(hass)
@@ -84,7 +99,6 @@ async def test_already_configured(
 
 async def test_authorization_pending_then_success(
     hass: HomeAssistant,
-    mock_create_api: MagicMock,
     mock_api: MagicMock,
 ) -> None:
     """Test pending QR check keeps both buttons usable then succeeds."""
@@ -108,6 +122,7 @@ async def test_authorization_pending_then_success(
         pending["flow_id"], user_input={"next_step_id": "check_authorization"}
     )
     assert success["type"] is FlowResultType.CREATE_ENTRY
+    assert success["result"].unique_id == f"{DOMAIN}_cn"
 
 
 @pytest.mark.parametrize(
@@ -120,14 +135,12 @@ async def test_authorization_pending_then_success(
 )
 async def test_check_authorization_errors(
     hass: HomeAssistant,
-    mock_create_api: MagicMock,
     mock_api: MagicMock,
     error: Exception,
     step_id: str,
 ) -> None:
-    """Test recoverable cloud errors keep a refresh path available."""
+    """Test recoverable cloud errors keep a refresh path, then succeed."""
     mock_api.async_try_authorize_qr = AsyncMock(side_effect=error)
-    # Expired path fetches a new QR after AuthError.
     mock_api.async_get_qr = AsyncMock(
         return_value={
             "code": "fresh",
@@ -148,10 +161,26 @@ async def test_check_authorization_errors(
     assert result["step_id"] == step_id
     assert "refresh_qr" in result["menu_options"]
 
+    mock_api.async_try_authorize_qr = AsyncMock(return_value=True)
+    if step_id == "authorize_expired":
+        # Expired path already fetched a fresh QR; check again.
+        success = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={"next_step_id": "check_authorization"}
+        )
+    else:
+        refreshed = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={"next_step_id": "refresh_qr"}
+        )
+        assert refreshed["type"] is FlowResultType.MENU
+        success = await hass.config_entries.flow.async_configure(
+            refreshed["flow_id"], user_input={"next_step_id": "check_authorization"}
+        )
+    assert success["type"] is FlowResultType.CREATE_ENTRY
+    assert success["result"].unique_id == f"{DOMAIN}_cn"
+
 
 async def test_missing_application_credentials(
     hass: HomeAssistant,
-    mock_create_api: MagicMock,
     mock_api: MagicMock,
 ) -> None:
     """Test CN abort when no domestic application secret is available."""
@@ -168,5 +197,3 @@ async def test_missing_application_credentials(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "missing_application_credentials"
     mock_api.async_get_qr.assert_not_awaited()
-
-

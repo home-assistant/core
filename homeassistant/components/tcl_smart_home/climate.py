@@ -1,18 +1,21 @@
+"""Climate platform for TCL Smart Home."""
+
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast, override
 
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .capabilities import climate_property, has_climate
-from .coordinator import TCLCoordinator
-from .entity import TCLDeviceEntity
 from tcl_iot_cloud.model import (
     as_bool,
     enum_display_options,
@@ -24,11 +27,20 @@ from tcl_iot_cloud.model import (
     property_identifier,
 )
 
+from .capabilities import climate_property, has_climate
+from .coordinator import TCLCoordinator, TCLDeviceData
+from .entity import TCLDeviceEntity
+
 PARALLEL_UPDATES = 1
 
 
-async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    coordinator: TCLCoordinator = entry.runtime_data
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry[TCLCoordinator],
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up TCL climate entities."""
+    coordinator = entry.runtime_data
     async_add_entities(
         TCLClimate(coordinator, device_data)
         for device_data in coordinator.devices.values()
@@ -41,32 +53,43 @@ class TCLClimate(TCLDeviceEntity, ClimateEntity):
 
     _attr_translation_key = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_min_temp = 16
-    _attr_max_temp = 32
-    _attr_target_temperature_step = 1
+    _attr_min_temp = 16.0
+    _attr_max_temp = 32.0
+    _attr_target_temperature_step = 1.0
 
-    def __init__(self, coordinator, device_data) -> None:
+    def __init__(
+        self, coordinator: TCLCoordinator, device_data: TCLDeviceData
+    ) -> None:
+        """Initialize a climate entity for one TCL device."""
         super().__init__(coordinator, device_data)
         self._attr_name = (
             "空调" if self.display_language == "zh-Hans" else "Air conditioner"
         )
-        self._attr_unique_id = f"{device_data.device_id}_climate"
+        self._attr_unique_id = device_data.device_id
         self._properties = model_properties(device_data.model)
         self._power = climate_property(device_data.device, device_data.model, "power")
         self._mode = climate_property(device_data.device, device_data.model, "mode")
         self._target = climate_property(device_data.device, device_data.model, "target")
         self._fan = climate_property(device_data.device, device_data.model, "fan")
-        self._attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+        self._attr_supported_features = (
+            ClimateEntityFeature.TARGET_TEMPERATURE
+            | ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+        )
         if self._fan:
             self._attr_supported_features |= ClimateEntityFeature.FAN_MODE
         if self._target:
-            self._attr_min_temp = numeric_spec(self._target, "min", 16)
-            self._attr_max_temp = numeric_spec(self._target, "max", 32)
-            self._attr_target_temperature_step = numeric_spec(self._target, "step", 1)
+            self._attr_min_temp = float(numeric_spec(self._target, "min", 16))
+            self._attr_max_temp = float(numeric_spec(self._target, "max", 32))
+            self._attr_target_temperature_step = float(
+                numeric_spec(self._target, "step", 1)
+            )
         self._attr_icon = "mdi:air-conditioner"
 
     @property
+    @override
     def hvac_modes(self) -> list[HVACMode]:
+        """Return available HVAC modes."""
         modes = [HVACMode.OFF]
         if self._mode:
             for _, label in enum_options(self._mode):
@@ -76,7 +99,9 @@ class TCLClimate(TCLDeviceEntity, ClimateEntity):
         return modes
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode | None:
+        """Return the current HVAC mode."""
         if (
             self._power
             and as_bool(self.status.get(property_identifier(self._power))) is False
@@ -92,20 +117,26 @@ class TCLClimate(TCLDeviceEntity, ClimateEntity):
         return None
 
     @property
+    @override
     def native_current_temperature(self) -> float | None:
+        """Return the current temperature."""
         prop = find_property(
-            self._properties,
+            cast(list[Mapping[str, Any]], self._properties),
             "currentTemperature",
             "indoorTemperature",
         )
         return self._number(prop)
 
     @property
+    @override
     def native_target_temperature(self) -> float | None:
+        """Return the target temperature."""
         return self._number(self._target)
 
     @property
+    @override
     def fan_modes(self) -> list[str]:
+        """Return available fan modes."""
         if not self._fan:
             return []
         return [
@@ -113,7 +144,9 @@ class TCLClimate(TCLDeviceEntity, ClimateEntity):
         ]
 
     @property
+    @override
     def fan_mode(self) -> str | None:
+        """Return the current fan mode."""
         if not self._fan:
             return None
         raw = self.status.get(property_identifier(self._fan))
@@ -124,7 +157,9 @@ class TCLClimate(TCLDeviceEntity, ClimateEntity):
                 return label
         return str(raw) if raw is not None else None
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Set HVAC mode."""
         if hvac_mode not in self.hvac_modes:
             raise HomeAssistantError("Unsupported HVAC mode")
         if self._power:
@@ -139,12 +174,18 @@ class TCLClimate(TCLDeviceEntity, ClimateEntity):
                 await self.async_set_property(property_identifier(self._mode), raw)
                 return
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Set target temperature, optionally with HVAC mode."""
+        if (hvac_mode := kwargs.get("hvac_mode")) is not None:
+            await self.async_set_hvac_mode(HVACMode(hvac_mode))
         if self._target and ATTR_TEMPERATURE in kwargs:
             value = kwargs[ATTR_TEMPERATURE]
             await self.async_set_property(property_identifier(self._target), value)
 
+    @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
+        """Set fan mode."""
         if not self._fan:
             return
         for raw, label in enum_display_options(self._fan, self.display_language):

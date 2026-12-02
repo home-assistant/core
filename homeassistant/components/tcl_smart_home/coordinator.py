@@ -5,25 +5,23 @@ import logging
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import timedelta
+from typing import Any, override
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.dt import utcnow
 
 from tcl_iot_cloud import TCLApi, TCLApiError, TCLAuthError
 from .capabilities import profile_kind, validate_write
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_REFRESH_TOKEN,
-    CONF_SCAN_INTERVAL,
     CONF_TOKEN_EXPIRES,
     DEFAULT_SCAN_INTERVAL_SECONDS,
     DOMAIN,
-    MAX_SCAN_INTERVAL_SECONDS,
-    MIN_SCAN_INTERVAL_SECONDS,
     LOCK_TYPE_REFRESH_INTERVAL_SECONDS,
     MODEL_REFRESH_INTERVAL_SECONDS,
 )
@@ -83,20 +81,15 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
         self._model_fetched_at: dict[str, float] = {}
         self._model_fetches: dict[str, asyncio.Task[dict[str, Any]]] = {}
         self._write_lock = asyncio.Lock()
-        interval = int(
-            entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS)
-        )
-        interval = max(
-            MIN_SCAN_INTERVAL_SECONDS, min(interval, MAX_SCAN_INTERVAL_SECONDS)
-        )
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             config_entry=entry,
-            update_interval=timedelta(seconds=interval),
+            update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL_SECONDS),
         )
 
+    @override
     async def _async_update_data(self) -> dict[str, TCLDeviceData]:
         try:
             devices = await self.api.async_get_devices()
@@ -154,11 +147,11 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
                         type(err).__name__,
                     )
                 else:
-                    last_status_success = datetime.now(UTC)
+                    last_status_success = utcnow()
 
                 model = previous.model if previous else {}
                 product_key = str(device.get("productKey") or "")
-                if product_key and self._should_refresh_model(product_key):
+                if product_key:
                     model = await self._async_get_model(product_key)
                 return TCLDeviceData(
                     device=device,
@@ -204,7 +197,7 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
                             ),
                         )
                     continue
-                if item.device_id:
+                if isinstance(item, TCLDeviceData) and item.device_id:
                     result[item.device_id] = item
 
             self._device_cache = result
@@ -249,7 +242,8 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
         missing = [
             key
             for key in product_keys
-            if now - self._lock_type_fetched_at.get(key, 0.0)
+            if key not in self._lock_type_fetched_at
+            or now - self._lock_type_fetched_at[key]
             >= LOCK_TYPE_REFRESH_INTERVAL_SECONDS
         ]
         if missing:
@@ -366,11 +360,14 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
             status_ok=True,
             status_error=None,
             status_failures=0,
-            last_status_success=datetime.now(UTC),
+            last_status_success=utcnow(),
         )
-        current[device_id] = updated
-        self._device_cache = current
-        self.async_set_updated_data(current)
+        # Re-read after the network call so a concurrent account poll is kept.
+        merged = dict(self.data or current)
+        merged[device_id] = updated
+        self._device_cache = merged
+        self.data = merged
+        self.async_update_listeners()
 
     async def _async_persist_tokens(self) -> None:
         if not self.api.tokens_changed:

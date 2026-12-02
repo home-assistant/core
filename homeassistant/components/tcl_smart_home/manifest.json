@@ -10,6 +10,9 @@
     "@xuhuatao"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "dependencies": [
     "frontend",
     "http"
@@ -17,14 +20,11 @@
   "documentation": "https://www.home-assistant.io/integrations/tcl_smart_home",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
-  "quality_scale": "bronze",
-  "requirements": [
-    "tcl-iot-cloud==0.1.0"
-  ],
   "loggers": [
     "tcl_iot_cloud"
   ],
-  "connectivity": [
-    "cloud"
+  "quality_scale": "bronze",
+  "requirements": [
+    "tcl-iot-cloud==0.1.0"
   ]
 }
