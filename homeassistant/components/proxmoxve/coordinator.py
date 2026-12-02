@@ -321,12 +321,26 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         # The node VM list reports host memory; cluster resources carry the
         # guest memory that pvestatd reads from the balloon driver.
         guest_memory = {vm.vmid: vm.mem for vm in cluster_resources.qemu}
+        # Offline nodes are not fetched, so they don't count towards every node failing
         node_resources, failed = await _gather_per_node(
             {
                 node.node: self._get_node_data(node, guest_memory)
                 for node in cluster_resources.nodes
+                if node.status == OperationalStatus.ONLINE
             }
         )
+        for node in cluster_resources.nodes:
+            if node.status != OperationalStatus.ONLINE:
+                _LOGGER.debug(
+                    "Node %s is offline, skipping VM/container/storage fetch",
+                    node.node,
+                )
+                node_resources[node.node] = NodeResources(
+                    vms=[],
+                    containers=[],
+                    storages=[],
+                    backups=[],
+                )
         return cluster_resources.nodes, node_resources, failed
 
     async def _get_node_data(
@@ -335,16 +349,6 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         guest_memory: dict[int, int],
     ) -> NodeResources:
         """Get vms, containers, storages, etc. for a node."""
-        if node.status != OperationalStatus.ONLINE:
-            _LOGGER.debug(
-                "Node %s is offline, skipping VM/container/storage fetch", node.node
-            )
-            return NodeResources(
-                vms=[],
-                containers=[],
-                storages=[],
-                backups=[],
-            )
 
         node_endpoint = self.proxmox.nodes(node.node)
         vms = [

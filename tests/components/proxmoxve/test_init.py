@@ -395,13 +395,26 @@ async def test_failed_node_does_not_fail_other_nodes(
     assert "Fetching the resources of node pve2 works again" in caplog.text
 
 
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        pytest.param({"pve1"}, id="single_node"),
+        pytest.param({"pve1", "pve3", "pve4"}, id="with_offline_nodes"),
+    ],
+)
 async def test_all_nodes_failed(
     hass: HomeAssistant,
     mock_proxmox_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    nodes: set[str],
 ) -> None:
     """Test the update fails when the resources of every online node fail."""
+    mock_proxmox_client.cluster_resources.resources = [
+        resource
+        for resource in mock_proxmox_client._all_cluster_resources
+        if resource.node in nodes
+    ]
     await setup_integration(hass, mock_config_entry)
 
     mock_proxmox_client._node_mock.qemu_all.side_effect = ProxmoxAPIError(
