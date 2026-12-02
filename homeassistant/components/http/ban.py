@@ -166,14 +166,15 @@ async def process_wrong_login(request: Request, access_method: AccessMethod) -> 
 
     base_notif_msg = auth_error_message(None, remote_host, remote_addr, access_method)
 
-    with suppress(JSONDecodeError):
-        form_data = await request.json()
-        if isinstance(form_data, dict) and isinstance(form_data.get("username"), str):
-            raw_username = form_data.get("username")
-            username = re.sub(r"[^a-z ]", "", str(raw_username))
-            base_notif_msg = auth_error_message(
-                username, remote_host, remote_addr, access_method
-            )
+    if access_method is AccessMethod.LOGIN:
+        with suppress(JSONDecodeError):
+            form_data = await request.json()
+            if isinstance(form_data, dict) and isinstance(form_data.get("username"), str):
+                raw_username = form_data["username"]
+                username = re.sub(r"[^a-z ]", "", raw_username)
+                base_notif_msg = auth_error_message(
+                    username, remote_host, remote_addr, access_method
+                )
 
     notification_msg = f"{base_notif_msg} See the log for details."
 
