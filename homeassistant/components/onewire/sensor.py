@@ -7,7 +7,7 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any, override
 
-from aio_ownet.exceptions import OWServerReturnError
+from aio_ownet.exceptions import OWServerError, OWServerReturnError
 from aio_ownet.proxy import OWServerStatelessProxy
 
 from homeassistant.components.sensor import (
@@ -542,11 +542,10 @@ class OneWireSensorEntity(OneWireEntity, SensorEntity):
         except ValueError:
             return False
 
-    async def async_mark_unavailable(self) -> None:
+    async def async_mark_unavailable(self, err: OWServerError | None = None) -> None:
         """Mark the entity unavailable after a bus-level failure."""
         async with self._read_lock:
-            self._attr_available = False
-            self._state = None
+            self._set_unavailable(err, log_level=logging.INFO)
             if self._is_registered and self.hass is not None and self.enabled:
                 self.async_write_ha_state()
 

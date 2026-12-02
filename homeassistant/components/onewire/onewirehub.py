@@ -169,7 +169,7 @@ class OneWireHub:
                 except OWServerError as exc:
                     for entity in powered_entities:
                         if self._is_entity_active(entity):
-                            await entity.async_mark_unavailable()
+                            await entity.async_mark_unavailable(exc)
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="write_failed",

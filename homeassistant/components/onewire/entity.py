@@ -63,15 +63,21 @@ class OneWireEntity(Entity):
                 translation_placeholders={"device_file": self._device_file},
             ) from exc
 
+    def _set_unavailable(
+        self, err: OWServerError | None = None, *, log_level: int = logging.ERROR
+    ) -> None:
+        """Mark the entity unavailable and log once on the transition."""
+        if self._attr_available:
+            _LOGGER.log(log_level, "Error fetching %s data: %s", self.name, err)
+            self._attr_available = False
+        self._state = None
+
     async def _async_read_device_file(self, device_file: str) -> bool:
         """Read a value from owserver and update entity availability/state."""
         try:
             state = await self._owproxy.read(device_file)
         except OWServerError as exc:
-            if self._attr_available:
-                _LOGGER.error("Error fetching %s data: %s", self.name, exc)
-                self._attr_available = False
-            self._state = None
+            self._set_unavailable(exc)
             return False
 
         if not self._attr_available:

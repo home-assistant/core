@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Generator
 from copy import deepcopy
+import logging
 from unittest.mock import MagicMock, patch
 
 from aio_ownet.exceptions import OWServerConnectionError, OWServerProtocolError
@@ -663,13 +664,15 @@ async def test_poll_simultaneous_write_failure(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     owproxy: MagicMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test OWServerError during broadcast marks targets unavailable and raises."""
     setup_owproxy_mock_devices(owproxy, ["28.111111111111"])
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    owproxy.return_value.write.side_effect = OWServerConnectionError
+    caplog.set_level(logging.INFO)
+    owproxy.return_value.write.side_effect = OWServerConnectionError("bus offline")
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
@@ -681,6 +684,20 @@ async def test_poll_simultaneous_write_failure(
     assert (
         hass.states.get("sensor.28_111111111111_temperature").state == STATE_UNAVAILABLE
     )
+    assert (
+        "homeassistant.components.onewire.entity",
+        logging.INFO,
+        "Error fetching Temperature data: bus offline",
+    ) in caplog.record_tuples
+
+    # Second consecutive failure while already unavailable does not log again
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            DOMAIN,
+            OneWireService.POLL_SIMULTANEOUS,
+            blocking=True,
+        )
+    assert caplog.text.count("Error fetching Temperature data: bus offline") == 1
 
 
 async def test_poll_simultaneous_latesttemp_error_marks_unavailable(
