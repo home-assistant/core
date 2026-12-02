@@ -7,6 +7,7 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from pyhap.adaptive_lighting import (
+    STATE_KEY,
     TAG_CFG_CURVE,
     TAG_CFG_IID,
     TAG_CFG_NOTIFY_THRESHOLD,
@@ -29,7 +30,6 @@ from pytest_homeassistant.common import async_fire_time_changed, async_mock_serv
 
 from homeassistant.components.homekit.adaptive_lighting import (
     CHAR_TRANSITION_CONTROL,
-    DATA_STORE,
     _get_store,
 )
 from homeassistant.components.homekit.const import (
@@ -213,9 +213,8 @@ async def test_a_failed_write_is_sent_again_at_the_same_point(
     assert acc.adaptive_lighting._lib._last_applied is None
 
 
-@pytest.mark.skip(reason="3c5dB")
 async def test_a_schedule_applies_a_colour_temperature(
-    hass: HomeAssistant, hk_driver, hass_storage: dict[str, Any]
+    hass: HomeAssistant, hk_driver
 ) -> None:
     """A schedule from the Home app drives the light on the next update."""
     acc = await _setup_light(hass, hk_driver)
@@ -229,8 +228,8 @@ async def test_a_schedule_applies_a_colour_temperature(
     assert acc.adaptive_lighting.transition is not None
     assert len(call_turn_on) == 1
     assert LightServiceArgument.COLOR_TEMP_KELVIN in call_turn_on[0].data
-    # The schedule is stored so it survives a restart.
-    assert "/light.demo" in hass_storage["homekit.adaptive_lighting"]["data"]
+    # The schedule is stored in the driver state so it survives a restart.
+    assert STATE_KEY in hk_driver.accessory_state(1)
 
 
 async def test_a_control_read_reports_the_running_transition(
@@ -301,7 +300,6 @@ async def test_a_write_without_a_configuration_stops_adaptive_lighting(
     assert acc.adaptive_lighting.transition is None
 
 
-@pytest.mark.skip(reason="3c5dB")
 async def test_a_read_request_answers_without_disarming(
     hass: HomeAssistant, hk_driver
 ) -> None:
@@ -326,7 +324,7 @@ async def test_a_read_request_answers_without_disarming(
     # The schedule keeps running and the stored copy is untouched.
     assert controller.transition is not None
     assert controller._lib.char_active_count.value == 1
-    assert await _get_store(hass).async_get("", "light.demo") is not None
+    assert STATE_KEY in hk_driver.accessory_state(1)
 
     # The response echoes the configuration back under the read tag.
     assert response is not None
@@ -518,7 +516,6 @@ async def test_the_end_of_the_curve_stops_adaptive_lighting(
     assert acc.adaptive_lighting.transition is None
 
 
-@pytest.mark.skip(reason="3c5dB")
 async def test_a_schedule_is_restored_after_a_restart(
     hass: HomeAssistant, hk_driver
 ) -> None:
@@ -527,11 +524,9 @@ async def test_a_schedule_is_restored_after_a_restart(
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     assert acc.adaptive_lighting is not None
-    stored = await _get_store(hass).async_get("", "light.demo")
-    assert stored is not None
+    assert STATE_KEY in hk_driver.accessory_state(1)
 
-    # A restart builds a new accessory against the same store.
-    hass.data.pop(DATA_STORE)
+    # A restart builds a new accessory against the same driver state.
     restarted = Light(
         hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
     )
@@ -566,7 +561,6 @@ async def test_stopping_the_accessory_cancels_the_updates(
     assert await _get_store(hass).async_get("", "light.demo") is not None
 
 
-@pytest.mark.skip(reason="3c5dB")
 async def test_an_expired_schedule_is_dropped_on_restart(
     hass: HomeAssistant, hk_driver
 ) -> None:
@@ -578,13 +572,17 @@ async def test_an_expired_schedule_is_dropped_on_restart(
     await _get_store(hass).async_set("", "light.demo", expired)
 
     acc = await _setup_light(hass, hk_driver)
+    await hass.async_block_till_done()
 
     assert acc.adaptive_lighting is not None
     assert acc.adaptive_lighting.transition is None
-    assert await _get_store(hass).async_get("", "light.demo") is None
+    # The migration copies the schedule into the driver state and the
+    # library drops it there; the Home Assistant store entry is kept so a
+    # rollback still finds it.
+    assert STATE_KEY not in hk_driver.accessory_state(1)
+    assert await _get_store(hass).async_get("", "light.demo") is not None
 
 
-@pytest.mark.skip(reason="3c5dB")
 async def test_an_unreadable_stored_schedule_is_dropped(
     hass: HomeAssistant, hk_driver, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -594,11 +592,13 @@ async def test_an_unreadable_stored_schedule_is_dropped(
     )
 
     acc = await _setup_light(hass, hk_driver)
+    await hass.async_block_till_done()
 
     assert acc.adaptive_lighting is not None
     assert acc.adaptive_lighting.transition is None
-    assert "stored transition is unreadable" in caplog.text
-    assert await _get_store(hass).async_get("", "light.demo") is None
+    assert "transition is unreadable" in caplog.text
+    assert STATE_KEY not in hk_driver.accessory_state(1)
+    assert await _get_store(hass).async_get("", "light.demo") is not None
 
 
 async def test_brightness_shifts_the_colour_temperature(
