@@ -8,6 +8,7 @@ from pyhap.util import is_callback
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
+from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
     CONF_ADAPTIVE_LIGHTING,
@@ -474,7 +475,7 @@ async def test_max_color_temp_kelvin_override_rounds_inward(
 )
 async def test_inverted_kelvin_override_falls_back_to_the_entity_range(
     hass: HomeAssistant,
-    hk_driver,
+    hk_driver: HomeDriver,
     caplog: pytest.LogCaptureFixture,
     overrides: dict[str, int],
 ) -> None:

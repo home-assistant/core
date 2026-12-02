@@ -29,6 +29,7 @@ from pyhap.tlv import decode_ordered as tlv_decode
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
+from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.adaptive_lighting import (
     CHAR_TRANSITION_CONTROL,
     _get_store,
@@ -89,7 +90,9 @@ def _transition_from_dict(data: dict[str, Any]) -> ActiveTransition:
     return ActiveTransition.from_dict(data)
 
 
-async def _setup_light(hass: HomeAssistant, hk_driver, state: str = STATE_ON) -> Light:
+async def _setup_light(
+    hass: HomeAssistant, hk_driver: HomeDriver, state: str = STATE_ON
+) -> Light:
     """Create a light accessory with adaptive lighting enabled."""
     entity_id = "light.demo"
     hass.states.async_set(
@@ -134,7 +137,7 @@ def _control_elapsed(value: str) -> int:
 
 
 async def test_the_accessory_advertises_adaptive_lighting(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A light configured for adaptive lighting exposes the three characteristics."""
     acc = await _setup_light(hass, hk_driver)
@@ -147,7 +150,7 @@ async def test_the_accessory_advertises_adaptive_lighting(
 
 
 async def test_adaptive_lighting_is_off_without_the_option(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Without the option the light behaves exactly as before."""
     hass.states.async_set(
@@ -174,7 +177,10 @@ async def test_adaptive_lighting_is_off_without_the_option(
     ],
 )
 async def test_adaptive_lighting_needs_an_adjustable_colour_temperature(
-    hass: HomeAssistant, hk_driver, color_mode: ColorMode, adaptive_offered: bool
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    color_mode: ColorMode,
+    adaptive_offered: bool,
 ) -> None:
     """WHITE and RGBW lights only select the white channel, so there is no curve."""
     hass.states.async_set(
@@ -194,7 +200,7 @@ async def test_adaptive_lighting_needs_an_adjustable_colour_temperature(
 
 
 async def test_a_failed_write_is_sent_again_at_the_same_point(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A colour the light never received is not remembered as applied."""
     acc = await _setup_light(hass, hk_driver)
@@ -215,7 +221,7 @@ async def test_a_failed_write_is_sent_again_at_the_same_point(
 
 
 async def test_a_schedule_applies_a_colour_temperature(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A schedule from the Home app drives the light on the next update."""
     acc = await _setup_light(hass, hk_driver)
@@ -234,7 +240,7 @@ async def test_a_schedule_applies_a_colour_temperature(
 
 
 async def test_a_control_read_reports_the_running_transition(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Reading the control characteristic answers with the transition status."""
     acc = await _setup_light(hass, hk_driver)
@@ -249,7 +255,7 @@ async def test_a_control_read_reports_the_running_transition(
 
 
 async def test_a_manual_colour_change_stops_adaptive_lighting(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """HomeKit expects a manual colour change to disarm adaptive lighting."""
     acc = await _setup_light(hass, hk_driver)
@@ -267,7 +273,7 @@ async def test_a_manual_colour_change_stops_adaptive_lighting(
 
 
 async def test_clearing_the_control_stops_adaptive_lighting(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """The Home app disables adaptive lighting with an empty write."""
     acc = await _setup_light(hass, hk_driver)
@@ -281,7 +287,7 @@ async def test_clearing_the_control_stops_adaptive_lighting(
 
 
 async def test_a_write_without_a_configuration_stops_adaptive_lighting(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """An update carrying only the characteristic IID disables adaptive lighting."""
     acc = await _setup_light(hass, hk_driver)
@@ -302,7 +308,7 @@ async def test_a_write_without_a_configuration_stops_adaptive_lighting(
 
 
 async def test_a_read_request_answers_without_disarming(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Tag 0x01 asks for the running transition's status, it is not a disable."""
     acc = await _setup_light(hass, hk_driver)
@@ -343,7 +349,7 @@ async def test_a_read_request_answers_without_disarming(
 
 
 async def test_a_read_request_for_an_unknown_iid_is_ignored(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A read for a different characteristic does not disturb the schedule."""
     acc = await _setup_light(hass, hk_driver)
@@ -365,7 +371,9 @@ async def test_a_read_request_for_an_unknown_iid_is_ignored(
     assert response is None
 
 
-async def test_an_update_write_is_acknowledged(hass: HomeAssistant, hk_driver) -> None:
+async def test_an_update_write_is_acknowledged(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
     """A schedule write answers with the running transition's status."""
     acc = await _setup_light(hass, hk_driver)
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
@@ -385,7 +393,7 @@ async def test_an_update_write_is_acknowledged(hass: HomeAssistant, hk_driver) -
 
 
 async def test_a_control_read_reports_fresh_elapsed_time(
-    hass: HomeAssistant, hk_driver, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, hk_driver: HomeDriver, freezer: FrozenDateTimeFactory
 ) -> None:
     """Each read rebuilds the status instead of reporting the arm time."""
     acc = await _setup_light(hass, hk_driver)
@@ -401,7 +409,9 @@ async def test_a_control_read_reports_fresh_elapsed_time(
     assert second - first == 30_000
 
 
-async def test_an_unparsable_write_is_rejected(hass: HomeAssistant, hk_driver) -> None:
+async def test_an_unparsable_write_is_rejected(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
     """A malformed schedule fails the write instead of arming the light."""
     acc = await _setup_light(hass, hk_driver)
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
@@ -432,7 +442,7 @@ async def test_an_unparsable_write_is_rejected(hass: HomeAssistant, hk_driver) -
 
 
 async def test_the_light_is_not_switched_on_while_off(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A schedule never turns a light on by itself."""
     acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
@@ -445,7 +455,7 @@ async def test_the_light_is_not_switched_on_while_off(
 
 
 async def test_a_schedule_written_to_the_service_does_not_switch_the_light_on(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """The schedule reaches the light service setter as well, and means nothing there."""
     acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
@@ -463,7 +473,7 @@ async def test_a_schedule_written_to_the_service_does_not_switch_the_light_on(
 
 
 async def test_a_schedule_written_to_the_service_does_not_switch_the_light_off(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A schedule is not a request to switch a lit light off either."""
     acc = await _setup_light(hass, hk_driver, state=STATE_ON)
@@ -479,7 +489,9 @@ async def test_a_schedule_written_to_the_service_does_not_switch_the_light_off(
 
 
 @pytest.mark.usefixtures("freezer")
-async def test_the_same_value_is_not_sent_twice(hass: HomeAssistant, hk_driver) -> None:
+async def test_the_same_value_is_not_sent_twice(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
     """Only a changed colour temperature reaches the light."""
     acc = await _setup_light(hass, hk_driver)
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
@@ -498,7 +510,7 @@ async def test_the_same_value_is_not_sent_twice(hass: HomeAssistant, hk_driver) 
 
 
 async def test_the_end_of_the_curve_stops_adaptive_lighting(
-    hass: HomeAssistant, hk_driver, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, hk_driver: HomeDriver, freezer: FrozenDateTimeFactory
 ) -> None:
     """After 24 hours the schedule is spent and the Home app sends a new one."""
     acc = await _setup_light(hass, hk_driver)
@@ -519,7 +531,7 @@ async def test_the_end_of_the_curve_stops_adaptive_lighting(
 
 
 async def test_a_schedule_is_restored_after_a_restart(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """The saved schedule is resumed without waiting for the Home app."""
     acc = await _setup_light(hass, hk_driver)
@@ -542,7 +554,7 @@ async def test_a_schedule_is_restored_after_a_restart(
 
 
 async def test_disabling_adaptive_lighting_drops_the_stored_schedule(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A restart without the option clears the schedule for good."""
     acc = await _setup_light(hass, hk_driver)
@@ -571,7 +583,7 @@ async def test_disabling_adaptive_lighting_drops_the_stored_schedule(
 
 
 async def test_missing_capability_at_boot_keeps_the_stored_schedule(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """An enabled option without colour capability must not drop the schedule."""
     acc = await _setup_light(hass, hk_driver)
@@ -604,7 +616,7 @@ async def test_missing_capability_at_boot_keeps_the_stored_schedule(
 
 
 async def test_stopping_the_accessory_cancels_the_updates(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A bridge reload tears the accessory down; the old controller goes quiet."""
     acc = await _setup_light(hass, hk_driver)
@@ -626,7 +638,7 @@ async def test_stopping_the_accessory_cancels_the_updates(
 
 
 async def test_an_expired_schedule_is_dropped_on_restart(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A schedule that no longer covers the current time is not resumed."""
     transition = parse_transition_control(TRANSITION_CONTROL_WRITE)
@@ -648,7 +660,7 @@ async def test_an_expired_schedule_is_dropped_on_restart(
 
 
 async def test_an_unreadable_stored_schedule_is_dropped(
-    hass: HomeAssistant, hk_driver, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, hk_driver: HomeDriver, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A stored schedule from an older version does not break the accessory."""
     await _get_store(hass).async_set(
@@ -666,7 +678,7 @@ async def test_an_unreadable_stored_schedule_is_dropped(
 
 
 async def test_switching_the_light_on_applies_the_curve_at_once(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A light coming on gets its colour now, not at the next update."""
     acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
@@ -693,7 +705,7 @@ async def test_switching_the_light_on_applies_the_curve_at_once(
 
 
 async def test_a_brightness_change_applies_the_curve_at_once(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Apple shifts the colour with brightness, so a new level is a new colour."""
     acc = await _setup_light(hass, hk_driver)
@@ -725,7 +737,7 @@ async def test_a_brightness_change_applies_the_curve_at_once(
 
 
 async def test_a_new_schedule_replaces_the_running_one(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """The Home app renews the schedule roughly daily."""
     acc = await _setup_light(hass, hk_driver)
@@ -741,7 +753,7 @@ async def test_a_new_schedule_replaces_the_running_one(
 
 
 async def test_the_controller_does_nothing_while_disarmed(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Without a schedule there is nothing to answer, apply or stop."""
     acc = await _setup_light(hass, hk_driver)
@@ -758,7 +770,7 @@ async def test_the_controller_does_nothing_while_disarmed(
 
 async def _write_chars(
     hass: HomeAssistant,
-    hk_driver,
+    hk_driver: HomeDriver,
     acc: Light,
     writes: dict[str, int],
 ) -> None:
@@ -785,7 +797,7 @@ async def _write_chars(
 
 
 async def test_on_with_zero_brightness_does_not_arm_the_turn_on_guard(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """On=1 coalesced with brightness 0 resolves to TURN_OFF, not a pending on."""
     acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
@@ -805,7 +817,7 @@ async def test_on_with_zero_brightness_does_not_arm_the_turn_on_guard(
 
 
 async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """A turn_on that fails leaves no pending intent for colour writes."""
     acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
