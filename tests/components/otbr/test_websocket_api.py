@@ -1001,58 +1001,6 @@ async def test_create_ephemeral_key_not_supported(
     assert msg["error"]["code"] == "ephemeral_key_not_supported"
 
 
-@pytest.mark.usefixtures("otbr_config_entry_multipan")
-async def test_create_ephemeral_key_replaces_active_key(
-    aioclient_mock: AiohttpClientMocker,
-    websocket_client: MockHAClientWebSocket,
-) -> None:
-    """Test an unused active key is dropped so a new one can be created."""
-    aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
-    aioclient_mock.get(
-        f"{BASE_URL}/node/ba-epskc/key", json={"state": "started", "port": 49154}
-    )
-    aioclient_mock.delete(f"{BASE_URL}/node/ba-epskc/key")
-    # The border router only accepts a new key from the stopped state, so the
-    # first activation conflicts and only the one after the delete succeeds
-    responses = [
-        AiohttpClientMockResponse(
-            "POST", URL(f"{BASE_URL}/node/ba-epskc/key"), status=HTTPStatus.CONFLICT
-        ),
-        AiohttpClientMockResponse(
-            "POST",
-            URL(f"{BASE_URL}/node/ba-epskc/key"),
-            json={"tap": "700855744", "port": 49154},
-        ),
-    ]
-
-    async def activate(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
-        return responses.pop(0)
-
-    aioclient_mock.post(f"{BASE_URL}/node/ba-epskc/key", side_effect=activate)
-
-    with patch(
-        "python_otbr_api.OTBR.get_extended_address",
-        return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
-    ):
-        await websocket_client.send_json_auto_id(
-            {
-                "type": "otbr/create_ephemeral_key",
-                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
-            }
-        )
-        msg = await websocket_client.receive_json()
-
-    assert msg["success"]
-    assert msg["result"]["ephemeral_key"] == "700855744"
-    assert [call[0] for call in aioclient_mock.mock_calls[-5:]] == [
-        "PUT",
-        "POST",
-        "GET",
-        "DELETE",
-        "POST",
-    ]
-
-
 @pytest.mark.parametrize(
     ("elapsed", "success"),
     [
@@ -1209,19 +1157,15 @@ async def test_unload_revokes_ephemeral_key_being_created(
     assert otbrdata.active_ephemeral_key is None
 
 
-@pytest.mark.parametrize("state", ["connected", "accepted"])
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
 async def test_create_ephemeral_key_in_use(
     aioclient_mock: AiohttpClientMocker,
     websocket_client: MockHAClientWebSocket,
-    state: str,
 ) -> None:
-    """Test a key a device is joining through is not replaced."""
+    """Test a key that is already active on the router is not replaced."""
     aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
     aioclient_mock.post(f"{BASE_URL}/node/ba-epskc/key", status=HTTPStatus.CONFLICT)
-    aioclient_mock.get(
-        f"{BASE_URL}/node/ba-epskc/key", json={"state": state, "port": 49154}
-    )
+    calls_before = len(aioclient_mock.mock_calls)
 
     with patch(
         "python_otbr_api.OTBR.get_extended_address",
@@ -1237,63 +1181,26 @@ async def test_create_ephemeral_key_in_use(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "ephemeral_key_in_use"
-    assert not any(call[0] == "DELETE" for call in aioclient_mock.mock_calls)
-
-
-KEY_STARTED = (HTTPStatus.OK, {"state": "started", "port": 49154})
+    # Another controller may be showing the active key, so it is left alone
+    assert [call[0] for call in aioclient_mock.mock_calls[calls_before:]] == [
+        "PUT",
+        "POST",
+    ]
 
 
 @pytest.mark.parametrize(
-    ("state_status", "key_responses", "key_status", "delete_status"),
+    ("state_status", "key_responses"),
     [
-        pytest.param(
-            HTTPStatus.INTERNAL_SERVER_ERROR,
-            [],
-            KEY_STARTED,
-            HTTPStatus.OK,
-            id="enable_fails",
-        ),
+        pytest.param(HTTPStatus.INTERNAL_SERVER_ERROR, [], id="enable_fails"),
         pytest.param(
             HTTPStatus.OK,
             [(HTTPStatus.INTERNAL_SERVER_ERROR, None)],
-            KEY_STARTED,
-            HTTPStatus.OK,
             id="activate_fails",
         ),
         pytest.param(
             HTTPStatus.OK,
             [(HTTPStatus.OK, {"tap": "700855744"})],
-            KEY_STARTED,
-            HTTPStatus.OK,
             id="missing_port",
-        ),
-        pytest.param(
-            HTTPStatus.OK,
-            [(HTTPStatus.CONFLICT, None), (HTTPStatus.CONFLICT, None)],
-            KEY_STARTED,
-            HTTPStatus.OK,
-            id="conflict_after_replacement",
-        ),
-        pytest.param(
-            HTTPStatus.OK,
-            [(HTTPStatus.CONFLICT, None)],
-            (HTTPStatus.INTERNAL_SERVER_ERROR, None),
-            HTTPStatus.OK,
-            id="key_status_fails",
-        ),
-        pytest.param(
-            HTTPStatus.OK,
-            [(HTTPStatus.CONFLICT, None)],
-            (HTTPStatus.OK, {"port": 49154}),
-            HTTPStatus.OK,
-            id="key_status_missing_state",
-        ),
-        pytest.param(
-            HTTPStatus.OK,
-            [(HTTPStatus.CONFLICT, None)],
-            KEY_STARTED,
-            HTTPStatus.INTERNAL_SERVER_ERROR,
-            id="delete_fails",
         ),
     ],
 )
@@ -1303,15 +1210,9 @@ async def test_create_ephemeral_key_fails(
     websocket_client: MockHAClientWebSocket,
     state_status: HTTPStatus,
     key_responses: list[tuple[HTTPStatus, Any]],
-    key_status: tuple[HTTPStatus, Any],
-    delete_status: HTTPStatus,
 ) -> None:
     """Test create ephemeral key when the border router returns an error."""
     aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state", status=state_status)
-    aioclient_mock.get(
-        f"{BASE_URL}/node/ba-epskc/key", status=key_status[0], json=key_status[1]
-    )
-    aioclient_mock.delete(f"{BASE_URL}/node/ba-epskc/key", status=delete_status)
     responses = [
         AiohttpClientMockResponse(
             "POST", URL(f"{BASE_URL}/node/ba-epskc/key"), status=status, json=json

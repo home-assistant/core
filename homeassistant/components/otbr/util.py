@@ -56,14 +56,7 @@ class EphemeralKeyNotSupported(HomeAssistantError):
 
 
 class EphemeralKeyInUse(HomeAssistantError):
-    """Raised when a device is connected through the active ephemeral key."""
-
-
-# Deactivating the key in these states drops a commissioner mid-session
-EPHEMERAL_KEY_IN_USE_STATES = (
-    python_otbr_api.EphemeralKeyState.CONNECTED,
-    python_otbr_api.EphemeralKeyState.ACCEPTED,
-)
+    """Raised when an ephemeral key is already active."""
 
 
 def compose_default_network_name(pan_id: int) -> str:
@@ -231,14 +224,9 @@ class OTBRData:
         try:
             activation = await self.api.activate_ephemeral_key(lifetime)
         except python_otbr_api.EphemeralKeyConflictError as err:
-            # A key is already active, and one can only be started from the
-            # stopped state, so replace it unless a device is using it right now
-            status = await self.api.get_ephemeral_key_status()
-            if status.state in EPHEMERAL_KEY_IN_USE_STATES:
-                raise EphemeralKeyInUse from err
-            await self.api.deactivate_ephemeral_key()
-            expires = dt_util.utcnow() + timedelta(milliseconds=lifetime)
-            activation = await self.api.activate_ephemeral_key(lifetime)
+            # The active key may be shown elsewhere, so leave it to expire or
+            # be revoked by whoever created it
+            raise EphemeralKeyInUse from err
         self.active_ephemeral_key = activation.tap
         self.active_ephemeral_key_expires = expires
         return activation.tap, activation.port
