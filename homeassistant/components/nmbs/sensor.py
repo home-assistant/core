@@ -27,7 +27,6 @@ from .const import (  # noqa: F401
     CONF_STATION_TO,
     DOMAIN,
     PLATFORMS,
-    find_station_by_name,
 )
 
 _LOGGER = logging.getLogger(__name__)
