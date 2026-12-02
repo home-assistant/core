@@ -12,16 +12,10 @@ from homeassistant.components.image import (
     valid_image_content_type,
 )
 from homeassistant.components.media_player import (
-    BrowseError,
     BrowseMedia,
-    MediaClass,
     async_process_play_media_url,
 )
-from homeassistant.components.media_source import (
-    Unresolvable,
-    async_browse_media,
-    async_resolve_media,
-)
+from homeassistant.components.media_source import Unresolvable, async_resolve_media
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -31,7 +25,8 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_MEDIA, DOMAIN
+from .const import DOMAIN
+from .media import async_collection_images
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,21 +37,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Image playlist image entities."""
-    media = entry.data[CONF_MEDIA]
-    if isinstance(media, dict):
-        content_ids = [media["media_content_id"]]
-    else:
-        content_ids = [item["media_content_id"] for item in media]
-    async_add_entities(
-        [
-            CollectionImageImageEntity(
-                name=entry.title,
-                media_content_ids=content_ids,
-                unique_id=entry.entry_id,
-                hass=hass,
-            )
-        ]
-    )
+    async_add_entities([CollectionImageImageEntity(hass, entry)])
 
 
 class CollectionImageImageEntity(ImageEntity):
@@ -65,19 +46,13 @@ class CollectionImageImageEntity(ImageEntity):
     path: Path | None
     _current_image_id: str | None = None
 
-    def __init__(
-        self,
-        name: str,
-        media_content_ids: list[str],
-        unique_id: str,
-        hass: HomeAssistant,
-    ) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialize the entity."""
         super().__init__(hass)
         self.path = None
-        self._attr_unique_id = unique_id
-        self._attr_name = name
-        self.media_content_ids = media_content_ids
+        self._attr_unique_id = entry.entry_id
+        self._attr_name = entry.title
+        self._entry = entry
 
     def set_unavailable(self) -> None:
         """Set the entity to unavailable state."""
@@ -95,29 +70,7 @@ class CollectionImageImageEntity(ImageEntity):
     async def get_valid_images(self) -> list[BrowseMedia]:
         """Given the configured media directory for the entity, get a list of all child images."""
 
-        images: list[BrowseMedia] = []
-
-        for media_content_id in self.media_content_ids:
-            try:
-                media = await async_browse_media(self.hass, media_content_id)
-            except BrowseError as err:
-                _LOGGER.warning("%s: %s", self.entity_id, str(err))
-                continue
-
-            directory_images = [
-                item
-                for item in (media.children or [])
-                if item.media_class == MediaClass.IMAGE
-            ]
-            if directory_images:
-                images.extend(directory_images)
-            else:
-                _LOGGER.warning(
-                    "%s: No valid images in %s",
-                    self.entity_id,
-                    media_content_id,
-                )
-
+        images = await async_collection_images(self.hass, self._entry)
         if not images:
             self.set_unavailable()
 
