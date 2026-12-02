@@ -6,7 +6,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.collection_image.config_flow import IMAGE_MEDIA_URI
+from homeassistant.components.collection_image.config_flow import (
+    CAMERA_MEDIA_URI,
+    IMAGE_MEDIA_URI,
+)
 from homeassistant.components.collection_image.const import CONF_MEDIA, DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -99,6 +102,11 @@ async def test_config_flow(
             [f"{IMAGE_MEDIA_URI}/image.example"],
             "invalid_selection",
             {"error": f"{IMAGE_MEDIA_URI}/image.example"},
+        ),
+        (
+            [f"{CAMERA_MEDIA_URI}/camera.example"],
+            "invalid_selection",
+            {"error": f"{CAMERA_MEDIA_URI}/camera.example"},
         ),
     ],
 )
