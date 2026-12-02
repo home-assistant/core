@@ -1810,13 +1810,10 @@ class CannotSerializeMe:
 @pytest.mark.parametrize(
     ("corrupt_postfixes", "expected_states"),
     [
-        # The database is rebuilt from its -wal file, which still holds every
-        # page, so the state recorded before the corruption is kept
-        ([""], {"test.before": "on", "test.two": "on"}),
-        # Nothing can be read, so a new database is started
-        (["", "-wal"], {"test.two": "on"}),
+        # The -wal file still holds every page, so the database is rebuilt
+        pytest.param([""], {"test.before": "on", "test.two": "on"}, id="rebuilt"),
+        pytest.param(["", "-wal"], {"test.two": "on"}, id="new_database"),
     ],
-    ids=["rebuilt", "new_database"],
 )
 async def test_database_corruption_while_running(
     hass: HomeAssistant,

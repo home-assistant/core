@@ -416,14 +416,8 @@ def run_checks_on_open_db(dbpath: str, cursor: SQLiteCursor) -> None:
 def rebuild_sqlite_database(dbfile: str) -> Path | None:
     """Copy the tables of a corrupt sqlite3 database into a new database file.
 
-    Indexes only hold data copied from their tables, so a database whose
-    corruption is confined to indexes can be rebuilt without losing data.
-    The tables are copied before their indexes are created, so the corrupt
-    database, which is only opened for reading, has none of its indexes read.
-
-    Return the path of the new file, which is next to the database so it can
-    be renamed into its place, or None, leaving no new file, if a table can't
-    be read either.
+    The indexes are created after the tables are copied, so no corrupt index
+    is read. Return the new file, or None if a table can't be read either.
     """
     import sqlite3  # noqa: PLC0415
 

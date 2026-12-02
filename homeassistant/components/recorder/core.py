@@ -1358,9 +1358,7 @@ class Recorder(threading.Thread):
             self._close_connection()
         dbfile = dburl_to_path(self.db_url)
         rebuilt_file = None
-        # Try to rebuild a database file from its tables instead of starting
-        # a new one, but not during a migration (setup_run is False) since
-        # the migration then expects a new database
+        # Not during a migration (setup_run is False), which expects a new database
         if setup_run and is_file_sqlite_url(get_engine_db_url(self.db_url)):
             rebuilt_file = rebuild_sqlite_database(dbfile)
         move_away_broken_database(dbfile)

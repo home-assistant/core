@@ -276,36 +276,46 @@ def _overwrite_root_page(dbfile: str, name: str) -> None:
         file.write(b"\xff" * page_size)
 
 
-@pytest.mark.parametrize(
-    ("corrupt", "rebuilt"), [(None, True), ("ix_value", True), ("data", False)]
-)
-def test_rebuild_sqlite_database(
-    tmp_path: Path, corrupt: str | None, rebuilt: bool
-) -> None:
-    """Test the data is rebuilt unless a table is corrupt, keeping the original."""
-    dbfile = str(tmp_path / "test.db")
+def _create_sqlite_database(dbfile: str, corrupt: list[str]) -> bytes:
+    """Create a database with a table and an index, corrupt them, return its bytes."""
     with closing(sqlite3.connect(dbfile, autocommit=True)) as conn:
         conn.execute("CREATE TABLE data (id INTEGER PRIMARY KEY, value TEXT)")
         conn.execute("CREATE INDEX ix_value ON data (value)")
         conn.executemany(
             "INSERT INTO data (value) VALUES (?)", [(str(i),) for i in range(5000)]
         )
-    if corrupt:
-        _overwrite_root_page(dbfile, corrupt)
-    original = Path(dbfile).read_bytes()
+    for name in corrupt:
+        _overwrite_root_page(dbfile, name)
+    return Path(dbfile).read_bytes()
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [pytest.param([], id="healthy"), pytest.param(["ix_value"], id="corrupt_index")],
+)
+def test_rebuild_sqlite_database(tmp_path: Path, corrupt: list[str]) -> None:
+    """Test the data is rebuilt, keeping the original."""
+    dbfile = str(tmp_path / "test.db")
+    original = _create_sqlite_database(dbfile, corrupt)
 
     rebuilt_file = util.rebuild_sqlite_database(dbfile)
 
     assert Path(dbfile).read_bytes() == original
-    if not rebuilt:
-        assert rebuilt_file is None
-        return
     assert rebuilt_file is not None
     with closing(sqlite3.connect(rebuilt_file)) as conn:
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert conn.execute(
             "SELECT count(*) FROM data INDEXED BY ix_value WHERE value > ''"
         ).fetchone() == (5000,)
+
+
+def test_rebuild_sqlite_database_with_corrupt_table(tmp_path: Path) -> None:
+    """Test nothing is rebuilt if a table is corrupt, keeping the original."""
+    dbfile = str(tmp_path / "test.db")
+    original = _create_sqlite_database(dbfile, ["data"])
+
+    assert util.rebuild_sqlite_database(dbfile) is None
+    assert Path(dbfile).read_bytes() == original
 
 
 @pytest.mark.skip_on_db_engine(["mysql", "postgresql"])
