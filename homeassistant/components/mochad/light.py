@@ -8,10 +8,10 @@ from pymochad import controller, device
 from pymochad.exceptions import MochadException
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_ADDRESS, CONF_DEVICES, CONF_NAME, CONF_PLATFORM
 from homeassistant.core import HomeAssistant
@@ -101,7 +101,7 @@ class MochadLight(LightEntity):
     def turn_on(self, **kwargs: Any) -> None:
         """Send the command to turn the light on."""
         _LOGGER.debug("Reconnect %s:%s", self._controller.server, self._controller.port)
-        brightness: int = kwargs.get(ATTR_BRIGHTNESS, 255)
+        brightness: int = kwargs.get(LightServiceArgument.BRIGHTNESS, 255)
         with REQ_LOCK:
             try:
                 # Recycle socket on new command to recover mochad connection

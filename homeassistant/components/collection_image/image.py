@@ -12,13 +12,10 @@ from homeassistant.components.image import (
     valid_image_content_type,
 )
 from homeassistant.components.media_player import (
-    BrowseError,
     BrowseMedia,
-    MediaClass,
     async_process_play_media_url,
 )
 from homeassistant.components.media_source import (
-    async_browse_media,
     async_get_media_image,
     async_resolve_media,
 )
@@ -31,7 +28,8 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_MEDIA, DOMAIN
+from .const import DOMAIN
+from .media import async_collection_images
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,18 +40,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Collection Image image entities."""
-    media = entry.data[CONF_MEDIA]
-    items = [media] if isinstance(media, dict) else media
-    async_add_entities(
-        [
-            CollectionImageImageEntity(
-                name=entry.title,
-                media_items=items,
-                unique_id=entry.entry_id,
-                hass=hass,
-            )
-        ]
-    )
+    async_add_entities([CollectionImageImageEntity(hass, entry)])
 
 
 class CollectionImageImageEntity(ImageEntity):
@@ -63,19 +50,13 @@ class CollectionImageImageEntity(ImageEntity):
     _current_image_id: str | None = None
     _image_content: bytes | None = None
 
-    def __init__(
-        self,
-        name: str,
-        media_items: list[dict[str, Any]],
-        unique_id: str,
-        hass: HomeAssistant,
-    ) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialize the entity."""
         super().__init__(hass)
         self.path = None
-        self._attr_unique_id = unique_id
-        self._attr_name = name
-        self.media_items = media_items
+        self._attr_unique_id = entry.entry_id
+        self._attr_name = entry.title
+        self._entry = entry
 
     def set_unavailable(self) -> None:
         """Set the entity to unavailable state."""
@@ -94,45 +75,7 @@ class CollectionImageImageEntity(ImageEntity):
     async def get_valid_images(self) -> list[BrowseMedia]:
         """Get all images from the configured directories and images."""
 
-        images: list[BrowseMedia] = []
-
-        for item in self.media_items:
-            media_content_id = item["media_content_id"]
-            media_content_type = item.get("media_content_type", "")
-            # Media sources cannot browse a single image.
-            if media_content_type.startswith("image/"):
-                images.append(
-                    BrowseMedia(
-                        media_class=MediaClass.IMAGE,
-                        media_content_id=media_content_id,
-                        media_content_type=media_content_type,
-                        title=media_content_id,
-                        can_play=True,
-                        can_expand=False,
-                    )
-                )
-                continue
-
-            try:
-                media = await async_browse_media(self.hass, media_content_id)
-            except BrowseError as err:
-                _LOGGER.warning("%s: %s", self.entity_id, str(err))
-                continue
-
-            directory_images = [
-                item
-                for item in (media.children or [])
-                if item.media_class == MediaClass.IMAGE
-            ]
-            if directory_images:
-                images.extend(directory_images)
-            else:
-                _LOGGER.warning(
-                    "%s: No valid images in %s",
-                    self.entity_id,
-                    media_content_id,
-                )
-
+        images = await async_collection_images(self.hass, self._entry)
         if not images:
             self.set_unavailable()
 
