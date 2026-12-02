@@ -6,6 +6,7 @@ VS_DISCOVERY = "vesync_discovery_{}"
 UPDATE_INTERVAL = 60
 UPDATE_INTERVAL_ENERGY = 60 * 60 * 6
 UPDATE_INTERVAL_FIRMWARE = 60 * 60 * 24
+UPDATE_INTERVAL_DEVICES = 60 * 60
 """
 Update interval for DataCoordinator.
 
