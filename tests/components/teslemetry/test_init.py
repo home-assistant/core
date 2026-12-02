@@ -1062,7 +1062,9 @@ async def test_vehicle_pushed_data_version_update(
     mock_add_listener.send({"vin": VIN, "vehicle_data": pushed_data})
     await hass.async_block_till_done()
 
-    device = device_registry.async_get_device_by_identifier((DOMAIN, VIN), entry.entry_id)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
     assert device is not None
     assert device.sw_version == "2026.2.0"
 
