@@ -239,6 +239,43 @@ async def test_navigation_after_shuffle(
     assert state and state.attributes["current_media_id"] == images[2].media_content_id
 
 
+async def test_previous_after_list_shrinks(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    media_source_state: MediaSourceState,
+    mock_media_source: MediaSourceMocks,
+) -> None:
+    """Test that previous steps back from a position past the end."""
+    images = [image(f"media-source://mymedia/{idx}") for idx in range(4)]
+    media_source_state.browse_results = {
+        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images)
+    }
+    media_source_state.resolve_results = {
+        img.media_content_id: PlayMedia(url="", mime_type="image/png") for img in images
+    }
+    await _setup_integration(hass, config_entry)
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_LAST,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+
+    # The last image is removed from the directory.
+    media_source_state.browse_results = {
+        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images[:3])
+    }
+    await hass.services.async_call(
+        DOMAIN,
+        CollectionImageService.SELECT_PREVIOUS,
+        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
+        blocking=True,
+    )
+
+    state = hass.states.get(DEFAULT_ENTITY_ID)
+    assert state and state.attributes["current_media_id"] == images[2].media_content_id
+
+
 async def test_navigation_duplicate_image(
     hass: HomeAssistant,
     media_source_state: MediaSourceState,

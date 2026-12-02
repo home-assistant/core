@@ -203,12 +203,13 @@ class CollectionImageImageEntity(ImageEntity):
         if current_index is None:
             new_index = last_index if reverse else 0
         else:
-            # The list can shrink when a directory changes.
-            new_index = min(current_index, last_index) + (-1 if reverse else 1)
+            new_index = current_index + (-1 if reverse else 1)
             if new_index < 0:
                 new_index = last_index if wrap else 0
             elif new_index > last_index:
-                new_index = 0 if wrap else last_index
+                # The list can shrink when a directory changes, so previous
+                # can also step to a position past the end.
+                new_index = 0 if wrap and not reverse else last_index
 
         self._current_index = new_index
         child = filtered[new_index]
