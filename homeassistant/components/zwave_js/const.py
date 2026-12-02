@@ -38,6 +38,10 @@ CONF_USE_ADDON = "use_addon"
 CONF_DATA_COLLECTION_OPTED_IN = "data_collection_opted_in"
 DOMAIN = "zwave_js"
 
+# Config flow context flags. A busy flow runs work that aborting would cancel or
+# race, so removing its entry flags it instead of aborting it.
+FLOW_BUSY_CONTEXT = "zwave_js_flow_busy"
+FLOW_ENTRY_REMOVED_CONTEXT = "zwave_js_flow_entry_removed"
 
 EVENT_DEVICE_ADDED_TO_REGISTRY = f"{DOMAIN}_device_added_to_registry"
 EVENT_VALUE_ADDED = "value added"

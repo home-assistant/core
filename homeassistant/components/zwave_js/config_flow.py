@@ -2,8 +2,8 @@
 
 import asyncio
 import base64
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Coroutine, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, fields
 import logging
 from pathlib import Path
@@ -54,6 +54,8 @@ from .const import (
     CONF_USB_PATH,
     CONF_USE_ADDON,
     DOMAIN,
+    FLOW_BUSY_CONTEXT,
+    FLOW_ENTRY_REMOVED_CONTEXT,
 )
 from .helpers import CannotConnect, async_get_version_info, format_home_id_for_display
 from .models import ZwaveJSConfigEntry
@@ -480,10 +482,15 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             # If we have updates to the add-on config,
             # set them before starting the add-on.
             self._addon_config_updates = {}
-            await self._addon_setup.async_set_addon_config(config_updates)
+            with self._busy():
+                await self._addon_setup.async_set_addon_config(config_updates)
+            if self._async_entry_removed():
+                return self.async_abort(reason="entry_removed")
 
         if not self.start_task:
-            self.start_task = self.hass.async_create_task(self._async_start_addon())
+            self.start_task = self.hass.async_create_task(
+                self._async_run_busy(self._async_start_addon())
+            )
 
         if not self.start_task.done():
             return self.async_show_progress(
@@ -506,6 +513,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add-on start failed."""
+        if self._async_entry_removed():
+            # The entry removal may have stopped the add-on
+            return self.async_abort(reason="entry_removed")
         if self._migrating:
             return self.async_abort(reason="addon_start_failed")
         if self._reconfigure_config_entry:
@@ -663,6 +673,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                         "zwave_js_ui_migration": ZWAVE_JS_UI_MIGRATION_INSTRUCTIONS,
                     },
                 )
+            self.context["entry_id"] = self._reconfigure_config_entry.entry_id
 
         vid = discovery_info.vid
         pid = discovery_info.pid
@@ -1184,39 +1195,84 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         config_entry = self._reconfigure_config_entry
         assert config_entry is not None
         self._entry_unloaded_by_flow = False
-        self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
+        if not self._async_entry_removed():
+            self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
+
+    @callback
+    def _async_entry_removed(self) -> bool:
+        """Return if the entry of this flow was removed while the flow was in progress."""
+        config_entry = self._reconfigure_config_entry
+        return (
+            config_entry is not None
+            and self.hass.config_entries.async_get_entry(config_entry.entry_id) is None
+        )
+
+    @contextmanager
+    def _busy(self) -> Iterator[None]:
+        """Keep the flow from being aborted when its entry is removed."""
+        context = cast(dict[str, Any], self.context)
+        context[FLOW_BUSY_CONTEXT] = True
+        try:
+            yield
+        finally:
+            del context[FLOW_BUSY_CONTEXT]
+
+    async def _async_run_busy(self, target: Coroutine[Any, Any, None]) -> None:
+        """Run a progress task that must not be cancelled by an entry removal."""
+        with self._busy():
+            await target
 
     @override
     @callback
     def async_remove(self) -> None:
+        """Recover the config entry, and rediscover if the entry was removed."""
+        restore_task = self._async_recover_entry()
+        if restore_task is not None and self._async_entry_removed():
+            # The discovery at entry removal may have compared the adapter
+            # with the add-on config before it was restored
+            restore_task.add_done_callback(
+                lambda _: usb.async_rediscover(self.hass, DOMAIN)
+            )
+        elif cast(dict[str, Any], self.context).get(FLOW_ENTRY_REMOVED_CONTEXT):
+            # The entry removal kept this flow, which blocked the rediscovery
+            usb.async_rediscover(self.hass, DOMAIN)
+
+    @callback
+    def _async_recover_entry(self) -> asyncio.Task[None] | None:
         """Reload the config entry if the flow unloaded it and left it down.
 
         This recovers the entry when a flow that has unloaded it,
         e.g. a migration waiting for the adapter to be unplugged,
-        is aborted or abandoned.
+        is aborted or abandoned. Return the task restoring the add-on
+        config, if the flow changed it.
         """
         if not self._entry_unloaded_by_flow:
-            return
+            return None
         config_entry = self._reconfigure_config_entry
         assert config_entry is not None
         if config_entry.state is not ConfigEntryState.NOT_LOADED:
-            return
+            return None
         if (original_config := self._addon_setup.original_config) is not None:
             # The flow changed the add-on config without completing.
             # Restore the config before reloading the entry, so the entry
             # doesn't adopt the unconfirmed adapter and keys on setup.
-            self.hass.async_create_task(
+            return self.hass.async_create_task(
                 self._async_restore_addon_config_and_reload(original_config)
             )
-            return
-        self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
+        self._async_schedule_entry_reload()
+        return None
 
     async def _async_restore_addon_config_and_reload(
         self, original_config: dict[str, Any]
     ) -> None:
         """Restore the add-on config and reload the config entry."""
-        config_entry = self._reconfigure_config_entry
-        assert config_entry is not None
+        if (
+            (config_entry := self._reconfigure_config_entry)
+            and config_entry.data.get(CONF_INTEGRATION_CREATED_ADDON)
+            and self._async_entry_removed()
+        ):
+            # The entry removal uninstalls the add-on
+            return
         addon_manager = self._addon_setup.addon_manager
         # Migrate the legacy network key, like async_set_addon_config does,
         # so restoring doesn't drop the S0 key on older add-on configurations.
@@ -1237,7 +1293,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             except AddonError as err:
                 _LOGGER.error("Failed to restart add-on: %s", err)
                 return
-        self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
+        self._async_schedule_entry_reload()
 
     async def async_step_intent_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -1325,7 +1381,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         """Restore the backup."""
         if self.restore_backup_task is None:
             self.restore_backup_task = self.hass.async_create_task(
-                self._async_restore_network_backup()
+                self._async_run_busy(self._async_restore_network_backup())
             )
 
         if not self.restore_backup_task.done():
@@ -1502,6 +1558,8 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._addon_config_updates = {}
 
                 await self._addon_setup.async_set_addon_config(addon_config_updates)
+                if self._async_entry_removed():
+                    return self.async_abort(reason="entry_removed")
 
                 if (
                     addon_info.state is AddonState.RUNNING
@@ -1626,12 +1684,16 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Migration done."""
+        if self._async_entry_removed():
+            return self.async_abort(reason="entry_removed")
         return self.async_abort(reason="migration_successful")
 
     async def async_step_finish_addon_setup_migrate(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Prepare info needed to complete the config entry update."""
+        if self._async_entry_removed():
+            return self.async_abort(reason="entry_removed")
         ws_address = self.ws_address
         assert ws_address is not None
         config_entry = self._reconfigure_config_entry
@@ -1679,6 +1741,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             except CannotConnect:
                 return await self.async_revert_addon_config(reason="cannot_connect")
+
+        if self._async_entry_removed():
+            return self.async_abort(reason="entry_removed")
 
         if config_entry.unique_id != str(self.version_info.home_id):
             return await self.async_revert_addon_config(reason="different_device")
@@ -1820,6 +1885,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             None,
         ):
             self._reconfigure_config_entry = addon_entry
+            self.context["entry_id"] = addon_entry.entry_id
             return await self.async_step_confirm_usb_migration()
 
         return await self.async_step_installation_type()
@@ -1837,7 +1903,8 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             # doesn't restore the add-on config a second time.
             self._addon_setup.original_config = None
             self._entry_unloaded_by_flow = False
-            await self._async_restore_addon_config_and_reload(original_config)
+            with self._busy():
+                await self._async_restore_addon_config_and_reload(original_config)
         return self.async_abort(reason=reason)
 
     async def _async_backup_network(self) -> None:
@@ -1941,7 +2008,8 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                 with suppress(asyncio.CancelledError, BaseZwaveJSServerError):
                     await listen_task
 
-        await self.hass.config_entries.async_reload(config_entry.entry_id)
+        if not self._async_entry_removed():
+            await self.hass.config_entries.async_reload(config_entry.entry_id)
 
     def _get_driver(self) -> Driver:
         """Get the driver from the config entry."""

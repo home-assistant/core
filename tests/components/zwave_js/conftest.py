@@ -27,6 +27,8 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.util.json import JsonArrayType
 
+from tests.components.usb.conftest import force_usb_polling_watcher  # noqa: F401
+
 # State fixtures
 
 
