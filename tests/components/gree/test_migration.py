@@ -1,13 +1,20 @@
 """Test migration and rediscovery of legacy Gree config entries."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 from greeclimate.exceptions import DeviceTimeoutError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_test_home_assistant,
+)
 
+from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.gree.const import CONF_IDENTIFIER, DOMAIN
 from homeassistant.components.gree.discovery import (
     device_info_to_data,
@@ -26,6 +33,19 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .common import build_device_mock
+
+_WAITING_IDENTIFIER = "112233445566"
+
+
+@asynccontextmanager
+async def _async_boot_from_storage() -> AsyncIterator[HomeAssistant]:
+    """Load real config entry and registry stores, and flush them on shutdown."""
+    async with async_test_home_assistant(load_registries=False) as hass:
+        try:
+            assert await async_load_base_functionality(hass)
+            yield hass
+        finally:
+            await hass.async_stop(force=True)
 
 
 def _add_legacy_entry(
@@ -271,6 +291,104 @@ async def test_late_enrollment_preserves_legacy_records(
     assert device_registry.async_get(old_device.id).config_entry_id == entry.entry_id
     assert entity_registry.async_get(old_entity.entity_id).id == old_entity.id
     assert hass.states.get(old_entity.entity_id) is not None
+
+
+@pytest.mark.usefixtures("hass_storage")
+@pytest.mark.parametrize(
+    "rediscovered",
+    [
+        pytest.param((), id="legacy-device-still-offline"),
+        pytest.param((_WAITING_IDENTIFIER,), id="legacy-device-rediscovered"),
+    ],
+)
+async def test_partial_enrollment_survives_restart(
+    device: MagicMock, discovery: MagicMock, rediscovered: tuple[str, ...]
+) -> None:
+    """Restore migrated ownership and offer remaining devices for confirmation."""
+    # pylint: disable=home-assistant-tests-registry-fixtures
+    candidate = device()
+    device.side_effect = lambda info: build_device_mock(identifier=info.mac)
+    async with _async_boot_from_storage() as hass:
+        source = _add_legacy_entry(hass)
+        device_registry = dr.async_get(hass)
+        entity_registry = er.async_get(hass)
+        old_device = device_registry.async_get_or_create(
+            config_entry_id=source.entry_id,
+            identifiers={(DOMAIN, candidate.device_info.mac)},
+        )
+        device_registry.async_update_device(old_device.id, name_by_user="Bedroom AC")
+        old_entity = entity_registry.async_get_or_create(
+            Platform.CLIMATE,
+            DOMAIN,
+            candidate.device_info.mac,
+            config_entry=source,
+            device_id=old_device.id,
+            suggested_object_id="bedroom_ac",
+            hidden_by=er.RegistryEntryHider.USER,
+        )
+        waiting_device = device_registry.async_get_or_create(
+            config_entry_id=source.entry_id, identifiers={(DOMAIN, _WAITING_IDENTIFIER)}
+        )
+        waiting_entity = entity_registry.async_get_or_create(
+            Platform.CLIMATE,
+            DOMAIN,
+            _WAITING_IDENTIFIER,
+            config_entry=source,
+            device_id=waiting_device.id,
+        )
+
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done(wait_background_tasks=True)
+        (flow,) = hass.config_entries.flow.async_progress()
+        result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        enrolled_entry_id = result["result"].entry_id
+
+    discovery.mock_devices = [
+        candidate,
+        *(
+            build_device_mock("living-room", "192.0.2.2", identifier)
+            for identifier in rediscovered
+        ),
+    ]
+    async with _async_boot_from_storage() as hass:
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done(wait_background_tasks=True)
+        entries = hass.config_entries.async_entries(DOMAIN)
+        assert {entry.entry_id: entry.state for entry in entries} == {
+            source.entry_id: ConfigEntryState.LOADED,
+            enrolled_entry_id: ConfigEntryState.LOADED,
+        }
+
+        device_registry = dr.async_get(hass)
+        entity_registry = er.async_get(hass)
+        (restored_device,) = dr.async_entries_for_config_entry(
+            device_registry, enrolled_entry_id
+        )
+        assert restored_device.id == old_device.id
+        assert restored_device.name_by_user == "Bedroom AC"
+        (restored_entity,) = (
+            entity
+            for entity in er.async_entries_for_config_entry(
+                entity_registry, enrolled_entry_id
+            )
+            if entity.domain == Platform.CLIMATE
+        )
+        assert restored_entity.id == old_entity.id
+        assert restored_entity.entity_id == old_entity.entity_id
+        assert restored_entity.device_id == old_device.id
+        assert restored_entity.hidden_by is er.RegistryEntryHider.USER
+        assert hass.states.get(old_entity.entity_id) is not None
+        assert dr.async_entries_for_config_entry(device_registry, source.entry_id) == [
+            waiting_device
+        ]
+        assert er.async_entries_for_config_entry(entity_registry, source.entry_id) == [
+            waiting_entity
+        ]
+        assert [
+            (flow["context"]["unique_id"], flow["step_id"])
+            for flow in hass.config_entries.flow.async_progress()
+        ] == [(identifier, "discovery_confirm") for identifier in rediscovered]
 
 
 @pytest.mark.parametrize(
