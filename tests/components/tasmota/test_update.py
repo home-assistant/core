@@ -4,6 +4,7 @@ import asyncio
 import copy
 from datetime import timedelta
 import json
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, call, patch
 
@@ -214,17 +215,21 @@ def mock_github_latest_release_failure(
 
 
 @pytest.mark.parametrize(
-    "mock_github_latest_release_failure",
+    ("mock_github_latest_release_failure", "log_level"),
     [
         pytest.param(
             {"side_effect": GitHubConnectionException("Unable to connect")},
+            logging.INFO,
             id="connection_error",
         ),
         pytest.param(
             {"side_effect": GitHubRatelimitException("Rate limit exceeded")},
+            logging.ERROR,
             id="ratelimit_error",
         ),
-        pytest.param({"return_value": AsyncMock(data=None)}, id="empty_response"),
+        pytest.param(
+            {"return_value": AsyncMock(data=None)}, logging.ERROR, id="empty_response"
+        ),
     ],
     indirect=["mock_github_latest_release_failure"],
 )
@@ -233,9 +238,14 @@ async def test_device_update_entity_github_failure(
     mqtt_mock: MqttMockHAClient,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     mock_github_latest_release_failure: AsyncMock,
+    log_level: int,
 ) -> None:
-    """Test the update entity handles GitHub outages, rate limits and empty responses."""
+    """Test the update entity handles GitHub outages, rate limits and empty responses.
+
+    An unreachable GitHub, like on an offline installation, is only logged at info.
+    """
     await setup_tasmota_helper(hass)
 
     config = copy.deepcopy(DEVICE_CONFIG)
@@ -255,6 +265,12 @@ async def test_device_update_entity_github_failure(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.name == "homeassistant.components.tasmota.coordinator"
+        and record.levelno >= logging.INFO
+    ] == [log_level]
 
     # When the API recovers, the entity becomes available again
     mock_github_latest_release_failure.side_effect = None

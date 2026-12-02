@@ -5,13 +5,22 @@ from datetime import timedelta
 import logging
 from typing import override
 
-from aiogithubapi import GitHubAPI, GitHubException, GitHubReleaseModel
+from aiogithubapi import (
+    GitHubAPI,
+    GitHubConnectionException,
+    GitHubException,
+    GitHubReleaseModel,
+)
 from hatasmota.mqtt import TasmotaMQTTClient
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,6 +50,10 @@ class TasmotaLatestReleaseUpdateCoordinator(DataUpdateCoordinator[GitHubReleaseM
         """Get new data."""
         try:
             response = await self.client.repos.releases.latest("arendst/Tasmota")
+        except GitHubConnectionException as ex:
+            raise UpdateFailedUnreachable(
+                ex, retry_after=RETRY_AFTER_UPDATE_FAILURE
+            ) from ex
         except GitHubException as ex:
             raise UpdateFailed(ex, retry_after=RETRY_AFTER_UPDATE_FAILURE) from ex
         if response.data is None:
