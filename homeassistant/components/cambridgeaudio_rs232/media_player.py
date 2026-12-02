@@ -14,7 +14,7 @@ from homeassistant.components.media_player import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN, CambridgeAudioRS232ConfigEntry
 
@@ -38,7 +38,7 @@ HA_TO_SOURCE: dict[str, InputSource] = {v: k for k, v in SOURCE_TO_HA.items()}
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: CambridgeAudioRS232ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Cambridge Audio RS-232 media player from a config entry."""
     receiver = config_entry.runtime_data
