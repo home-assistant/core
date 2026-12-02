@@ -1002,10 +1002,12 @@ async def test_create_ephemeral_key_not_supported(
 
 
 @pytest.mark.parametrize(
-    ("elapsed", "success"),
+    ("elapsed", "success", "error_code"),
     [
-        pytest.param(timedelta(minutes=1), False, id="key_still_valid"),
-        pytest.param(timedelta(minutes=6), True, id="key_expired"),
+        pytest.param(
+            timedelta(minutes=1), False, "ephemeral_key_in_use", id="key_still_valid"
+        ),
+        pytest.param(timedelta(minutes=6), True, None, id="key_expired"),
     ],
 )
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
@@ -1015,6 +1017,7 @@ async def test_create_ephemeral_key_twice(
     freezer: FrozenDateTimeFactory,
     elapsed: timedelta,
     success: bool,
+    error_code: str | None,
 ) -> None:
     """Test a key handed out by this instance is not replaced until it expires."""
     aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
@@ -1044,9 +1047,7 @@ async def test_create_ephemeral_key_twice(
         msg = await websocket_client.receive_json()
 
     assert msg["success"] is success
-    assert msg.get("error", {}).get("code") == (
-        None if success else "ephemeral_key_in_use"
-    )
+    assert msg.get("error", {}).get("code") == error_code
     # The router is only asked for another key once the first one has expired
     assert (aioclient_mock.call_count > posts) is success
 

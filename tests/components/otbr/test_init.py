@@ -312,14 +312,18 @@ async def test_ephemeral_key_probe_connection_error(
 
 
 @pytest.mark.parametrize(
-    ("delete_status", "expired", "delete_sent", "forgotten"),
+    ("delete_status", "expires_in", "delete_sent", "forgotten"),
     [
-        pytest.param(HTTPStatus.OK, False, True, True, id="deleted"),
+        pytest.param(HTTPStatus.OK, timedelta(minutes=1), True, True, id="deleted"),
         pytest.param(
-            HTTPStatus.INTERNAL_SERVER_ERROR, False, True, False, id="delete_fails"
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            timedelta(minutes=1),
+            True,
+            False,
+            id="delete_fails",
         ),
         # The router already dropped it, and another controller may own a new one
-        pytest.param(HTTPStatus.OK, True, False, True, id="expired"),
+        pytest.param(HTTPStatus.OK, timedelta(minutes=-1), False, True, id="expired"),
     ],
 )
 @pytest.mark.usefixtures(
@@ -332,7 +336,7 @@ async def test_unload_entry_revokes_ephemeral_key(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     delete_status: HTTPStatus,
-    expired: bool,
+    expires_in: timedelta,
     delete_sent: bool,
     forgotten: bool,
 ) -> None:
@@ -349,9 +353,7 @@ async def test_unload_entry_revokes_ephemeral_key(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     otbrdata = config_entry.runtime_data
     otbrdata.active_ephemeral_key = "700855744"
-    otbrdata.active_ephemeral_key_expires = dt_util.utcnow() + timedelta(
-        minutes=-1 if expired else 1
-    )
+    otbrdata.active_ephemeral_key_expires = dt_util.utcnow() + expires_in
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     assert config_entry.state is ConfigEntryState.NOT_LOADED
