@@ -12,6 +12,7 @@ from pyvesync.const import TemperatureUnits
 from pyvesync.device_container import DeviceContainer
 
 from homeassistant.components.number import (
+    NumberDeviceClass,
     NumberEntity,
     NumberEntityDescription,
     NumberMode,
@@ -190,6 +191,7 @@ class VeSyncFryerCookTempNumberEntity(VeSyncFryerNumberEntity):
     """Cooking temperature, within the limits of the selected mode."""
 
     _key = "cook_temp"
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
 
     @property
     @override
@@ -236,6 +238,7 @@ class VeSyncFryerCookTimeNumberEntity(VeSyncFryerNumberEntity):
     """Cooking time in minutes, within the limits of the selected mode."""
 
     _key = "cook_time"
+    _attr_device_class = NumberDeviceClass.DURATION
     _attr_native_unit_of_measurement = UnitOfTime.MINUTES
 
     @property
