@@ -52,7 +52,7 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryData,
 )
-from homeassistant.const import CONF_PROTOCOL, SERVICE_RELOAD
+from homeassistant.const import SERVICE_RELOAD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
@@ -289,7 +289,7 @@ async def _async_setup_entry(
     """Set up the MQTT entry with the client certificate settings."""
     entry: MockConfigEntry = hass.config_entries.async_entries(DOMAIN)[0]
     hass.config_entries.async_update_entry(
-        entry, data={CONF_BROKER: "mock-broker", CONF_PROTOCOL: "5"} | data
+        entry, data={CONF_BROKER: "mock-broker"} | data
     )
     await mqtt_mock_entry()
     return entry
