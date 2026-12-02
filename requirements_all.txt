@@ -1053,7 +1053,7 @@ eufylife-ble-client==0.1.10
 eurotronic-cometblue-ha==2.0.0
 
 # homeassistant.components.keyboard_remote
-# evdev==1.9.3
+# evdev==2.0.0
 
 # homeassistant.components.evohome
 evohome-async==3.4.0
