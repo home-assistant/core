@@ -383,7 +383,6 @@ async def test_an_update_write_is_acknowledged(hass: HomeAssistant, hk_driver) -
     assert [tag for tag, _ in status] == [TAG_RESPONSE_STATUS]
 
 
-@pytest.mark.skip(reason="3c5dB")
 async def test_a_control_read_reports_fresh_elapsed_time(
     hass: HomeAssistant, hk_driver, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -497,7 +496,6 @@ async def test_the_same_value_is_not_sent_twice(hass: HomeAssistant, hk_driver) 
     assert len(call_turn_on) == 1
 
 
-@pytest.mark.skip(reason="3c5dB")
 async def test_the_end_of_the_curve_stops_adaptive_lighting(
     hass: HomeAssistant, hk_driver, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -509,8 +507,11 @@ async def test_the_end_of_the_curve_stops_adaptive_lighting(
     assert acc.adaptive_lighting is not None
     assert acc.adaptive_lighting.transition is not None
 
+    # The library timer is a real loop.call_later; drive the evaluation
+    # directly instead of waiting for it. The frozen clock makes the
+    # curve look 25 hours old.
     freezer.tick(timedelta(hours=25))
-    async_fire_time_changed(hass)
+    acc.adaptive_lighting.update_now()
     await hass.async_block_till_done()
 
     assert acc.adaptive_lighting.transition is None
@@ -539,9 +540,8 @@ async def test_a_schedule_is_restored_after_a_restart(
     assert restarted.adaptive_lighting._lib.char_active_count.value == 1
 
 
-@pytest.mark.skip(reason="3c5dB")
 async def test_stopping_the_accessory_cancels_the_updates(
-    hass: HomeAssistant, hk_driver, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, hk_driver
 ) -> None:
     """A bridge reload tears the accessory down; the old controller goes quiet."""
     acc = await _setup_light(hass, hk_driver)
@@ -551,14 +551,15 @@ async def test_stopping_the_accessory_cancels_the_updates(
     assert len(call_turn_on) == 1
 
     acc.async_stop()
-    freezer.tick(timedelta(hours=6))
-    async_fire_time_changed(hass)
+    assert acc.adaptive_lighting is not None
+    # A stopped controller ignores evaluations, like the cancelled timer.
+    acc.adaptive_lighting.update_now()
     await hass.async_block_till_done()
     await _wait_for_light_coalesce(hass)
 
     assert len(call_turn_on) == 1
     # The schedule is kept for the accessory that replaces this one.
-    assert await _get_store(hass).async_get("", "light.demo") is not None
+    assert STATE_KEY in hk_driver.accessory_state(1)
 
 
 async def test_an_expired_schedule_is_dropped_on_restart(
