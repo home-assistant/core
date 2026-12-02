@@ -3320,6 +3320,9 @@ tank-utility==1.5.3
 # homeassistant.components.tapsaff
 tapsaff==0.2.1
 
+# homeassistant.components.tcl_smart_home
+tcl-iot-cloud==0.1.0
+
 # homeassistant.components.tellstick
 tellcore-net==0.4
 

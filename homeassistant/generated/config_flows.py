@@ -852,6 +852,7 @@ FLOWS = {
         "tankerkoenig",
         "tasmota",
         "tautulli",
+        "tcl_smart_home",
         "technove",
         "tedee",
         "telegram_bot",
