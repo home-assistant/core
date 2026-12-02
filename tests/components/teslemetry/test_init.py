@@ -5,7 +5,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import timedelta
-from itertools import chain, repeat
 import logging
 import time
 from types import MappingProxyType
@@ -1525,10 +1524,9 @@ NEW_HOST = "192.168.91.2"
 PASSWORD = "abcde"
 ENTRY_ID = "01JTESLEMETRYENTRY00000000"
 GATEWAY_ISSUE_ID = f"gateway_not_found_{ENTRY_ID}_{SITE_ID}"
-MISMATCH_ISSUE_ID = f"gateway_mismatch_{ENTRY_ID}_{SITE_ID}"
-BACKUP_RESERVE_ENTITY_ID = "number.energy_site_backup_reserve"
-OTHER_GATEWAY_DIN = "1707000-30-L--TG00000000000A"
 LOCAL_CONTROL_ISSUE_ID = f"local_control_failed_{ENTRY_ID}_{SITE_ID}"
+OTHER_GATEWAY_DIN = "1707000-30-L--TG00000000000A"
+BACKUP_RESERVE_ENTITY_ID = "number.energy_site_backup_reserve"
 OTHER_SITE_ID = 98765
 
 # PowerwallClient parses the PEM at construction time, so tests
@@ -1841,7 +1839,7 @@ async def test_local_control_repair_cleared_after_local_success(
     await hass.config_entries.async_unload(entry.entry_id)
     await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
 
-    mock_powerwall_connect.assert_awaited()
+    mock_powerwall_connect.assert_awaited_once()
     assert issue_registry.async_get_issue(DOMAIN, LOCAL_CONTROL_ISSUE_ID) is None
 
 
@@ -2016,7 +2014,7 @@ async def test_local_gateway_reachable_skips_lookup(
     router = entry.runtime_data.energysites[0].api
     assert isinstance(router, EnergySiteRouter)
     assert router.primary.powerwall.host == HOST
-    mock_powerwall_connect.assert_awaited()
+    mock_powerwall_connect.assert_awaited_once()
     gateway_lookup.assert_not_awaited()
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
 
@@ -2027,13 +2025,14 @@ async def test_local_gateway_reachable_skips_lookup(
         pytest.param(PowerwallConnectionError("unreachable"), id="unreachable"),
         pytest.param(PowerwallProtocolError("Login failed (404)"), id="other_device"),
         pytest.param(PowerwallAuthenticationError("denied"), id="password_rejected"),
+        pytest.param(OTHER_GATEWAY_DIN, id="other_gateway"),
     ],
 )
 async def test_local_gateway_rediscovered_through_cloud(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
-    connect_error: PowerwallError,
+    connect_error: PowerwallError | str,
 ) -> None:
     """A gateway that fails at its stored host but connects at a new address is moved."""
     entry = _entry_with_powerwall()
@@ -2065,7 +2064,7 @@ async def test_gateway_1_connects_with_full_password(
     entry.add_to_hass(hass)
     mock_powerwall_connect.side_effect = [
         PowerwallConnectionError("unreachable"),
-        "GATEWAY-DIN",
+        GATEWAY_DIN,
     ]
 
     with patch.object(
@@ -2143,6 +2142,138 @@ async def test_local_gateway_not_found_raises_repair(
         "entry_id": entry.entry_id,
         "subentry_id": subentry.subentry_id,
     }
+
+
+async def _setup_entry_with_number_platform(
+    hass: HomeAssistant, entry: MockConfigEntry, gateway_lookup: AsyncMock
+) -> None:
+    """Set up an entry with only its number platform and a mocked gateway lookup."""
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
+            return_value=_TEST_RSA_KEY_PEM,
+        ),
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_gateway_address",
+            new=gateway_lookup,
+        ),
+        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.NUMBER]),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def _set_backup_reserve(hass: HomeAssistant) -> tuple[AsyncMock, AsyncMock]:
+    """Set the site's backup reserve, returning the local and cloud backup mocks."""
+    local = AsyncMock(return_value=COMMAND_OK)
+    cloud = AsyncMock(return_value=COMMAND_OK)
+    with (
+        patch(
+            "tesla_fleet_api.tesla.powerwall.energysite.PowerwallEnergySite.backup",
+            new=local,
+        ),
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.backup",
+            new=cloud,
+        ),
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {ATTR_ENTITY_ID: BACKUP_RESERVE_ENTITY_ID, ATTR_VALUE: 80},
+            blocking=True,
+        )
+    return local, cloud
+
+
+@pytest.mark.parametrize(
+    "lookup_result",
+    [
+        pytest.param(HOST, id="same_address"),
+        pytest.param(NEW_HOST, id="other_gateway_at_new_address"),
+        pytest.param(None, id="no_address"),
+    ],
+)
+async def test_local_gateway_din_mismatch_not_found(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+    lookup_result: str | None,
+) -> None:
+    """A saved address reaching another gateway raises the not-found repair."""
+    entry = _entry_with_powerwall()
+    mock_powerwall_connect.return_value = OTHER_GATEWAY_DIN
+
+    await _setup_entry_with_number_platform(
+        hass, entry, AsyncMock(return_value=lookup_result)
+    )
+    local, cloud = await _set_backup_reserve(hass)
+
+    assert entry.state is ConfigEntryState.LOADED
+    local.assert_not_awaited()
+    cloud.assert_awaited_once_with(80)
+    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
+    assert subentry.data[CONF_HOST] == HOST
+    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert issue is not None
+    assert issue.translation_key == "gateway_not_found"
+
+
+@pytest.mark.parametrize(
+    "gateway_id", [pytest.param(None, id="missing"), pytest.param("", id="empty")]
+)
+async def test_local_gateway_without_cloud_din_keeps_local_control(
+    hass: HomeAssistant,
+    mock_products: AsyncMock,
+    mock_powerwall_connect: AsyncMock,
+    gateway_id: str | None,
+) -> None:
+    """A site whose gateway DIN the cloud does not report keeps local control."""
+    products = deepcopy(mock_products.return_value)
+    products["response"][1]["gateway_id"] = gateway_id
+    mock_products.return_value = products
+    mock_powerwall_connect.return_value = OTHER_GATEWAY_DIN
+
+    await _setup_entry_with_number_platform(
+        hass, _entry_with_powerwall(), AsyncMock(return_value=None)
+    )
+    local, cloud = await _set_backup_reserve(hass)
+
+    local.assert_awaited_once_with(80)
+    cloud.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("connect_result", "local_awaits", "cloud_awaits", "reloads"),
+    [
+        pytest.param(GATEWAY_DIN, 1, 0, 0, id="match"),
+        pytest.param(OTHER_GATEWAY_DIN, 0, 1, 1, id="mismatch"),
+        pytest.param(
+            PowerwallConnectionError("unreachable"), 0, 1, 0, id="unreachable"
+        ),
+    ],
+)
+async def test_local_gateway_din_checked_on_later_connection(
+    hass: HomeAssistant,
+    mock_powerwall_connect: AsyncMock,
+    connect_result: str | Exception,
+    local_awaits: int,
+    cloud_awaits: int,
+    reloads: int,
+) -> None:
+    """A gateway first reached by a command must be the site's own, or setup reruns."""
+    entry = _entry_with_powerwall()
+    mock_powerwall_connect.side_effect = PowerwallRateLimitError("busy")
+    await _setup_entry_with_number_platform(hass, entry, AsyncMock())
+
+    mock_powerwall_connect.side_effect = [connect_result]
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        local, cloud = await _set_backup_reserve(hass)
+
+    assert local.await_count == local_awaits
+    assert cloud.await_count == cloud_awaits
+    assert reload.call_count == reloads
 
 
 async def test_gateway_repair_deleted_with_subentry(
@@ -2237,7 +2368,6 @@ async def test_gateway_repair_cleared_on_first_local_poll(
 
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
 
-    mock_powerwall_connect.side_effect = None
     await _tick_local_live(hass, freezer, 1)
 
     assert mock_powerwall_live_status.await_count == 1
@@ -2541,301 +2671,6 @@ async def test_gateway_repairs_refresh_cancelled_on_setup_failure(
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert issue_registry.async_get_issue(DOMAIN, issue_id)
-
-
-async def _setup_entry_with_gateway_din(
-    hass: HomeAssistant,
-    entry: MockConfigEntry,
-    mock_powerwall_connect: AsyncMock,
-    din: str | None,
-) -> None:
-    """Set up an entry's number platform with its paired gateway reporting din."""
-    mock_powerwall_connect.return_value = din
-    with (
-        patch(
-            "homeassistant.components.teslemetry._async_get_rsa_key_pem",
-            return_value=_TEST_RSA_KEY_PEM,
-        ),
-        patch(
-            "tesla_fleet_api.tesla.powerwall.PowerwallClient.din",
-            new_callable=PropertyMock,
-            return_value=din,
-        ),
-        patch("homeassistant.components.teslemetry.PLATFORMS", [Platform.NUMBER]),
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-
-async def _set_backup_reserve(hass: HomeAssistant) -> tuple[AsyncMock, AsyncMock]:
-    """Set the site's backup reserve, returning the local and cloud backup mocks."""
-    local = AsyncMock(return_value=COMMAND_OK)
-    cloud = AsyncMock(return_value=COMMAND_OK)
-    with (
-        patch(
-            "tesla_fleet_api.tesla.powerwall.energysite.PowerwallEnergySite.backup",
-            new=local,
-        ),
-        patch(
-            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.backup",
-            new=cloud,
-        ),
-    ):
-        await hass.services.async_call(
-            NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: BACKUP_RESERVE_ENTITY_ID, ATTR_VALUE: 80},
-            blocking=True,
-        )
-    return local, cloud
-
-
-async def test_local_gateway_din_match_keeps_local_control(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_powerwall_connect: AsyncMock,
-) -> None:
-    """A gateway whose DIN matches the site's keeps local control."""
-    entry = _entry_with_powerwall()
-    entry.add_to_hass(hass)
-
-    await _setup_entry_with_gateway_din(
-        hass, entry, mock_powerwall_connect, GATEWAY_DIN
-    )
-    local, cloud = await _set_backup_reserve(hass)
-
-    local.assert_awaited_once_with(80)
-    cloud.assert_not_awaited()
-    assert issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID) is None
-
-
-async def test_local_gateway_din_mismatch_raises_repair(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_powerwall_connect: AsyncMock,
-) -> None:
-    """A gateway reporting another DIN is not used and raises a repair."""
-    entry = _entry_with_powerwall()
-    entry.add_to_hass(hass)
-
-    await _setup_entry_with_gateway_din(
-        hass, entry, mock_powerwall_connect, OTHER_GATEWAY_DIN
-    )
-    local, cloud = await _set_backup_reserve(hass)
-
-    assert entry.state is ConfigEntryState.LOADED
-    local.assert_not_awaited()
-    cloud.assert_awaited_once_with(80)
-    issue = issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID)
-    assert issue is not None
-    assert issue.translation_key == "gateway_mismatch"
-    assert issue.translation_placeholders == {"site": "Energy Site", "host": HOST}
-    assert not issue.is_fixable
-    assert issue.config_entry_id == entry.entry_id
-    assert (
-        issue.config_subentry_id
-        == entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0].subentry_id
-    )
-
-
-async def test_local_gateway_din_mismatch_repair_cleared_after_match(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_powerwall_connect: AsyncMock,
-) -> None:
-    """The mismatch repair clears once a later setup reaches the site's gateway."""
-    entry = _entry_with_powerwall()
-    entry.add_to_hass(hass)
-
-    await _setup_entry_with_gateway_din(
-        hass, entry, mock_powerwall_connect, OTHER_GATEWAY_DIN
-    )
-    assert issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID) is not None
-
-    await hass.config_entries.async_unload(entry.entry_id)
-    await _setup_entry_with_gateway_din(
-        hass, entry, mock_powerwall_connect, GATEWAY_DIN
-    )
-    local, cloud = await _set_backup_reserve(hass)
-
-    local.assert_awaited_once_with(80)
-    cloud.assert_not_awaited()
-    assert issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID) is None
-
-
-@pytest.mark.parametrize(
-    "gateway_id", [pytest.param(None, id="missing"), pytest.param("", id="empty")]
-)
-async def test_local_gateway_without_cloud_din_keeps_local_control(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_products: AsyncMock,
-    mock_powerwall_connect: AsyncMock,
-    gateway_id: str | None,
-) -> None:
-    """A site whose gateway DIN the cloud does not report keeps local control."""
-    products = deepcopy(mock_products.return_value)
-    products["response"][1]["gateway_id"] = gateway_id
-    mock_products.return_value = products
-    entry = _entry_with_powerwall()
-    entry.add_to_hass(hass)
-    # A repair from an earlier setup must not outlive the DIN it compared against.
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        MISMATCH_ISSUE_ID,
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="gateway_mismatch",
-        translation_placeholders={"site": "Energy Site", "host": HOST},
-    )
-
-    await _setup_entry_with_gateway_din(
-        hass, entry, mock_powerwall_connect, OTHER_GATEWAY_DIN
-    )
-    local, cloud = await _set_backup_reserve(hass)
-
-    local.assert_awaited_once_with(80)
-    cloud.assert_not_awaited()
-    assert issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID) is None
-
-
-@pytest.mark.parametrize(
-    ("connect_result", "local_awaits", "cloud_awaits", "issue_raised"),
-    [
-        pytest.param(GATEWAY_DIN, 1, 0, False, id="match"),
-        pytest.param(OTHER_GATEWAY_DIN, 0, 1, True, id="mismatch"),
-        pytest.param(
-            PowerwallConnectionError("unreachable"), 0, 1, False, id="unreachable"
-        ),
-    ],
-)
-async def test_local_gateway_din_checked_on_later_connection(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_powerwall_connect: AsyncMock,
-    connect_result: str | Exception,
-    local_awaits: int,
-    cloud_awaits: int,
-    issue_raised: bool,
-) -> None:
-    """A gateway first connected by a command must still be the site's own."""
-    entry = _entry_with_powerwall()
-    entry.add_to_hass(hass)
-    mock_powerwall_connect.side_effect = PowerwallRateLimitError("busy")
-    await _setup_entry_with_gateway_din(hass, entry, mock_powerwall_connect, None)
-
-    mock_powerwall_connect.side_effect = [connect_result]
-    local, cloud = await _set_backup_reserve(hass)
-
-    assert local.await_count == local_awaits
-    assert cloud.await_count == cloud_awaits
-    assert (
-        issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID) is not None
-    ) is issue_raised
-
-
-async def test_local_gateway_din_mismatch_warns_once(
-    hass: HomeAssistant,
-    mock_powerwall_connect: AsyncMock,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Commands that keep finding another gateway log only the first as a warning."""
-    entry = _entry_with_powerwall()
-    entry.add_to_hass(hass)
-    mock_powerwall_connect.side_effect = PowerwallRateLimitError("busy")
-    await _setup_entry_with_gateway_din(hass, entry, mock_powerwall_connect, None)
-
-    mock_powerwall_connect.side_effect = [OTHER_GATEWAY_DIN, OTHER_GATEWAY_DIN]
-    with caplog.at_level(logging.DEBUG):
-        await _set_backup_reserve(hass)
-        await _set_backup_reserve(hass)
-
-    assert [
-        record.levelno
-        for record in caplog.records
-        if f"reports DIN {OTHER_GATEWAY_DIN}" in record.message
-    ] == [logging.WARNING, logging.DEBUG]
-
-
-async def test_local_gateway_mismatch_repair_cleared_without_subentry(
-    hass: HomeAssistant, issue_registry: ir.IssueRegistry
-) -> None:
-    """The mismatch repair clears once the site is no longer set up for local control."""
-    entry = mock_config_entry()
-    entry.add_to_hass(hass)
-    issue_id = f"gateway_mismatch_{entry.entry_id}_{SITE_ID}"
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        issue_id,
-        config_entry_id=entry.entry_id,
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="gateway_mismatch",
-        translation_placeholders={"site": "Energy Site", "host": HOST},
-    )
-
-    with patch("homeassistant.components.teslemetry.PLATFORMS", []):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_local_reads_skip_another_gateway(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    issue_registry: ir.IssueRegistry,
-    mock_powerwall_connect: AsyncMock,
-    mock_powerwall_live_status: AsyncMock,
-    mock_powerwall_local_config: AsyncMock,
-    mock_powerwall_status: AsyncMock,
-    mock_powerwall_components: AsyncMock,
-) -> None:
-    """Local polls that first reach another gateway keep the cloud values."""
-    mock_powerwall_live_status.side_effect = lambda: deepcopy(_LOCAL_LIVE_STATUS)
-    mock_powerwall_connect.side_effect = chain(
-        [PowerwallRateLimitError("busy")], repeat(OTHER_GATEWAY_DIN)
-    )
-    entry = _entry_with_powerwall()
-    await _setup_energy_site_entry(hass, entry, [Platform.SENSOR])
-
-    await _tick_local_live(hass, freezer, 1)
-    await _tick(hass, freezer, ENERGY_CONFIG_INTERVAL)
-
-    mock_powerwall_live_status.assert_not_awaited()
-    mock_powerwall_local_config.assert_not_awaited()
-    mock_powerwall_status.assert_not_awaited()
-    mock_powerwall_components.assert_not_awaited()
-    assert hass.states.get("sensor.energy_site_solar_power").state == "1.185"
-    issue = issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID)
-    assert issue is not None
-    assert issue.config_subentry_id in entry.subentries
-
-
-async def test_local_gateway_mismatch_after_subentry_removed(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_powerwall_connect: AsyncMock,
-) -> None:
-    """A command reaching another gateway after its subentry is removed uses the cloud."""
-    entry = _entry_with_powerwall()
-    entry.add_to_hass(hass)
-    mock_powerwall_connect.side_effect = PowerwallRateLimitError("busy")
-    await _setup_entry_with_gateway_din(hass, entry, mock_powerwall_connect, None)
-    subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
-    with patch.object(hass.config_entries, "async_schedule_reload"):
-        hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
-
-    mock_powerwall_connect.side_effect = [OTHER_GATEWAY_DIN]
-    local, cloud = await _set_backup_reserve(hass)
-
-    local.assert_not_awaited()
-    cloud.assert_awaited_once_with(80)
-    assert issue_registry.async_get_issue(DOMAIN, MISMATCH_ISSUE_ID) is None
 
 
 async def test_stale_cleanup_preserves_foreign_subentry(hass: HomeAssistant) -> None:

@@ -1,7 +1,6 @@
 """Teslemetry Data Coordinator."""
 
 from abc import abstractmethod
-from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import date, datetime, time, timedelta, tzinfo
@@ -289,27 +288,20 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._local_reached = False
         self.data = _index_wall_connectors(data)
 
-    def enable_local_polling(
-        self,
-        local: PowerwallEnergySite,
-        verify_gateway: Callable[[], Awaitable[None]],
-    ) -> None:
+    def enable_local_polling(self, local: PowerwallEnergySite) -> None:
         """Poll a paired site's LAN gateway and merge it over the cloud stream."""
         self._local = local
         # Its own timer, not update_interval, so stream pushes cannot postpone it.
         self.config_entry.async_on_unload(
             async_track_time_interval(
                 self.hass,
-                partial(self._async_local_poll, local, verify_gateway),
+                partial(self._async_local_poll, local),
                 ENERGY_LIVE_INTERVAL,
             )
         )
 
     async def _async_local_poll(
-        self,
-        local: PowerwallEnergySite,
-        verify_gateway: Callable[[], Awaitable[None]],
-        now: datetime,
+        self, local: PowerwallEnergySite, now: datetime
     ) -> None:
         """Read the LAN gateway and publish the merged view.
 
@@ -326,7 +318,6 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._local_poll_in_progress = True
         try:
             try:
-                await verify_gateway()
                 local_live = (await local.live_status())["response"]
             except PowerwallError as e:
                 self._local_live = None
@@ -482,27 +473,20 @@ class TeslemetryEnergySiteInfoCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._local_poll_in_progress = False
         self.data = product
 
-    def enable_local_polling(
-        self,
-        local: PowerwallEnergySite,
-        verify_gateway: Callable[[], Awaitable[None]],
-    ) -> None:
+    def enable_local_polling(self, local: PowerwallEnergySite) -> None:
         """Poll a paired site's LAN config.json and merge it over the cloud."""
         self._local = local
         # Its own timer, not update_interval, so stream pushes cannot postpone it.
         self.config_entry.async_on_unload(
             async_track_time_interval(
                 self.hass,
-                partial(self._async_local_poll, local, verify_gateway),
+                partial(self._async_local_poll, local),
                 ENERGY_CONFIG_INTERVAL,
             )
         )
 
     async def _async_local_poll(
-        self,
-        local: PowerwallEnergySite,
-        verify_gateway: Callable[[], Awaitable[None]],
-        now: datetime,
+        self, local: PowerwallEnergySite, now: datetime
     ) -> None:
         """Read the LAN config.json and publish the merged view.
 
@@ -514,7 +498,6 @@ class TeslemetryEnergySiteInfoCoordinator(DataUpdateCoordinator[dict[str, Any]])
         generation = self._local_config_generation
         try:
             try:
-                await verify_gateway()
                 local_config = await local.local_config()
             except PowerwallError as e:
                 local_config = None
@@ -700,7 +683,6 @@ class TeslemetryLocalCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
         client: PowerwallClient,
         name: str,
         update_interval: timedelta,
-        verify_gateway: Callable[[], Awaitable[None]],
     ) -> None:
         """Initialize a local Powerwall coordinator."""
         super().__init__(
@@ -711,7 +693,6 @@ class TeslemetryLocalCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
             update_interval=update_interval,
         )
         self.client = client
-        self._verify_gateway = verify_gateway
 
     @abstractmethod
     async def _async_fetch(self) -> _DataT:
@@ -721,7 +702,6 @@ class TeslemetryLocalCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
     async def _async_update_data(self) -> _DataT:
         """Update data from the local gateway."""
         try:
-            await self._verify_gateway()
             return await self._async_fetch()
         except PowerwallError as e:
             raise UpdateFailed(
@@ -740,7 +720,6 @@ class TeslemetryLocalStatusCoordinator(TeslemetryLocalCoordinator[dict[str, Any]
         config_entry: TeslemetryConfigEntry,
         client: PowerwallClient,
         site_id: int,
-        verify_gateway: Callable[[], Awaitable[None]],
     ) -> None:
         """Initialize the local Powerwall status coordinator."""
         super().__init__(
@@ -749,7 +728,6 @@ class TeslemetryLocalStatusCoordinator(TeslemetryLocalCoordinator[dict[str, Any]
             client,
             f"Teslemetry Powerwall Status {site_id}",
             LOCAL_STATUS_INTERVAL,
-            verify_gateway,
         )
 
     @override
@@ -796,7 +774,6 @@ class TeslemetryLocalComponentsCoordinator(TeslemetryLocalCoordinator[dict[str, 
         config_entry: TeslemetryConfigEntry,
         client: PowerwallClient,
         site_id: int,
-        verify_gateway: Callable[[], Awaitable[None]],
     ) -> None:
         """Initialize the local Powerwall components coordinator."""
         super().__init__(
@@ -805,7 +782,6 @@ class TeslemetryLocalComponentsCoordinator(TeslemetryLocalCoordinator[dict[str, 
             client,
             f"Teslemetry Powerwall Components {site_id}",
             LOCAL_COMPONENTS_INTERVAL,
-            verify_gateway,
         )
 
     @override
