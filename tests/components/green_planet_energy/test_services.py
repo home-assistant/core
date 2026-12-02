@@ -16,7 +16,6 @@ from homeassistant.components.green_planet_energy.services import (
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.setup import async_setup_component
 
 
 async def _call_get_prices(hass: HomeAssistant, hours: float, entry_id: str) -> dict:
@@ -123,9 +122,9 @@ async def test_get_prices_missing_slots_omitted(
     assert result == snapshot
 
 
+@pytest.mark.usefixtures("init_integration")
 async def test_get_prices_entry_not_found(hass: HomeAssistant) -> None:
     """Service raises when the config entry does not exist."""
-    await async_setup_component(hass, DOMAIN, {})
     with pytest.raises(ServiceValidationError) as exc_info:
         await _call_get_prices(hass, 1, "non_existent_entry_id")
     assert exc_info.value.translation_key == "service_config_entry_not_found"
@@ -133,13 +132,13 @@ async def test_get_prices_entry_not_found(hass: HomeAssistant) -> None:
 
 async def test_get_prices_entry_not_loaded(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
+    init_integration: MockConfigEntry,
 ) -> None:
     """Service raises when the config entry exists but is not loaded."""
-    await async_setup_component(hass, DOMAIN, {})
-    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_unload(init_integration.entry_id)
+    await hass.async_block_till_done()
     with pytest.raises(ServiceValidationError) as exc_info:
-        await _call_get_prices(hass, 1, mock_config_entry.entry_id)
+        await _call_get_prices(hass, 1, init_integration.entry_id)
     assert exc_info.value.translation_key == "service_config_entry_not_loaded"
 
 
@@ -270,9 +269,12 @@ async def test_get_cheapest_duration_default_time_range(
     assert response["hours_until_start"] == 2.0
 
 
-async def test_get_cheapest_duration_no_config_entry(hass: HomeAssistant) -> None:
+async def test_get_cheapest_duration_no_config_entry(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
     """Service raises when no integration config entry exists."""
-    await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_remove(init_integration.entry_id)
+    await hass.async_block_till_done()
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await _call_get_cheapest_duration(hass, 2.5)
@@ -281,12 +283,11 @@ async def test_get_cheapest_duration_no_config_entry(hass: HomeAssistant) -> Non
 
 async def test_get_cheapest_duration_config_entry_not_loaded(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
+    init_integration: MockConfigEntry,
 ) -> None:
     """Service raises when config entry exists but is not loaded."""
-    await async_setup_component(hass, DOMAIN, {})
-
-    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_unload(init_integration.entry_id)
+    await hass.async_block_till_done()
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await _call_get_cheapest_duration(hass, 2.5)

@@ -35,6 +35,7 @@ def repository_summary(
         "can_install": repository.can_install,
         "category": repository.data.category,
         "config_flow": repository.data.config_flow,
+        "connectivity": repository.data.connectivity,
         "custom": not marketplace.repositories.is_default(repository.data.id),
         # The catalog can have no description, the panel always shows text
         "description": repository.data.description or "",
