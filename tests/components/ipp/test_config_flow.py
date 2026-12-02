@@ -401,14 +401,16 @@ IPPS_ENTRY_SETTINGS = {
 
 
 @pytest.mark.parametrize(
-    ("user_input", "updates"),
+    ("entry_settings", "user_input", "updates"),
     [
         pytest.param(
+            {},
             {CONF_HOST: "192.168.1.40"},
             {CONF_HOST: "192.168.1.40", CONF_LEGACY_TLS: True},
             id="same_endpoint",
         ),
-        pytest.param({CONF_PORT: 443}, {}, id="other_endpoint"),
+        pytest.param({}, {CONF_PORT: 443}, {}, id="other_port"),
+        pytest.param({CONF_VERIFY_SSL: True}, {}, {}, id="entry_verifies_ssl"),
     ],
 )
 async def test_user_existing_entry_needs_legacy_tls(
@@ -416,13 +418,15 @@ async def test_user_existing_entry_needs_legacy_tls(
     mock_config_entry: MockConfigEntry,
     mock_ipp_config_flow: MagicMock,
     mock_printer: Printer,
+    entry_settings: dict[str, Any],
     user_input: dict[str, Any],
     updates: dict[str, Any],
 ) -> None:
     """Test the flag reaches a configured printer only for the checked endpoint."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
-        mock_config_entry, data={**mock_config_entry.data, **IPPS_ENTRY_SETTINGS}
+        mock_config_entry,
+        data={**mock_config_entry.data, **IPPS_ENTRY_SETTINGS, **entry_settings},
     )
     original = dict(mock_config_entry.data)
     mock_ipp_config_flow.printer.side_effect = [_handshake_failure(), mock_printer]
