@@ -2,18 +2,22 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import override
 
 from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, UnitOfPower
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import ZinvoltConfigEntry, ZinvoltData, ZinvoltDeviceCoordinator
 from .entity import ZinvoltEntity
 
@@ -23,6 +27,7 @@ class ZinvoltBatteryStateDescription(SensorEntityDescription):
     """Sensor description for Zinvolt battery state."""
 
     value_fn: Callable[[ZinvoltData], float | None]
+    create_when_used: bool = False
 
 
 SENSORS: tuple[ZinvoltBatteryStateDescription, ...] = (
@@ -53,6 +58,7 @@ SENSORS: tuple[ZinvoltBatteryStateDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfPower.WATT,
         value_fn=lambda state: state.battery.current_power.photovoltaic_power,
+        create_when_used=True,
     ),
 )
 
@@ -63,12 +69,50 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Initialize the entries."""
+    entity_registry = er.async_get(hass)
+    added: set[str] = set()
 
-    async_add_entities(
-        ZinvoltBatteryStateSensor(coordinator, description)
-        for description in SENSORS
-        for coordinator in entry.runtime_data.values()
-    )
+    def _should_add(
+        coordinator: ZinvoltDeviceCoordinator,
+        description: ZinvoltBatteryStateDescription,
+        unique_id: str,
+    ) -> bool:
+        """Return if the sensor should be created."""
+        if not description.create_when_used:
+            return True
+        if entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, unique_id):
+            return True
+        value = description.value_fn(coordinator.data)
+        return value is not None and value > 0
+
+    @callback
+    def _add_new_entities(coordinator: ZinvoltDeviceCoordinator) -> None:
+        """Add sensors that are not created yet."""
+        new_entities: list[ZinvoltBatteryStateSensor] = []
+        for description in SENSORS:
+            unique_id = _unique_id(coordinator, description)
+            if unique_id in added or not _should_add(
+                coordinator, description, unique_id
+            ):
+                continue
+            added.add(unique_id)
+            new_entities.append(ZinvoltBatteryStateSensor(coordinator, description))
+        if new_entities:
+            async_add_entities(new_entities)
+
+    for coordinator in entry.runtime_data.values():
+        _add_new_entities(coordinator)
+        entry.async_on_unload(
+            coordinator.async_add_listener(partial(_add_new_entities, coordinator))
+        )
+
+
+def _unique_id(
+    coordinator: ZinvoltDeviceCoordinator,
+    description: ZinvoltBatteryStateDescription,
+) -> str:
+    """Return the unique ID for a sensor."""
+    return f"{coordinator.data.battery.serial_number}.{description.key}"
 
 
 class ZinvoltBatteryStateSensor(ZinvoltEntity, SensorEntity):
@@ -84,9 +128,7 @@ class ZinvoltBatteryStateSensor(ZinvoltEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_unique_id = (
-            f"{coordinator.data.battery.serial_number}.{description.key}"
-        )
+        self._attr_unique_id = _unique_id(coordinator, description)
 
     @property
     @override
