@@ -104,28 +104,40 @@ async def test_available_for_print_state(
     } == available
 
 
-async def test_unavailable_without_developer_mode(
+async def test_no_buttons_without_developer_mode(
     hass: HomeAssistant,
     mock_bambu_lab_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test the buttons are unavailable while the printer accepts no commands."""
+    """Test a printer that accepts no commands has no buttons."""
     mock_bambu_lab_client.state = replace(
         mock_bambu_lab_client.state, accepts_commands=False
     )
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get(PAUSE_PRINT).state == STATE_UNAVAILABLE
-    assert hass.states.get(STOP_PRINT).state == STATE_UNAVAILABLE
+    for entity_id in (PAUSE_PRINT, RESUME_PRINT, STOP_PRINT):
+        assert hass.states.get(entity_id) is None
+
+
+async def test_unavailable_after_developer_mode_is_turned_off(
+    hass: HomeAssistant,
+    mock_bambu_lab_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the buttons are unavailable once the printer accepts no commands."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(PAUSE_PRINT).state != STATE_UNAVAILABLE
+    assert hass.states.get(STOP_PRINT).state != STATE_UNAVAILABLE
 
     mock_bambu_lab_client.state = replace(
-        mock_bambu_lab_client.state, accepts_commands=True
+        mock_bambu_lab_client.state, accepts_commands=False
     )
     push_update(mock_bambu_lab_client)
     await hass.async_block_till_done()
 
-    assert hass.states.get(PAUSE_PRINT).state != STATE_UNAVAILABLE
-    assert hass.states.get(STOP_PRINT).state != STATE_UNAVAILABLE
+    assert hass.states.get(PAUSE_PRINT).state == STATE_UNAVAILABLE
+    assert hass.states.get(STOP_PRINT).state == STATE_UNAVAILABLE
 
 
 async def test_command_error(

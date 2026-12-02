@@ -54,6 +54,11 @@ async def async_setup_entry(
     """Set up the buttons of a Bambu Lab printer."""
     client = entry.runtime_data
 
+    # A printer that accepts no commands cannot use the buttons. Printers with
+    # recent firmware only accept commands in developer mode.
+    if not client.state.accepts_commands:
+        return
+
     async_add_entities(BambuLabButton(client, description) for description in BUTTONS)
 
 
