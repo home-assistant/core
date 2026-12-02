@@ -2478,6 +2478,58 @@ async def test_failed_router_is_ordered_ahead_of_answered_routers(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_tracker_updates_at_settle_before_tick_end(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a tracker's state refreshes at the router's settle, not the tick's.
+
+    The client roams to router B while both polls are held: B's settle
+    must update the tracker's reporting source while router A is still
+    in flight, instead of holding the update for the tick's end.
+    """
+    _mock, ubus = mock_ubus_by_host
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    two_router_hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    assert state.attributes["source"] == MOCK_HOST
+
+    with HeldPolls(ubus) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        # The client roams to B, which reports it at its settle while
+        # A's poll is still held.
+        ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+            "clients": {MAC_LAPTOP: {"authorized": True}}
+        }
+        await held.settle(MOCK_HOST_B)
+        await _wait_for_tracker_change(hass, entity_id)
+        # The tick is still running: A's poll is still held.
+        assert MOCK_HOST in held.held_hosts()
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_HOME
+        assert state.attributes["source"] == MOCK_HOST_B
+        await held.settle(MOCK_HOST)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_removed_router_with_running_poll_discards_late_sighting(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],

@@ -1688,6 +1688,105 @@ async def test_slow_router_does_not_stretch_refresh_interval(
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 4
 
 
+async def test_presence_publishes_at_each_settle(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the presence publishes at each settle, not only at the tick's end.
+
+    A router's fresh view must reach the coordinator's data while the
+    tick's other polls are still in flight, so a slow router does not
+    hold the fleet's data hostage to its own deadline.
+    """
+    _mock, ubus = mock_ubus_by_host
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    two_router_hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
+
+    # The coordinator's listeners fire at every publication, the
+    # settled polls' included.
+    published = asyncio.Event()
+    coordinator.async_add_listener(published.set)
+
+    with HeldPolls(ubus) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+        async with asyncio.timeout(10):
+            await published.wait()
+        published.clear()
+        presence = coordinator.data
+        # A's view republishes while B is still polling.
+        assert MAC_LAPTOP in presence
+        assert MAC_PHONE not in presence
+        # B sees a client it did not see before.
+        ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {
+            "clients": {MAC_PHONE: {"authorized": True}}
+        }
+        await held.settle(MOCK_HOST_B)
+        async with asyncio.timeout(10):
+            await published.wait()
+        presence = coordinator.data
+        assert MAC_LAPTOP in presence
+        assert MAC_PHONE in presence
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+    presence = coordinator.data
+    assert MAC_LAPTOP in presence
+    assert MAC_PHONE in presence
+
+
+async def test_complete_publishes_at_each_settle(
+    hass: HomeAssistant,
+    two_router_hub: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test completeness publishes at each settle, in-flight views included.
+
+    A router whose poll is still in flight stands on its last
+    successful view, so it does not block completeness; a settle that
+    fails does.
+    """
+    _mock, ubus = mock_ubus_by_host
+    two_router_hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(two_router_hub.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = two_router_hub.runtime_data
+
+    published = asyncio.Event()
+    coordinator.async_add_listener(published.set)
+
+    with HeldPolls(ubus) as held:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        await held.settle(MOCK_HOST)
+        async with asyncio.timeout(10):
+            await published.wait()
+        published.clear()
+        # B is still in flight, standing on its last tick's view.
+        assert coordinator.data.complete
+        held.fail(MOCK_HOST_B, UpdateFailed("the held poll failed"))
+        await held.settle(MOCK_HOST_B)
+        async with asyncio.timeout(10):
+            await published.wait()
+        # B's failure blocks completeness.
+        assert not coordinator.data.complete
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not coordinator.data.complete
+
+
 async def test_overrun_tick_keeps_polling(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

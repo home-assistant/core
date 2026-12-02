@@ -91,17 +91,18 @@ class ClientView(dict[str, ClientStamp]):
 class ClientPresence(dict[str, dict[str, ClientStamp]]):
     """The merged presence: MAC -> subentry id -> stamp.
 
-    Only the routers that answered this tick feed, each with its fresh
-    view merged with the retained sightings of earlier polls, so every
-    stamp stands within the keep-home window, whatever tick its router
-    last answered on.
+    Only the routers that hold a successful view feed, each with its
+    fresh view merged with the retained sightings of earlier polls, so
+    every stamp stands within the keep-home window, whatever tick its
+    router last answered on.
     """
 
     def __init__(self, complete: bool = False) -> None:
         """Initialize the presence.
 
-        Complete is True when every configured router answered the
-        last tick, so the absence of any client is established.
+        Complete is True when every configured router holds a
+        successful view, at most a tick stale, so the absence of any
+        client is established.
         """
         super().__init__()
         self.complete = complete
@@ -136,7 +137,7 @@ class ClientPresence(dict[str, dict[str, ClientStamp]]):
         """Return whether the client's absence is established by the routers.
 
         The absence of any client is established only when every
-        configured router answered the last tick.
+        configured router holds a successful view.
         """
         return self.complete
 
@@ -672,7 +673,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             )
         )
 
-    def _compute_presence(self) -> ClientPresence:
+    def _compute_presence(
+        self, outcomes: dict[str, _UbusHostOutcome]
+    ) -> ClientPresence:
         """Sum the client views of the polled hosts, into one presence.
 
         The routers report MACs in whatever case they keep, so the
@@ -681,13 +684,18 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         unverifiable; each answered host feeds its fresh view merged
         with its retained sightings, so a host's staleness is bounded
         by the keep-home window, not by the tick that last polled it.
+
+        Complete is claimed whenever every outcome in the map is a
+        successful one, the in-flight ones included, as a view stands
+        up to a tick stale. A router added or rehosted mid-tick
+        blocks it only from the tick's reconciling on, the map
+        lagging the subentries until then.
         """
-        complete = bool(self._outcome_by_subentry) and all(
-            isinstance(outcome, _UbusHostSucceeded)
-            for outcome in self._outcome_by_subentry.values()
+        complete = bool(outcomes) and all(
+            isinstance(outcome, _UbusHostSucceeded) for outcome in outcomes.values()
         )
         presence = ClientPresence(complete)
-        for outcome in self._outcome_by_subentry.values():
+        for outcome in outcomes.values():
             if not isinstance(outcome, _UbusHostSucceeded):
                 continue
             result = outcome.result
@@ -721,9 +729,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         phase-anchored interval clamps the next tick to the round's
         end.
 
-        The outcomes are published once, when every poll has come back,
-        as a subentry added, removed or rehosted mid-tick must not leave
-        a stale or orphaned outcome behind.
+        The presence is published at every settle, so a router's fresh
+        view reaches the trackers without waiting for the fleet's
+        slowest wave, and once more, reconciled and pruned, when every
+        poll has come back, as a subentry added, removed or rehosted
+        mid-tick must not leave a stale or orphaned outcome behind.
         """
         # Two seconds short of the interval, so the drain's overrun
         # margin ends the round before the next tick's nominal start.
@@ -766,13 +776,17 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
                     _LOGGER.info("Router %s is reachable", outcome.host.host)
 
             outcomes[outcome.host.subentry_id] = outcome
+            # The trackers refresh at every settle instead of waiting
+            # for the fleet's slowest wave.
+            self.async_set_updated_data(self._compute_presence(outcomes))
+            self.async_signal_clients_updated()
 
         # A subentry may have been added, removed or rehosted while the
         # tick polled; reconcile against the live subentries before
         # publishing.
         self._outcome_by_subentry = self._reconcile_outcomes(outcomes)
         self._prune_stale_sightings()
-        return self._compute_presence()
+        return self._compute_presence(self._outcome_by_subentry)
 
     def _reconcile_outcomes(
         self, outcomes: dict[str, _UbusHostOutcome]
