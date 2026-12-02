@@ -381,6 +381,77 @@ async def test_climate_preset_mode(
     assert len(knx.xknx.devices) == 0
 
 
+async def test_climate_turn_on_not_writable_controller_mode(
+    hass: HomeAssistant, knx: KNXTestKit
+) -> None:
+    """Test turn_on doesn't use a controller mode that is not writable."""
+    await knx.setup_integration(
+        {
+            ClimateSchema.PLATFORM: {
+                CONF_NAME: "test",
+                ClimateSchema.CONF_TEMPERATURE_ADDRESS: "1/2/3",
+                ClimateSchema.CONF_TARGET_TEMPERATURE_ADDRESS: "1/2/4",
+                ClimateSchema.CONF_TARGET_TEMPERATURE_STATE_ADDRESS: "1/2/5",
+                ClimateSchema.CONF_CONTROLLER_MODE_ADDRESS: "1/2/6",
+                ClimateSchema.CONF_CONTROLLER_MODE_STATE_ADDRESS: "1/2/7",
+                ClimateConf.CONTROLLER_MODES: ["Heat", "Off"],
+            }
+        }
+    )
+    await knx.assert_read("1/2/3")
+    await knx.assert_read("1/2/5")
+    await knx.receive_response("1/2/3", RAW_FLOAT_20_0)
+    await knx.receive_response("1/2/5", RAW_FLOAT_22_0)
+    await knx.assert_read("1/2/7")
+    # bus reports a mode not in controller_modes
+    await knx.receive_response("1/2/7", (0x03,))  # cool
+    knx.assert_state("climate.test", HVACMode.COOL)
+
+    await hass.services.async_call(
+        "climate", "turn_off", {"entity_id": "climate.test"}, blocking=True
+    )
+    await knx.assert_write("1/2/6", (0x06,))
+    knx.assert_state("climate.test", HVACMode.OFF)
+
+    await hass.services.async_call(
+        "climate", "turn_on", {"entity_id": "climate.test"}, blocking=True
+    )
+    await knx.assert_write("1/2/6", (0x01,))
+    knx.assert_state("climate.test", HVACMode.HEAT)
+
+
+async def test_climate_last_hvac_mode_read_only_controller_mode(
+    hass: HomeAssistant, knx: KNXTestKit
+) -> None:
+    """Test a reported mode is kept for hvac_modes without writable modes."""
+    await knx.setup_integration(
+        {
+            ClimateSchema.PLATFORM: {
+                CONF_NAME: "test",
+                ClimateSchema.CONF_TEMPERATURE_ADDRESS: "1/2/3",
+                ClimateSchema.CONF_TARGET_TEMPERATURE_ADDRESS: "1/2/4",
+                ClimateSchema.CONF_TARGET_TEMPERATURE_STATE_ADDRESS: "1/2/5",
+                ClimateSchema.CONF_CONTROLLER_MODE_STATE_ADDRESS: "1/2/7",
+                ClimateSchema.CONF_ON_OFF_ADDRESS: "1/2/8",
+            }
+        }
+    )
+    await knx.assert_read("1/2/3")
+    await knx.assert_read("1/2/5")
+    await knx.receive_response("1/2/3", RAW_FLOAT_20_0)
+    await knx.receive_response("1/2/5", RAW_FLOAT_22_0)
+    await knx.assert_read("1/2/7")
+    await knx.receive_response("1/2/7", (0x03,))  # cool
+    await knx.receive_write("1/2/3", RAW_FLOAT_21_0)
+    knx.assert_state("climate.test", HVACMode.OFF, hvac_modes=["cool", "off"])
+
+    await hass.services.async_call(
+        "climate", "turn_on", {"entity_id": "climate.test"}, blocking=True
+    )
+    await knx.assert_write("1/2/8", 1)
+    knx.assert_state("climate.test", HVACMode.COOL, hvac_modes=["cool", "off"])
+
+
 @pytest.mark.parametrize("restored_mode", [HVACMode.HEAT, HVACMode.OFF])
 @pytest.mark.parametrize("on_off_invert", [False, True])
 async def test_climate_restore_on_off(

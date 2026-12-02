@@ -680,12 +680,24 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
     def after_update_callback(self, device: XknxDevice) -> None:
         """Call after device was updated."""
         if self._device.mode is not None and self._device.mode.supports_controller_mode:
-            hvac_mode = CONTROLLER_MODES.get(
-                self._device.mode.controller_mode, self.default_hvac_mode
+            self._set_last_hvac_mode(
+                self._device.mode,
+                CONTROLLER_MODES.get(
+                    self._device.mode.controller_mode, self.default_hvac_mode
+                ),
             )
-            if hvac_mode is not HVACMode.OFF:
-                self._last_hvac_mode = hvac_mode
         super().after_update_callback(device)
+
+    def _set_last_hvac_mode(self, mode: XknxClimateMode, hvac_mode: HVACMode) -> None:
+        """Remember a non-off HVAC mode to be used by turn_on.
+
+        turn_on can only set writable controller modes. Without writable controller
+        modes, the last mode is only listed in hvac_modes (with an on/off address).
+        """
+        if hvac_mode is not HVACMode.OFF and CONTROLLER_MODES_INV.get(hvac_mode) in (
+            mode.controller_modes or mode.gather_controller_modes(only_writable=False)
+        ):
+            self._last_hvac_mode = hvac_mode
 
 
 class KnxYamlClimate(_KnxClimate, KnxYamlEntity):
