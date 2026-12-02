@@ -10,12 +10,6 @@ from typing import Any, override
 import aiohue
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_FLASH,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
     EFFECT_COLORLOOP,
@@ -25,6 +19,7 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -550,30 +545,43 @@ class HueLight(CoordinatorEntity[DataUpdateCoordinator[None]], LightEntity):
         """Turn the specified or all lights on."""
         command = {"on": True}
 
-        if ATTR_TRANSITION in kwargs:
-            command["transitiontime"] = int(kwargs[ATTR_TRANSITION] * 10)
+        if LightServiceArgument.TRANSITION in kwargs:
+            command["transitiontime"] = int(
+                kwargs[LightServiceArgument.TRANSITION] * 10
+            )
 
-        if ATTR_HS_COLOR in kwargs:
+        if LightServiceArgument.HS_COLOR in kwargs:
             if self.is_osram:
-                command["hue"] = int(kwargs[ATTR_HS_COLOR][0] / 360 * 65535)
-                command["sat"] = int(kwargs[ATTR_HS_COLOR][1] / 100 * 255)
+                command["hue"] = int(
+                    kwargs[LightServiceArgument.HS_COLOR][0] / 360 * 65535
+                )
+                command["sat"] = int(
+                    kwargs[LightServiceArgument.HS_COLOR][1] / 100 * 255
+                )
             else:
                 # Philips hue bulb models respond differently to hue/sat
                 # requests, so we convert to XY first to ensure a consistent
                 # color.
-                xy_color = color_util.color_hs_to_xy(*kwargs[ATTR_HS_COLOR], self.gamut)
+                xy_color = color_util.color_hs_to_xy(
+                    *kwargs[LightServiceArgument.HS_COLOR], self.gamut
+                )
                 command["xy"] = xy_color
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             temp_k = max(
                 self.min_color_temp_kelvin,
-                min(self.max_color_temp_kelvin, kwargs[ATTR_COLOR_TEMP_KELVIN]),
+                min(
+                    self.max_color_temp_kelvin,
+                    kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
+                ),
             )
             command["ct"] = color_util.color_temperature_kelvin_to_mired(temp_k)
 
-        if ATTR_BRIGHTNESS in kwargs:
-            command["bri"] = hass_to_hue_brightness(kwargs[ATTR_BRIGHTNESS])
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            command["bri"] = hass_to_hue_brightness(
+                kwargs[LightServiceArgument.BRIGHTNESS]
+            )
 
-        flash = kwargs.get(ATTR_FLASH)
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
         if flash == FLASH_LONG:
             command["alert"] = "lselect"
@@ -589,8 +597,8 @@ class HueLight(CoordinatorEntity[DataUpdateCoordinator[None]], LightEntity):
         ):
             command["alert"] = "none"
 
-        if ATTR_EFFECT in kwargs:
-            effect = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            effect = kwargs[LightServiceArgument.EFFECT]
             if effect == EFFECT_COLORLOOP:
                 command["effect"] = "colorloop"
             elif effect == EFFECT_RANDOM:
@@ -611,10 +619,12 @@ class HueLight(CoordinatorEntity[DataUpdateCoordinator[None]], LightEntity):
         """Turn the specified or all lights off."""
         command = {"on": False}
 
-        if ATTR_TRANSITION in kwargs:
-            command["transitiontime"] = int(kwargs[ATTR_TRANSITION] * 10)
+        if LightServiceArgument.TRANSITION in kwargs:
+            command["transitiontime"] = int(
+                kwargs[LightServiceArgument.TRANSITION] * 10
+            )
 
-        flash = kwargs.get(ATTR_FLASH)
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
         if flash == FLASH_LONG:
             command["alert"] = "lselect"

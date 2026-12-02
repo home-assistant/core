@@ -14,7 +14,7 @@ import probatio
 from propcache.api import cached_property
 
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
-from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
@@ -589,8 +589,8 @@ def async_match_targets(  # noqa: C901
     filtered_by_domain = False
 
     if not states:
-        # Get all states and filter by domain
-        states = hass.states.async_all(constraints.domains)
+        # Get all states and filter by domain (an empty set is no filter, as below)
+        states = hass.states.async_all(constraints.domains or None)
         filtered_by_domain = True
         if not states:
             return MatchTargetsResult(False, MatchFailedReason.DOMAIN)
@@ -1110,8 +1110,9 @@ class DynamicServiceIntentHandler(IntentHandler):
         domains: set[str] | None = self.required_domains
         device_classes: set[str] | None = None
 
-        if "domain" in slots:
-            domains = set(slots["domain"]["value"])
+        # An empty list (some LLMs send "domain": []) keeps required_domains
+        if (domain_slot := slots.get("domain")) and domain_slot["value"]:
+            domains = set(domain_slot["value"])
 
         if "device_class" in slots:
             device_classes = set(slots["device_class"]["value"])
@@ -1244,7 +1245,7 @@ class DynamicServiceIntentHandler(IntentHandler):
         """Call service on entity."""
         hass = intent_obj.hass
 
-        service_data: dict[str, Any] = {ATTR_ENTITY_ID: state.entity_id}
+        service_data: dict[str, Any] = {TargetKey.ENTITY_ID: state.entity_id}
         if self.required_slots:
             for key, slot_info in self.required_slots.items():
                 service_data[slot_info.service_data_name or key] = intent_obj.slots[
