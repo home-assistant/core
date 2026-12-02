@@ -92,6 +92,7 @@ from .repositories.base import (
 )
 from .utils.data import MarketplaceData
 from .utils.file_system import async_exists, async_run_to_completion
+from .utils.forge import forge_api_base
 from .utils.identity import newest_id_per_name
 from .utils.logger import LOGGER
 from .utils.queue_manager import QueueManager
@@ -429,6 +430,9 @@ class MarketplaceManager:
             client_name=CLIENT_NAME,
             base_url=self.configuration.profile.api,
         )
+        # The API clients of Forgejo and Gitea hosts, by host. Anonymous: the
+        # token of a connected GitHub account only ever goes to GitHub.
+        self.forge_apis: dict[str, GitHubAPI] = {}
         self.data_client = CatalogClient(
             session=self.session, client_name=CLIENT_NAME, endpoints=self.endpoints
         )
@@ -475,6 +479,23 @@ class MarketplaceManager:
     def github_connected(self) -> bool:
         """Return if a GitHub account is connected."""
         return bool(self.configuration.token)
+
+    def api_for(self, host: str | None) -> GitHubAPI:
+        """Return the API client of GitHub, or of the forge on a host.
+
+        Forgejo and Gitea serve the API of GitHub below /api/v1, the same
+        client talks to them. Without a token: only public repositories.
+        """
+        if host is None:
+            return self.githubapi
+        if (api := self.forge_apis.get(host)) is None:
+            api = self.forge_apis[host] = GitHubAPI(
+                token="",
+                session=self.session,
+                client_name=CLIENT_NAME,
+                base_url=forge_api_base(host),
+            )
+        return api
 
     @property
     def warning_acceptances(self) -> dict[str, datetime]:
@@ -994,6 +1015,16 @@ class MarketplaceManager:
         """
         if remote_file is None:
             return None
+
+        # A file on another forge comes from that forge, no profile relays it
+        if remote_file.base is not None:
+            return await self._async_download_url(
+                f"{remote_file.base}/{remote_file.path}",
+                final=True,
+                nolog=nolog,
+                handle_rate_limit=handle_rate_limit,
+                limit=limit,
+            )
 
         bases = self.endpoints.bases(remote_file.endpoint)
         last_base = bases[-1]

@@ -13,10 +13,11 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, Literal, override
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 import zipfile
 
 from aiogithubapi import (
+    GitHubAPI,
     GitHubAuthenticationException,
     GitHubException,
     GitHubNotFoundException,
@@ -55,6 +56,7 @@ from ..utils.file_system import (
     async_remove_directory,
     async_run_to_completion,
 )
+from ..utils.forge import forge_repository_id, split_full_name
 from ..utils.logger import LOGGER
 from ..utils.path import entry_in_directory, is_safe, resolve_in_directory
 from ..utils.tree import tree_entry_filename, tree_entry_is_directory
@@ -990,10 +992,10 @@ class Repository:
     async def async_get_repository_manifest(self) -> dict[str, Any] | None:
         """Get the content of the hacs.json file."""
         try:
-            response = await self.marketplace.async_github_api_method(
-                method=self.marketplace.githubapi.repos.contents.get,
+            response = await self.async_api_method(
+                method=self.api.repos.contents.get,
                 raise_exception=False,
-                repository=self.data.full_name,
+                repository=self.api_name,
                 path=RepositoryFile.REPOSITORY_MANIFEST,
                 params={"ref": self.version_to_install()},
             )
@@ -1532,15 +1534,79 @@ class Repository:
     async def async_check_written_content(self) -> None:
         """Refuse content that would not work, before it replaces the old."""
 
+    @property
+    def forge_host(self) -> str | None:
+        """Return the host of the forge the repository is on, None for GitHub."""
+        return split_full_name(self.data.full_name).host
+
+    @property
+    def api(self) -> GitHubAPI:
+        """Return the API client of the host the repository is on."""
+        return self.marketplace.api_for(self.forge_host)
+
+    @property
+    def api_name(self) -> str:
+        """Return the owner/repo name the API of its host knows it by."""
+        return split_full_name(self.data.full_name).name
+
+    @overload
+    async def async_api_method[T](
+        self,
+        method: Callable[..., Awaitable[T]],
+        *args: Any,
+        raise_exception: Literal[True] = True,
+        **kwargs: Any,
+    ) -> T: ...
+
+    @overload
+    async def async_api_method[T](
+        self,
+        method: Callable[..., Awaitable[T]],
+        *args: Any,
+        raise_exception: bool,
+        **kwargs: Any,
+    ) -> T | None: ...
+
+    async def async_api_method[T](
+        self,
+        method: Callable[..., Awaitable[T]],
+        *args: Any,
+        raise_exception: bool = True,
+        **kwargs: Any,
+    ) -> T | None:
+        """Call the API of the host the repository is on.
+
+        A refusal or a rate limit from a forge only fails the call that hit
+        it: it says nothing about GitHub or the connected GitHub account.
+        """
+        if self.forge_host is None:
+            return await self.marketplace.async_github_api_method(
+                method, *args, raise_exception=raise_exception, **kwargs
+            )
+
+        try:
+            return await method(*args, **kwargs)
+        except GitHubNotModifiedException:
+            raise
+        except GitHubException as exception:
+            if raise_exception:
+                raise MarketplaceError(
+                    translation_domain=DOMAIN,
+                    translation_key="github_failed",
+                    translation_placeholders={"error": str(exception)},
+                ) from exception
+            return None
+
     async def async_get_repository_object(
         self,
         etag: str | None = None,
     ) -> tuple[GitHubRepositoryModel, str | None]:
         """Return the repository and the etag of the response."""
+        if (host := self.forge_host) is not None:
+            return await self._async_get_forge_repository_object(host, etag)
+
         try:
-            response = await self.marketplace.githubapi.repos.get(
-                self.data.full_name, etag=etag
-            )
+            response = await self.api.repos.get(self.api_name, etag=etag)
         except GitHubNotModifiedException as exception:
             raise NotModifiedError(
                 translation_domain=DOMAIN, translation_key="not_modified"
@@ -1568,15 +1634,41 @@ class Repository:
 
         return response.data, response.etag
 
+    async def _async_get_forge_repository_object(
+        self, host: str, etag: str | None
+    ) -> tuple[GitHubRepositoryModel, str | None]:
+        """Return a repository on a forge, named and numbered for the Marketplace.
+
+        The host stays in front of its name, and in its id: the forge only
+        knows owner/repo and an id that is unique on that forge alone.
+        """
+        try:
+            response = await self.api.repos.get(self.api_name, etag=etag)
+        except GitHubNotModifiedException as exception:
+            raise NotModifiedError(
+                translation_domain=DOMAIN, translation_key="not_modified"
+            ) from exception
+        except GitHubException as exception:
+            raise MarketplaceError(
+                translation_domain=DOMAIN,
+                translation_key="github_failed",
+                translation_placeholders={"error": str(exception)},
+            ) from exception
+
+        repository_object = response.data
+        repository_object.full_name = f"{host}/{repository_object.full_name}"
+        repository_object.id = forge_repository_id(host, repository_object.id)
+        return repository_object, response.etag
+
     def update_filenames(self) -> None:
         """Get the filename to target."""
 
     async def get_tree(self, ref: str | None) -> list[GitHubGitTreeEntryModel] | None:
         """Return the repository tree."""
         try:
-            response = await self.marketplace.async_github_api_method(
-                method=self.marketplace.githubapi.repos.git.get_tree,
-                repository=self.data.full_name,
+            response = await self.async_api_method(
+                method=self.api.repos.git.get_tree,
+                repository=self.api_name,
                 tree_sha=ref,
                 params={"recursive": "true"},
             )
@@ -1593,9 +1685,9 @@ class Repository:
         self, prerelease: bool = False, returnlimit: int = RELEASE_LIMIT
     ) -> list[GitHubReleaseModel]:
         """Return the repository releases."""
-        response = await self.marketplace.async_github_api_method(
-            method=self.marketplace.githubapi.repos.releases.list,
-            repository=self.data.full_name,
+        response = await self.async_api_method(
+            method=self.api.repos.releases.list,
+            repository=self.api_name,
         )
         releases: list[GitHubReleaseModel] = []
         for release in response.data or []:
@@ -1857,9 +1949,9 @@ class Repository:
         self, version: str | None = None
     ) -> list[FileInformation] | None:
         """Gather the contents of a release."""
-        release = await self.marketplace.async_github_api_method(
-            method=self.marketplace.githubapi.generic,
-            endpoint=f"/repos/{self.data.full_name}/releases/tags/{version}",
+        release = await self.async_api_method(
+            method=self.api.generic,
+            endpoint=f"/repos/{self.api_name}/releases/tags/{version}",
             raise_exception=False,
         )
         if release is None:
@@ -2437,9 +2529,9 @@ class Repository:
 
     async def async_get_releases(self) -> list[GitHubReleaseModel]:
         """Get the last 30 releases of a repository."""
-        response = await self.marketplace.async_github_api_method(
-            method=self.marketplace.githubapi.repos.releases.list,
-            repository=self.data.full_name,
+        response = await self.async_api_method(
+            method=self.api.repos.releases.list,
+            repository=self.api_name,
             kwargs={"per_page": 30},
         )
         # A tag ends up in the URLs the version is installed by
@@ -2450,10 +2542,12 @@ class Repository:
 
     async def async_set_last_commits(self) -> None:
         """Set the last commit for the repository."""
-        response = await self.marketplace.async_github_api_method(
-            method=self.marketplace.githubapi.generic,
-            endpoint=f"/repos/{self.data.full_name}/branches/{self.data.default_branch}",
+        response = await self.async_api_method(
+            method=self.api.generic,
+            endpoint=f"/repos/{self.api_name}/branches/{self.data.default_branch}",
         )
         if response is not None and response.data:
-            last_commit = response.data["commit"]["sha"]
+            # Forgejo and Gitea name the commit of a branch by id
+            commit = response.data["commit"]
+            last_commit = commit.get("sha") or commit["id"]
             self.data.last_commit = last_commit[:7]
