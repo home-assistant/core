@@ -10,12 +10,7 @@ from syrupy.assertion import SnapshotAssertion
 from yalexs.manager.activity import INITIAL_LOCK_RESYNC_TIME
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_OPEN,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -523,7 +518,7 @@ async def test_open_throws_hass_service_not_supported_error(
     with pytest.raises(
         ServiceNotSupported,
         match=(
-            f"Entity {entity_id} does not support action {LOCK_DOMAIN}.{SERVICE_OPEN}"
+            f"Entity {entity_id} does not support action {LOCK_DOMAIN}.{LockService.OPEN}"
         ),
     ):
         await hass.services.async_call(

@@ -631,6 +631,7 @@ class MqttAttributesMixin(Entity):
                         self._attributes_message_received,
                         {
                             "_attr_extra_state_attributes",
+                            "_attr_in_zones",
                             "_attr_location_accuracy",
                             "_attr_latitude",
                             "_attr_location_name",
@@ -1984,12 +1985,11 @@ class MqttEntity(
         await self._async_finish_update_config()
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
         await self._subscribe_topics()
         await self.mqtt_async_added_to_hass()
         self._added_to_hass = True
@@ -2051,12 +2051,12 @@ class MqttEntity(
         self.availability_prepare_discovery_update(config)
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        # Also when empty, to unsubscribe topics removed by the update
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
 
         # Finalize MQTT subscriptions
         await self.attributes_discovery_update(config)

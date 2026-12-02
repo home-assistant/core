@@ -1,14 +1,22 @@
 """Test wake word audio from satellites in Assist pipelines."""
 
+import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
+from pathlib import Path
 from unittest.mock import patch
+import wave
 
 import pytest
 
 from homeassistant.components import assist_pipeline, stt, tts
 from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
-from homeassistant.components.assist_pipeline.const import MS_PER_CHUNK
+from homeassistant.components.assist_pipeline.const import (
+    CONF_DEBUG_RECORDING_DIR,
+    DOMAIN,
+    MS_PER_CHUNK,
+)
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.setup import async_setup_component
 
 from .conftest import MockSTTProviderEntity, make_10ms_chunk
 
@@ -196,3 +204,117 @@ async def test_wake_word_audio_timestamps(
     assert [
         event.data for event in events if event.type is PipelineEventType.STT_VAD_END
     ] == [{"timestamp": 2 * MS_PER_CHUNK}]
+
+
+@pytest.mark.usefixtures("init_supporting_components", "mock_stt_provider_entity")
+async def test_wake_word_audio_debug_recording(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test the wake word audio is saved to its own debug recording."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {CONF_DEBUG_RECORDING_DIR: str(tmp_path)}}
+    )
+
+    await _async_run_pipeline(
+        hass, _audio_stream(WAKE, WORD, COMMAND), 2 * MS_PER_CHUNK
+    )
+    await hass.async_block_till_done()
+
+    # <debug_recording_dir>/<pipeline name>/<run id>/<file>
+    run_dirs = [run_dir for p in tmp_path.iterdir() for run_dir in p.iterdir()]
+    assert len(run_dirs) == 1
+    files = {path.name: path for path in run_dirs[0].iterdir()}
+    wake_name = "00_wake-okay_nabu.wav"
+    stt_names = [name for name in files if name.startswith("01_stt-")]
+    assert wake_name in files
+    assert len(stt_names) == 1
+
+    with wave.open(str(files[wake_name]), "rb") as wake_wav:
+        assert wake_wav.readframes(wake_wav.getnframes()) == WAKE + WORD
+    with wave.open(str(files[stt_names[0]]), "rb") as stt_wav:
+        assert stt_wav.readframes(stt_wav.getnframes()) == COMMAND
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_wake_word_audio_read_error(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a failure while reading the wake word audio is reported as an error."""
+
+    async def _failing_stream() -> AsyncGenerator[bytes]:
+        yield WAKE
+        raise OSError("satellite went away")
+
+    events = await _async_run_pipeline(hass, _failing_stream(), 2 * MS_PER_CHUNK)
+
+    assert events[-2].type is PipelineEventType.ERROR
+    assert events[-2].data["code"] == "stt-stream-failed"
+    assert events[-1].type is PipelineEventType.RUN_END
+    assert not mock_stt_provider_entity.received
+
+
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_wake_word_audio_duplicate_does_not_wait(hass: HomeAssistant) -> None:
+    """Test a duplicate wake word is refused even if its audio stops early.
+
+    The second satellite said the wake word was two chunks but sent only one
+    before going quiet; the duplicate check shouldn't wait for the second.
+    """
+    first_events = await _async_run_pipeline(
+        hass, _audio_stream(WAKE, COMMAND), MS_PER_CHUNK
+    )
+    stalled = asyncio.Event()
+
+    async def _stalling_stream() -> AsyncGenerator[bytes]:
+        yield WAKE
+        await stalled.wait()
+
+    async with asyncio.timeout(5):
+        second_events = await _async_run_pipeline(
+            hass, _stalling_stream(), 2 * MS_PER_CHUNK
+        )
+
+    assert first_events[1].type is PipelineEventType.WAKE_WORD_END
+    assert [event.type for event in second_events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.ERROR,
+        PipelineEventType.RUN_END,
+    ]
+    assert second_events[1].data["code"] == "duplicate_wake_up_detected"
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_wake_word_audio_split_within_chunk(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a chunk holding the end of the wake word and the start of the command."""
+    events = await _async_run_pipeline(
+        hass, _audio_stream(WAKE + COMMAND), MS_PER_CHUNK
+    )
+
+    assert events[1].type is PipelineEventType.WAKE_WORD_END
+    assert mock_stt_provider_entity.received == [COMMAND]
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_wake_word_audio_stream_ends_early(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a stream that ends before the wake word audio does."""
+    events = await _async_run_pipeline(hass, _audio_stream(WAKE), 2 * MS_PER_CHUNK)
+
+    assert events[1].type is PipelineEventType.WAKE_WORD_END
+    assert events[-1].type is PipelineEventType.RUN_END
+    assert not mock_stt_provider_entity.received
+
+
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_wake_word_audio_read_timeout(hass: HomeAssistant) -> None:
+    """Test a timeout while reading the wake word audio is not reported as an error."""
+
+    async def _timing_out_stream() -> AsyncGenerator[bytes]:
+        yield WAKE
+        raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        await _async_run_pipeline(hass, _timing_out_stream(), 2 * MS_PER_CHUNK)

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
-from typing import override
+from typing import Final, override
 
 from intesis_gw_modbus import ErrorState, IntesisSingleUnitGateway, WrongGatewayError
 from modbus_connection import ModbusError
@@ -12,6 +12,8 @@ from modbus_connection.model import UpdateReport
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -23,6 +25,13 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(seconds=15)
+
+# What the gateway reports when it has nothing to say about the air conditioner.
+# While it starts up, it reads placeholders that look like a state of the unit.
+_UNREACHABLE: Final = {
+    ErrorState.COMMUNICATION_ERROR: "unit_unreachable",
+    ErrorState.INITIALISING: "gateway_initialising",
+}
 
 type IntesisConfigEntry = ConfigEntry[IntesisData]
 
@@ -82,6 +91,11 @@ class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
         self._log_component_changes(report)
         return report
 
+    @property
+    def device_info(self) -> DeviceInfo:
+        """The gateway, which the entry registers when it sets up."""
+        return DeviceInfo(identifiers={(DOMAIN, self.config_entry.entry_id)})
+
     def _log_component_changes(self, report: UpdateReport) -> None:
         """Log a sub-system's first failure and its recovery, once each."""
         for name, cause in report.failed.items():
@@ -102,7 +116,8 @@ class IntesisUnitCoordinator(DataUpdateCoordinator[UpdateReport]):
     """Follow the air conditioner behind a gateway.
 
     The gateway coordinator does the polling. This one passes its report on to
-    the entities of the air conditioner, unless the gateway cannot reach it.
+    the entities of the air conditioner, unless the gateway cannot reach it or
+    is still starting up.
     """
 
     config_entry: IntesisConfigEntry
@@ -123,6 +138,22 @@ class IntesisUnitCoordinator(DataUpdateCoordinator[UpdateReport]):
         self.gateway = gateway
         self.device = gateway.device
 
+    @property
+    def device_info(self) -> DeviceInfo:
+        """The air conditioner, a device of its own behind the gateway."""
+        entry = self.config_entry
+        return DeviceInfo(
+            identifiers={(DOMAIN, f"{entry.entry_id}_unit")},
+            manufacturer=self.device.brand.name,
+            translation_key="air_conditioner",
+            translation_placeholders={"gateway": entry.title},
+            via_device_id=dr.async_get_device_id_by_identifier(
+                self.hass,
+                (DOMAIN, entry.entry_id),
+                config_entry_id=entry.entry_id,
+            ),
+        )
+
     @callback
     def async_follow_gateway(self) -> None:
         """Refresh after each poll of the gateway."""
@@ -142,8 +173,8 @@ class IntesisUnitCoordinator(DataUpdateCoordinator[UpdateReport]):
                 translation_domain=DOMAIN, translation_key="gateway_unavailable"
             ) from self.gateway.last_exception
         error = self.device.error
-        if error is not None and error.state is ErrorState.COMMUNICATION_ERROR:
+        if error is not None and error.state in _UNREACHABLE:
             raise UpdateFailedUnreachable(
-                translation_domain=DOMAIN, translation_key="unit_unreachable"
+                translation_domain=DOMAIN, translation_key=_UNREACHABLE[error.state]
             )
         return self.gateway.data

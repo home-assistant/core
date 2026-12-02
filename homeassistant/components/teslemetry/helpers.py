@@ -2,10 +2,14 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from aiohttp import ClientError
-from tesla_fleet_api.exceptions import InvalidToken, TeslaFleetError
+from tesla_fleet_api.exceptions import (
+    InsufficientCredits,
+    InvalidToken,
+    TeslaFleetError,
+)
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.bluetooth import TeslaBluetooth
 from tesla_fleet_api.tesla.powerwall import (
@@ -17,22 +21,37 @@ from tesla_fleet_api.tesla.powerwall import (
 )
 from tesla_fleet_api.teslemetry import EnergySite, Vehicle
 from tesla_fleet_api.teslemetry.energysite import TeslemetryEnergySite
+from teslemetry_stream.const import CreditsEvent
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     BLE_PARENT_KEY,
     BLE_PARENT_LOCK_KEY,
+    CREDITS_URL,
     DOMAIN,
     ISSUE_GATEWAY_NOT_FOUND,
+    ISSUE_INSUFFICIENT_CREDITS,
     LOGGER,
     VEHICLE_KEY_FILE,
 )
+
+if TYPE_CHECKING:
+    from .models import TeslemetryConfigEntry
+
+# A credits event clears the repair only with this much headroom, so an account
+# that is still nearly exhausted keeps it.
+CREDITS_BALANCE_THRESHOLD = 25
+CREDITS_QUOTA_FRACTION_THRESHOLD = 0.95
 
 GATEWAY_OUT_OF_RANGE = 11
 
@@ -84,10 +103,16 @@ def cloud_energy_site(api: EnergySite | EnergySiteRouter) -> TeslemetryEnergySit
 
 
 def create_powerwall_client(
-    hass: HomeAssistant, host: str, password: str, key_pem: bytes
+    hass: HomeAssistant,
+    host: str,
+    password: str,
+    key_pem: bytes,
+    *,
+    legacy_gateway: bool,
 ) -> PowerwallClient:
     """Return a local Powerwall gateway client on the shared HTTP session."""
-    return PowerwallClient(
+    factory = PowerwallClient.legacy_gateway if legacy_gateway else PowerwallClient
+    return factory(
         host=host,
         gateway_password=password,
         rsa_private_key_pem=key_pem,
@@ -96,10 +121,17 @@ def create_powerwall_client(
 
 
 async def async_verify_local_gateway(
-    hass: HomeAssistant, host: str, password: str, key_pem: bytes
+    hass: HomeAssistant,
+    host: str,
+    password: str,
+    key_pem: bytes,
+    *,
+    legacy_gateway: bool,
 ) -> None:
     """Prove the LAN connection and the RSA key against the gateway."""
-    async with create_powerwall_client(hass, host, password, key_pem) as client:
+    async with create_powerwall_client(
+        hass, host, password, key_pem, legacy_gateway=legacy_gateway
+    ) as client:
         await client.connect()
         try:
             # connect() passed the password, so a failure here is key rejection.
@@ -140,10 +172,41 @@ def flatten(
     return result
 
 
-async def handle_command(command: Awaitable[dict[str, Any]]) -> dict[str, Any]:
+def insufficient_credits_issue_id(entry: TeslemetryConfigEntry) -> str:
+    """Return the insufficient credits issue id of a config entry."""
+    return f"{ISSUE_INSUFFICIENT_CREDITS}_{entry.entry_id}"
+
+
+async def handle_command(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    command: Awaitable[dict[str, Any]],
+) -> dict[str, Any]:
     """Handle a command."""
     try:
         result = await command
+    except InsufficientCredits as e:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            insufficient_credits_issue_id(entry),
+            config_entry_id=entry.entry_id,
+            is_fixable=False,
+            # Setup does not check credits, so nothing would raise it again
+            # after a restart while the account is still short.
+            is_persistent=True,
+            learn_more_url=CREDITS_URL,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=ISSUE_INSUFFICIENT_CREDITS,
+            translation_placeholders={
+                "account": entry.title,
+                "credits_url": CREDITS_URL,
+            },
+        )
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=ISSUE_INSUFFICIENT_CREDITS,
+        ) from e
     except TeslaFleetError as e:
         message = e.message
         if isinstance(e.data, dict):
@@ -166,11 +229,13 @@ async def handle_command(command: Awaitable[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def handle_energy_site_command(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
     command: Awaitable[dict[str, Any]],
 ) -> dict[str, Any]:
     """Handle a command that a paired energy site may send to its local Powerwall gateway."""
     try:
-        return await handle_command(command)
+        return await handle_command(hass, entry, command)
     except PowerwallNotSupportedError as e:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -197,9 +262,13 @@ async def handle_energy_site_command(
         ) from e
 
 
-async def handle_vehicle_command(command: Awaitable[dict[str, Any]]) -> Any:
+async def handle_vehicle_command(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    command: Awaitable[dict[str, Any]],
+) -> Any:
     """Handle a vehicle command."""
-    result = await handle_command(command)
+    result = await handle_command(hass, entry, command)
     if (response := result.get("response")) is None:
         if error := result.get("error"):
             # No response with error
@@ -253,6 +322,19 @@ async def async_set_charge_on_solar(
         )
     )
     return lower_charge_limit
+
+
+@callback
+def async_handle_credits(
+    hass: HomeAssistant, entry: TeslemetryConfigEntry, credits: CreditsEvent
+) -> None:
+    """Delete the insufficient credits issue once credits are available."""
+    # The quota is empty for an account without one.
+    fraction = credits.quota.get("fraction")
+    if credits.balance > CREDITS_BALANCE_THRESHOLD or (
+        fraction is not None and fraction < CREDITS_QUOTA_FRACTION_THRESHOLD
+    ):
+        ir.async_delete_issue(hass, DOMAIN, insufficient_credits_issue_id(entry))
 
 
 @callback

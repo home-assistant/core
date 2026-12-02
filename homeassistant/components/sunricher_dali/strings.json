@@ -30,6 +30,9 @@
     },
     "cannot_discover_devices": {
       "message": "Unable to discover devices and scenes from the gateway."
+    },
+    "command_failed": {
+      "message": "Failed to send command to the DALI gateway."
     }
   }
 }
