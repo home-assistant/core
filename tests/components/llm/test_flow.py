@@ -264,11 +264,9 @@ def test_format_result_next_flow(
     hass_mock.config_entries.flow.async_get.return_value = {
         "handler": "fake_integration"
     }
-    hass_mock.config_entries.options.async_get.return_value = {
-        "handler": "fake_integration"
-    }
+    hass_mock.config_entries.options.async_get.return_value = {"handler": "entry_1234"}
     hass_mock.config_entries.subentries.async_get.return_value = {
-        "context": {"entry_id": "entry_1234"}
+        "handler": {"entry_1234", "fake_subentry_type"}
     }
     hass_mock.config_entries.async_get_entry.return_value = MagicMock(
         domain="fake_integration"

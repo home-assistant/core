@@ -199,22 +199,22 @@ def format_result(
         if next_flow_type != "repair_flow":
             domain: str | None = None
             try:
-                match next_flow_type:
-                    case FlowType.CONFIG_FLOW:
-                        domain = hass.config_entries.flow.async_get(next_flow_id)[
+                if next_flow_type is FlowType.CONFIG_FLOW:
+                    domain = hass.config_entries.flow.async_get(next_flow_id)["handler"]
+                else:
+                    entry_id: str | None = None
+                    if next_flow_type is FlowType.OPTIONS_FLOW:
+                        entry_id = hass.config_entries.options.async_get(next_flow_id)[
                             "handler"
                         ]
-                    case FlowType.OPTIONS_FLOW:
-                        domain = hass.config_entries.options.async_get(next_flow_id)[
-                            "handler"
-                        ]
-                    case FlowType.CONFIG_SUBENTRIES_FLOW:
-                        if entry := hass.config_entries.async_get_entry(
-                            hass.config_entries.subentries.async_get(next_flow_id)[
-                                "context"
-                            ]["entry_id"]
-                        ):
-                            domain = entry.domain
+                    elif next_flow_type is FlowType.CONFIG_SUBENTRIES_FLOW:
+                        entry_id, _ = hass.config_entries.subentries.async_get(
+                            next_flow_id
+                        )["handler"]
+                    if entry_id is not None and (
+                        entry := hass.config_entries.async_get_entry(entry_id)
+                    ):
+                        domain = entry.domain
             except data_entry_flow.UnknownFlow as ex:
                 raise HomeAssistantError(
                     f"The `next_flow` ('{next_flow_type.value}', '{next_flow_id}') in the flow result does not exist"
