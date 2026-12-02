@@ -661,6 +661,15 @@ class _AbortScript(_HaltScript):
     """Throw if script needs to abort because of an unexpected error."""
 
 
+class _StopWithError(_AbortScript):
+    """Throw if a stop action with error: true aborts the script."""
+
+    def __init__(self, message: str | None) -> None:
+        """Initialize a stop with error exception."""
+        super().__init__(message)
+        self.message = message or ""
+
+
 class _ConditionFail(_HaltScript):
     """Throw if script needs to stop because a condition evaluated to False."""
 
@@ -734,6 +743,7 @@ class _ScriptRun:
             script_stack_cv.set(script_stack)
         script_stack.append(self._script.unique_id)
         response = None
+        stop_error: str | None = None
 
         try:
             self._log(
@@ -748,11 +758,13 @@ class _ScriptRun:
                 await self._async_step(log_exceptions=False)
             else:
                 script_execution_set("finished")
-        except _AbortScript:
+        except _AbortScript as err:
             script_execution_set("aborted")
             # Let the _AbortScript bubble up if this is a sub-script
             if not self._script.top_level:
                 raise
+            if isinstance(err, _StopWithError):
+                stop_error = err.message
         except _ConditionFail:
             script_execution_set("aborted")
         except _StopScript as err:
@@ -777,7 +789,10 @@ class _ScriptRun:
             self._finish()
 
         return ScriptRunResult(
-            self._conversation_response, response, self._variables.local_scope
+            self._conversation_response,
+            response,
+            self._variables.local_scope,
+            stop_error,
         )
 
     async def _async_step(self, log_exceptions: bool) -> None:
@@ -1260,7 +1275,7 @@ class _ScriptRun:
         trace_set_result(stop=stop, error=error)
         if error:
             self._log("Error script sequence: %s", stop)
-            raise _AbortScript(stop)
+            raise _StopWithError(stop)
 
         self._log("Stop script sequence: %s", stop)
         if CONF_RESPONSE_VARIABLE in self._action:
@@ -1749,6 +1764,8 @@ class ScriptRunResult:
     conversation_response: str | Undefined | None
     service_response: ServiceResponse
     variables: Mapping[str, Any]
+    # The message of a stop action with error: true which aborted the run
+    stop_error: str | None = None
 
 
 class Script:

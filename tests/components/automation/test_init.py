@@ -5610,3 +5610,57 @@ async def test_not_triggered_trace_isolated_from_chained_run(
     child_trace = await _get_only_trace("child")
     assert child_trace["not_triggered"] is True
     assert set(child_trace["trace"]) == {"trigger/0"}
+
+
+@pytest.mark.parametrize(
+    ("actions", "expected_errors"),
+    [
+        pytest.param(
+            [{"action": "script.child"}, {"action": "test.automation"}],
+            [
+                "hello: Error executing script. Error for call_service at pos 1: "
+                'Script "child" stopped with an error: boom',
+                "Error while executing automation automation.hello: "
+                'Script "child" stopped with an error: boom',
+            ],
+            id="called_script",
+        ),
+        pytest.param(
+            [{"stop": "boom", "error": True}, {"action": "test.automation"}],
+            [],
+            id="automation",
+        ),
+    ],
+)
+async def test_automation_stop_with_error(
+    hass: HomeAssistant,
+    calls: list[ServiceCall],
+    caplog: pytest.LogCaptureFixture,
+    actions: list[dict[str, Any]],
+    expected_errors: list[str],
+) -> None:
+    """Test a stop with error aborts the automation without a traceback."""
+    assert await async_setup_component(
+        hass,
+        script.DOMAIN,
+        {script.DOMAIN: {"child": {"sequence": [{"stop": "boom", "error": True}]}}},
+    )
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "alias": "hello",
+                "trigger": {"platform": "event", "event_type": "test_event"},
+                "action": actions,
+            }
+        },
+    )
+
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+
+    assert len(calls) == 0
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert [record.getMessage() for record in errors] == expected_errors
+    assert [record.exc_info for record in errors] == [None] * len(expected_errors)

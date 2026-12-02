@@ -30,6 +30,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import ToggleEntity
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
@@ -370,7 +371,18 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
                 script_stack_cv.set(script_stack.copy())
 
             script_result = await self._async_run(variables, context)
-            return script_result.service_response if script_result else None
+            if script_result is None:
+                return None
+            if script_result.stop_error is not None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="script_stopped_with_error",
+                    translation_placeholders={
+                        "name": self.script.name,
+                        "message": script_result.stop_error,
+                    },
+                )
+            return script_result.service_response
 
         # Caller does not want to wait for called script to finish so let script run in
         # separate Task. Make a new empty script stack; scripts are allowed to

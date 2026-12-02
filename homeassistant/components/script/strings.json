@@ -34,6 +34,11 @@
       }
     }
   },
+  "exceptions": {
+    "script_stopped_with_error": {
+      "message": "Script \"{name}\" stopped with an error: {message}"
+    }
+  },
   "issues": {
     "validation_failed_blueprint": {
       "description": "The blueprinted script \"{name}\" (`{entity_id}`) failed to set up.\n\nError:`{error}`.\n\nTo fix this error, [edit the script]({edit}) to correct it, then save and reload the script configuration.",

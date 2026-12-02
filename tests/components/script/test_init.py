@@ -1036,6 +1036,127 @@ async def test_turn_on_logs_error_of_run_once(
     ] == [error_message]
 
 
+STOP_ERROR_CHILD_CONFIG = {"sequence": [{"stop": "boom", "error": True}]}
+STOP_ERROR_MESSAGE = 'Script "child" stopped with an error: boom'
+
+
+async def _async_get_script_executions(
+    hass_ws_client: WebSocketGenerator, item_id: str
+) -> list[str]:
+    """Return the script_execution of the traces of a script."""
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {"type": "trace/list", "domain": DOMAIN, "item_id": item_id}
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    return [trace["script_execution"] for trace in response["result"]]
+
+
+async def test_stop_with_error_raises(hass: HomeAssistant) -> None:
+    """Test a caller waiting for a script gets an error from a stop with error."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {"child": STOP_ERROR_CHILD_CONFIG}}
+    )
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(DOMAIN, "child", blocking=True)
+
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "script_stopped_with_error"
+    assert err.value.translation_placeholders == {"name": "child", "message": "boom"}
+    assert str(err.value) == STOP_ERROR_MESSAGE
+
+
+async def test_stop_with_error_aborts_calling_script(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a stop with error in a called script aborts the calling script."""
+    events = async_capture_events(hass, "parent_done")
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "child": STOP_ERROR_CHILD_CONFIG,
+                "parent": {
+                    "sequence": [
+                        {"action": "script.child"},
+                        {"event": "parent_done"},
+                    ]
+                },
+            }
+        },
+    )
+
+    with pytest.raises(HomeAssistantError, match=STOP_ERROR_MESSAGE):
+        await hass.services.async_call(DOMAIN, "parent", blocking=True)
+
+    assert len(events) == 0
+    assert (
+        "parent: Error executing script. Error for call_service at pos 1: "
+        f"{STOP_ERROR_MESSAGE}"
+    ) in caplog.text
+    assert "Traceback" not in caplog.text
+    assert await _async_get_script_executions(hass_ws_client, "parent") == ["error"]
+    assert await _async_get_script_executions(hass_ws_client, "child") == ["aborted"]
+
+
+async def test_stop_with_error_continue_on_error(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test continue_on_error continues the caller after a stop with error."""
+    events = async_capture_events(hass, "parent_done")
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "child": STOP_ERROR_CHILD_CONFIG,
+                "parent": {
+                    "sequence": [
+                        {"action": "script.child", "continue_on_error": True},
+                        {"event": "parent_done"},
+                    ]
+                },
+            }
+        },
+    )
+
+    await hass.services.async_call(DOMAIN, "parent", blocking=True)
+
+    assert len(events) == 1
+    assert await _async_get_script_executions(hass_ws_client, "parent") == ["finished"]
+
+
+async def test_stop_with_error_turn_on(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test script.turn_on doesn't raise or log a stop with error."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {"child": STOP_ERROR_CHILD_CONFIG}}
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        ScriptService.TURN_ON,
+        {TargetKey.ENTITY_ID: "script.child"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    # The exception of a task is reported when the task is garbage collected
+    gc.collect()
+    await asyncio.sleep(0)
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+    ] == []
+
+
 async def test_turning_no_scripts_off(hass: HomeAssistant) -> None:
     """Test it is possible to turn two scripts off."""
     assert await async_setup_component(hass, DOMAIN, {})

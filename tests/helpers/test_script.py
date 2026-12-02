@@ -6945,6 +6945,144 @@ async def test_stop_action_with_error(
     )
 
 
+@pytest.mark.parametrize(
+    ("sequence", "expected_stop_error", "expected_events"),
+    [
+        pytest.param(
+            [{"stop": "Epic one...", "error": True}, {"event": "test_event"}],
+            "Epic one...",
+            0,
+            id="stop_error",
+        ),
+        pytest.param(
+            [{"stop": None, "error": True}], "", 0, id="stop_error_no_message"
+        ),
+        pytest.param(
+            [{"stop": "Epic one...", "error": True, "continue_on_error": True}],
+            "Epic one...",
+            0,
+            id="stop_error_continue_on_error",
+        ),
+        pytest.param(
+            [
+                {
+                    "if": {"condition": "template", "value_template": "{{ true }}"},
+                    "then": {"stop": "Epic one...", "error": True},
+                },
+                {"event": "test_event"},
+            ],
+            "Epic one...",
+            0,
+            id="stop_error_in_if",
+        ),
+        pytest.param(
+            [
+                {
+                    "choose": {
+                        "conditions": {
+                            "condition": "template",
+                            "value_template": "{{ true }}",
+                        },
+                        "sequence": {"stop": "Epic one...", "error": True},
+                    }
+                },
+                {"event": "test_event"},
+            ],
+            "Epic one...",
+            0,
+            id="stop_error_in_choose",
+        ),
+        pytest.param(
+            [
+                {"sequence": [{"stop": "Epic one...", "error": True}]},
+                {"event": "test_event"},
+            ],
+            "Epic one...",
+            0,
+            id="stop_error_in_sequence",
+        ),
+        pytest.param(
+            [
+                {
+                    "parallel": [
+                        {"event": "test_event"},
+                        {"stop": "Epic one...", "error": True},
+                    ]
+                },
+                {"event": "test_event"},
+            ],
+            "Epic one...",
+            1,
+            id="stop_error_in_parallel",
+        ),
+        pytest.param(
+            [
+                {
+                    "repeat": {
+                        "count": 2,
+                        "sequence": {"stop": "Epic one...", "error": True},
+                    }
+                },
+                {"event": "test_event"},
+            ],
+            "Epic one...",
+            0,
+            id="stop_error_in_repeat",
+        ),
+        pytest.param([{"event": "test_event"}], None, 1, id="finished"),
+        pytest.param([{"stop": "Epic one..."}], None, 0, id="stop"),
+        pytest.param(
+            [
+                {
+                    "if": {"condition": "template", "value_template": "{{ true }}"},
+                    "then": {"stop": "Epic one..."},
+                }
+            ],
+            None,
+            0,
+            id="stop_in_if",
+        ),
+        pytest.param(
+            [{"condition": "template", "value_template": "{{ false }}"}],
+            None,
+            0,
+            id="condition_fail",
+        ),
+        pytest.param(
+            [{"delay": "{{ invalid_delay }}"}], None, 0, id="template_error_abort"
+        ),
+        pytest.param(
+            [
+                {
+                    "wait_template": "{{ false }}",
+                    "timeout": 0,
+                    "continue_on_timeout": False,
+                }
+            ],
+            None,
+            0,
+            id="timeout_abort",
+        ),
+    ],
+)
+async def test_stop_error_in_result(
+    hass: HomeAssistant,
+    sequence: list[dict[str, Any]],
+    expected_stop_error: str | None,
+    expected_events: int,
+) -> None:
+    """Test the run result carries the message of a stop with error."""
+    events = async_capture_events(hass, "test_event")
+    script_obj = script.Script(
+        hass, cv.SCRIPT_SCHEMA(sequence), "Test Name", "test_domain"
+    )
+
+    result = await script_obj.async_run(context=Context())
+
+    assert result.stop_error == expected_stop_error
+    assert len(events) == expected_events
+
+
 async def test_continue_on_error(hass: HomeAssistant) -> None:
     """Test if automation continue when a step fails."""
     events = async_capture_events(hass, "test_event")
