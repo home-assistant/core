@@ -1092,3 +1092,69 @@ async def test_cover_confirmed_end_shortens_recent_service_window(
     assert len(events) == 1
     assert hass.states.get(COVER_ENTITY_ID).context is events[0].context
     assert events[0].data["source"] == "1.1.40"
+
+
+async def test_cover_final_timer_after_confirmed_end(
+    hass: HomeAssistant, knx: KNXTestKit, freezer: FrozenDateTimeFactory
+) -> None:
+    """A pending timer cannot reclaim feedback after the confirmed end."""
+    await knx.setup_integration(
+        {
+            "cover": {
+                "name": "test",
+                "move_long_address": "2/0/1",
+                "position_state_address": "2/0/4",
+                "travelling_time_down": 60,
+            }
+        },
+        state_updater=False,
+    )
+    await knx.receive_response("2/0/4", (245,))
+    assert hass.states.get(COVER_ENTITY_ID).attributes["current_position"] == 4
+    context = Context()
+    await hass.services.async_call(
+        "cover",
+        "close_cover",
+        {"entity_id": COVER_ENTITY_ID},
+        blocking=True,
+        context=context,
+    )
+    await knx.assert_write("2/0/1", True)
+    events = async_capture_events(hass, EVENT_KNX_STATE_CHANGED)
+    for _ in range(2):
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    # The actuator confirms the 2.4-second movement before the next timer tick.
+    freezer.tick(timedelta(seconds=0.45))
+    await knx.receive_write("2/0/4", (255,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).state == "closed"
+    assert hass.states.get(COVER_ENTITY_ID).context is context
+    freezer.tick(timedelta(seconds=0.8))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not events
+
+    # Outside the one-second grace period, the actuator is a new cause.
+    freezer.tick(timedelta(seconds=0.4))
+    await knx.receive_write("2/0/4", (0,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).state == "open"
+    assert len(events) == 1
+    assert events[0].data["source"] == "1.1.40"
+    assert hass.states.get(COVER_ENTITY_ID).context is events[0].context
+
+    # A new movement in the same automation run has its own feedback window.
+    await hass.services.async_call(
+        "cover",
+        "close_cover",
+        {"entity_id": COVER_ENTITY_ID},
+        blocking=True,
+        context=context,
+    )
+    await knx.assert_write("2/0/1", True)
+    freezer.tick(timedelta(seconds=59))
+    await knx.receive_write("2/0/4", (255,), source="1.1.40")
+    assert hass.states.get(COVER_ENTITY_ID).state == "closed"
+    assert hass.states.get(COVER_ENTITY_ID).context is context
+    assert len(events) == 1

@@ -86,6 +86,7 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
 
     _travel_context: Context | None = None
     _travel_context_until: float = 0
+    _travel_end_confirmed = False
     _tilt_context: Context | None = None
     _tilt_context_until: float = 0
 
@@ -127,10 +128,11 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
         if self._device.last_update.from_state_address:
             if not self._is_tilt_update() and context is self._travel_context:
                 deadline = time.time() + self._device.remaining_travel_time() + 1
+                self._travel_end_confirmed = not self._device.is_traveling()
                 self._travel_context_until = (
-                    deadline
-                    if self._device.is_traveling()
-                    else min(self._travel_context_until, deadline)
+                    min(self._travel_context_until, deadline)
+                    if self._travel_end_confirmed
+                    else deadline
                 )
             return
         tilt_update = self._is_tilt_update()
@@ -146,6 +148,14 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
             self._tilt_context_until = time.time() + CONTEXT_RECENT_TIME_SECONDS
         if tilt_update:
             return
+        if (
+            self._travel_end_confirmed
+            and context is self._travel_context
+            and not self._device.is_traveling()
+        ):
+            # The final timer can still run after the actuator confirmed the end.
+            return
+        self._travel_end_confirmed = False
         # Timer callbacks carry the movement cause, even after a newer tilt action.
         service_until = (
             self._service_context_set + CONTEXT_RECENT_TIME_SECONDS
