@@ -1,6 +1,7 @@
 """Tests for the cheapest window extension of the Nord Pool integration."""
 
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import probatio
@@ -15,7 +16,7 @@ from homeassistant.components.nordpool.cheapest_window import (
     find_cheapest_window,
 )
 from homeassistant.components.nordpool.const import DOMAIN
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -78,6 +79,44 @@ async def test_request_updates_sensor(
     state_se4 = hass.states.get(CHEAPEST_WINDOW_SE4)
     assert state_se4 is not None
     assert float(state_se4.state) == pytest.approx(response["SE4"]["average_price"])
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_request_updates_when_price_coverage_becomes_available(
+    hass: HomeAssistant, load_int: MockConfigEntry
+) -> None:
+    """Test a stored request updates when complete prices become available."""
+    coordinator = load_int.runtime_data
+    complete_data = coordinator.data
+    coordinator.async_set_updated_data(
+        replace(
+            complete_data,
+            entries={
+                day: data
+                for day, data in complete_data.entries.items()
+                if day != date(2025, 10, 2)
+            },
+        )
+    )
+
+    response = await submit_request(hass, load_int, 3, 12)
+    await hass.async_block_till_done()
+
+    assert response["SE3"] is None
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+
+    coordinator.async_set_updated_data(complete_data)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert float(state.state) == pytest.approx(0.7249825)
+    assert state.attributes["start"] == "2025-10-01T23:30:00+00:00"
+    assert state.attributes["end"] == "2025-10-02T02:30:00+00:00"
+    assert state.attributes["search_start"] == "2025-10-01T18:00:00+00:00"
+    assert state.attributes["search_end"] == "2025-10-02T06:00:00+00:00"
 
 
 @pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
