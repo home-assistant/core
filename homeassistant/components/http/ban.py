@@ -98,23 +98,6 @@ async def ban_middleware(
         raise
 
 
-def log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
-    func: Callable[Concatenate[_HassViewT, Request, _P], Awaitable[Response]],
-) -> Callable[Concatenate[_HassViewT, Request, _P], Coroutine[Any, Any, Response]]:
-    """Decorate function to handle invalid auth or failed login attempts."""
-
-    async def handle_req(
-        view: _HassViewT, request: Request, *args: _P.args, **kwargs: _P.kwargs
-    ) -> Response:
-        """Try to log failed login attempts if response status >= BAD_REQUEST."""
-        resp = await func(view, request, *args, **kwargs)
-        if resp.status >= HTTPStatus.BAD_REQUEST:
-            await process_wrong_login(request, AccessMethod.HTTP)
-        return resp
-
-    return handle_req
-
-
 class AccessMethod(Enum):
     """The method of authenticated access."""
 
@@ -123,25 +106,59 @@ class AccessMethod(Enum):
     WEBSOCKET = "websocket"
 
 
+def _log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
+    func: Callable[Concatenate[_HassViewT, Request, _P], Awaitable[Response]],
+    access_method: AccessMethod,
+) -> Callable[Concatenate[_HassViewT, Request, _P], Coroutine[Any, Any, Response]]:
+    """Wrap a view to process failed attempts with the given access method."""
+
+    async def handle_req(
+        view: _HassViewT, request: Request, *args: _P.args, **kwargs: _P.kwargs
+    ) -> Response:
+        """Try to log failed login attempts if response status >= BAD_REQUEST."""
+        resp = await func(view, request, *args, **kwargs)
+        if resp.status >= HTTPStatus.BAD_REQUEST:
+            await process_wrong_login(request, access_method)
+        return resp
+
+    return handle_req
+
+
+def log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
+    func: Callable[Concatenate[_HassViewT, Request, _P], Awaitable[Response]],
+) -> Callable[Concatenate[_HassViewT, Request, _P], Coroutine[Any, Any, Response]]:
+    """Decorate function to handle invalid auth on HTTP requests."""
+    return _log_invalid_auth(func, AccessMethod.HTTP)
+
+
+def log_invalid_login[_HassViewT: HomeAssistantView, **_P](
+    func: Callable[Concatenate[_HassViewT, Request, _P], Awaitable[Response]],
+) -> Callable[Concatenate[_HassViewT, Request, _P], Coroutine[Any, Any, Response]]:
+    """Decorate function to handle failed login flow attempts."""
+    return _log_invalid_auth(func, AccessMethod.LOGIN)
+
+
 def auth_error_message(
     username: str | None,
     remote_host: str,
     remote_addr: IPv4Address | IPv6Address,
     access_method: AccessMethod,
+    invalid_mfa_code: bool = False,
 ) -> str:
-    """Generate an authentication error message for the purpose of logging. Returns a string."""
-    if access_method is AccessMethod.LOGIN:
-        msg = f"Failed login attempt (incorrect MFA code) from {remote_host} ({remote_addr})."
+    """Generate an authentication error message for the purpose of logging."""
+    source = f"from {remote_host} ({remote_addr})."
+    if access_method is not AccessMethod.LOGIN:
+        return f"Failed API access attempt {source}"
+    if username is not None:
+        return f"Failed login attempt (with username: '{username}') {source}"
+    if invalid_mfa_code:
+        return f"Failed login attempt (incorrect MFA code) {source}"
+    return f"Failed login attempt {source}"
 
-        if isinstance(username, str):
-            msg = f"Failed login attempt (with username: '{username}') from {remote_host} ({remote_addr})."
-    elif access_method is AccessMethod.HTTP or access_method is AccessMethod.WEBSOCKET:
-        msg = f"Failed API access attempt from {remote_host} ({remote_addr})."
 
-    return msg
-
-
-async def process_wrong_login(request: Request, access_method: AccessMethod) -> None:
+async def process_wrong_login(
+    request: Request, access_method: AccessMethod, invalid_mfa_code: bool = False
+) -> None:
     """Process a wrong login attempt.
 
     Increase failed login attempts counter for remote IP address.
@@ -164,16 +181,20 @@ async def process_wrong_login(request: Request, access_method: AccessMethod) -> 
 
     raw_username: str | None = None
 
-    base_notif_msg = auth_error_message(None, remote_host, remote_addr, access_method)
+    base_notif_msg = auth_error_message(
+        None, remote_host, remote_addr, access_method, invalid_mfa_code
+    )
 
     if access_method is AccessMethod.LOGIN:
         with suppress(JSONDecodeError):
             form_data = await request.json()
-            if isinstance(form_data, dict) and isinstance(form_data.get("username"), str):
+            if isinstance(form_data, dict) and isinstance(
+                form_data.get("username"), str
+            ):
                 raw_username = form_data["username"]
                 username = re.sub(r"[^a-z ]", "", raw_username)
                 base_notif_msg = auth_error_message(
-                    username, remote_host, remote_addr, access_method
+                    username, remote_host, remote_addr, access_method, invalid_mfa_code
                 )
 
     notification_msg = f"{base_notif_msg} See the log for details."
@@ -186,9 +207,12 @@ async def process_wrong_login(request: Request, access_method: AccessMethod) -> 
             remote_host,
             remote_addr,
             access_method,
+            invalid_mfa_code,
         )
     else:
-        base_log_msg = auth_error_message(None, remote_host, remote_addr, access_method)
+        base_log_msg = auth_error_message(
+            None, remote_host, remote_addr, access_method, invalid_mfa_code
+        )
 
     log_msg = f"{base_log_msg} Requested URL: '{request.rel_url}'. Access method: '{access_method}'. ({user_agent})"
 

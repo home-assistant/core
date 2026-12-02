@@ -395,28 +395,39 @@ async def test_ip_bans_file_creation(
 
 
 @pytest.mark.parametrize(
-    ("access_method", "body", "expected_msg"),
+    ("access_method", "invalid_mfa_code", "body", "expected_msg"),
     [
         pytest.param(
             AccessMethod.LOGIN,
+            False,
             {"username": "admin", "password": "wrong"},
             "Failed login attempt (with username: 'admin')",
             id="login_wrong_password",
         ),
         pytest.param(
             AccessMethod.LOGIN,
+            True,
             {"client_id": "https://example.com/", "code": "123456"},
             "Failed login attempt (incorrect MFA code)",
             id="login_wrong_mfa_code",
         ),
         pytest.param(
+            AccessMethod.LOGIN,
+            False,
+            {"client_id": "https://example.com/"},
+            "Failed login attempt",
+            id="login_without_username",
+        ),
+        pytest.param(
             AccessMethod.HTTP,
+            False,
             {"username": "admin"},
             "Failed API access attempt",
             id="http_invalid_token",
         ),
         pytest.param(
             AccessMethod.WEBSOCKET,
+            False,
             {"username": "admin"},
             "Failed API access attempt",
             id="websocket_invalid_token",
@@ -428,6 +439,7 @@ async def test_failed_login_messages(
     aiohttp_client: ClientSessionGenerator,
     caplog: pytest.LogCaptureFixture,
     access_method: AccessMethod,
+    invalid_mfa_code: bool,
     body: dict,
     expected_msg: str,
 ) -> None:
@@ -437,7 +449,7 @@ async def test_failed_login_messages(
 
     async def wrong_login_handler(request: web.Request) -> web.Response:
         """Process a wrong login with the parametrized access method."""
-        await process_wrong_login(request, access_method)
+        await process_wrong_login(request, access_method, invalid_mfa_code)
         return web.Response(status=HTTPStatus.BAD_REQUEST)
 
     app.router.add_post("/login", wrong_login_handler)

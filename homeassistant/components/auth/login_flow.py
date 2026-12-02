@@ -84,7 +84,7 @@ from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.components.http.auth_util import async_user_not_allowed_do_auth
 from homeassistant.components.http.ban import (
     AccessMethod,
-    log_invalid_auth,
+    log_invalid_login,
     process_success_login,
     process_wrong_login,
 )
@@ -279,18 +279,18 @@ class LoginFlowBaseView(HomeAssistantView):
     ) -> web.Response:
         """Convert the flow result to a response."""
         if result["type"] is not data_entry_flow.FlowResultType.CREATE_ENTRY:
-            # @log_invalid_auth does not work here since it returns HTTP 200.
+            # @log_invalid_login does not work here since it returns HTTP 200.
             # We need to manually log failed login attempts.
             if (
                 result["type"] is data_entry_flow.FlowResultType.FORM
                 and (errors := result.get("errors"))
-                and errors.get("base")
-                in (
-                    "invalid_auth",
-                    "invalid_code",
-                )
+                and (error := errors.get("base")) in ("invalid_auth", "invalid_code")
             ):
-                await process_wrong_login(request, AccessMethod.LOGIN)
+                await process_wrong_login(
+                    request,
+                    AccessMethod.LOGIN,
+                    invalid_mfa_code=error == "invalid_code",
+                )
             return self.json(_prepare_result_json(result))
 
         hass = request.app[KEY_HASS]
@@ -370,7 +370,7 @@ class LoginFlowIndexView(LoginFlowBaseView):
             }
         )
     )
-    @log_invalid_auth
+    @log_invalid_login
     async def post(self, request: web.Request, data: dict[str, Any]) -> web.Response:
         """Create a new login flow."""
         client_id: str = data["client_id"]
@@ -453,7 +453,7 @@ class LoginFlowResourceView(LoginFlowBaseView):
             )
         self._flows_in_progress.add(flow_id)
         try:
-            # Also covers log_invalid_auth, so the next attempt waits until a
+            # Also covers log_invalid_login, so the next attempt waits until a
             # failed login has been counted.
             return await self._async_post(request, flow_id=flow_id)
         finally:
@@ -465,7 +465,7 @@ class LoginFlowResourceView(LoginFlowBaseView):
             extra=probatio.ALLOW_EXTRA,
         )
     )
-    @log_invalid_auth
+    @log_invalid_login
     async def _async_post(
         self, request: web.Request, data: dict[str, Any], flow_id: str
     ) -> web.Response:

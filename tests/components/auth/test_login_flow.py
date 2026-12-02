@@ -386,7 +386,9 @@ async def test_login_exist_user(
 
 
 async def test_login_local_only_user(
-    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+    hass: HomeAssistant,
+    aiohttp_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test logging in with local only user."""
     client = await async_setup_auth(hass, aiohttp_client, setup_api=True)
@@ -423,6 +425,7 @@ async def test_login_local_only_user(
     assert resp.status == HTTPStatus.FORBIDDEN
     assert len(mock_not_allowed_do_auth.mock_calls) == 1
     assert await resp.json() == {"message": "Login blocked: User is local only"}
+    assert "Failed login attempt (with username: 'test-user')" in caplog.text
 
 
 async def test_login_exist_user_ip_changes(
@@ -627,7 +630,9 @@ async def test_flow_stays_busy_until_a_failed_login_is_processed(
     release = asyncio.Event()
 
     async def held_process_wrong_login(
-        _request: web.Request, _access_method: AccessMethod
+        _request: web.Request,
+        _access_method: AccessMethod,
+        invalid_mfa_code: bool = False,
     ) -> None:
         held.set()
         await release.wait()
