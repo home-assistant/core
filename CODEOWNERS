@@ -1995,6 +1995,8 @@ AGENTS.md @home-assistant/core
 /tests/components/tasmota/ @emontnemery
 /homeassistant/components/tautulli/ @ludeeus @tkdrob
 /tests/components/tautulli/ @ludeeus @tkdrob
+/homeassistant/components/tcl_smart_home/ @xuhuatao
+/tests/components/tcl_smart_home/ @xuhuatao
 /homeassistant/components/technove/ @Moustachauve
 /tests/components/technove/ @Moustachauve
 /homeassistant/components/tedee/ @patrickhilker @zweckj
