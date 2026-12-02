@@ -177,17 +177,19 @@ def validate_options_fields_at_top_level(
     """Move options fields to top-level for validation.
 
     Yields the config returned by move_options_fields_to_top_level. Errors raised
-    in the context about a moved field are reported in options, where the field
-    was before it was moved.
+    in the context about a field are reported in options, unless the field was
+    set at the top-level.
     """
     moved_config = move_options_fields_to_top_level(config, base_schema)
-    moved_keys: Collection[str] = () if moved_config is config else config[CONF_OPTIONS]
     try:
         yield moved_config
     except probatio.Invalid as err:
-        for sub_err in _iter_errors(err):
-            if sub_err.path and sub_err.path[0] in moved_keys:
-                sub_err.prepend([CONF_OPTIONS])
+        if moved_config is not config:
+            options = config[CONF_OPTIONS]
+            for sub_err in _iter_errors(err):
+                path = sub_err.path
+                if path and (path[0] in options or path[0] not in config):
+                    sub_err.prepend([CONF_OPTIONS])
         raise
 
 

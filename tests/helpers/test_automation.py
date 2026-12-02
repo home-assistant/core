@@ -376,7 +376,12 @@ def test_validate_top_level_schema_fields_in_options_valid() -> None:
         ),
         pytest.param(
             {"platform": "test", "options": {"nested": {"value": 1}}},
-            [(["number"], "required key not provided at 'number'")],
+            [
+                (
+                    ["options", "number"],
+                    "required key not provided at 'options.number'",
+                )
+            ],
             id="missing_field",
         ),
         pytest.param(
@@ -397,7 +402,7 @@ def test_validate_top_level_schema_fields_in_options_valid() -> None:
 def test_validate_options_fields_at_top_level_error_paths(
     config: dict[str, Any], expected_errors: list[tuple[list[Any], str]]
 ) -> None:
-    """Test errors about fields moved to the top-level are reported in options."""
+    """Test errors are reported in options unless the field was set at the top-level."""
     original_config = config.copy()
     with (
         pytest.raises(probatio.MultipleInvalid) as exc_info,
@@ -415,7 +420,12 @@ def test_validate_options_fields_at_top_level_error_paths(
         pytest.param(
             ["number"], ["options", "number"], "bad at 'options.number'", id="moved"
         ),
-        pytest.param(["nested"], ["nested"], "bad at 'nested'", id="not_moved"),
+        pytest.param(
+            ["nested"],
+            ["options", "nested"],
+            "bad at 'options.nested'",
+            id="not_written",
+        ),
         pytest.param(["platform"], ["platform"], "bad at 'platform'", id="top_level"),
         pytest.param([], [], "bad", id="no_path"),
     ],

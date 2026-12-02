@@ -1245,7 +1245,12 @@ class _MockLegacyValidatorTriggerPlatform:
         ),
         pytest.param(
             {"platform": "test", "options": {"option_2": 2}},
-            [([0, "option_1"], "required key not provided at '[0].option_1'")],
+            [
+                (
+                    [0, "options", "option_1"],
+                    "required key not provided at '[0].options.option_1'",
+                )
+            ],
             id="missing_field",
         ),
         pytest.param(
