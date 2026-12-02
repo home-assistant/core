@@ -413,3 +413,29 @@ async def test_fryer_send_cook_busy(
         )
 
     send_mock.assert_not_called()
+
+
+async def test_fryer_send_cook_update_fails(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test nothing is sent when the basket state can't be refreshed first."""
+    mock_devices_response(aioclient_mock, "CS158-AF Air Fryer Standby")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(f"{FRYER_CLASS}.update", side_effect=VeSyncAPIResponseError("API")),
+        patch(f"{FRYER_CLASS}.set_mode_from_recipe") as send_mock,
+        pytest.raises(HomeAssistantError, match="Invalid response from the VeSync API"),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.cs158_af_air_fryer_standby_send_to_fryer"},
+            blocking=True,
+        )
+
+    send_mock.assert_not_called()

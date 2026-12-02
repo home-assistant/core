@@ -8,11 +8,12 @@ from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.base_devices.purifier_base import VeSyncPurifier
 from pyvesync.const import AirFryerCookStatus, AirFryerFeatures, PurifierFeatures
 from pyvesync.device_container import DeviceContainer
+from pyvesync.utils.errors import VeSyncError
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -190,6 +191,13 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
     @override
     async def async_press(self) -> None:
         """Send the cooking mode, temperature and time to the basket."""
+        # The last poll can be up to a minute old; check the basket as it is now
+        try:
+            await self.device.update()
+        except VeSyncError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_response_error"
+            ) from err
         state = self.device.get_chamber_state(self._chamber)
         if state is not None and state.cook_status in FRYER_BUSY_STATUSES:
             raise ServiceValidationError(

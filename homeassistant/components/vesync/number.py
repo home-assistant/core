@@ -225,8 +225,11 @@ class VeSyncFryerCookTempNumberEntity(VeSyncFryerNumberEntity):
 
     @override
     async def async_set_native_value(self, value: float) -> None:
-        """Select a temperature."""
-        self._store(replace(self._settings, temperature=int(value)))
+        """Select a temperature, rounded to the step of the selected mode."""
+        temperature = self.device.round_temperature(
+            round(value), self._settings.cook_mode
+        )
+        self._store(replace(self._settings, temperature=temperature))
 
 
 class VeSyncFryerCookTimeNumberEntity(VeSyncFryerNumberEntity):

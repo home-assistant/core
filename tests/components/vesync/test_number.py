@@ -186,7 +186,7 @@ async def test_fryer_number_state(
 
 @pytest.mark.parametrize(
     ("entity_id", "value"),
-    [(FRYER_TEMP, "350"), (FRYER_TIME, "25")],
+    [(FRYER_TEMP, "360"), (FRYER_TIME, "25")],
 )
 async def test_set_fryer_number(
     hass: HomeAssistant,
@@ -237,3 +237,25 @@ async def test_set_fryer_time_rounds_to_step(
     )
 
     assert hass.states.get(entity_id).state == "90"
+
+
+async def test_set_fryer_temp_rounds_to_step(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a temperature between two steps of the cooking mode is rounded."""
+    mock_devices_response(aioclient_mock, FRYER)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The CS158 uses 10 degree steps
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: FRYER_TEMP, NumberServiceArgument.VALUE: "351"},
+        blocking=True,
+    )
+
+    assert hass.states.get(FRYER_TEMP).state == "350"
