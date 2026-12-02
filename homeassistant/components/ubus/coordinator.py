@@ -758,7 +758,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
         presence = ClientPresence(complete)
         for outcome in self._outcome_by_subentry.values():
-            if isinstance(outcome, _UbusHostFailed):
+            if not isinstance(outcome, _UbusHostSucceeded):
                 continue
             result = outcome.result
             if result is None:
