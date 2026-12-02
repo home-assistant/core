@@ -7,6 +7,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from tcl_iot_cloud import TCLApiError, TCLAuthError
 
 from homeassistant.components.tcl_smart_home.const import DOMAIN
+from homeassistant.components.tcl_smart_home.registry import (
+    apply_capability_policy,
+    remove_stale_devices,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -126,11 +130,6 @@ async def test_remove_stale_and_unsupported_policy(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test stale device removal and unsupported-device notifications."""
-    from homeassistant.components.tcl_smart_home.registry import (
-        apply_capability_policy,
-        remove_stale_devices,
-    )
-
     coordinator = mock_loaded_entry.runtime_data
     # Create a stale device+entity then remove it.
     stale = device_registry.async_get_or_create(

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from pytest_homeassistant.common import MockConfigEntry
 from tcl_iot_cloud import TCLAuthError, TCLConnectionError
 
+from homeassistant.components import tcl_smart_home as component
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.tcl_smart_home.const import (
     CONF_ACCESS_TOKEN,
@@ -160,8 +161,6 @@ async def test_setup_missing_secret_and_bad_country(
 
 async def test_async_setup_registers_frontend(hass: HomeAssistant) -> None:
     """Test domain setup registers the QR frontend helper."""
-    from homeassistant.components import tcl_smart_home as component
-
     with patch(
         "homeassistant.components.tcl_smart_home.async_setup_qr_frontend",
         new_callable=AsyncMock,
