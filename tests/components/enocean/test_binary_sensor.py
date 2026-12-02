@@ -1,5 +1,6 @@
 """Tests for the EnOcean binary sensor platform."""
 
+import logging
 from types import MappingProxyType
 from typing import Any
 from unittest.mock import Mock, patch
@@ -24,6 +25,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
+    ATTR_FRIENDLY_NAME,
     CONF_DEVICE,
     CONF_DEVICE_CLASS,
     CONF_ID,
@@ -312,6 +314,68 @@ async def test_removing_a_device_removes_its_binary_sensor(
     assert entity_registry.async_get("binary_sensor.button") is None
     assert mock_gateway.start.call_count == 1
     mock_gateway.stop.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("device_type_id", "expected_names"),
+    [
+        pytest.param(DEVICE_TYPE_ROCKER_SWITCH, ["hall button"], id="rocker_switch"),
+        pytest.param("EEP/A5-02-05", [], id="device_without_binary_sensor"),
+    ],
+)
+async def test_renaming_a_device_renames_its_binary_sensor(
+    hass: HomeAssistant,
+    mock_gateway: Mock,
+    device_type_id: str,
+    expected_names: list[str],
+) -> None:
+    """Test that a renamed device renames its entity without reloading the entry."""
+    config_entry = _config_entry(_stored_device(device_type_id))
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    (subentry,) = config_entry.subentries.values()
+    hass.config_entries.async_update_subentry(
+        config_entry, subentry, title="hall button"
+    )
+    await hass.async_block_till_done()
+
+    assert [
+        state.attributes[ATTR_FRIENDLY_NAME]
+        for state in hass.states.async_all(BINARY_SENSOR_DOMAIN)
+    ] == expected_names
+    assert mock_gateway.start.call_count == 1
+    mock_gateway.stop.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_gateway")
+async def test_renaming_a_device_with_a_disabled_binary_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a disabled binary sensor, which is not added, is not renamed."""
+    config_entry = _config_entry(_stored_device(DEVICE_TYPE_ROCKER_SWITCH))
+    config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        LEGACY_UNIQUE_ID,
+        config_entry=config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    (subentry,) = config_entry.subentries.values()
+    hass.config_entries.async_update_subentry(
+        config_entry, subentry, title="hall button"
+    )
+    await hass.async_block_till_done()
+
+    assert not hass.states.async_all(BINARY_SENSOR_DOMAIN)
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
 async def test_yaml_import_skips_an_ignored_gateway(

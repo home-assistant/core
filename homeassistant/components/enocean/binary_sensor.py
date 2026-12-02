@@ -90,6 +90,7 @@ async def async_setup_entry(
                     Address(subentry.data[CONF_ID]).bytelist,
                     subentry.title,
                     BinarySensorDeviceClass(device_class) if device_class else None,
+                    subentry.subentry_id,
                 )
             ],
             config_subentry_id=subentry.subentry_id,
@@ -116,6 +117,7 @@ class EnOceanBinarySensor(EnOceanEntity, BinarySensorEntity):
         dev_id: list[int],
         dev_name: str,
         device_class: BinarySensorDeviceClass | None,
+        subentry_id: str,
     ) -> None:
         """Initialize the EnOcean binary sensor."""
         super().__init__(dev_id)
@@ -124,6 +126,27 @@ class EnOceanBinarySensor(EnOceanEntity, BinarySensorEntity):
         self.onoff = -1
         self._attr_unique_id = f"{combine_hex(dev_id)}-{device_class}"
         self._attr_name = dev_name
+        self._subentry_id = subentry_id
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register callbacks, also for a renamed device."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_DEVICE_ADDED, self._async_device_updated
+            )
+        )
+
+    @callback
+    def _async_device_updated(self, subentry: ConfigSubentry) -> None:
+        """Take the new title of the device, after it was renamed."""
+        if (
+            subentry.subentry_id == self._subentry_id
+            and subentry.title != self._attr_name
+        ):
+            self._attr_name = subentry.title
+            self.async_write_ha_state()
 
     @override
     def value_changed(self, telegram: ERP1Telegram) -> None:

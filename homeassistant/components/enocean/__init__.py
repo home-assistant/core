@@ -94,7 +94,8 @@ async def _async_update_listener(
     """Tell the platforms about the devices of the entry.
 
     A device that was added gets its entities without a reload, which would
-    close and open the serial port. The platforms skip the devices they know.
+    close and open the serial port. The platforms skip the devices they know;
+    their entities take the new title of a renamed device.
     """
     for subentry in config_entry.get_subentries_of_type(SUBENTRY_TYPE_DEVICE):
         async_dispatcher_send(hass, SIGNAL_DEVICE_ADDED, subentry)

@@ -461,20 +461,20 @@ async def _start_add_device_flow(hass: HomeAssistant, config_entry: MockConfigEn
 
 
 @pytest.mark.parametrize(
-    "device_class",
+    ("options", "device_class"),
     [
-        pytest.param(None, id="without_device_class"),
-        pytest.param("door", id="with_device_class"),
+        pytest.param({}, None, id="without_device_class"),
+        pytest.param({CONF_DEVICE_CLASS: "door"}, "door", id="with_device_class"),
     ],
 )
 async def test_add_device(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_gateway: Mock,
+    options: dict[str, str],
     device_class: str | None,
 ) -> None:
     """Test that a rocker switch added in the UI gets its binary sensor."""
-    options = {CONF_DEVICE_CLASS: device_class} if device_class else {}
     result = await _start_add_device_flow(hass, mock_config_entry)
 
     result = await hass.config_entries.subentries.async_configure(
