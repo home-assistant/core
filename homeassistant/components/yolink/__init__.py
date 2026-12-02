@@ -14,7 +14,11 @@ from yolink.uac_auth_mgr import YoLinkUACAuthMgr
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers import (
     aiohttp_client,
     config_validation as cv,
@@ -29,6 +33,7 @@ from homeassistant.helpers.typing import ConfigType
 from . import api
 from .const import (
     ATTR_LORA_INFO,
+    AUTH_TYPE_OAUTH,
     AUTH_TYPE_UAC,
     CONF_AUTH_TYPE,
     CONF_HOME_ID,
@@ -118,7 +123,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> None:
     """Set up yolink from a config entry."""
-    if entry.data.get(CONF_AUTH_TYPE) == AUTH_TYPE_UAC:
+    if entry.data[CONF_AUTH_TYPE] == AUTH_TYPE_UAC:
         auth_mgr = YoLinkUACAuthMgr(
             aiohttp_client.async_get_clientsession(hass),
             entry.data[CONF_UAID],
@@ -208,20 +213,15 @@ async def _async_get_oauth_auth_mgr(
 
 async def _async_get_home_id(hass: HomeAssistant, entry: YoLinkConfigEntry) -> str:
     """Look up the id of the home of an OAuth2 entry."""
+    auth_mgr = await _async_get_oauth_auth_mgr(hass, entry)
     try:
-        auth_mgr = await _async_get_oauth_auth_mgr(hass, entry)
         async with asyncio.timeout(10):
             home_info = await async_get_home_info(auth_mgr)
-    except (ConfigEntryAuthFailed, YoLinkAuthFailError) as err:
-        # Core starts no reauth for a migration error, and a retry keeps the entry
-        # reloadable for the reauth that records the home id.
-        entry.async_start_reauth(hass)
-        raise ConfigEntryNotReady(
+    except YoLinkAuthFailError as err:
+        raise ConfigEntryError(
             translation_domain=DOMAIN, translation_key="home_lookup_auth_failed"
         ) from err
     except (YoLinkClientError, TimeoutError) as err:
-        # A refused refresh token starts a reauth in the OAuth session and arrives
-        # here as a client error. The retries end once the reauth records the home id.
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="home_lookup_failed"
         ) from err
@@ -230,10 +230,12 @@ async def _async_get_home_id(hass: HomeAssistant, entry: YoLinkConfigEntry) -> s
 
 async def async_migrate_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> None:
     """Migrate a config entry to the current version."""
-    if entry.version == 1 and entry.minor_version < 2:
-        # A reauthentication may already have recorded the home id.
-        home_id = entry.data.get(CONF_HOME_ID) or await _async_get_home_id(hass, entry)
+    if entry.version == 1:
+        home_id = await _async_get_home_id(hass, entry)
         # The lookup can refresh the token, so the data is read after it.
         hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_HOME_ID: home_id}, minor_version=2
+            entry,
+            data={**entry.data, CONF_AUTH_TYPE: AUTH_TYPE_OAUTH, CONF_HOME_ID: home_id},
+            version=2,
+            minor_version=1,
         )

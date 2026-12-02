@@ -15,6 +15,7 @@ from homeassistant.components.application_credentials import (
 )
 from homeassistant.components.yolink.api import ConfigEntryAuth
 from homeassistant.components.yolink.const import (
+    AUTH_TYPE_OAUTH,
     AUTH_TYPE_UAC,
     CONF_AUTH_TYPE,
     CONF_HOME_ID,
@@ -129,17 +130,14 @@ def mock_get_home_info() -> Generator[AsyncMock]:
 
 @pytest.fixture
 def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
-    """Mock a migrated OAuth2 config entry for YoLink.
-
-    Migrations do not add an auth type, so it carries none.
-    """
+    """Mock an OAuth2 config entry for YoLink."""
     config_entry = MockConfigEntry(
         unique_id=DOMAIN,
         domain=DOMAIN,
         title="yolink",
-        version=1,
-        minor_version=2,
+        version=2,
         data={
+            CONF_AUTH_TYPE: AUTH_TYPE_OAUTH,
             "auth_implementation": DOMAIN,
             "token": {
                 "refresh_token": "mock-refresh-token",
@@ -163,8 +161,7 @@ def mock_uac_config_entry(hass: HomeAssistant) -> MockConfigEntry:
         unique_id=TEST_HOME_ID,
         domain=DOMAIN,
         title=TEST_HOME_NAME,
-        version=1,
-        minor_version=2,
+        version=2,
         data={
             CONF_AUTH_TYPE: AUTH_TYPE_UAC,
             CONF_UAID: TEST_UAID,

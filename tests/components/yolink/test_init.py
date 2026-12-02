@@ -1,7 +1,6 @@
 """Tests for the yolink integration."""
 
 from http import HTTPStatus
-from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,8 +11,8 @@ from yolink.const import OAUTH2_TOKEN
 from yolink.exception import YoLinkAuthFailError, YoLinkClientError
 from yolink.home_manager import YoLinkHomeInfo
 
-from homeassistant.components.yolink.config_flow import AUTH_TYPE_OAUTH
 from homeassistant.components.yolink.const import (
+    AUTH_TYPE_OAUTH,
     AUTH_TYPE_UAC,
     CONF_AUTH_TYPE,
     CONF_HOME_ID,
@@ -23,14 +22,13 @@ from homeassistant.components.yolink.const import (
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import UnknownImplementationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import TEST_HOME_ID, TEST_SECRET_KEY, TEST_UAID, build_yolink_home
+from .conftest import TEST_SECRET_KEY, TEST_UAID, build_yolink_home
 
 OAUTH_ENTRY_DATA = {
     "auth_implementation": DOMAIN,
@@ -45,16 +43,13 @@ OAUTH_ENTRY_DATA = {
 }
 
 
-def _add_oauth_entry(
-    hass: HomeAssistant, data: dict[str, Any], minor_version: int = 1
-) -> MockConfigEntry:
-    """Add an OAuth2 entry, by default a legacy one that is migrated on setup."""
+def _add_legacy_oauth_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """Add an OAuth2 entry of the first version, which is migrated on setup."""
     entry = MockConfigEntry(
         unique_id=DOMAIN,
         domain=DOMAIN,
         version=1,
-        minor_version=minor_version,
-        data=data,
+        data=OAUTH_ENTRY_DATA,
     )
     entry.add_to_hass(hass)
     return entry
@@ -138,8 +133,7 @@ async def test_uac_entries_are_isolated(
         unique_id="home_22222",
         domain=DOMAIN,
         title="Second Home",
-        version=1,
-        minor_version=2,
+        version=2,
         data={
             CONF_AUTH_TYPE: AUTH_TYPE_UAC,
             CONF_UAID: "second-uaid",
@@ -178,56 +172,46 @@ async def test_migrate_records_home_id(
     mock_auth_manager: MagicMock,
     mock_get_home_info: AsyncMock,
 ) -> None:
-    """Test migrating an OAuth2 entry looks up and records its home id."""
+    """Test migrating an OAuth2 entry records its auth type and home id."""
     mock_get_home_info.return_value = YoLinkHomeInfo(id="home_99999", name=None)
-    entry = _add_oauth_entry(hass, OAUTH_ENTRY_DATA)
+    entry = _add_legacy_oauth_entry(hass)
 
     assert await hass.config_entries.async_setup(entry.entry_id)
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
-    assert entry.data == {**OAUTH_ENTRY_DATA, CONF_HOME_ID: "home_99999"}
+    assert entry.version == 2
+    assert entry.minor_version == 1
+    assert entry.data == {
+        **OAUTH_ENTRY_DATA,
+        CONF_AUTH_TYPE: AUTH_TYPE_OAUTH,
+        CONF_HOME_ID: "home_99999",
+    }
     mock_get_home_info.assert_awaited_once_with(mock_auth_manager.return_value)
 
 
+@pytest.mark.parametrize(
+    "minor_version",
+    [pytest.param(1, id="current"), pytest.param(2, id="newer_minor")],
+)
 @pytest.mark.usefixtures("setup_credentials", "mock_auth_manager", "mock_yolink_home")
-async def test_migrate_entry_with_home_id(
-    hass: HomeAssistant, mock_get_home_info: AsyncMock
+async def test_version_2_entry_is_not_migrated(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_get_home_info: AsyncMock,
+    minor_version: int,
 ) -> None:
-    """Test an entry that a reauthentication gave a home id is not looked up."""
-    entry_data = {
-        **OAUTH_ENTRY_DATA,
-        CONF_AUTH_TYPE: AUTH_TYPE_OAUTH,
-        CONF_HOME_ID: TEST_HOME_ID,
-    }
-    entry = _add_oauth_entry(hass, entry_data)
+    """Test a version 2 entry is loaded without a home lookup."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry, minor_version=minor_version
+    )
+    data_before = dict(mock_config_entry.data)
 
-    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
-    assert entry.data[CONF_AUTH_TYPE] == AUTH_TYPE_OAUTH
-    assert entry.data == entry_data
-    mock_get_home_info.assert_not_awaited()
-
-
-@pytest.mark.usefixtures("setup_credentials", "mock_auth_manager", "mock_yolink_home")
-async def test_entry_of_newer_minor_version_is_left_alone(
-    hass: HomeAssistant, mock_get_home_info: AsyncMock
-) -> None:
-    """Test an entry created by a newer version is loaded without a migration."""
-    entry_data = {
-        **OAUTH_ENTRY_DATA,
-        CONF_AUTH_TYPE: AUTH_TYPE_OAUTH,
-        CONF_HOME_ID: TEST_HOME_ID,
-    }
-    entry = _add_oauth_entry(hass, entry_data, minor_version=3)
-
-    assert await hass.config_entries.async_setup(entry.entry_id)
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 3
-    assert entry.data == entry_data
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.version == 2
+    assert mock_config_entry.minor_version == minor_version
+    assert mock_config_entry.data == data_before
     mock_get_home_info.assert_not_awaited()
 
 
@@ -236,7 +220,7 @@ async def test_migrate_keeps_token_refreshed_by_the_lookup(
     hass: HomeAssistant, mock_get_home_info: AsyncMock
 ) -> None:
     """Test the migration does not overwrite a token the lookup refreshed."""
-    entry = _add_oauth_entry(hass, OAUTH_ENTRY_DATA)
+    entry = _add_legacy_oauth_entry(hass)
     refreshed_token = {"access_token": "new-access-token", "refresh_token": "new-token"}
 
     async def _refresh_token_and_look_up_home(
@@ -255,6 +239,7 @@ async def test_migrate_keeps_token_refreshed_by_the_lookup(
     assert entry.data == {
         **OAUTH_ENTRY_DATA,
         "token": refreshed_token,
+        CONF_AUTH_TYPE: AUTH_TYPE_OAUTH,
         CONF_HOME_ID: "home_99999",
     }
 
@@ -272,13 +257,13 @@ async def test_migrate_is_retried_when_home_lookup_fails(
 ) -> None:
     """Test a failing home lookup retries the migration later."""
     mock_get_home_info.side_effect = lookup_error
-    entry = _add_oauth_entry(hass, OAUTH_ENTRY_DATA)
+    entry = _add_legacy_oauth_entry(hass)
 
     await hass.config_entries.async_setup(entry.entry_id)
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert entry.reason == "Failed to obtain the home of this account from YoLink"
-    assert entry.minor_version == 1
+    assert entry.version == 1
     assert entry.data == OAUTH_ENTRY_DATA
 
 
@@ -286,54 +271,38 @@ async def test_migrate_is_retried_when_home_lookup_fails(
 async def test_migrate_is_retried_when_refresh_token_is_refused(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a refused refresh token retries the migration and starts a reauth."""
+    """Test a refused refresh token retries the migration."""
     aioclient_mock.post(
         OAUTH2_TOKEN, status=HTTPStatus.BAD_REQUEST, json={"error": "invalid_grant"}
     )
-    entry = _add_oauth_entry(hass, OAUTH_ENTRY_DATA)
+    entry = _add_legacy_oauth_entry(hass)
 
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert entry.minor_version == 1
+    assert entry.version == 1
     assert CONF_HOME_ID not in entry.data
-    assert len(list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))) == 1
 
 
-@pytest.mark.parametrize(
-    ("target", "error"),
-    [
-        pytest.param(
-            "homeassistant.components.yolink.async_get_home_info",
-            YoLinkAuthFailError("000103", "Invalid token"),
-            id="home_lookup_refused",
-        ),
-        pytest.param(
-            "homeassistant.components.yolink.async_get_config_entry_implementation",
-            UnknownImplementationError(),
-            id="unknown_implementation",
-        ),
-    ],
-)
 @pytest.mark.usefixtures("setup_credentials", "mock_auth_manager", "mock_yolink_home")
-async def test_migrate_is_retried_with_reauth_when_refused(
-    hass: HomeAssistant, target: str, error: Exception
+async def test_migrate_fails_when_home_lookup_is_refused(
+    hass: HomeAssistant, mock_get_home_info: AsyncMock
 ) -> None:
-    """Test a refused home lookup retries the migration and starts a reauth."""
-    entry = _add_oauth_entry(hass, OAUTH_ENTRY_DATA)
+    """Test a refused home lookup fails the migration without a reauth."""
+    mock_get_home_info.side_effect = YoLinkAuthFailError("000103", "Invalid token")
+    entry = _add_legacy_oauth_entry(hass)
 
-    with patch(target, side_effect=error):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
     assert entry.reason == (
         "YoLink rejected the authentication while obtaining the home of this account"
     )
-    assert entry.minor_version == 1
+    assert entry.version == 1
     assert entry.data == OAUTH_ENTRY_DATA
-    assert len(list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))) == 1
+    assert hass.config_entries.flow.async_progress() == []
 
 
 async def test_uac_setup_auth_failure(

@@ -15,6 +15,7 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlowResult
 from homeassistant.helpers import aiohttp_client, config_entry_oauth2_flow, selector
 
 from .const import (
+    AUTH_TYPE_OAUTH,
     AUTH_TYPE_UAC,
     CONF_AUTH_TYPE,
     CONF_HOME_ID,
@@ -24,8 +25,6 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-AUTH_TYPE_OAUTH = "oauth"
 
 
 UAC_SCHEMA = probatio.Schema(
@@ -44,7 +43,7 @@ class OAuth2FlowHandler(
     """Config flow to handle yolink OAuth2 and UAC authentication."""
 
     DOMAIN = DOMAIN
-    MINOR_VERSION = 2
+    VERSION = 2
 
     @property
     @override
