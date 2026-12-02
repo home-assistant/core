@@ -253,7 +253,8 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
 
 SENSOR_NEXT_ASN = PaperlessEntityDescription[int](
     key="next_asn",
-    translation_key="next_asn",
+    translation_key="next_archive_serial_number",
+    entity_registry_enabled_default=False,
     value_fn=lambda data: data,
 )
 

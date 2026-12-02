@@ -35,6 +35,7 @@ async def test_load_unload_config_entry(
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_load_config_entry_next_asn_unavailable(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -46,7 +47,10 @@ async def test_load_config_entry_next_asn_unavailable(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert hass.states.get("sensor.paperless_ngx_next_asn").state == STATE_UNAVAILABLE
+    assert (
+        hass.states.get("sensor.paperless_ngx_next_archive_serial_number").state
+        == STATE_UNAVAILABLE
+    )
 
 
 async def test_load_config_status_forbidden(

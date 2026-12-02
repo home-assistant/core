@@ -102,8 +102,8 @@
           "warning": "[%key:component::paperless_ngx::entity::sensor::database_status::state::warning%]"
         }
       },
-      "next_asn": {
-        "name": "Next ASN"
+      "next_archive_serial_number": {
+        "name": "Next archive serial number"
       },
       "redis_status": {
         "name": "Status Redis",

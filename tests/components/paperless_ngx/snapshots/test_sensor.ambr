@@ -219,7 +219,7 @@
     'state': '9',
   })
 # ---
-# name: test_sensor_platform[sensor.paperless_ngx_next_asn-entry]
+# name: test_sensor_platform[sensor.paperless_ngx_next_archive_serial_number-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -233,7 +233,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.paperless_ngx_next_asn',
+    'entity_id': 'sensor.paperless_ngx_next_archive_serial_number',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -241,28 +241,28 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Next ASN',
+    'object_id_base': 'Next archive serial number',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Next ASN',
+    'original_name': 'Next archive serial number',
     'platform': 'paperless_ngx',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'next_asn',
+    'translation_key': 'next_archive_serial_number',
     'unique_id': '0KLG00V55WEVTJ0CJHM0GADNGH_next_asn',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensor_platform[sensor.paperless_ngx_next_asn-state]
+# name: test_sensor_platform[sensor.paperless_ngx_next_archive_serial_number-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Next ASN',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Next archive serial number',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.paperless_ngx_next_asn',
+    'entity_id': 'sensor.paperless_ngx_next_archive_serial_number',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

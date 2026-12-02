@@ -70,14 +70,14 @@ async def test_statistic_sensor_state(
     assert state.state == "420"
 
 
-@pytest.mark.usefixtures("init_integration")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
 async def test_next_asn_sensor_state(
     hass: HomeAssistant,
     mock_paperless: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Ensure the next ASN sensor updates from the API."""
-    state = hass.states.get("sensor.paperless_ngx_next_asn")
+    state = hass.states.get("sensor.paperless_ngx_next_archive_serial_number")
     assert state.state == "100"
 
     mock_paperless.documents.get_next_asn.return_value = 101
@@ -86,11 +86,11 @@ async def test_next_asn_sensor_state(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    state = hass.states.get("sensor.paperless_ngx_next_asn")
+    state = hass.states.get("sensor.paperless_ngx_next_archive_serial_number")
     assert state.state == "101"
 
 
-@pytest.mark.usefixtures("init_integration")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
 async def test_next_asn_sensor_unavailable_on_error(
     hass: HomeAssistant,
     mock_paperless: AsyncMock,
@@ -103,7 +103,7 @@ async def test_next_asn_sensor_unavailable_on_error(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    state = hass.states.get("sensor.paperless_ngx_next_asn")
+    state = hass.states.get("sensor.paperless_ngx_next_archive_serial_number")
     assert state.state == STATE_UNAVAILABLE
 
 

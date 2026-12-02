@@ -49,7 +49,7 @@
           "warning": "mdi:alert"
         }
       },
-      "next_asn": {
+      "next_archive_serial_number": {
         "default": "mdi:identifier"
       },
       "redis_status": {
