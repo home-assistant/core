@@ -734,10 +734,25 @@ async def test_cover_retarget_keeps_sender(
     assert hass.states.get(COVER_ENTITY_ID).context is events[0].context
 
 
-async def test_group_command_replaces_previous_service_context(
-    hass: HomeAssistant, knx: KNXTestKit, freezer: FrozenDateTimeFactory
+@pytest.mark.parametrize(
+    ("first_target", "first_address", "delay", "reuse_context"),
+    [
+        pytest.param(
+            LIGHT_ENTITY_ID, "1/1/1", 0, False, id="replace-individual-action"
+        ),
+        pytest.param("light.central", "1/1/9", 6, True, id="renew-group-action"),
+    ],
+)
+async def test_group_command_feedback_context(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    freezer: FrozenDateTimeFactory,
+    first_target: str,
+    first_address: str,
+    delay: int,
+    reuse_context: bool,
 ) -> None:
-    """Feedback must retain the newer action received through a passive address."""
+    """Feedback follows the latest group command, even in the same automation run."""
     await knx.setup_integration(
         {
             "light": [
@@ -780,12 +795,13 @@ async def test_group_command_replaces_previous_service_context(
     await hass.services.async_call(
         "light",
         "turn_off",
-        {"entity_id": LIGHT_ENTITY_ID},
+        {"entity_id": first_target},
         blocking=True,
         context=old_context,
     )
-    await knx.assert_write("1/1/1", False)
-    new_context = Context()
+    await knx.assert_write(first_address, False)
+    freezer.tick(timedelta(seconds=delay))
+    new_context = old_context if reuse_context else Context()
     await hass.services.async_call(
         "light",
         "turn_on",

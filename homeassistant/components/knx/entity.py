@@ -271,7 +271,8 @@ class _KnxActorEntity(_KnxEntityBase):
                 update.context, Context
             ):
                 self._service_context = None
-            elif context is not self._service_context:
+            else:
+                # Commands from the same automation run can share a context.
                 self._service_context = context
                 self._service_context_set = time.time()
         if (
