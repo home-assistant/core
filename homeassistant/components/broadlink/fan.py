@@ -104,6 +104,7 @@ class BroadlinkLifaAirPurifierFan(BroadlinkEntity, FanEntity):
             self._attr_percentage = percentage
             return
         self._attr_preset_mode = preset_name
+        # Expose live speed in presets; changing it can switch the device to manual.
         self._attr_percentage = percentage
 
     @override
@@ -132,10 +133,10 @@ class BroadlinkLifaAirPurifierFan(BroadlinkEntity, FanEntity):
         **kwargs: Any,
     ) -> None:
         """Turn on the fan using AUTO mode when no mode or speed is given."""
-        if percentage is not None:
-            await self.async_set_percentage(percentage)
-        elif preset_mode is not None:
+        if preset_mode is not None:
             await self.async_set_preset_mode(preset_mode)
+        elif percentage is not None:
+            await self.async_set_percentage(percentage)
         else:
             await self._async_turn_on_if_needed()
 

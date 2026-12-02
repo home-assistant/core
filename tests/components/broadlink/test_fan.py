@@ -25,8 +25,9 @@ from homeassistant.const import (
     Platform,
     TargetKey,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.state import async_reproduce_state
 
 from . import get_device
 
@@ -357,6 +358,92 @@ async def test_lifaair_fan_preset_from_manual(hass: HomeAssistant) -> None:
     assert fan_state is not None
     assert fan_state.state == STATE_ON
     assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] == "night"
+
+
+async def test_lifaair_fan_reproduce_preset_with_percentage(
+    hass: HomeAssistant,
+) -> None:
+    """Test state reproduction keeps the preset when both speed attributes exist."""
+    device = get_device("Nursery")
+    mock_api = device.get_mock_api()
+    fan_mode = blk.lifaair.FanMode
+    mock_api.get_state.return_value = {
+        "fan_mode": fan_mode.OFF,
+        "fan_speed": 61,
+        "purifier_online": True,
+    }
+    mock_api.set_fan_mode.side_effect = [
+        {"fan_mode": fan_mode.AUTO, "fan_speed": 61, "purifier_online": True},
+        {"fan_mode": fan_mode.NIGHT, "fan_speed": 61, "purifier_online": True},
+    ]
+
+    await device.setup_entry(hass, mock_api=mock_api)
+
+    await async_reproduce_state(
+        hass,
+        [
+            State(
+                FAN_ENTITY_ID,
+                STATE_ON,
+                {
+                    FanEntityStateAttribute.PERCENTAGE: 50,
+                    FanEntityStateAttribute.PRESET_MODE: "night",
+                },
+            )
+        ],
+    )
+
+    assert mock_api.set_fan_mode.await_args_list == [
+        call(fan_mode.AUTO),
+        call(fan_mode.NIGHT),
+    ]
+    mock_api.set_fan_speed.assert_not_awaited()
+    fan_state = hass.states.get(FAN_ENTITY_ID)
+    assert fan_state is not None
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] == "night"
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+
+
+async def test_lifaair_fan_reproduce_speed_change_in_preset(
+    hass: HomeAssistant,
+) -> None:
+    """Test restoring a changed speed switches an active preset to manual."""
+    device = get_device("Nursery")
+    mock_api = device.get_mock_api()
+    fan_mode = blk.lifaair.FanMode
+    mock_api.get_state.return_value = {
+        "fan_mode": fan_mode.AUTO,
+        "fan_speed": 61,
+        "purifier_online": True,
+    }
+    mock_api.set_fan_speed.return_value = {
+        "fan_mode": fan_mode.MANUAL,
+        "fan_speed": 73,
+        "purifier_online": True,
+    }
+
+    await device.setup_entry(hass, mock_api=mock_api)
+
+    await async_reproduce_state(
+        hass,
+        [
+            State(
+                FAN_ENTITY_ID,
+                STATE_ON,
+                {
+                    FanEntityStateAttribute.PERCENTAGE: 60,
+                    FanEntityStateAttribute.PRESET_MODE: "auto",
+                },
+            )
+        ],
+    )
+
+    mock_api.set_fan_speed.assert_awaited_once_with(73)
+    mock_api.set_fan_mode.assert_not_awaited()
+    fan_state = hass.states.get(FAN_ENTITY_ID)
+    assert fan_state is not None
+    assert fan_state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 60
 
 
 async def test_lifaair_fan_set_percentage_zero(hass: HomeAssistant) -> None:
