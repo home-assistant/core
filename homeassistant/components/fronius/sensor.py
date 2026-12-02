@@ -230,23 +230,7 @@ def _inverter_state(data: CommonInverterData) -> InverterState | None:
 
 
 # the entity states and their translations use these, not the library's names
-_METER_LOCATION_OPTIONS: Final[dict[MeterLocation, str]] = {
-    MeterLocation.GRID: "feed_in",
-    MeterLocation.LOAD: "consumption_path",
-    MeterLocation.EXTERNAL_GENERATOR: "external_generator",
-    MeterLocation.EXTERNAL_GENERATOR_WITH_BATTERY: "external_battery",
-    MeterLocation.SUBLOAD: "subload",
-}
-_OHMPILOT_STATE_OPTIONS: Final[dict[OhmpilotState, str]] = {
-    OhmpilotState.UP_AND_RUNNING: "up_and_running",
-    OhmpilotState.KEEP_MINIMUM_TEMPERATURE: "keep_minimum_temperature",
-    OhmpilotState.LEGIONELLA_PROTECTION: "legionella_protection",
-    OhmpilotState.CRITICAL_FAULT: "critical_fault",
-    OhmpilotState.FAULT: "fault",
-    OhmpilotState.BOOST_MODE: "boost_mode",
-}
-# keyed by the reported string, which the members of a `StrEnum` equal
-_BATTERY_MODE_OPTIONS: Final[dict[str, str]] = {
+_BATTERY_MODE_OPTIONS: Final[dict[BatteryMode, str]] = {
     BatteryMode.DISABLED: "disabled",
     BatteryMode.NORMAL: "normal",
     BatteryMode.SERVICE: "service",
@@ -263,13 +247,31 @@ _BATTERY_MODE_OPTIONS: Final[dict[str, str]] = {
     BatteryMode.STOPPED_TEMPERATURE: "stopped_temperature",
     BatteryMode.BATTERY_FULL: "battery_full",
 }
+_METER_LOCATION_OPTIONS: Final[dict[MeterLocation, str]] = {
+    MeterLocation.GRID: "feed_in",
+    MeterLocation.LOAD: "consumption_path",
+    MeterLocation.EXTERNAL_GENERATOR: "external_generator",
+    MeterLocation.EXTERNAL_GENERATOR_WITH_BATTERY: "external_battery",
+    MeterLocation.SUBLOAD: "subload",
+}
+_OHMPILOT_STATE_OPTIONS: Final[dict[OhmpilotState, str]] = {
+    OhmpilotState.UP_AND_RUNNING: "up_and_running",
+    OhmpilotState.KEEP_MINIMUM_TEMPERATURE: "keep_minimum_temperature",
+    OhmpilotState.LEGIONELLA_PROTECTION: "legionella_protection",
+    OhmpilotState.CRITICAL_FAULT: "critical_fault",
+    OhmpilotState.FAULT: "fault",
+    OhmpilotState.BOOST_MODE: "boost_mode",
+}
 
 
 def _battery_mode_option(data: PowerFlowInverter) -> str | None:
     """Return the battery mode as entity state, `None` when undocumented."""
     if (mode := data.battery_mode) is None:
         return None
-    return _BATTERY_MODE_OPTIONS.get(mode)
+    try:
+        return _BATTERY_MODE_OPTIONS[BatteryMode(mode)]
+    except ValueError:
+        return None
 
 
 def _positive(value: float | None) -> float | None:
