@@ -8,6 +8,7 @@ from typing import override
 import probatio
 
 from homeassistant.components.device_tracker import (
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
     PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
     AsyncSeeCallback,
     ScannerEntity,
@@ -17,6 +18,7 @@ from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     config_validation as cv,
+    device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
 )
@@ -169,34 +171,70 @@ async def async_setup_entry(
     """Set up trackers for the clients of the organization's networks."""
     coordinator = entry.runtime_data
     org_id = coordinator.organization_id
+    entity_registry = er.async_get(hass)
+    tracked = coordinator.tracked_macs
 
+    def _tracker(mac: str, name: str | None) -> MerakiClientTracker:
+        tracked.add(mac)
+        return MerakiClientTracker(coordinator, mac, name)
+
+    @callback
+    def _async_remove_excluded() -> None:
+        """Remove the trackers of clients outside the chosen networks and VLANs."""
+        for mac, client in coordinator.data.clients.items():
+            if not coordinator.is_tracked(client) and (
+                entity_id := entity_registry.async_get_entity_id(
+                    DEVICE_TRACKER_DOMAIN, DOMAIN, _unique_id(org_id, mac)
+                )
+            ):
+                tracked.discard(mac)
+                _async_remove_tracker(hass, entry, entity_id)
+
+    # Trackers of clients outside the filter go before the rest are restored.
+    _async_remove_excluded()
     # The API forgets clients after an hour; their trackers stay, as away.
-    registry_entries = er.async_entries_for_config_entry(
-        er.async_get(hass), entry.entry_id
-    )
-    tracked = {registry_entry.unique_id for registry_entry in registry_entries}
     async_add_entities(
-        MerakiClientTracker(
-            coordinator,
-            registry_entry.unique_id.removeprefix(f"{org_id}_"),
-            None,
+        _tracker(
+            mac := registry_entry.unique_id.removeprefix(f"{org_id}_"),
+            # A tracker without a device gets one named after the MAC, instead of
+            # the organization Home Assistant would name it after.
+            None if registry_entry.device_id else mac,
         )
-        for registry_entry in registry_entries
+        for registry_entry in er.async_entries_for_config_entry(
+            entity_registry, entry.entry_id
+        )
     )
 
     @callback
-    def _async_add_new_clients() -> None:
-        new: list[MerakiClientTracker] = []
-        for mac, client in coordinator.data.clients.items():
-            if (unique_id := _unique_id(org_id, mac)) not in tracked:
-                tracked.add(unique_id)
-                new.append(
-                    MerakiClientTracker(coordinator, mac, client.description or mac)
-                )
-        async_add_entities(new)
+    def _async_update_clients() -> None:
+        _async_remove_excluded()
+        async_add_entities(
+            _tracker(mac, client.description or mac)
+            for mac, client in coordinator.data.clients.items()
+            if coordinator.is_tracked(client) and mac not in tracked
+        )
 
-    _async_add_new_clients()
-    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_clients))
+    _async_update_clients()
+    entry.async_on_unload(coordinator.async_add_listener(_async_update_clients))
+
+
+@callback
+def _async_remove_tracker(
+    hass: HomeAssistant, entry: MerakiConfigEntry, entity_id: str
+) -> None:
+    """Remove a tracker, and its device if the device is the integration's own."""
+    device_registry = dr.async_get(hass)
+    registry_entry = er.async_get(hass).async_get(entity_id)
+    if (
+        registry_entry is not None
+        and registry_entry.device_id is not None
+        and (device := device_registry.async_get(registry_entry.device_id))
+        and device.config_entry_id == entry.entry_id
+    ):
+        # Removing the device removes its tracker too.
+        device_registry.async_remove_device(device.id)
+    else:
+        er.async_get(hass).async_remove(entity_id)
 
 
 def _unique_id(org_id: str, mac: str) -> str:
@@ -217,10 +255,13 @@ class MerakiClientTracker(MerakiEntity, ScannerEntity):
         super().__init__(coordinator)
         self.mac = mac
         self._attr_mac_address = mac
-        self._attr_device_info = DeviceInfo(connections={(CONNECTION_NETWORK_MAC, mac)})
+        connections = {(CONNECTION_NETWORK_MAC, mac)}
         # Restored trackers keep the name their device already has.
-        if name is not None:
-            self._attr_device_info["name"] = name
+        self._attr_device_info = (
+            DeviceInfo(connections=connections)
+            if name is None
+            else DeviceInfo(connections=connections, name=name)
+        )
         self._async_update_attrs()
 
     @property

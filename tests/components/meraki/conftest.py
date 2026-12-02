@@ -1,6 +1,7 @@
 """Fixtures for the Meraki tests."""
 
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -23,13 +24,20 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
+def options() -> dict[str, Any]:
+    """Return the options of the config entry."""
+    return {}
+
+
+@pytest.fixture
+def mock_config_entry(options: dict[str, Any]) -> MockConfigEntry:
     """Return a config entry for the test organization."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="Home Lab",
         unique_id=ORGANIZATION_ID,
         data={CONF_API_KEY: API_KEY, CONF_ORGANIZATION_ID: ORGANIZATION_ID},
+        options=options,
     )
 
 
