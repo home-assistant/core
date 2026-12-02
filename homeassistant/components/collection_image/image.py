@@ -95,7 +95,7 @@ class CollectionImageImageEntity(ImageEntity):
             translation_placeholders={"entity": self.entity_id},
         )
 
-    async def get_valid_images(self, *, allow_empty: bool = False) -> list[BrowseMedia]:
+    async def get_valid_images(self) -> list[BrowseMedia]:
         """Given the configured media directory for the entity, get a list of all child images."""
 
         images: list[BrowseMedia] = []
@@ -121,15 +121,14 @@ class CollectionImageImageEntity(ImageEntity):
                     media_content_id,
                 )
 
-        if not images and not allow_empty:
-            self.set_unavailable()
-
         return images
 
     async def get_random_image(self) -> None:
         """Update the image entity with a random image from the source media."""
 
         filtered = await self.get_valid_images()
+        if not filtered:
+            self.set_unavailable()
 
         # Don't allow random shuffle to return the same image we are currently viewing.
         if self._current_image_id:
@@ -165,9 +164,8 @@ class CollectionImageImageEntity(ImageEntity):
     async def select_image(self, image: dict[str, Any]) -> None:
         """Select a specific image."""
         # The selected image overrides the list, so it does not have to be in
-        # the list and the list can be empty. Next then starts at the first
-        # image.
-        filtered = await self.get_valid_images(allow_empty=True)
+        # the list. Next then starts at the first image.
+        filtered = await self.get_valid_images()
         self._current_index = next(
             (
                 i
@@ -182,6 +180,8 @@ class CollectionImageImageEntity(ImageEntity):
         """Get the first or last image."""
 
         filtered = await self.get_valid_images()
+        if not filtered:
+            self.set_unavailable()
 
         self._current_index = position % len(filtered)
         child = filtered[self._current_index]
@@ -194,6 +194,8 @@ class CollectionImageImageEntity(ImageEntity):
         """Get the next or previous image."""
 
         filtered = await self.get_valid_images()
+        if not filtered:
+            self.set_unavailable()
 
         last_index = len(filtered) - 1
         current_index = self._current_index
