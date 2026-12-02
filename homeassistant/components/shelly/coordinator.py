@@ -845,7 +845,7 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             self.connected = True
             try:
                 await self._async_run_connected_events()
-            except DeviceConnectionError as err:
+            except (DeviceConnectionError, RpcCallError) as err:
                 LOGGER.error(
                     "Error running connected events for device %s: %s", self.name, err
                 )
