@@ -13,6 +13,7 @@ from pytest_homeassistant.common import async_fire_time_changed, mock_component
 from pytest_homeassistant.components.common import assert_trigger_options_supported
 
 from homeassistant.components import automation, sun
+from homeassistant.components.sun.const import SunEntityStateAttribute
 from homeassistant.components.sun.trigger import _next_polar_transition
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -931,11 +932,15 @@ async def test_elevation_changed_trigger(
         {},
     )
 
-    hass.states.async_set(_SUN_ENTITY_ID, "above_horizon", {"elevation": 5.0})
+    hass.states.async_set(
+        _SUN_ENTITY_ID, "above_horizon", {SunEntityStateAttribute.ELEVATION: 5.0}
+    )
     await hass.async_block_till_done()
     calls_before = len(service_calls)
 
-    hass.states.async_set(_SUN_ENTITY_ID, "above_horizon", {"elevation": 6.0})
+    hass.states.async_set(
+        _SUN_ENTITY_ID, "above_horizon", {SunEntityStateAttribute.ELEVATION: 6.0}
+    )
     await hass.async_block_till_done()
     assert len(service_calls) == calls_before + 1
 
@@ -953,17 +958,23 @@ async def test_elevation_crossed_threshold_trigger(
         {},
     )
 
-    hass.states.async_set(_SUN_ENTITY_ID, "above_horizon", {"elevation": 5.0})
+    hass.states.async_set(
+        _SUN_ENTITY_ID, "above_horizon", {SunEntityStateAttribute.ELEVATION: 5.0}
+    )
     await hass.async_block_till_done()
     calls_before = len(service_calls)
 
     # Crossing from below to above the threshold fires once.
-    hass.states.async_set(_SUN_ENTITY_ID, "above_horizon", {"elevation": 15.0})
+    hass.states.async_set(
+        _SUN_ENTITY_ID, "above_horizon", {SunEntityStateAttribute.ELEVATION: 15.0}
+    )
     await hass.async_block_till_done()
     assert len(service_calls) == calls_before + 1
 
     # Staying above the threshold does not fire again.
-    hass.states.async_set(_SUN_ENTITY_ID, "above_horizon", {"elevation": 20.0})
+    hass.states.async_set(
+        _SUN_ENTITY_ID, "above_horizon", {SunEntityStateAttribute.ELEVATION: 20.0}
+    )
     await hass.async_block_till_done()
     assert len(service_calls) == calls_before + 1
 
@@ -1074,3 +1085,46 @@ async def test_golden_blue_hour_period_validation(
     config = {"platform": trigger_key, "options": {"period": period}}
     with expectation:
         await async_validate_trigger_config(hass, [config])
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "sun", "event": "bad"},
+            [([0, "event"], "expected 'sunset' or 'sunrise' at '[0].event'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"platform": "sun", "event": "bad", "offset": "bad"},
+            [
+                ([0, "event"], "expected 'sunset' or 'sunrise' at '[0].event'"),
+                (
+                    [0, "offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at '[0].offset'",
+                ),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"platform": "sun", "options": {"event": "bad"}},
+            [
+                (
+                    [0, "options", "event"],
+                    "expected 'sunset' or 'sunrise' at '[0].options.event'",
+                )
+            ],
+            id="options",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

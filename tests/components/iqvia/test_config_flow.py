@@ -27,7 +27,7 @@ async def test_duplicate_error(hass: HomeAssistant, config: dict[str, Any]) -> N
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.usefixtures("setup_iqvia")
+@pytest.mark.usefixtures("patch_iqvia")
 async def test_invalid_zip_code(hass: HomeAssistant) -> None:
     """Test that an invalid ZIP code key throws an error."""
     result = await hass.config_entries.flow.async_init(
@@ -62,7 +62,7 @@ async def test_show_form(hass: HomeAssistant) -> None:
     assert result["step_id"] == "user"
 
 
-@pytest.mark.usefixtures("setup_iqvia")
+@pytest.mark.usefixtures("patch_iqvia")
 async def test_step_user(hass: HomeAssistant, config: dict[str, Any]) -> None:
     """Test that the user step works (without MFA)."""
     result = await hass.config_entries.flow.async_init(

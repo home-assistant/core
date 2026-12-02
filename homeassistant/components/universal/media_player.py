@@ -27,7 +27,6 @@ from homeassistant.const import (
     CONF_STATE,
     CONF_STATE_TEMPLATE,
     CONF_UNIQUE_ID,
-    EVENT_HOMEASSISTANT_START,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -47,6 +46,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.reload import async_setup_reload_service
 from homeassistant.helpers.service import async_call_from_config
+from homeassistant.helpers.start import async_at_start
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 ATTR_ACTIVE_CHILD = "active_child"
@@ -62,8 +62,6 @@ STATES_ORDER = [
     STATE_UNAVAILABLE,
     MediaPlayerState.OFF,
     MediaPlayerState.IDLE,
-    # Not using MediaPlayerState.STANDBY to avoid deprecation warning
-    "standby",
     MediaPlayerState.ON,
     MediaPlayerState.PAUSED,
     MediaPlayerState.BUFFERING,
@@ -187,11 +185,10 @@ class UniversalMediaPlayer(MediaPlayerEntity):
                 track_templates,
                 _async_on_template_update,
             )
-            self.hass.bus.async_listen_once(
-                EVENT_HOMEASSISTANT_START, callback(lambda _: result.async_refresh())
-            )
-
             self.async_on_remove(result.async_remove)
+            self.async_on_remove(
+                async_at_start(self.hass, callback(lambda _: result.async_refresh()))
+            )
 
         depend = copy(self._children)
         for entity in self._attrs.values():
@@ -202,6 +199,7 @@ class UniversalMediaPlayer(MediaPlayerEntity):
                 self.hass, list(set(depend)), _async_on_dependency_update
             )
         )
+        self._async_update()
 
     def _entity_lkp(self, entity_id, state_attr=None):
         """Look up an entity state."""

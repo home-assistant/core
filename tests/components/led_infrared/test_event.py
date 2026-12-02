@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
+    Generic10KeyB708Code,
     Generic10KeyCode,
     Generic13KeyCode,
     Generic21KeyCode,
@@ -56,6 +57,7 @@ def event_only() -> Generator[None]:
     "config_entry",
     [
         LEDIrDeviceType.GENERIC_10_KEY,
+        LEDIrDeviceType.GENERIC_10_KEY_B708,
         LEDIrDeviceType.GENERIC_13_KEY,
         LEDIrDeviceType.GENERIC_24_KEY,
         LEDIrDeviceType.GENERIC_40_KEY,
@@ -96,6 +98,11 @@ _RECEIVED_COMMANDS: dict[
         (Generic10KeyCode.OFF, "off", None),
         (Generic10KeyCode.CANDLE, "on", "candle"),
         (Generic10KeyCode.LIGHT, "on", "light"),
+    ],
+    LEDIrDeviceType.GENERIC_10_KEY_B708: [
+        (Generic10KeyB708Code.ON, "on", None),
+        (Generic10KeyB708Code.OFF, "off", None),
+        (Generic10KeyB708Code.CANDLE, "on", "candle"),
     ],
     LEDIrDeviceType.GENERIC_13_KEY: [
         (Generic13KeyCode.TIMER, STATE_UNKNOWN, None),
@@ -309,6 +316,9 @@ async def test_event(
             state.attributes[LightEntityStateAttribute.EFFECT] == expected_light_effect
         )
 
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
+    assert state.state == "2026-01-01T13:12:00.000+00:00"
+
 
 @pytest.mark.parametrize(
     "command",
@@ -342,6 +352,8 @@ async def test_event_unknown_commands(
     )
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
     assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.freeze_time("2026-01-01T13:12:00.000+00:00")
@@ -367,4 +379,6 @@ async def test_event_non_nec_commands(
         )
     )
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
+    assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
     assert state.state == STATE_UNKNOWN

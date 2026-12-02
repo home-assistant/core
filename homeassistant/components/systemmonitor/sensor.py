@@ -132,6 +132,8 @@ def get_ip_address(
 ) -> str | None:
     """Return network ip address."""
     addresses = entity.coordinator.data.addresses
+    if addresses is None:
+        return None
     if entity.argument in addresses:
         for addr in addresses[entity.argument]:
             if addr.family == IF_ADDRS_FAMILY[entity.entity_description.key]:
@@ -769,6 +771,8 @@ async def async_setup_entry(
                 continue
 
         if _type.startswith(SENSORS_NO_ARG):
+            if _type.startswith("battery") and coordinator.battery_missing:
+                continue
             argument = ""
             is_enabled = check_legacy_resource(f"{_type}_{argument}", legacy_resources)
             loaded_resources.add(slugify(f"{_type}_{argument}"))
