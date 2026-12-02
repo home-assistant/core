@@ -494,10 +494,10 @@ async def test_zeroconf_existing_entry_needs_legacy_tls(
     }
 
 
+@pytest.mark.usefixtures("mock_ipp_config_flow")
 async def test_user_existing_entry_keeps_legacy_tls(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_ipp_config_flow: MagicMock,
 ) -> None:
     """Test re-adding a printer without the fallback leaves the flag alone."""
     mock_config_entry.add_to_hass(hass)

@@ -37,9 +37,9 @@ def ipp_ssl_context(verify_ssl: bool, legacy_tls: bool) -> SSLContext | None:
 
     Some printers only offer TLS_RSA_* cipher suites, which Python's default
     client context leaves out. For those, use the intermediate profile, which
-    still prefers ECDHE suites but falls back to them. Other printers keep the
-    default context, so a printer that prefers static RSA keeps forward
-    secrecy.
+    lists ECDHE suites first and the TLS_RSA_* suites after them. Other
+    printers keep the default context, so a printer that prefers static RSA
+    keeps forward secrecy.
     """
     if not legacy_tls:
         return None
