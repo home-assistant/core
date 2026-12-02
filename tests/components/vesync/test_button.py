@@ -398,7 +398,7 @@ async def test_fryer_send_cook_busy(
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test a cook is not sent to a basket that is already cooking."""
+    """Test a cook is not sent to a basket that is cooking."""
     mock_devices_response(aioclient_mock, FRYER)
 
     await hass.config_entries.async_setup(config_entry.entry_id)
@@ -406,7 +406,7 @@ async def test_fryer_send_cook_busy(
 
     with (
         patch(f"{FRYER_CLASS}.set_mode_from_recipe") as send_mock,
-        pytest.raises(ServiceValidationError, match="already cooking"),
+        pytest.raises(ServiceValidationError, match="only be sent while the basket"),
     ):
         await hass.services.async_call(
             BUTTON_DOMAIN,
@@ -444,35 +444,43 @@ async def test_fryer_send_cook_update_fails(
     send_mock.assert_not_called()
 
 
-def _cooking(fryer: VeSyncFryer) -> None:
-    fryer.state_chamber_1.cook_status = AirFryerCookStatus.COOKING
+def _status(status: AirFryerCookStatus | None) -> Callable[[VeSyncFryer], None]:
+    """Return an update that leaves the basket with the given status."""
 
+    def refreshed(fryer: VeSyncFryer) -> None:
+        fryer.state_chamber_1.cook_status = status
 
-def _pulled_out_while_cooking(fryer: VeSyncFryer) -> None:
-    fryer.state_chamber_1.cook_status = AirFryerCookStatus.PULL_OUT
-    fryer.state_chamber_1.cook_set_time = 600
-
-
-def _no_status(fryer: VeSyncFryer) -> None:
-    fryer.state_chamber_1.cook_status = None
+    return refreshed
 
 
 def _celsius(fryer: VeSyncFryer) -> None:
     fryer.temp_unit = TemperatureUnits.CELSIUS
 
 
+BUSY = "only be sent while the basket"
+
+
 @pytest.mark.parametrize(
     ("refreshed", "error", "message"),
     [
-        pytest.param(_cooking, ServiceValidationError, "already cooking", id="busy"),
         pytest.param(
-            _pulled_out_while_cooking,
-            ServiceValidationError,
-            "already cooking",
-            id="pulled_out_while_cooking",
-        ),
+            _status(status), ServiceValidationError, BUSY, id=status.name.lower()
+        )
+        for status in (
+            AirFryerCookStatus.COOKING,
+            AirFryerCookStatus.HEATING,
+            AirFryerCookStatus.HOLD,
+            AirFryerCookStatus.COOK_STOP,
+            AirFryerCookStatus.PREHEAT_STOP,
+            AirFryerCookStatus.PREHEAT_END,
+            AirFryerCookStatus.PULL_OUT,
+            AirFryerCookStatus.READY,
+            AirFryerCookStatus.APPOINTING,
+        )
+    ]
+    + [
         pytest.param(
-            _no_status, HomeAssistantError, "did not report", id="unknown_status"
+            _status(None), HomeAssistantError, "did not report", id="unknown_status"
         ),
         pytest.param(
             _celsius, ServiceValidationError, "temperature unit", id="unit_changed"
@@ -511,23 +519,23 @@ async def test_fryer_send_cook_checks_refreshed_state(
     send_mock.assert_not_called()
 
 
-async def test_fryer_send_cook_empty_slot(
+async def test_fryer_send_cook_after_finished_cook(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test an empty slot, which also reports pulled out, can still get a cook."""
+    """Test a basket that finished its cook can get the next one."""
     mock_devices_response(aioclient_mock, "CS158-AF Air Fryer Standby")
 
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    def empty_slot(fryer: VeSyncFryer) -> None:
-        fryer.state_chamber_1.cook_status = AirFryerCookStatus.PULL_OUT
-        fryer.state_chamber_1.cook_set_time = None
-
     with (
-        patch(f"{FRYER_CLASS}.update", autospec=True, side_effect=empty_slot),
+        patch(
+            f"{FRYER_CLASS}.update",
+            autospec=True,
+            side_effect=_status(AirFryerCookStatus.COOK_END),
+        ),
         patch(f"{FRYER_CLASS}.set_mode_from_recipe", return_value=True) as send_mock,
         patch(UPDATE_ALL_DEVICES),
     ):
@@ -539,3 +547,35 @@ async def test_fryer_send_cook_empty_slot(
         )
 
     send_mock.assert_called_once()
+
+
+async def test_fryer_send_cook_shows_refreshed_state(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test the state read before sending shows on the fryer's other entities."""
+    mock_devices_response(aioclient_mock, "CS158-AF Air Fryer Standby")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    status = "sensor.cs158_af_air_fryer_standby_cooking_status"
+    assert hass.states.get(status).state == "standby"
+
+    with (
+        patch(
+            f"{FRYER_CLASS}.update",
+            autospec=True,
+            side_effect=_status(AirFryerCookStatus.COOKING),
+        ),
+        pytest.raises(ServiceValidationError),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.cs158_af_air_fryer_standby_send_to_fryer"},
+            blocking=True,
+        )
+
+    assert hass.states.get(status).state == "cooking"

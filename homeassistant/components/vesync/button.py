@@ -25,14 +25,8 @@ from .fryer import cook_recipe, fryer_chambers
 
 PARALLEL_UPDATES = 1
 
-# A basket with one of these statuses has a cook that sending would replace
-FRYER_BUSY_STATUSES = {
-    AirFryerCookStatus.COOKING,
-    AirFryerCookStatus.HEATING,
-    AirFryerCookStatus.HOLD,
-    AirFryerCookStatus.COOK_STOP,
-    AirFryerCookStatus.PREHEAT_STOP,
-}
+# A cook is only sent to a basket that is idle or has finished its cook
+FRYER_IDLE_STATUSES = {AirFryerCookStatus.STANDBY, AirFryerCookStatus.COOK_END}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -199,9 +193,10 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="api_response_error"
             ) from err
+        # The other entities of the fryer show the state that was just read
+        self.coordinator.async_update_listeners()
         if settings.temp_unit != self.device.temp_unit:
-            # The fryer changed its unit, so the shown settings start over
-            self.coordinator.async_update_listeners()
+            # The fryer changed its unit, so the shown settings started over
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="fryer_unit_changed"
             )
@@ -210,11 +205,7 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="fryer_status_unknown"
             )
-        # A drawer pulled out during a cook keeps its set values; an empty
-        # slot reports the same status without them
-        if state.cook_status in FRYER_BUSY_STATUSES or (
-            state.cook_status == AirFryerCookStatus.PULL_OUT and state.cook_set_time
-        ):
+        if state.cook_status not in FRYER_IDLE_STATUSES:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="fryer_basket_busy"
             )
