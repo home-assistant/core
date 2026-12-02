@@ -1,6 +1,6 @@
 """Test the Monoprice 6-Zone Amplifier config flow."""
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pytest_homeassistant.common import MockConfigEntry
 from serialx import SerialException
@@ -13,6 +13,7 @@ from homeassistant.components.monoprice.const import (
     CONF_SOURCES,
     DOMAIN,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -124,6 +125,248 @@ async def test_generic_exception(hass: HomeAssistant) -> None:
         )
 
     assert result3["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_reconfigure(hass: HomeAssistant) -> None:
+    """Test reconfiguring the serial port of an already loaded entry.
+
+    A custom title (anything other than the previous port) is preserved.
+    """
+    conf = {CONF_PORT: "/test/port", CONF_SOURCES: {"1": "one"}}
+
+    config_entry = MockConfigEntry(domain=DOMAIN, data=conf, title="Mock Title")
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.monoprice.config_flow.get_monoprice",
+            return_value=Mock(),
+        ),
+        patch("homeassistant.components.monoprice.get_monoprice", return_value=Mock()),
+        patch(
+            "homeassistant.components.monoprice.media_player.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await config_entry.start_reconfigure_flow(hass)
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PORT: "/test/other_port"}
+        )
+        await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_PORT] == "/test/other_port"
+    assert config_entry.data[CONF_SOURCES] == {"1": "one"}
+    assert config_entry.title == "Mock Title"
+
+
+async def test_reconfigure_updates_auto_title(hass: HomeAssistant) -> None:
+    """Test reconfiguring updates the title when it still matches the port."""
+    conf = {CONF_PORT: "/test/port", CONF_SOURCES: {"1": "one"}}
+
+    config_entry = MockConfigEntry(domain=DOMAIN, data=conf, title="/test/port")
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.monoprice.config_flow.get_monoprice",
+            return_value=Mock(),
+        ),
+        patch("homeassistant.components.monoprice.get_monoprice", return_value=Mock()),
+        patch(
+            "homeassistant.components.monoprice.media_player.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await config_entry.start_reconfigure_flow(hass)
+
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PORT: "/test/other_port"}
+        )
+        await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_PORT] == "/test/other_port"
+    assert config_entry.title == "/test/other_port"
+
+
+async def test_reconfigure_same_port(hass: HomeAssistant) -> None:
+    """Test reconfiguring to the same port releases it before probing.
+
+    The loaded entry holds the port open exclusively, so probing it again
+    without releasing it first would fail even though nothing is wrong.
+    """
+    conf = {CONF_PORT: "/test/port", CONF_SOURCES: {"1": "one"}}
+
+    config_entry = MockConfigEntry(domain=DOMAIN, data=conf)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch("homeassistant.components.monoprice.get_monoprice", return_value=Mock()),
+        patch(
+            "homeassistant.components.monoprice.media_player.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert config_entry.state is ConfigEntryState.LOADED
+
+        result = await config_entry.start_reconfigure_flow(hass)
+
+        state_when_probed: ConfigEntryState | None = None
+
+        def _probe(port: str) -> Mock:
+            nonlocal state_when_probed
+            state_when_probed = config_entry.state
+            return Mock()
+
+        with patch(
+            "homeassistant.components.monoprice.config_flow.get_monoprice",
+            side_effect=_probe,
+        ):
+            result2 = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: "/test/port"}
+            )
+            await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "reconfigure_successful"
+    assert state_when_probed is ConfigEntryState.NOT_LOADED
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert config_entry.data[CONF_PORT] == "/test/port"
+
+
+async def test_reconfigure_unload_failed(hass: HomeAssistant) -> None:
+    """Test we abort reconfiguration if the entry cannot be unloaded first."""
+    conf = {CONF_PORT: "/test/port", CONF_SOURCES: {"1": "one"}}
+
+    config_entry = MockConfigEntry(domain=DOMAIN, data=conf)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch("homeassistant.components.monoprice.get_monoprice", return_value=Mock()),
+        patch(
+            "homeassistant.components.monoprice.media_player.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await config_entry.start_reconfigure_flow(hass)
+
+        with patch.object(hass.config_entries, "async_unload", return_value=False):
+            result2 = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: "/test/other_port"}
+            )
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "reconfigure_unload_failed"
+    assert config_entry.data[CONF_PORT] == "/test/port"
+
+
+async def test_reconfigure_cannot_connect(hass: HomeAssistant) -> None:
+    """Test we handle cannot connect error during reconfiguration."""
+    conf = {CONF_PORT: "/test/port", CONF_SOURCES: {"1": "one"}}
+
+    config_entry = MockConfigEntry(domain=DOMAIN, data=conf)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch("homeassistant.components.monoprice.get_monoprice", return_value=Mock()),
+        patch(
+            "homeassistant.components.monoprice.media_player.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await config_entry.start_reconfigure_flow(hass)
+
+        with patch(
+            "homeassistant.components.monoprice.config_flow.get_monoprice",
+            side_effect=SerialException,
+        ):
+            result2 = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: "/test/other_port"}
+            )
+
+        assert result2["type"] is FlowResultType.FORM
+        assert result2["step_id"] == "reconfigure"
+        assert result2["errors"] == {"base": "cannot_connect"}
+        assert config_entry.data[CONF_PORT] == "/test/port"
+
+        with patch(
+            "homeassistant.components.monoprice.config_flow.get_monoprice",
+            return_value=Mock(),
+        ):
+            result3 = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: "/test/other_port"}
+            )
+            await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.ABORT
+    assert result3["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_PORT] == "/test/other_port"
+
+
+async def test_reconfigure_generic_exception(hass: HomeAssistant) -> None:
+    """Test we handle a generic exception during reconfiguration."""
+    conf = {CONF_PORT: "/test/port", CONF_SOURCES: {"1": "one"}}
+
+    config_entry = MockConfigEntry(domain=DOMAIN, data=conf)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch("homeassistant.components.monoprice.get_monoprice", return_value=Mock()),
+        patch(
+            "homeassistant.components.monoprice.media_player.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await config_entry.start_reconfigure_flow(hass)
+
+        with patch(
+            "homeassistant.components.monoprice.config_flow.get_monoprice",
+            side_effect=Exception,
+        ):
+            result2 = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: "/test/other_port"}
+            )
+
+        assert result2["type"] is FlowResultType.FORM
+        assert result2["step_id"] == "reconfigure"
+        assert result2["errors"] == {"base": "unknown"}
+        assert config_entry.data[CONF_PORT] == "/test/port"
+
+        with patch(
+            "homeassistant.components.monoprice.config_flow.get_monoprice",
+            return_value=Mock(),
+        ):
+            result3 = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: "/test/other_port"}
+            )
+            await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.ABORT
+    assert result3["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_PORT] == "/test/other_port"
 
 
 async def test_options_flow(hass: HomeAssistant) -> None:
