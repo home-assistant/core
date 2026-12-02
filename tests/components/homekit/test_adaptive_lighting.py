@@ -3,7 +3,9 @@
 import base64
 from datetime import timedelta
 import time
+from types import MethodType, SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 from freezegun.api import FrozenDateTimeFactory
 from pyhap.adaptive_lighting import (
@@ -29,6 +31,7 @@ from pyhap.tlv import decode_ordered as tlv_decode
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
+from homeassistant.components.homekit import HomeKit
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.adaptive_lighting import CHAR_TRANSITION_CONTROL
 from homeassistant.components.homekit.const import (
@@ -826,3 +829,42 @@ async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
 
     assert len(calls) == 1
+
+
+async def test_unpairing_disarms_adaptive_lighting(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Unpairing drops the schedule so a new pairing starts clean."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    assert acc.adaptive_lighting is not None
+    assert acc.adaptive_lighting.transition is not None
+    assert STATE_KEY in hk_driver.accessory_state(1)
+
+    hk_driver.state.add_paired_client(str(uuid4()).encode(), b"public", b"1")
+    hk_driver.advertise = False
+    homekit = SimpleNamespace(driver=hk_driver, bridge=None, hass=hass)
+    homekit._async_disarm_adaptive_lighting = MethodType(
+        HomeKit._async_disarm_adaptive_lighting, homekit
+    )
+    homekit._async_show_setup_message = lambda: None
+
+    HomeKit.async_unpair(homekit)
+    await hass.async_block_till_done()
+
+    assert hk_driver.state.paired_clients == {}
+    assert acc.adaptive_lighting.transition is None
+    assert STATE_KEY not in hk_driver.accessory_state(1)
+
+    # A new pairing finds no schedule to restore.
+    repaired = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(repaired)
+    repaired.run()
+    await hass.async_block_till_done()
+
+    assert repaired.adaptive_lighting is not None
+    assert repaired.adaptive_lighting.transition is None
