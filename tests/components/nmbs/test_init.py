@@ -33,12 +33,21 @@ async def test_setup_entry(
 
 
 @pytest.mark.parametrize(
-    "side_effect",
+    ("side_effect", "return_value"),
     [
         pytest.param(
-            ApiUnavailableError("The iRail API is unavailable"), id="api_unavailable"
+            ApiUnavailableError("The iRail API is unavailable"),
+            None,
+            id="api_unavailable",
         ),
-        pytest.param(None, id="station_list_not_modified"),
+        pytest.param(None, None, id="station_list_not_modified"),
+        pytest.param(
+            None,
+            StationsApiResponse.from_dict(
+                {"version": "1.3", "timestamp": "0", "station": []}
+            ),
+            id="empty_station_list",
+        ),
     ],
 )
 async def test_setup_retry_after_failed_fetch(
@@ -46,11 +55,12 @@ async def test_setup_retry_after_failed_fetch(
     mock_nmbs_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     side_effect: Exception | None,
+    return_value: StationsApiResponse | None,
 ) -> None:
     """Test the entry is retried and refetches the station list after a failure."""
     stations_response = mock_nmbs_client.get_stations.return_value
     mock_nmbs_client.get_stations.side_effect = side_effect
-    mock_nmbs_client.get_stations.return_value = None
+    mock_nmbs_client.get_stations.return_value = return_value
     mock_config_entry.add_to_hass(hass)
 
     assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)

@@ -47,7 +47,7 @@ async def _async_get_stations(hass: HomeAssistant) -> list[StationDetails]:
         station_response = await api_client.get_stations()
     except PyRailError as err:
         raise ConfigEntryNotReady(message) from err
-    if station_response is None:
+    if station_response is None or not station_response.stations:
         raise ConfigEntryNotReady(message)
     return station_response.stations
 
