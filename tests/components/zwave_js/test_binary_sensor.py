@@ -2832,11 +2832,22 @@ def climate_adc_t3000_generic_notifications_fixture(
     del value_data["metadata"]["states"]
     value_data["value"] = 0
     node_state["values"].append(value_data)
+    # A stateless value is an event entity, not a binary sensor.
+    value_data = copy.deepcopy(base_value_data)
+    value_data["property"] = value_data["propertyName"] = "Pest Control"
+    value_data["propertyKey"] = value_data["propertyKeyName"] = "Stateless"
+    value_data["metadata"]["label"] = "Stateless"
+    value_data["metadata"]["ccSpecific"]["notificationType"] = 19
+    value_data["metadata"]["states"] = {"0": "idle", "2": "Stateless event"}
+    value_data["metadata"]["stateful"] = False
+    value_data["value"] = None
+    node_state["values"].append(value_data)
     node = Node(client, node_state)
     client.driver.controller.nodes[node.node_id] = node
     return node
 
 
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR, Platform.EVENT]])
 async def test_generic_notification_type_sensors(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -2878,6 +2889,11 @@ async def test_generic_notification_type_sensors(
         if entry.domain == BINARY_SENSOR_DOMAIN
         and "-113-0-Clock-No states" in entry.unique_id
     ]
+    assert [
+        entry.domain
+        for entry in entity_registry.entities.values()
+        if "-113-0-Pest Control-Stateless" in entry.unique_id
+    ] == ["event"]
 
     entity_id_two = "binary_sensor.adc_t3000_pest_control_state_two"
     entity_id_three = "binary_sensor.adc_t3000_pest_control_state_three"

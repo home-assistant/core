@@ -235,6 +235,9 @@ def is_valid_notification_binary_sensor(
     """Return if the notification CC Value is valid as binary sensor."""
     if not info.primary_value.metadata.states:
         return False
+    # Stateless values are handled by the event platform
+    if info.primary_value.metadata.stateful is False:
+        return False
     # Opening state is handled by dedicated discovery schemas
     if is_opening_state_notification_value(info.primary_value):
         return False
