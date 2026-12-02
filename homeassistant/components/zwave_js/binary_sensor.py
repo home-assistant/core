@@ -560,9 +560,6 @@ async def async_setup_entry(
             entities.append(
                 ZWaveConfigParameterBinarySensor(config_entry, driver, info)
             )
-        else:
-            # boolean sensor
-            entities.append(ZWaveBooleanBinarySensor(config_entry, driver, info))
 
         async_add_entities(entities)
 
@@ -588,8 +585,8 @@ class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         super().__init__(config_entry, driver, info)
 
         if (
-            not isinstance(info, NewZwaveDiscoveryInfo)
-            or info.entity_description.name is Undefined
+            isinstance(info, NewZwaveDiscoveryInfo)
+            and info.entity_description.name is Undefined
         ):
             self._attr_name = self.generate_name(include_value_name=True)
 
@@ -1405,6 +1402,47 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             type={ValueType.BOOLEAN},
         ),
         entity_description=BinarySensorEntityDescription(key="boolean"),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
+    # be enabled by default
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        device_class_generic={"Binary Sensor"},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_BINARY},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(key="sensor_binary"),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    # Legacy binary sensors are phased out (replaced by notification sensors)
+    # Disable by default to not confuse users
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_BINARY},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="sensor_binary_legacy",
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.INDICATOR},
+            type={ValueType.BOOLEAN},
+            readable=True,
+            writeable=False,
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="indicator",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
     NewZWaveDiscoverySchema(
