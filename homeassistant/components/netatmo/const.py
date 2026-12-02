@@ -207,12 +207,6 @@ WEBHOOK_PUSH_TYPE = "push_type"
 
 WEBHOOK_RETRY_DELAY = 30
 MAX_WEBHOOK_RETRY_DELAY = 3600
-# Netatmo's answer to registering while the application already has a webhook
-WEBHOOK_LIMIT_REACHED_CODE = "WH009"
-# Activations can take one to two minutes to arrive
-WEBHOOK_REARM_GRACE = 150
-# Netatmo refuses a registration that follows a drop too closely
-WEBHOOK_REARM_PAUSE = 10
 
 CAMERA_CONNECTION_WEBHOOKS = [
     WEBHOOK_NACAMERA_CONNECTION,
