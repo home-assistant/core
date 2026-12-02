@@ -199,15 +199,15 @@ def format_result(
         if next_flow_type != "repair_flow":
             domain: str | None = None
             try:
-                if next_flow_type is FlowType.CONFIG_FLOW:
+                if next_flow_type == FlowType.CONFIG_FLOW:
                     domain = hass.config_entries.flow.async_get(next_flow_id)["handler"]
                 else:
                     entry_id: str | None = None
-                    if next_flow_type is FlowType.OPTIONS_FLOW:
+                    if next_flow_type == FlowType.OPTIONS_FLOW:
                         entry_id = hass.config_entries.options.async_get(next_flow_id)[
                             "handler"
                         ]
-                    elif next_flow_type is FlowType.CONFIG_SUBENTRIES_FLOW:
+                    elif next_flow_type == FlowType.CONFIG_SUBENTRIES_FLOW:
                         entry_id, _ = hass.config_entries.subentries.async_get(
                             next_flow_id
                         )["handler"]
