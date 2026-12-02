@@ -8,6 +8,7 @@ import pytest
 from homeassistant import data_entry_flow
 from homeassistant.components.llm import flow as llm_flow
 from homeassistant.config_entries import FlowType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.llm import ToolResult
 
 
@@ -42,6 +43,7 @@ def test_format_result_form_sections_and_errors() -> None:
     }
 
     formatted = llm_flow.format_result(
+        MagicMock(),
         result,
         translations,
         "component.test.flow",
@@ -124,52 +126,6 @@ def test_format_result_form_sections_and_errors() -> None:
         ),
         pytest.param(
             {
-                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
-                "flow_id": "flow1234",
-                "handler": "test",
-                "title": "Next flow",
-                "result": MagicMock(domain="fake_integration"),
-                "next_flow": (FlowType.CONFIG_FLOW, "flow2345"),
-            },
-            {"component.test.flow.create_entry.default": "Created entry."},
-            {},
-            {
-                "flow_id": "flow1234",
-                "type": "create_entry",
-                "title": "Next flow",
-                "description": "Created entry.",
-                "next_flow": {
-                    "flow_id": "fake_integration:2345",
-                    "type": "config_flow",
-                },
-            },
-            id="create_entry_next_flow_config_flow",
-        ),
-        pytest.param(
-            {
-                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
-                "flow_id": "flow1234",
-                "handler": "test",
-                "title": "Next flow",
-                "result": MagicMock(issue_id="fake_issue"),
-                "next_flow": ("repair_flow", "flow2345"),
-            },
-            {"component.test.flow.create_entry.default": "Created entry."},
-            {},
-            {
-                "flow_id": "flow1234",
-                "type": "create_entry",
-                "title": "Next flow",
-                "description": "Created entry.",
-                "next_flow": {
-                    "flow_id": "flow2345",
-                    "type": "repair_flow",
-                },
-            },
-            id="create_entry_next_flow_repairs_flow",
-        ),
-        pytest.param(
-            {
                 "type": data_entry_flow.FlowResultType.ABORT,
                 "flow_id": "flow1234",
                 "handler": "test",
@@ -195,8 +151,158 @@ def test_format_result_variants(
 ) -> None:
     """Test MENU, SHOW_PROGRESS, CREATE_ENTRY, and ABORT result formatting."""
     assert (
-        llm_flow.format_result(result, translations, "component.test.flow", **kwargs)
+        llm_flow.format_result(
+            MagicMock(), result, translations, "component.test.flow", **kwargs
+        )
         == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("result", "translations", "kwargs", "expected"),
+    [
+        pytest.param(
+            {
+                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
+                "flow_id": "flow1234",
+                "handler": "test",
+                "title": "Done",
+                "next_flow": (FlowType.CONFIG_FLOW, "flow2345"),
+            },
+            {"component.test.flow.create_entry.default": "Created entry."},
+            {},
+            {
+                "flow_id": "flow1234",
+                "type": "create_entry",
+                "title": "Done",
+                "description": "Created entry.",
+                "next_flow": {
+                    "next_flow_type": "config_flow",
+                    "next_flow_id": "fake_integration:2345",
+                },
+            },
+            id="config_flow",
+        ),
+        pytest.param(
+            {
+                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
+                "flow_id": "flow1234",
+                "handler": "test",
+                "title": "Done",
+                "next_flow": (FlowType.OPTIONS_FLOW, "flow2345"),
+            },
+            {"component.test.flow.create_entry.default": "Created entry."},
+            {},
+            {
+                "flow_id": "flow1234",
+                "type": "create_entry",
+                "title": "Done",
+                "description": "Created entry.",
+                "next_flow": {
+                    "next_flow_type": "options_flow",
+                    "next_flow_id": "fake_integration:2345",
+                },
+            },
+            id="options_flow",
+        ),
+        pytest.param(
+            {
+                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
+                "flow_id": "flow1234",
+                "handler": "test",
+                "title": "Done",
+                "next_flow": (FlowType.CONFIG_SUBENTRIES_FLOW, "flow2345"),
+            },
+            {"component.test.flow.create_entry.default": "Created entry."},
+            {},
+            {
+                "flow_id": "flow1234",
+                "type": "create_entry",
+                "title": "Done",
+                "description": "Created entry.",
+                "next_flow": {
+                    "next_flow_type": "config_subentries_flow",
+                    "next_flow_id": "fake_integration:2345",
+                },
+            },
+            id="subentries_flow",
+        ),
+        pytest.param(
+            {
+                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
+                "flow_id": "flow1234",
+                "handler": "test",
+                "title": "Done",
+                "next_flow": ("repair_flow", "flow2345"),
+            },
+            {"component.test.flow.create_entry.default": "Created entry."},
+            {},
+            {
+                "flow_id": "flow1234",
+                "type": "create_entry",
+                "title": "Done",
+                "description": "Created entry.",
+                "next_flow": {
+                    "next_flow_type": "repair_flow",
+                    "next_flow_id": "flow2345",
+                },
+            },
+            id="repair_flow",
+        ),
+    ],
+)
+def test_format_result_next_flow(
+    result: data_entry_flow.FlowResult[data_entry_flow.FlowContext, str],
+    translations: dict[str, str],
+    kwargs: dict[str, str],
+    expected: dict[str, object],
+) -> None:
+    """Test next_flow formatting."""
+
+    assert "next_flow" in result
+    hass_mock = MagicMock()
+    hass_mock.config_entries.flow.async_get.return_value = {
+        "handler": "fake_integration"
+    }
+    hass_mock.config_entries.options.async_get.return_value = {
+        "handler": "fake_integration"
+    }
+    hass_mock.config_entries.subentries.async_get.return_value = {
+        "context": {"entry_id": "entry_1234"}
+    }
+    hass_mock.config_entries.async_get_entry.return_value = MagicMock(
+        domain="fake_integration"
+    )
+
+    assert (
+        llm_flow.format_result(
+            hass_mock, result, translations, "component.test.flow", **kwargs
+        )
+        == expected
+    )
+
+
+def test_format_result_next_flow_unknown_flow() -> None:
+    """Test MENU, SHOW_PROGRESS, CREATE_ENTRY, and ABORT result formatting."""
+
+    hass_mock = MagicMock()
+    hass_mock.config_entries.flow.async_get.side_effect = data_entry_flow.UnknownFlow()
+    with pytest.raises(HomeAssistantError) as exc:
+        llm_flow.format_result(
+            hass_mock,
+            {
+                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
+                "flow_id": "flow1234",
+                "handler": "test",
+                "title": "Done",
+                "next_flow": (FlowType.CONFIG_FLOW, "flow2345"),
+            },
+            {"component.test.flow.create_entry.default": "Created entry."},
+            "component.test.flow",
+        )
+    assert (
+        "The `next_flow` ('config_flow', 'flow2345') in the flow result does not exist"
+        in str(exc.value)
     )
 
 

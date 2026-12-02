@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING, Any
 import probatio
 
 from homeassistant import data_entry_flow
+from homeassistant.config_entries import FlowType
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.llm import (
     SHORT_ID_MIN_LENGTH,
@@ -72,6 +75,7 @@ def _enrich_schema_fields(
 
 
 def format_result(
+    hass: HomeAssistant,
     result: data_entry_flow.FlowResult[Any, Any],
     translations: Mapping[str, str],
     base_prefix: str,
@@ -188,18 +192,38 @@ def format_result(
         if abort_text := substitute_translation_placeholders(abort_msg, placeholders):
             formatted["description"] = abort_text
 
-    if "next_flow" in result and "result" in result:
+    if "next_flow" in result:
+        #        next_flow_id: str
+        #        next_flow_type: str
         next_flow_type, next_flow_id = result["next_flow"]  # type: ignore[typeddict-item]
-        domain: str | None = (
-            result["result"].domain  # type: ignore[typeddict-item]
-            if next_flow_type != "repair_flow"
-            else None
-        )
+        if next_flow_type != "repair_flow":
+            domain: str | None = None
+            try:
+                match next_flow_type:
+                    case FlowType.CONFIG_FLOW:
+                        domain = hass.config_entries.flow.async_get(next_flow_id)[
+                            "handler"
+                        ]
+                    case FlowType.OPTIONS_FLOW:
+                        domain = hass.config_entries.options.async_get(next_flow_id)[
+                            "handler"
+                        ]
+                    case FlowType.CONFIG_SUBENTRIES_FLOW:
+                        if entry := hass.config_entries.async_get_entry(
+                            hass.config_entries.subentries.async_get(next_flow_id)[
+                                "context"
+                            ]["entry_id"]
+                        ):
+                            domain = entry.domain
+            except data_entry_flow.UnknownFlow as ex:
+                raise HomeAssistantError(
+                    f"The `next_flow` ('{next_flow_type.value}', '{next_flow_id}') in the flow result does not exist"
+                ) from ex
+            next_flow_id = f"{domain}:{next_flow_id[-SHORT_ID_MIN_LENGTH:]}"
+
         formatted["next_flow"] = {
-            "flow_id": f"{domain}:{next_flow_id[-SHORT_ID_MIN_LENGTH:]}"
-            if domain is not None
-            else next_flow_id,
-            "type": next_flow_type,
+            "next_flow_type": next_flow_type,
+            "next_flow_id": next_flow_id,
         }
 
     return formatted
