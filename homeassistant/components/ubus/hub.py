@@ -1,39 +1,10 @@
-"""Consolidation of the ubus entries onto one hub entry.
+"""Consolidate ubus routers and trackers onto one hub entry.
 
-Legacy installs tracked one router per config entry; the hub-and-subentry
-model polls every router from a single entry, so each entry but the hub
-merges into it and is removed. The lifecycle hooks and the config flows
-change the configuration between entries only through the methods
-below, so the manager is the sole writer of that structure: which
-entries exist, which entry merges into which, which trackers and
-devices belong to the hub, and the repairs which record what a transfer
-could not do. Subentries are added, reconfigured and removed on the hub
-entry by core's flow machinery, and the invariants the manager keeps
-never depend on who did it. Each repair describes only a state the
-manager itself produced, and nothing outside this module touches one.
+Legacy router entries become subentries; their trackers and devices move to
+the hub before the old entries are removed.
 
-Several setups can start at the same time (a re-enabled entry, an import
-joining a late-created hub, a hub reload racing a re-enable), so the
-hub's identity is reserved before the hub is set up and is kept through
-its reloads: a setup which finds the hub already reserved merges into it
-instead of starting a second coordinator, which would track the same
-clients under a second set of ids. The identity is an entry id, never an
-entry object or a loaded state, so it survives a reload and dies only
-with the hub entry.
-
-The merge drives the hub only through core's public entry lifecycle.
-A late entrant settles the hub with a reload, which queues on the
-hub's setup lock behind any in-flight hub operation, so a hub removal
-queued before the merge wins and the entrant keeps its data; the
-re-check and the transfer then run as one sync step, so a removal
-which has not won the lock yet starts after the transfer and takes
-the hub with its merged data. The waits run one way: an entrant keeps
-its own setup lock, which core holds until its setup finishes, while
-it waits on the hub's; the hub waits on a setup lock only to
-consolidate a disabled entry, re-checked quiescent immediately before
-the wait; and a removal which still needs a setup lock held by a
-setup runs in a task, which waits on it from outside the setup. No two
-setups can ever wait on each other.
+Reserve the hub by entry ID before setup and retain it across reloads.
+Setup-lock waits must remain one-way so concurrent merges cannot deadlock.
 """
 
 import asyncio
