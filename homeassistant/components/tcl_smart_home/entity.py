@@ -3,15 +3,16 @@
 from collections.abc import Mapping
 from typing import Any, override
 
-from homeassistant.const import EntityCategory
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from tcl_iot_cloud.model import (
     device_is_available,
     model_properties,
     property_icon,
     property_identifier,
 )
+
+from homeassistant.const import EntityCategory
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .capabilities import capability, profile_kind, reviewed_property_name
 from .const import CONF_COUNTRY_CODE, DOMAIN

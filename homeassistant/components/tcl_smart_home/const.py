@@ -1,7 +1,8 @@
 """Home Assistant integration constants."""
 
-from homeassistant.const import Platform
 from tcl_iot_cloud.const import DOMESTIC_APP_SECRET, TOKEN_REFRESH_WINDOW_MS
+
+from homeassistant.const import Platform
 
 DOMAIN = "tcl_smart_home"
 NAME = "TCL Smart Home"

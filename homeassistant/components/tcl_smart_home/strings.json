@@ -1,74 +1,83 @@
 {
   "config": {
+    "abort": {
+      "already_configured": "TCL Smart Home is already configured for this country or region.",
+      "missing_application_credentials": "Mainland China setup could not load the domestic app secret. Reinstall the integration or set tcl_smart_home.domestic_app_secret in configuration.yaml, then restart Home Assistant."
+    },
+    "error": {
+      "invalid_country": "Select a supported country or region."
+    },
     "step": {
+      "authorize": {
+        "description": "Scan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
+        "menu_options": {
+          "check_authorization": "I have scanned — continue",
+          "refresh_qr": "Refresh QR code"
+        },
+        "title": "Connect TCL Smart Home"
+      },
+      "authorize_expired": {
+        "description": "**The previous code expired. A new code is ready; please scan it again.**\n\nScan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
+        "menu_options": {
+          "check_authorization": "I have scanned — continue",
+          "refresh_qr": "Refresh QR code"
+        },
+        "title": "Connect TCL Smart Home"
+      },
+      "authorize_failed": {
+        "description": "**Authorization failed. Scan again or refresh the QR code.**\n\nScan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
+        "menu_options": {
+          "check_authorization": "I have scanned — continue",
+          "refresh_qr": "Refresh QR code"
+        },
+        "title": "Connect TCL Smart Home"
+      },
+      "authorize_pending": {
+        "description": "**Authorization has not been detected. Confirm in the TCL App, then try again.**\n\nScan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
+        "menu_options": {
+          "check_authorization": "I have scanned — continue",
+          "refresh_qr": "Refresh QR code"
+        },
+        "title": "Connect TCL Smart Home"
+      },
+      "authorize_retry": {
+        "description": "**Unable to reach TCL right now. Please try again.**\n\nScan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
+        "menu_options": {
+          "check_authorization": "I have scanned — continue",
+          "refresh_qr": "Refresh QR code"
+        },
+        "title": "Connect TCL Smart Home"
+      },
+      "authorize_unavailable": {
+        "description": "**The QR code could not be loaded. Click Refresh QR code to try again.**",
+        "menu_options": {
+          "check_authorization": "I have scanned — continue",
+          "refresh_qr": "Refresh QR code"
+        },
+        "title": "Connect TCL Smart Home"
+      },
       "user": {
-        "title": "Connect TCL Smart Home",
-        "description": "Select the country or region where your TCL account and devices are registered. TCL Smart Home automatically chooses the matching account center and IoT cloud endpoint. Do not choose a server manually.",
         "data": {
           "country_code": "Account country or region"
         },
         "data_description": {
           "country_code": "Choose the country or region used by your TCL account. The matching account center is selected automatically."
-        }
-      },
-      "authorize": {
-        "title": "Connect TCL Smart Home",
-        "description": "Scan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
-        "menu_options": {
-          "check_authorization": "I have scanned — continue",
-          "refresh_qr": "Refresh QR code"
-        }
-      },
-      "authorize_pending": {
-        "title": "Connect TCL Smart Home",
-        "description": "**Authorization has not been detected. Confirm in the TCL App, then try again.**\n\nScan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
-        "menu_options": {
-          "check_authorization": "I have scanned — continue",
-          "refresh_qr": "Refresh QR code"
-        }
-      },
-      "authorize_expired": {
-        "title": "Connect TCL Smart Home",
-        "description": "**The previous code expired. A new code is ready; please scan it again.**\n\nScan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
-        "menu_options": {
-          "check_authorization": "I have scanned — continue",
-          "refresh_qr": "Refresh QR code"
-        }
-      },
-      "authorize_failed": {
-        "title": "Connect TCL Smart Home",
-        "description": "**Authorization failed. Scan again or refresh the QR code.**\n\nScan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
-        "menu_options": {
-          "check_authorization": "I have scanned — continue",
-          "refresh_qr": "Refresh QR code"
-        }
-      },
-      "authorize_retry": {
-        "title": "Connect TCL Smart Home",
-        "description": "**Unable to reach TCL right now. Please try again.**\n\nScan the QR code with the TCL App and approve access.\n\n![TCL QR code]({qr_url})\n\nImage not showing? [Open QR code]({qr_url})",
-        "menu_options": {
-          "check_authorization": "I have scanned — continue",
-          "refresh_qr": "Refresh QR code"
-        }
-      },
-      "authorize_unavailable": {
-        "title": "Connect TCL Smart Home",
-        "description": "**The QR code could not be loaded. Click Refresh QR code to try again.**",
-        "menu_options": {
-          "check_authorization": "I have scanned — continue",
-          "refresh_qr": "Refresh QR code"
-        }
+        },
+        "description": "Select the country or region where your TCL account and devices are registered. TCL Smart Home automatically chooses the matching account center and IoT cloud endpoint. Do not choose a server manually.",
+        "title": "Connect TCL Smart Home"
       }
-    },
-    "error": {
-      "invalid_country": "Select a supported country or region."
-    },
-    "abort": {
-      "already_configured": "TCL Smart Home is already configured for this country or region.",
-      "missing_application_credentials": "Mainland China setup could not load the domestic app secret. Reinstall the integration or set tcl_smart_home.domestic_app_secret in configuration.yaml, then restart Home Assistant."
     }
   },
   "exceptions": {
+    "api_error": {
+      "message": "TCL API error {code}: {message}"
+    },
+    "authorization_expired": {
+      "message": "TCL authorization expired. Reauthenticate the integration."
+    },
+    "control_not_allowed": {
+      "message": "This control or value is not allowed by the capability policy. No command was sent."
+    },
     "device_not_found": {
       "message": "TCL device {device_id} was not found in the current device list."
     },
@@ -77,15 +86,6 @@
     },
     "property_read_only": {
       "message": "TCL property {property} is read-only."
-    },
-    "authorization_expired": {
-      "message": "TCL authorization expired. Reauthenticate the integration."
-    },
-    "api_error": {
-      "message": "TCL API error {code}: {message}"
-    },
-    "control_not_allowed": {
-      "message": "This control or value is not allowed by the capability policy. No command was sent."
     }
   }
 }

@@ -3,10 +3,9 @@
 import asyncio
 from pathlib import Path
 
+from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
-
-from homeassistant.components import frontend
 
 from .const import DOMAIN
 

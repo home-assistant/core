@@ -4,8 +4,6 @@ import time
 from typing import Any, override
 
 import probatio
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.helpers import aiohttp_client
 from tcl_iot_cloud import (
     TCLApiError,
     TCLAuthError,
@@ -14,6 +12,9 @@ from tcl_iot_cloud import (
     create_api,
     get_country_route,
 )
+
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.helpers import aiohttp_client
 
 from .const import (
     CONF_ACCESS_TOKEN,
@@ -116,7 +117,7 @@ class TCLConfigFlow(ConfigFlow, domain=DOMAIN):
             qr = await api.async_get_qr()
             self._qr_code, self._qr_url = qr["code"], qr["image_url"]
             self._qr_created_at = time.monotonic()
-        except (TCLApiError, ValueError):
+        except TCLApiError, ValueError:
             return self._show_qr_menu("authorize_unavailable")
         return self._show_qr_menu(step_id)
 
@@ -142,7 +143,7 @@ class TCLConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._show_qr_menu("authorize_failed")
         except TCLConnectionError:
             return self._show_qr_menu("authorize_retry")
-        except (TCLApiError, ValueError):
+        except TCLApiError, ValueError:
             return self._show_qr_menu("authorize_failed")
         try:
             await api.async_get_devices()

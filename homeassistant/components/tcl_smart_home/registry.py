@@ -2,12 +2,10 @@
 
 from collections.abc import Iterable
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
-
-from homeassistant.components import persistent_notification
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .capabilities import capability, has_climate, platform_for
 from .const import DOMAIN

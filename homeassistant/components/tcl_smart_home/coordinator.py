@@ -1,18 +1,13 @@
 """Data update coordinator for TCL Smart Home."""
 
 import asyncio
-import logging
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+import logging
+import time
 from typing import Any, override
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util.dt import utcnow
 from tcl_iot_cloud import TCLApi, TCLApiError, TCLAuthError
 from tcl_iot_cloud.model import (
     coerce_control_value,
@@ -23,6 +18,12 @@ from tcl_iot_cloud.model import (
     model_properties,
     property_identifier,
 )
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.dt import utcnow
 
 from .capabilities import profile_kind, validate_write
 from .const import (
@@ -407,6 +408,7 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
         property_name: str,
         value: Any,
     ) -> None:
+        """Write one TSL property and refresh that device."""
         async with self._write_lock:
             try:
                 device = self.get_device(device_id)

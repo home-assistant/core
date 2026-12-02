@@ -3,15 +3,6 @@
 from collections.abc import Mapping
 from typing import Any, cast, override
 
-from homeassistant.components.climate import (
-    ClimateEntity,
-    ClimateEntityFeature,
-    HVACMode,
-)
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from tcl_iot_cloud.model import (
     as_bool,
     enum_display_options,
@@ -22,6 +13,16 @@ from tcl_iot_cloud.model import (
     numeric_spec,
     property_identifier,
 )
+
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACMode,
+)
+from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .capabilities import climate_property, has_climate
 from .coordinator import TCLConfigEntry, TCLCoordinator, TCLDeviceData
@@ -193,5 +194,5 @@ class TCLClimate(TCLDeviceEntity, ClimateEntity):
         value = self.status.get(property_identifier(prop))
         try:
             return float(value) if value is not None else None
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return None
