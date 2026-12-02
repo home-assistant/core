@@ -159,6 +159,8 @@ async def async_setup_entry(
     if TYPE_CHECKING:
         assert device.update_manager is not None
     coordinator = device.update_manager.coordinator
+    # These devices have optional sensors that read 0 when absent, so their
+    # entities are only added once the sensor reports a value.
     optional_sensors = device.api.type in {"RM4PRO", "RM4MINI"}
     added_keys: set[str] = set()
     descriptions = SENSOR_TYPES
