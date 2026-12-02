@@ -8,9 +8,9 @@ import probatio
 from twilio.base.exceptions import TwilioRestException
 
 from homeassistant.components.notify import (
-    ATTR_TARGET,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.components.twilio import get_client
 from homeassistant.core import HomeAssistant
@@ -61,7 +61,7 @@ class TwilioCallNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Call to specified target users."""
-        if not (targets := kwargs.get(ATTR_TARGET)):
+        if not (targets := kwargs.get(NotifyServiceArgument.TARGET)):
             _LOGGER.warning("At least 1 target is required")
             return
 
