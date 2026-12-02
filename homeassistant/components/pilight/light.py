@@ -5,10 +5,10 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_LIGHTS
 from homeassistant.core import HomeAssistant
@@ -72,8 +72,8 @@ class PilightLight(PilightBaseDevice, LightEntity):
         # This will allow the switch to keep its previous brightness level.
         dimlevel = None
 
-        if ATTR_BRIGHTNESS in kwargs:
-            self._brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            self._brightness = kwargs[LightServiceArgument.BRIGHTNESS]
 
             # Calculate pilight brightness (as a range of 0 to 15)
             # By creating a percentage

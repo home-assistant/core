@@ -256,15 +256,6 @@ MIGRATED_NOTIFICATION_TYPES = {
     NotificationType.SIREN,
 }
 
-# Mappings for property sensors
-PROPERTY_SENSOR_MAPPINGS: dict[str, PropertyZWaveJSEntityDescription] = {
-    DOOR_STATUS_PROPERTY: PropertyZWaveJSEntityDescription(
-        key=DOOR_STATUS_PROPERTY,
-        on_states=("open",),
-        device_class=BinarySensorDeviceClass.DOOR,
-    ),
-}
-
 
 # This can likely be removed once the legacy notification binary sensor
 # discovery path is gone and Opening state is handled only by the dedicated
@@ -521,6 +512,12 @@ async def async_setup_entry(
             entity = ZWaveLegacyDoorStateBinarySensor(config_entry, driver, info)
             entities.append(entity)
             _async_check_legacy_entity_repair(hass, driver, entity)
+        elif (
+            isinstance(info, NewZwaveDiscoveryInfo)
+            and info.entity_class is ZWavePropertyBinarySensor
+            and isinstance(info.entity_description, PropertyZWaveJSEntityDescription)
+        ):
+            entities.append(ZWavePropertyBinarySensor(config_entry, driver, info))
         elif isinstance(info, NewZwaveDiscoveryInfo):
             pass  # other entity classes are not migrated yet
         elif info.platform_hint == "notification":
@@ -542,27 +539,10 @@ async def async_setup_entry(
                 entities.append(
                     ZWaveNotificationBinarySensor(config_entry, driver, info, state_key)
                 )
-        elif (
-            info.platform_hint == "property"
-            and info.primary_value.property_name
-            and (
-                property_description := PROPERTY_SENSOR_MAPPINGS.get(
-                    info.primary_value.property_name
-                )
-            )
-        ):
-            entities.append(
-                ZWavePropertyBinarySensor(
-                    config_entry, driver, info, property_description
-                )
-            )
         elif info.platform_hint == "config_parameter":
             entities.append(
                 ZWaveConfigParameterBinarySensor(config_entry, driver, info)
             )
-        else:
-            # boolean sensor
-            entities.append(ZWaveBooleanBinarySensor(config_entry, driver, info))
 
         async_add_entities(entities)
 
@@ -588,8 +568,8 @@ class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         super().__init__(config_entry, driver, info)
 
         if (
-            not isinstance(info, NewZwaveDiscoveryInfo)
-            or info.entity_description.name is Undefined
+            isinstance(info, NewZwaveDiscoveryInfo)
+            and info.entity_description.name is Undefined
         ):
             self._attr_name = self.generate_name(include_value_name=True)
 
@@ -764,12 +744,10 @@ class ZWavePropertyBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo,
-        description: PropertyZWaveJSEntityDescription,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWavePropertyBinarySensor entity."""
         super().__init__(config_entry, driver, info)
-        self.entity_description = description
         self._attr_name = self.generate_name(include_value_name=True)
 
     @property
@@ -1406,6 +1384,61 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_description=BinarySensorEntityDescription(key="boolean"),
         entity_class=ZWaveBooleanBinarySensor,
+    ),
+    # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
+    # be enabled by default
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        device_class_generic={"Binary Sensor"},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_BINARY},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(key="sensor_binary"),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    # Legacy binary sensors are phased out (replaced by notification sensors)
+    # Disable by default to not confuse users
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_BINARY},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="sensor_binary_legacy",
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.INDICATOR},
+            type={ValueType.BOOLEAN},
+            readable=True,
+            writeable=False,
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="indicator",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.LOCK, CommandClass.DOOR_LOCK},
+            property={DOOR_STATUS_PROPERTY},
+            type={ValueType.ANY},
+        ),
+        entity_description=PropertyZWaveJSEntityDescription(
+            key=DOOR_STATUS_PROPERTY,
+            on_states=("open",),
+            device_class=BinarySensorDeviceClass.DOOR,
+        ),
+        entity_class=ZWavePropertyBinarySensor,
     ),
     NewZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,

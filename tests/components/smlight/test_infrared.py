@@ -10,6 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.infrared import (
+    InfraredReceivedSignal,
     async_send_command,
     async_subscribe_receiver,
 )
@@ -172,8 +173,13 @@ async def test_infrared_receiver_event(
     assert state is not None
     assert state.state == STATE_UNKNOWN
 
-    signals = []
-    async_subscribe_receiver(hass, entity_id, signals.append)
+    signals: list[InfraredReceivedSignal] = []
+
+    def signal_callback(signal: InfraredReceivedSignal) -> bool:
+        signals.append(signal)
+        return True
+
+    async_subscribe_receiver(hass, entity_id, signal_callback)
 
     event_function = get_mock_event_function(mock_ultima_client, SmEvents.IR_CODE)
     assert event_function is not None
