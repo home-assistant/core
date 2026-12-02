@@ -228,23 +228,13 @@ class CollectionImageImageEntity(ImageEntity):
         """Update the entity from the image_id."""
 
         self._cached_image = None
-        content: bytes | None = None
-        url: str | None = None
-        path: Path | None = None
         try:
             # Camera and image entities resolve to a stream, so get a single
             # image from them instead.
-            if media_image := await async_get_media_image(self.hass, image_id):
-                content = media_image.content
-                mime_type = media_image.mime_type
-            else:
+            media_image = await async_get_media_image(self.hass, image_id)
+            if media_image is None:
                 resolved = await async_resolve_media(
                     self.hass, image_id, self.entity_id
-                )
-                mime_type, url, path = (
-                    resolved.mime_type,
-                    resolved.url,
-                    resolved.path,
                 )
         except Unresolvable as err:
             self._current_image_id = image_id
@@ -259,8 +249,17 @@ class CollectionImageImageEntity(ImageEntity):
             ) from err
         self._current_image_id = image_id
 
+        if media_image is not None:
+            self.path = None
+            self._image_content = media_image.content
+            self._attr_image_url = Undefined
+            self._attr_content_type = media_image.mime_type
+            self._attr_image_last_updated = dt_util.utcnow()
+            self.async_write_ha_state()
+            return
+
         try:
-            valid_image_content_type(mime_type)
+            valid_image_content_type(resolved.mime_type)
         except ImageContentTypeError as err:
             self._clear_image()
             raise HomeAssistantError(
@@ -269,19 +268,19 @@ class CollectionImageImageEntity(ImageEntity):
                 translation_placeholders={
                     "entity": self.entity_id,
                     "id": image_id,
-                    "mime_type": mime_type,
+                    "mime_type": resolved.mime_type,
                 },
             ) from err
 
-        self._image_content = content
-        if url:
+        self._image_content = None
+        if resolved.url:
             self.path = None
-            self._attr_image_url = async_process_play_media_url(self.hass, url)
+            self._attr_image_url = async_process_play_media_url(self.hass, resolved.url)
         else:
-            self.path = path
+            self.path = resolved.path
             self._attr_image_url = Undefined
 
-        self._attr_content_type = mime_type
+        self._attr_content_type = resolved.mime_type
         self._attr_image_last_updated = dt_util.utcnow()
         self.async_write_ha_state()
 
