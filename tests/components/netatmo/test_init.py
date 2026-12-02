@@ -2761,10 +2761,9 @@ async def test_a_conflict_that_is_not_ours_to_resolve_is_retried(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
-    caplog: pytest.LogCaptureFixture,
     listing: dict[str, Any],
 ) -> None:
-    """Test that a registration of someone else is neither replaced nor logged."""
+    """Test that a conflict we cannot resolve leaves the registration alone."""
     hass.config_entries.async_update_entry(
         config_entry, data={**config_entry.data, CONF_WEBHOOK_ID: TEST_WEBHOOK_ID}
     )
@@ -2788,6 +2787,40 @@ async def test_a_conflict_that_is_not_ours_to_resolve_is_retried(
         await _advance(hass, freezer, TEST_RETRY_DELAY + 1)
 
     assert auth.async_addwebhook.call_args_list == [call(LOCAL_WEBHOOK_URL)] * 2
+
+
+async def test_a_foreign_webhook_is_warned_about_once(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a webhook of someone else is reported once, without its URL."""
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_WEBHOOK_ID: TEST_WEBHOOK_ID}
+    )
+
+    with (
+        _patched_retry_delays(),
+        _webhook_mocks(hass) as auth,
+        patch(
+            "homeassistant.components.netatmo.webhook.webhook_generate_url",
+            return_value=LOCAL_WEBHOOK_URL,
+        ),
+    ):
+        auth.async_addwebhook.side_effect = pyatmo.ApiError(
+            "Conflict", status=409, code="WH009"
+        )
+        auth.async_list_webhooks.return_value = [FOREIGN_WEBHOOK_URL]
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await _advance(hass, freezer, TEST_RETRY_DELAY + 1)
+        await _advance(hass, freezer, TEST_RETRY_DELAY * 2 + 1)
+
+    assert auth.async_addwebhook.call_count == 3
+    assert caplog.text.count("Another webhook is registered") == 1
     assert FOREIGN_WEBHOOK_URL not in caplog.text
 
 
