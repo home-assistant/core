@@ -181,6 +181,7 @@ class _UbusHost:
             verify=data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
             timeout=REQUEST_TIMEOUT.total_seconds(),
         )
+        self._poll_deadline: datetime | None = None
         self.hostapd: list[str] = []
         self.leasefile: str | None = None
         self.mac2name: dict[str, str] | None = None
@@ -188,27 +189,60 @@ class _UbusHost:
         self.last_lease_read: datetime = datetime.min.replace(tzinfo=dt_util.UTC)
         self.signature = subentry_signature(subentry)
 
-    def poll(self) -> ClientView:
+    def _adjust_ubus_timeout_to_deadline(self) -> None:
+        """Set the ubus timeout to the time left before the poll's deadline.
+
+        A poll without a deadline leaves the timeout as configured, and
+        a passed deadline floors the timeout at 0.1 seconds, so a late
+        call fails fast instead of running a full request timeout.
+        """
+        if (deadline := self._poll_deadline) is None:
+            return
+        self.ubus.timeout = max((deadline - dt_util.utcnow()).total_seconds(), 0.1)
+
+    def poll(self, deadline: datetime | None = None) -> ClientView:
         """Query the router, re-authenticating once if the session expired.
 
         Returns the client view, each client stamped at the read of its
         interface.
+
+        Not reentrant or thread-safe since the session ID saved by
+        self.ubus.login() can racily be overwritten by two concurrent
+        poll() calls.
+
+        The deadline and its use exist solely to cope with a deficiency
+        inherent to running synchronous code in an asynchronous context
+        such as HA's executor, which makes a simple timeout insufficient
+        in the face of multiple chained calls to a router that may
+        respond slowly.  Plans are underway to change the client library
+        to work in an async context and with a proper deadline but, for
+        now, this (admittedly less than elegant) workaround must suffice.
         """
-        if self.ubus.session_id is None:
-            self._login()
+        saved_timeout: float | None = None
+        if deadline is not None:
+            saved_timeout = self.ubus.timeout
+            self._poll_deadline = deadline
         try:
-            return self._read_clients()
-        except PermissionError:
-            # The router dropped our session (e.g. after a reboot); log back in.
-            self._login()
-        try:
-            return self._read_clients()
-        except PermissionError as err:
-            raise UpdateFailed(f"Access denied by ubus at {self.host}") from err
+            if self.ubus.session_id is None:
+                self._login()
+            try:
+                return self._read_clients()
+            except PermissionError:
+                # The router dropped our session (e.g. after a reboot); log back in.
+                self._login()
+            try:
+                return self._read_clients()
+            except PermissionError as err:
+                raise UpdateFailed(f"Access denied by ubus at {self.host}") from err
+        finally:
+            if saved_timeout is not None:
+                self._poll_deadline = None
+                self.ubus.timeout = saved_timeout
 
     def _login(self) -> None:
         """Open a ubus session, raising UpdateFailed on failure."""
         try:
+            self._adjust_ubus_timeout_to_deadline()
             session_id = self.ubus.connect()
         except PermissionError as err:
             raise InvalidCredentialsError(
@@ -277,11 +311,13 @@ class _UbusHost:
         """
         try:
             if not self.hostapd:
+                self._adjust_ubus_timeout_to_deadline()
                 if not (hostapd := self.ubus.get_hostapd()):
                     raise UpdateFailed(f"No hostapd data from ubus at {self.host}")
                 self.hostapd = list(hostapd)
             clients: list[dict] = []
             for interface in self.hostapd:
+                self._adjust_ubus_timeout_to_deadline()
                 if result := self.ubus.get_hostapd_clients(interface):
                     observed_at = dt_util.utcnow()
                     # Keep per-interface records, even when a client
@@ -318,9 +354,11 @@ class _UbusHost:
         """Read the dnsmasq lease file. Returns None to retry if unavailable."""
         try:
             if self.leasefile is None:
+                self._adjust_ubus_timeout_to_deadline()
                 if not (result := self.ubus.get_uci_config("dhcp", "dnsmasq")):
                     return None
                 self.leasefile = next(iter(result["values"].values()))["leasefile"]
+            self._adjust_ubus_timeout_to_deadline()
             result = self.ubus.file_read(self.leasefile)
         except ConnectionError as err:
             raise UpdateFailed(
@@ -341,6 +379,7 @@ class _UbusHost:
     def _odhcpd_mac2name(self) -> dict[str, str] | None:
         """Read the odhcpd leases. Returns None to retry if unavailable."""
         try:
+            self._adjust_ubus_timeout_to_deadline()
             result = self.ubus.get_dhcp_method("ipv4leases")
         except ConnectionError as err:
             raise UpdateFailed(
@@ -578,15 +617,22 @@ class _PollQueue:
                 self._lame.append(outcome)
                 continue
 
-            def _settled_poll(host: _UbusHost) -> ClientView:
+            # Each poll budgets its blocking calls against its own
+            # deadline, two seconds inside the tick's, so a poll can
+            # settle before the tick's deadline even when it starts late.
+            deadline = dt_util.utcnow() + REQUEST_TIMEOUT - timedelta(seconds=2)
+
+            def _settled_poll(host: _UbusHost, deadline: datetime) -> ClientView:
                 """Fetch one router's client view, stamped per client.
 
                 The per-client timestamps are captured when each interface is read,
                 as a slow later interface must not stretch the earlier sightings.
                 """
-                return host.poll()
+                return host.poll(deadline)
 
-            poll = self._hass.async_add_executor_job(_settled_poll, outcome.host)
+            poll = self._hass.async_add_executor_job(
+                _settled_poll, outcome.host, deadline
+            )
 
             # A poll which goes lame is never awaited again, so a
             # cancelled tick would leave its failure unreported

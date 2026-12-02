@@ -15,6 +15,7 @@ from homeassistant.components.ubus.const import (
     HUB_TITLE,
     SUBENTRY_TYPE_ROUTER,
 )
+from homeassistant.components.ubus.coordinator import REQUEST_TIMEOUT
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -176,7 +177,9 @@ class HeldPolls:
     def _tracking_add_job(self, target: Any, *args: Any) -> Any:
         """Record the held host's poll future alongside the real job."""
         future = self._original_add_job(target, *args)
-        if len(args) == 1 and (hold := self._holds.get(getattr(args[0], "host", None))):
+        # A poll is submitted as (host, deadline); anything else is a
+        # foreign executor job.
+        if len(args) == 2 and (hold := self._holds.get(getattr(args[0], "host", None))):
             hold.poll_future = future
         return future
 
@@ -295,6 +298,9 @@ def mock_ubus() -> Generator[MagicMock]:
     ):
         instance = mock.return_value
         instance.session_id = None
+        # The autospec'd instance only offers the class's attributes, so
+        # mirror the real Ubus constructor, which stores the timeout.
+        instance.timeout = REQUEST_TIMEOUT.total_seconds()
 
         def _connect() -> str:
             instance.session_id = "session-id"

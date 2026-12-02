@@ -25,6 +25,7 @@ from homeassistant.components.ubus.const import (
 from homeassistant.components.ubus.coordinator import (
     REQUEST_TIMEOUT,
     UbusDataUpdateCoordinator,
+    _UbusHost,
 )
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.components.ubus.hub import hub_manager
@@ -53,6 +54,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -2122,6 +2124,137 @@ async def test_session_refreshed_after_permission_error(
         entity_registry, mock_config_entry.entry_id
     )
     assert {e.unique_id for e in entries} == {MAC_PHONE, MAC_LAPTOP}
+
+
+def _host_with_recording_client() -> tuple[
+    _UbusHost, MagicMock, list[tuple[str, float]], dict[str, MagicMock]
+]:
+    """Build a host whose ubus client records its timeout before each call."""
+    subentry = ConfigSubentry(
+        data=MappingProxyType(MOCK_CONFIG),
+        subentry_type=SUBENTRY_TYPE_ROUTER,
+        title=MOCK_HOST,
+        unique_id=MOCK_HOST,
+    )
+    host = _UbusHost(subentry)
+    client = MagicMock()
+    client.session_id = None
+    client.timeout = REQUEST_TIMEOUT.total_seconds()
+    client.connect.return_value = "session-id"
+    client.get_hostapd.return_value = {"hostapd.wlan0": {}}
+    client.get_hostapd_clients.return_value = {"clients": {}}
+    client.get_uci_config.return_value = {"values": {"cfg01": {"leasefile": "/leases"}}}
+    client.file_read.return_value = {"data": ""}
+    timeouts: list[tuple[str, float]] = []
+    callers = {
+        name: getattr(client, name)
+        for name in (
+            "connect",
+            "get_hostapd",
+            "get_hostapd_clients",
+            "get_uci_config",
+            "file_read",
+        )
+    }
+    for name, caller in callers.items():
+
+        def record(*args: Any, _name: str = name, _caller=caller, **kwargs: Any) -> Any:
+            timeouts.append((_name, client.timeout))
+            return _caller(*args, **kwargs)
+
+        setattr(client, name, record)
+    host.ubus = client
+    return host, client, timeouts, callers
+
+
+def test_poll_deadline_shrinks_timeout_before_each_call(
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test each blocking call sees the time left before the poll's deadline."""
+    host, client, timeouts, _ = _host_with_recording_client()
+    horizon = REQUEST_TIMEOUT - timedelta(seconds=2)
+
+    host.poll(dt_util.utcnow() + horizon)
+
+    assert [name for name, _ in timeouts] == [
+        "connect",
+        "get_hostapd",
+        "get_hostapd_clients",
+        "get_uci_config",
+        "file_read",
+    ]
+    # The frozen clock leaves the full horizon before every call.
+    assert all(timeout == horizon.total_seconds() for _, timeout in timeouts), timeouts
+    # The poll ends with the client's timeout as configured.
+    assert client.timeout == REQUEST_TIMEOUT.total_seconds()
+
+
+def test_poll_deadline_floors_timeout_at_minimum(
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a passed poll deadline floors the ubus timeout at 0.1 seconds."""
+    host, client, _, _ = _host_with_recording_client()
+    host._poll_deadline = dt_util.utcnow() + timedelta(seconds=2)
+
+    host._adjust_ubus_timeout_to_deadline()
+    assert client.timeout == 2.0
+    freezer.tick(timedelta(seconds=2))
+    host._adjust_ubus_timeout_to_deadline()
+    assert client.timeout == 0.1
+
+
+def test_poll_without_deadline_keeps_configured_timeout(
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a poll without a deadline never touches the ubus timeout."""
+    host, client, timeouts, _ = _host_with_recording_client()
+
+    host.poll()
+
+    assert all(timeout == REQUEST_TIMEOUT.total_seconds() for _, timeout in timeouts), (
+        timeouts
+    )
+    assert client.timeout == REQUEST_TIMEOUT.total_seconds()
+
+
+def test_poll_deadline_restores_timeout_when_poll_fails(
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed poll leaves the ubus client's timeout as configured."""
+    host, client, _, callers = _host_with_recording_client()
+    callers["connect"].side_effect = ConnectionError("down")
+
+    with pytest.raises(UpdateFailed):
+        host.poll(dt_util.utcnow() + REQUEST_TIMEOUT)
+
+    assert client.timeout == REQUEST_TIMEOUT.total_seconds()
+    assert host._poll_deadline is None
+
+
+async def test_poll_deadline_is_inside_tick_deadline(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a tick hands each poll a deadline two seconds inside its own."""
+    _mock, _ubus = mock_ubus_by_host
+    submitted: list[datetime] = []
+    original_add_job = hass.async_add_executor_job
+
+    def capture_add_job(target: Any, *args: Any) -> Any:
+        if args and isinstance(args[0], _UbusHost):
+            submitted.append(args[1])
+        return original_add_job(target, *args)
+
+    hass.async_add_executor_job = capture_add_job
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.async_add_executor_job = original_add_job
+
+    assert submitted, "the tick did not submit a poll"
+    assert submitted[0] - dt_util.utcnow() == REQUEST_TIMEOUT - timedelta(seconds=2)
 
 
 async def test_unload_entry(
