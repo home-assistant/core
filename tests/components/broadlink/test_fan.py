@@ -306,6 +306,24 @@ async def test_lifaair_fan_set_percentage(
     assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == percentage
 
 
+async def test_lifaair_fan_minimum_manual_speed(hass: HomeAssistant) -> None:
+    """Test a positive minimum manual speed is reported as on."""
+    device = get_device("Nursery")
+    mock_api = device.get_mock_api()
+    mock_api.get_state.return_value = {
+        "fan_mode": blk.lifaair.FanMode.MANUAL,
+        "fan_speed": 1,
+        "purifier_online": True,
+    }
+
+    await device.setup_entry(hass, mock_api=mock_api)
+
+    fan_state = hass.states.get(FAN_ENTITY_ID)
+    assert fan_state is not None
+    assert fan_state.state == STATE_ON
+    assert fan_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 1
+
+
 async def test_lifaair_fan_preset_from_manual(hass: HomeAssistant) -> None:
     """Test setting a preset from manual speed does not turn the fan on first."""
     device = get_device("Nursery")
