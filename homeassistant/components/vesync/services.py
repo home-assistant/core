@@ -1,6 +1,7 @@
 """Support for VeSync Services."""
 
 from enum import StrEnum
+from typing import Any
 
 from pyvesync.base_devices import VeSyncBaseDevice
 from pyvesync.utils.errors import VeSyncError
@@ -45,7 +46,7 @@ async def async_new_device_discovery(call: ServiceCall) -> None:
         )
     manager = config_entry.runtime_data.manager
     known_devices = list(manager.devices)
-    new_devices: list[VeSyncBaseDevice] = []
+    new_devices: list[VeSyncBaseDevice[Any]] = []
     try:
         await manager.get_devices()
         new_devices = [
