@@ -1,7 +1,7 @@
 """Common fixtures and objects for the LG webOS TV integration tests."""
 
 from collections.abc import Generator
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiowebostv import WebOsTvInfo, WebOsTvState
 import pytest
