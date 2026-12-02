@@ -251,13 +251,16 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         with _translate_update_errors():
             nodes, node_resources, failed = await self._fetch_all_nodes()
 
-        _log_failed_nodes("resources", self.failed_nodes, failed, set(node_resources))
+        fetched = {
+            node.node for node in nodes if node.status == OperationalStatus.ONLINE
+        } - failed.keys()
+        _log_failed_nodes("resources", self.failed_nodes, failed, fetched)
         self.failed_nodes = set(failed)
         previous_data = self.data or {}
         data: dict[str, ProxmoxNodeData] = {}
         for node in nodes:
             if (resources := node_resources.get(node.node)) is None:
-                # Keep the last known resources, so their devices are not removed
+                # Keep the last known guests, so they are not added again on recovery
                 previous = previous_data.get(node.node)
                 data[node.node] = (
                     replace(previous, node=node)
@@ -443,6 +446,9 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     @callback
     def _async_remove_stale_devices(self, data: dict[str, ProxmoxNodeData]) -> None:
         """Remove devices for nodes/VMs/containers/storages no longer present."""
+        if self.failed_nodes:
+            # A failed node lists nothing, which would remove all its devices
+            return
         valid_identifiers: set[str] = set()
         for node_data in data.values():
             valid_identifiers.add(
