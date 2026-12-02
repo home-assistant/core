@@ -132,11 +132,11 @@
     "cannot_connect": {
       "message": "Error communicating with the 1-Wire server at {host}:{port}"
     },
-    "write_failed": {
-      "message": "Error writing to {device_file}"
-    },
     "no_loaded_entries": {
       "message": "No loaded 1-Wire integration entry found"
+    },
+    "write_failed": {
+      "message": "Error writing to {device_file}"
     }
   },
   "options": {
@@ -173,26 +173,26 @@
   },
   "services": {
     "poll_simultaneous": {
-      "name": "Poll temperature sensors simultaneously",
       "description": "Triggers a simultaneous temperature conversion on the 1-Wire bus and updates eligible temperature sensors.",
       "fields": {
         "config_entry_id": {
-          "name": "1-Wire hub",
-          "description": "Optional config entry ID of the 1-Wire integration to poll."
-        },
-        "entity_id": {
-          "name": "Entities",
-          "description": "Optional subset of 1-Wire temperature sensor entities to update."
+          "description": "Optional config entry ID of the 1-Wire integration to poll.",
+          "name": "1-Wire hub"
         },
         "conversion_wait": {
-          "name": "Conversion wait time",
-          "description": "Override the delay after triggering a simultaneous temperature conversion."
+          "description": "Override the delay after triggering a simultaneous temperature conversion.",
+          "name": "Conversion wait time"
+        },
+        "entity_id": {
+          "description": "Optional subset of 1-Wire temperature sensor entities to update.",
+          "name": "Entities"
         },
         "include_parasitic": {
-          "name": "Include parasitic sensors",
-          "description": "Also poll parasitically powered sensors and coupler-branch sensors sequentially."
+          "description": "Also poll parasitically powered sensors and coupler-branch sensors sequentially.",
+          "name": "Include parasitic sensors"
         }
-      }
+      },
+      "name": "Poll temperature sensors simultaneously"
     }
   }
 }
