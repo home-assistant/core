@@ -11,6 +11,7 @@ from geocachingapi.models import GeocachingSettings
 import probatio
 
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     ConfigEntryState,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -71,18 +72,23 @@ class GeocachingFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
             token=data["token"]["access_token"],
             session=async_get_clientsession(self.hass),
         )
-        status = await api.update()
+        try:
+            status = await api.update()
+        except GeocachingApiError:
+            return self.async_abort(reason="cannot_connect")
         if not status.user.username:
             return self.async_abort(reason="oauth_error")
 
-        if existing_entry := await self.async_set_unique_id(
-            status.user.username.lower()
-        ):
+        await self.async_set_unique_id(status.user.username.lower())
+        if self.source == SOURCE_REAUTH:
+            self._abort_if_unique_id_mismatch(reason="wrong_account")
+            entry = self._get_reauth_entry()
             result = self.async_update_and_abort(
-                existing_entry, data=data, reason="reauth_successful"
+                entry, data=data, reason="reauth_successful"
             )
-            self.hass.config_entries.async_schedule_reload(existing_entry.entry_id)
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
             return result
+        self._abort_if_unique_id_configured()
         return self.async_create_entry(title=status.user.username, data=data)
 
 
