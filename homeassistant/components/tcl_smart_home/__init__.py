@@ -1,14 +1,16 @@
 """The TCL Smart Home integration."""
 
-from __future__ import annotations
-
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import aiohttp_client, config_validation as cv
+from homeassistant.helpers import aiohttp_client
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
-
-from tcl_iot_cloud import TCLAuthError, TCLConnectionError, create_api, get_country_route
+from tcl_iot_cloud import (
+    TCLAuthError,
+    TCLConnectionError,
+    create_api,
+    get_country_route,
+)
 
 from .const import (
     CONF_ACCESS_TOKEN,
@@ -20,14 +22,12 @@ from .const import (
     NAME,
     PLATFORMS,
 )
-from .coordinator import TCLCoordinator
+from .coordinator import TCLConfigEntry, TCLCoordinator
 from .credentials import application_secret
 from .qr_frontend import async_setup_qr_frontend
 from .registry import apply_capability_policy
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-
-type TCLConfigEntry = ConfigEntry[TCLCoordinator]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

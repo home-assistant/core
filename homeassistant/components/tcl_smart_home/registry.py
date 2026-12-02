@@ -1,4 +1,4 @@
-from __future__ import annotations
+"""Entity and device registry helpers for TCL Smart Home."""
 
 from collections.abc import Iterable
 
@@ -6,6 +6,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+
+from homeassistant.components import persistent_notification
 
 from .capabilities import capability, has_climate, platform_for
 from .const import DOMAIN
@@ -26,8 +28,8 @@ def apply_capability_policy(hass, entry, coordinator) -> None:
         known_prefixes.append(f"{device.device_id}_")
         before = len(allowed)
         if has_climate(device.device, device.model):
-            allowed.add(("climate", f"{device.device_id}_climate"))
-            enabled_primary.add(("climate", f"{device.device_id}_climate"))
+            allowed.add(("climate", device.device_id))
+            enabled_primary.add(("climate", device.device_id))
         for prop in device.model.get("properties", []):
             rule = capability(device.device, device.model, prop)
             platform = platform_for(device.device, device.model, prop)
@@ -48,8 +50,6 @@ def apply_capability_policy(hass, entry, coordinator) -> None:
         if len(allowed) == before:
             unsupported_count += 1
     if unsupported_count:
-        from homeassistant.components import persistent_notification
-
         persistent_notification.async_create(
             hass,
             (
@@ -80,8 +80,6 @@ def apply_capability_policy(hass, entry, coordinator) -> None:
             )
             count += 1
     if count:
-        from homeassistant.components import persistent_notification
-
         chinese = entry.data.get("country_code", "CN") == "CN"
         persistent_notification.async_create(
             hass,

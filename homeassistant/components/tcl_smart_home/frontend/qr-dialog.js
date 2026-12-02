@@ -37,8 +37,9 @@ const rendered = new WeakMap();
 function decorate(menu) {
   const root = menu.shadowRoot;
   if (!root) return;
-  const isTclQr = menu.step?.handler === "tcl_smart_home"
-    && menu.step.step_id?.startsWith("authorize");
+  const isTclQr =
+    menu.step?.handler === "tcl_smart_home" &&
+    menu.step.step_id?.startsWith("authorize");
   if (!isTclQr) {
     rendered.delete(menu);
     menu.removeAttribute("data-tcl-qr");
@@ -53,16 +54,23 @@ function decorate(menu) {
   if (typeof markdown?.content !== "string") return;
   const qrUrl = menu.step.description_placeholders?.qr_url;
   const content = markdown.content;
-  const signature = JSON.stringify([menu.step.step_id, qrUrl, content,
-    items.map(item => [item.step, item.querySelector("span")?.textContent])]);
-  if (rendered.get(menu) === signature && root.querySelector(".tcl-qr-card")) return;
+  const signature = JSON.stringify([
+    menu.step.step_id,
+    qrUrl,
+    content,
+    items.map((item) => [item.step, item.querySelector("span")?.textContent]),
+  ]);
+  if (rendered.get(menu) === signature && root.querySelector(".tcl-qr-card"))
+    return;
   const imageStart = content.indexOf("![");
   const imageEnd = qrUrl ? content.indexOf(`](${qrUrl})`, imageStart) : -1;
   const hasImage = imageStart >= 0 && imageEnd >= 0;
   const card = document.createElement("div");
   card.className = "tcl-qr-card";
   const instructions = document.createElement("ha-markdown");
-  instructions.content = hasImage ? content.slice(0, imageStart).trim() : content;
+  instructions.content = hasImage
+    ? content.slice(0, imageStart).trim()
+    : content;
   instructions.breaks = true;
   card.append(instructions);
   if (hasImage) {
@@ -82,13 +90,16 @@ function decorate(menu) {
   const actions = document.createElement("div");
   actions.className = "tcl-qr-actions";
   for (const action of ["refresh_qr", "check_authorization"]) {
-    const nativeItem = items.find(item => item.step === action);
+    const nativeItem = items.find((item) => item.step === action);
     if (!nativeItem) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "tcl-qr-button" + (action === "check_authorization" ? " tcl-qr-confirm" : "");
+    button.className =
+      "tcl-qr-button" +
+      (action === "check_authorization" ? " tcl-qr-confirm" : "");
     button.dataset.action = action;
-    button.textContent = nativeItem.querySelector("span")?.textContent?.trim() || "";
+    button.textContent =
+      nativeItem.querySelector("span")?.textContent?.trim() || "";
     // Delegate to HA's existing click handler, preserving loading/error behavior.
     button.addEventListener("click", () => nativeItem.click());
     actions.append(button);
@@ -118,7 +129,10 @@ let scheduled = false;
 function scheduleScan() {
   if (scheduled) return;
   scheduled = true;
-  requestAnimationFrame(() => { scheduled = false; scan(); });
+  requestAnimationFrame(() => {
+    scheduled = false;
+    scan();
+  });
 }
 function scan() {
   const active = new Set();
@@ -132,8 +146,12 @@ function scan() {
         observers.get(menuRoot)?.disconnect();
         decorate(element);
       }
-      if (element.shadowRoot && (element.localName === "home-assistant"
-          || element.localName.includes("dialog") || element.localName.includes("flow"))) {
+      if (
+        element.shadowRoot &&
+        (element.localName === "home-assistant" ||
+          element.localName.includes("dialog") ||
+          element.localName.includes("flow"))
+      ) {
         visit(element.shadowRoot);
       }
     }
@@ -141,11 +159,17 @@ function scan() {
   for (const observer of observers.values()) observer.disconnect();
   visit(document);
   for (const [root, observer] of observers) {
-    if (!active.has(root)) { observer.disconnect(); observers.delete(root); }
+    if (!active.has(root)) {
+      observer.disconnect();
+      observers.delete(root);
+    }
   }
   for (const root of active) {
-    if (!observers.has(root)) observers.set(root, new MutationObserver(scheduleScan));
-    observers.get(root).observe(root, {childList: true, subtree: true, characterData: true});
+    if (!observers.has(root))
+      observers.set(root, new MutationObserver(scheduleScan));
+    observers
+      .get(root)
+      .observe(root, { childList: true, subtree: true, characterData: true });
   }
 }
 customElements.whenDefined("step-flow-menu").then(scheduleScan);

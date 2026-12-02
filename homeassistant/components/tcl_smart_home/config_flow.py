@@ -1,15 +1,11 @@
 """Config flow for TCL Smart Home."""
 
-from __future__ import annotations
-
 import time
 from typing import Any, override
 
 import probatio
-
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers import aiohttp_client
-
 from tcl_iot_cloud import (
     TCLApiError,
     TCLAuthError,

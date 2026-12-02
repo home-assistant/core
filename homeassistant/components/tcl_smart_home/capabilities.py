@@ -4,14 +4,12 @@ Only reviewed product/schema pairs can write. Unrecognised properties never
 become controls merely because the cloud marks them writable.
 """
 
-from __future__ import annotations
-
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from collections.abc import Mapping
 from typing import Any
 
 from tcl_iot_cloud.model import (
@@ -28,6 +26,8 @@ from tcl_iot_cloud.model import (
 
 @dataclass(frozen=True)
 class Capability:
+    """One reviewed control or sensor rule."""
+
     tier: str = "blocked"
     writable: bool = False
     composite: str | None = None
@@ -36,6 +36,7 @@ class Capability:
 
     @property
     def enabled(self) -> bool:
+        """Return True when this control is a primary entity."""
         return self.tier == "primary"
 
 
@@ -71,6 +72,7 @@ def schema_signature(prop: dict) -> dict:
 
 
 def capability(device: dict, model: dict, prop: dict) -> Capability:
+    """Return the capability rule for one TSL property."""
     product = str(device.get("productKey") or model.get("productKey") or "")
     profile = PROFILES.get(product, {})
     rule = profile.get("properties", {}).get(property_identifier(prop))
@@ -117,6 +119,7 @@ def capability(device: dict, model: dict, prop: dict) -> Capability:
 
 
 def platform_for(device: dict, model: dict, prop: dict) -> str | None:
+    """Return the HA platform name for a TSL property."""
     rule = capability(device, model, prop)
     if rule.tier == "blocked" or rule.composite:
         return None
@@ -136,6 +139,7 @@ def platform_for(device: dict, model: dict, prop: dict) -> str | None:
 
 
 def climate_property(device: dict, model: dict, role: str) -> dict | None:
+    """Return a reviewed climate property definition, if present."""
     for prop in model.get("properties", []):
         if capability(device, model, prop).composite == role:
             return prop
@@ -143,6 +147,7 @@ def climate_property(device: dict, model: dict, role: str) -> dict | None:
 
 
 def has_climate(device: dict, model: dict) -> bool:
+    """Return True when climate controls are reviewed for the device."""
     return all(
         climate_property(device, model, role) for role in ("power", "mode", "target")
     )

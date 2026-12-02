@@ -1,7 +1,5 @@
 """Climate platform for TCL Smart Home."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Any, cast, override
 
@@ -10,12 +8,10 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-
 from tcl_iot_cloud.model import (
     as_bool,
     enum_display_options,
@@ -28,7 +24,7 @@ from tcl_iot_cloud.model import (
 )
 
 from .capabilities import climate_property, has_climate
-from .coordinator import TCLCoordinator, TCLDeviceData
+from .coordinator import TCLConfigEntry, TCLCoordinator, TCLDeviceData
 from .entity import TCLDeviceEntity
 
 PARALLEL_UPDATES = 1
@@ -36,7 +32,7 @@ PARALLEL_UPDATES = 1
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry[TCLCoordinator],
+    entry: TCLConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up TCL climate entities."""
@@ -57,9 +53,7 @@ class TCLClimate(TCLDeviceEntity, ClimateEntity):
     _attr_max_temp = 32.0
     _attr_target_temperature_step = 1.0
 
-    def __init__(
-        self, coordinator: TCLCoordinator, device_data: TCLDeviceData
-    ) -> None:
+    def __init__(self, coordinator: TCLCoordinator, device_data: TCLDeviceData) -> None:
         """Initialize a climate entity for one TCL device."""
         super().__init__(coordinator, device_data)
         self._attr_name = (

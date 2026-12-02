@@ -1,14 +1,11 @@
 """Base entities for TCL Smart Home."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Any, override
 
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-
 from tcl_iot_cloud.model import (
     device_is_available,
     model_properties,
@@ -72,9 +69,7 @@ class TCLDeviceEntity(CoordinatorEntity[TCLCoordinator]):
             return False
         if not self.device_data.status_ok:
             return False
-        return device_is_available(
-            self.device, profile_kind(self.device), self.status
-        )
+        return device_is_available(self.device, profile_kind(self.device), self.status)
 
     @property
     @override

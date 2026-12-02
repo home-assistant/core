@@ -1861,10 +1861,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -1945,10 +1942,7 @@
           "zh-Hans": "烘干运行状态",
           "en": "Drying run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -11339,10 +11333,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -11626,10 +11617,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -11860,10 +11848,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -12188,10 +12173,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -12464,10 +12446,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -12750,10 +12729,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -13036,10 +13012,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -13271,10 +13244,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -13553,10 +13523,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -13883,10 +13850,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -14164,10 +14128,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -14445,10 +14406,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -14723,10 +14681,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -15001,10 +14956,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -15283,10 +15235,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -15564,10 +15513,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -15842,10 +15788,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -16123,10 +16066,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -16409,10 +16349,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -16697,10 +16634,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -16981,10 +16915,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -17266,10 +17197,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -17554,10 +17482,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -17842,10 +17767,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -18130,10 +18052,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -18418,10 +18337,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -18706,10 +18622,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -18994,10 +18907,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",
@@ -19278,10 +19188,7 @@
           "zh-Hans": "洗涤运行状态",
           "en": "Wash run status"
         },
-        "allowed_values": [
-          "1",
-          "2"
-        ],
+        "allowed_values": ["1", "2"],
         "actions": [
           {
             "id": "start",

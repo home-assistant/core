@@ -1,11 +1,11 @@
-from __future__ import annotations
+"""Data update coordinator for TCL Smart Home."""
 
 import asyncio
 import logging
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, override
 
 from homeassistant.config_entries import ConfigEntry
@@ -13,8 +13,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.dt import utcnow
-
 from tcl_iot_cloud import TCLApi, TCLApiError, TCLAuthError
+from tcl_iot_cloud.model import (
+    coerce_control_value,
+    is_door_lock,
+    lock_needs_keepalive_lookup,
+    merge_lock_online,
+    model_fingerprint,
+    model_properties,
+    property_identifier,
+)
+
 from .capabilities import profile_kind, validate_write
 from .const import (
     CONF_ACCESS_TOKEN,
@@ -25,18 +34,12 @@ from .const import (
     LOCK_TYPE_REFRESH_INTERVAL_SECONDS,
     MODEL_REFRESH_INTERVAL_SECONDS,
 )
-from tcl_iot_cloud.model import (
-    coerce_control_value,
-    is_door_lock,
-    lock_needs_keepalive_lookup,
-    merge_lock_online,
-    model_fingerprint,
-    model_properties,
-    property_identifier,
-)
 from .registry import remove_stale_devices
 
 _LOGGER = logging.getLogger(__name__)
+
+
+type TCLConfigEntry = ConfigEntry["TCLCoordinator"]
 
 
 @dataclass
@@ -54,10 +57,12 @@ class TCLDeviceData:
 
     @property
     def device_id(self) -> str:
+        """Return the TCL device id."""
         return str(self.device.get("deviceId") or self.device.get("id") or "")
 
     @property
     def product_key(self) -> str:
+        """Return the product key if present."""
         return str(self.device.get("productKey") or "")
 
 
@@ -67,9 +72,10 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
     def __init__(
         self,
         hass: HomeAssistant,
-        entry: ConfigEntry,
+        entry: TCLConfigEntry,
         api: TCLApi,
     ) -> None:
+        """Initialize the coordinator."""
         self.entry = entry
         self.api = api
         self._model_cache: dict[str, dict[str, Any]] = {}
@@ -115,7 +121,9 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
                 previous = self._device_cache.get(device_id)
                 if product_key and product_key in lock_types:
                     device["lockType"] = lock_types[product_key]
-                elif previous is not None and previous.device.get("lockType") is not None:
+                elif (
+                    previous is not None and previous.device.get("lockType") is not None
+                ):
                     device["lockType"] = previous.device["lockType"]
                 if (
                     device_id
@@ -168,7 +176,7 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
                 *(load_device(device) for device in devices),
                 return_exceptions=True,
             )
-            for device, item in zip(devices, loaded):
+            for device, item in zip(devices, loaded, strict=True):
                 if isinstance(item, TCLAuthError):
                     raise item
                 if isinstance(item, Exception):
@@ -221,11 +229,12 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
             self._known_device_ids = current_device_ids
             self._known_model_hashes = current_model_hashes
             await self._async_persist_tokens()
-            return result
         except TCLAuthError as err:
             raise ConfigEntryAuthFailed("TCL authorization expired") from err
         except TCLApiError:
             raise UpdateFailed("TCL update failed") from None
+        else:
+            return result
 
     async def _async_get_lock_types(
         self, lock_devices: list[Mapping[str, Any]]
@@ -385,9 +394,11 @@ class TCLCoordinator(DataUpdateCoordinator[dict[str, TCLDeviceData]]):
 
     @property
     def devices(self) -> dict[str, TCLDeviceData]:
+        """Return the latest device map."""
         return self.data or {}
 
     def get_device(self, device_id: str) -> TCLDeviceData | None:
+        """Return one device payload if present."""
         return self.devices.get(device_id)
 
     async def async_set_property(
