@@ -18,7 +18,11 @@ from aiowaviot_home import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, LOGGER, UPDATE_INTERVAL
 
@@ -74,8 +78,11 @@ class WaviotCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from err
-        except (WaviotApiError, aiohttp.ClientError, TimeoutError) as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from err
+        except WaviotApiError as err:
             raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="cannot_connect",
+                translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
