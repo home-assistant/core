@@ -145,6 +145,18 @@ class FritzboxThermostat(FritzBoxDeviceEntity, ClimateEntity):
         else:
             return
 
+    async def async_set_window_open(self, duration: int) -> None:
+        """Trigger window-open detection (window becomes open)."""
+        await self.hass.async_add_executor_job(
+            self.data.set_window_open, duration, True
+        )
+        await self.coordinator.async_refresh()
+
+    async def async_set_window_close(self) -> None:
+        """Cancel window-open detection (window becomes closed)."""
+        await self.hass.async_add_executor_job(self.data.set_window_open, 0, True)
+        await self.coordinator.async_refresh()
+
     @property
     @override
     def hvac_mode(self) -> HVACMode:

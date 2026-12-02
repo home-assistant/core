@@ -1,20 +1,15 @@
 set_window_close:
-  fields:
-    entity_id:
-      required: true
-      selector:
-        entity:
-          integration: fritzbox
-          domain: climate
+  target:
+    entity:
+      integration: fritzbox
+      domain: climate
 
 set_window_open:
+  target:
+    entity:
+      integration: fritzbox
+      domain: climate
   fields:
-    entity_id:
-      required: true
-      selector:
-        entity:
-          integration: fritzbox
-          domain: climate
     duration:
       default: 600
       required: true
