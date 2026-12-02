@@ -47,13 +47,10 @@ from homeassistant.components.climate import (
     ATTR_TARGET_TEMP_LOW,
 )
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
+    FanEntityCapabilityAttribute,
+    FanEntityStateAttribute,
 )
 from homeassistant.components.humidifier import ATTR_AVAILABLE_MODES
 from homeassistant.components.lock import LockState
@@ -2206,8 +2203,12 @@ async def climate_fixture(
         ATTR_TARGET_TEMP_HIGH: 24,
         ATTR_HVAC_ACTION: climate.HVACAction.COOLING,
         ATTR_HVAC_MODES: ["off", "heat", "cool", "heat_cool"],
-        ATTR_PRESET_MODE: "away",
-        ATTR_PRESET_MODES: ["away", "home", "sleep"],
+        climate.ClimateEntityStateAttribute.PRESET_MODE: "away",
+        climate.ClimateEntityCapabilityAttribute.PRESET_MODES: [
+            "away",
+            "home",
+            "sleep",
+        ],
         ATTR_FAN_MODE: "auto",
         ATTR_FAN_MODES: ["auto", "on"],
         climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
@@ -2721,11 +2722,11 @@ async def fan_fixture(
         original_name="Fan 1",
     )
     fan_1_attributes = {
-        ATTR_DIRECTION: DIRECTION_FORWARD,
-        ATTR_OSCILLATING: True,
-        ATTR_PERCENTAGE: 33,
-        ATTR_PRESET_MODE: "LO",
-        ATTR_PRESET_MODES: ["LO", "OFF", "HI"],
+        FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+        FanEntityStateAttribute.OSCILLATING: True,
+        FanEntityStateAttribute.PERCENTAGE: 33,
+        FanEntityStateAttribute.PRESET_MODE: "LO",
+        FanEntityCapabilityAttribute.PRESET_MODES: ["LO", "OFF", "HI"],
     }
     set_state_with_entry(hass, fan_1, STATE_ON, fan_1_attributes)
     data["fan_1"] = fan_1
@@ -2738,7 +2739,7 @@ async def fan_fixture(
         suggested_object_id="fan_2",
         original_name="Reverse Fan",
     )
-    fan_2_attributes = {ATTR_DIRECTION: DIRECTION_REVERSE}
+    fan_2_attributes = {FanEntityStateAttribute.DIRECTION: DIRECTION_REVERSE}
     set_state_with_entry(hass, fan_2, STATE_ON, fan_2_attributes)
     data["fan_2"] = fan_2
     data["fan_2_attributes"] = fan_2_attributes
