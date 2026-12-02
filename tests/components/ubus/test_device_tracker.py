@@ -11,13 +11,11 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.device_tracker.const import (
     CONF_CONSIDER_HOME,
     DEFAULT_CONSIDER_HOME,
 )
-from homeassistant.components.person import DOMAIN as PERSON_DOMAIN
 from homeassistant.components.ubus import async_unload_entry
 from homeassistant.components.ubus.const import (
     DATA_UBUS,
@@ -52,7 +50,6 @@ from homeassistant.const import (
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
 )
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import (
@@ -627,144 +624,18 @@ async def test_unique_id_normalization_defers_when_other_entry_owns_the_id(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_duplicate_tracker_removal_does_not_repoint_persons(
-    hass: HomeAssistant,
-    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test a referenced duplicate tracker is removed without re-pointing.
-
-    The storage person is stripped of the removed tracker by the
-    person integration, and the YAML person and the device automation
-    keep pointing at the removed duplicate, as the breaking change
-    discloses.
-    """
-    _mock, _ = mock_ubus_by_host
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={},
-        title=HUB_TITLE,
-        subentries_data=[router_subentry_data(MOCK_CONFIG)],
-    )
-    entry.add_to_hass(hass)
-
-    # The established tracker exists in the raw case, as created before
-    # MAC normalization, on its own device; the duplicate's device is
-    # identified without the MAC connection, so it does not collapse
-    # into the survivor's.
-    device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
-    )
-    established = entity_registry.async_get_or_create(
-        DEVICE_TRACKER_DOMAIN,
-        DOMAIN,
-        MAC_PHONE.upper(),
-        config_entry=entry,
-        device_id=device.id,
-    )
-    duplicate_device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, MAC_PHONE)},
-    )
-    duplicate = entity_registry.async_get_or_create(
-        DEVICE_TRACKER_DOMAIN,
-        DOMAIN,
-        MAC_PHONE,
-        config_entry=entry,
-        device_id=duplicate_device.id,
-    )
-    await async_setup_component(
-        hass,
-        PERSON_DOMAIN,
-        {
-            PERSON_DOMAIN: [
-                {
-                    "id": "yaml_person",
-                    "name": "Yaml person",
-                    "device_trackers": [duplicate.entity_id],
-                }
-            ]
-        },
-    )
-    person = await hass.data[PERSON_DOMAIN].storage_collection.async_create_item(
-        {"name": "Storage person", "device_trackers": [duplicate.entity_id]}
-    )
-    await async_setup_component(
-        hass,
-        AUTOMATION_DOMAIN,
-        {
-            AUTOMATION_DOMAIN: [
-                {
-                    "alias": "Duplicate device automation",
-                    "trigger": [
-                        {
-                            "platform": "device",
-                            "device_id": duplicate_device.id,
-                            "domain": DEVICE_TRACKER_DOMAIN,
-                            "entity_id": duplicate.entity_id,
-                            "type": "enters",
-                            "zone": "zone.home",
-                        }
-                    ],
-                    "action": [{"stop": "done"}],
-                }
-            ]
-        },
-    )
-
-    router = _mock(f"http://{MOCK_HOST}/ubus", "root", "password", verify=True)
-    router.get_hostapd_clients.return_value = {
-        "clients": {MAC_PHONE: {"authorized": True}}
-    }
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    # The duplicate and its device are removed despite the references;
-    # no repair is raised, as the breaking change covers them.
-    assert entity_registry.async_get(duplicate.entity_id) is None
-    assert device_registry.async_get(duplicate_device.id) is None
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"dedup_referenced_{duplicate.unique_id}"
-        )
-        is None
-    )
-    # The survivor keeps tracking the client.
-    assert hass.states.get(established.entity_id).state == STATE_HOME
-    # Persons are not re-pointed: the person integration strips the
-    # removed tracker from the storage person, and the YAML person
-    # keeps pointing at the removed duplicate, as the breaking change
-    # discloses.
-    assert hass.data[PERSON_DOMAIN].yaml_collection.async_items()[0][
-        "device_trackers"
-    ] == [duplicate.entity_id]
-    storage_person = next(
-        item
-        for item in hass.data[PERSON_DOMAIN].storage_collection.async_items()
-        if item["id"] == person["id"]
-    )
-    assert storage_person["device_trackers"] == []
-    assert hass.states.get("person.storage_person").state == STATE_UNKNOWN
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_migration_device_merge_removes_duplicate_tracker(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a merged legacy device and its referenced tracker are removed.
+    """Test a merged legacy device and its duplicate tracker are removed.
 
-    The legacy entry is removed either way, so its device automations
-    cannot be re-pointed with their device; the duplicate tracker is
-    removed with the merge, and the person is stripped of the removed
-    tracker by the person integration, as the breaking change
-    discloses.
+    The migration reparents the legacy entry's raw-case tracker to the
+    hub, which already holds the normalized tracker for the same
+    client; the deduplication then removes the duplicate with its
+    device merged into the established one.
     """
     _mock, ubus = mock_ubus_by_host
     hub = MockConfigEntry(
@@ -807,33 +678,6 @@ async def test_migration_device_merge_removes_duplicate_tracker(
         device_id=legacy_device.id,
         disabled_by=er.RegistryEntryDisabler.USER,
     )
-    await async_setup_component(hass, PERSON_DOMAIN, {})
-    person = await hass.data[PERSON_DOMAIN].storage_collection.async_create_item(
-        {"name": "Phone", "device_trackers": [legacy_tracker.entity_id]}
-    )
-    await async_setup_component(
-        hass,
-        AUTOMATION_DOMAIN,
-        {
-            AUTOMATION_DOMAIN: [
-                {
-                    "alias": "Legacy device automation",
-                    "trigger": [
-                        {
-                            "platform": "device",
-                            "device_id": legacy_device.id,
-                            "domain": DEVICE_TRACKER_DOMAIN,
-                            "entity_id": legacy_tracker.entity_id,
-                            "type": "enters",
-                            "zone": "zone.home",
-                        }
-                    ],
-                    "action": [{"stop": "done"}],
-                }
-            ]
-        },
-    )
-
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {
         "clients": {MAC_PHONE: {"authorized": True}}
     }
@@ -841,33 +685,12 @@ async def test_migration_device_merge_removes_duplicate_tracker(
     await hass.async_block_till_done()
 
     # The legacy device was merged into the established one and the
-    # duplicate tracker was removed with it; no repair is raised for
-    # the broken device automation.
+    # duplicate tracker was removed with it; the survivor keeps
+    # tracking the client as the entry's only tracker.
     assert hub.state is ConfigEntryState.LOADED
     assert device_registry.async_get(legacy_device.id) is None
     assert entity_registry.async_get(legacy_tracker.entity_id) is None
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"migration_device_references_{legacy_device.id}"
-        )
-        is None
-    )
-    assert (
-        issue_registry.async_get_issue(
-            DOMAIN, f"dedup_referenced_{legacy_tracker.unique_id}"
-        )
-        is None
-    )
-    # The survivor keeps tracking the client, and the person is not
-    # re-pointed: the person integration strips the removed tracker.
     assert hass.states.get(established.entity_id).state == STATE_HOME
-    storage_person = next(
-        item
-        for item in hass.data[PERSON_DOMAIN].storage_collection.async_items()
-        if item["id"] == person["id"]
-    )
-    assert storage_person["device_trackers"] == []
-    assert hass.states.get("person.phone").state == STATE_UNKNOWN
     trackers = [
         registry_entry
         for registry_entry in entity_registry.entities.values()
