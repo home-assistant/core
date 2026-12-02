@@ -315,6 +315,8 @@ AGENTS.md @home-assistant/core
 /tests/components/calendar/ @home-assistant/core
 /homeassistant/components/cambridge_audio/ @noahhusby
 /tests/components/cambridge_audio/ @noahhusby
+/homeassistant/components/cambridgeaudio_rs232/ @ferarias
+/tests/components/cambridgeaudio_rs232/ @ferarias
 /homeassistant/components/camera/ @home-assistant/core
 /tests/components/camera/ @home-assistant/core
 /homeassistant/components/casper_glow/ @mikeodr

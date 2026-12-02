@@ -136,6 +136,7 @@ FLOWS = {
         "busybar",
         "caldav",
         "cambridge_audio",
+        "cambridgeaudio_rs232",
         "canary",
         "casper_glow",
         "cast",

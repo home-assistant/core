@@ -815,6 +815,9 @@ cached-ipaddress==1.1.2
 # homeassistant.components.caldav
 caldav==3.7.0a0
 
+# homeassistant.components.cambridgeaudio_rs232
+cambridgeaudio-rs232==0.1.0
+
 # homeassistant.components.chef_iq
 chefiq-ble==1.1.1
 
