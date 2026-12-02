@@ -13,7 +13,7 @@
         "data_description": {
           "media": "[%key:component::collection_image::config::step::user::data_description::media%]"
         },
-        "description": "Updates the source media used for the playlist."
+        "description": "Updates the source media used for the album."
       },
       "user": {
         "data": {
@@ -24,7 +24,7 @@
           "media": "The media where images will be retrieved from.",
           "name": "The name of the image entity."
         },
-        "description": "The Image playlist integration creates an image entity which renders an image from the selected media.",
+        "description": "The Photo album integration creates an image entity which renders an image from the selected media.",
         "submit": "Create"
       }
     }
@@ -90,5 +90,5 @@
       "name": "Shuffle"
     }
   },
-  "title": "Image playlist"
+  "title": "Photo album"
 }

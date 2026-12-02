@@ -1,4 +1,4 @@
-"""Constants for the Image playlist integration."""
+"""Constants for the Photo album integration."""
 
 DOMAIN = "collection_image"
 

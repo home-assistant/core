@@ -1,6 +1,6 @@
 {
   "domain": "collection_image",
-  "name": "Image playlist",
+  "name": "Photo album",
   "categories": ["helpers", "productivity_information.documents_photos"],
   "codeowners": ["@karwosts"],
   "config_flow": true,

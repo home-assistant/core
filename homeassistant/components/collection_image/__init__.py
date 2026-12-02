@@ -1,4 +1,4 @@
-"""The Image playlist integration."""
+"""The Photo album integration."""
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform

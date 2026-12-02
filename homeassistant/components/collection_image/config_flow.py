@@ -1,4 +1,4 @@
-"""Config flow for the Image playlist integration."""
+"""Config flow for the Photo album integration."""
 
 from typing import Any, override
 
@@ -71,7 +71,7 @@ async def _async_validate_media(
 
 
 class CollectionImageConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Image playlist."""
+    """Handle a config flow for Photo album."""
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None

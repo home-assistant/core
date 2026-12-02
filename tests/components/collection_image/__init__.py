@@ -1,1 +1,1 @@
-"""Tests for the Image playlist component."""
+"""Tests for the Photo album component."""

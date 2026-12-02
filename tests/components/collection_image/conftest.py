@@ -1,4 +1,4 @@
-"""Fixtures for the Image playlist integration tests."""
+"""Fixtures for the Photo album integration tests."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -49,7 +49,7 @@ class MediaSourceMocks:
 
 @pytest.fixture
 def config_entry() -> MockConfigEntry:
-    """Return the default Image playlist config entry."""
+    """Return the default Photo album config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="Random Image",
@@ -110,7 +110,7 @@ def media_source_state() -> MediaSourceState:
 def mock_media_source(
     media_source_state: MediaSourceState,
 ) -> Iterator[MediaSourceMocks]:
-    """Patch media-source calls made by the Image playlist integration."""
+    """Patch media-source calls made by the Photo album integration."""
 
     async def browse_side_effect(
         _hass: HomeAssistant,
