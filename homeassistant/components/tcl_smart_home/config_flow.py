@@ -46,7 +46,6 @@ class TCLConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._country_code = ""
         self._qr_created_at = 0.0
         self._qr_step_id = "authorize"
-        self._reauth_entry: config_entries.ConfigEntry | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -84,15 +83,6 @@ class TCLConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_reauth(
-        self, entry_data: dict[str, Any]
-    ) -> config_entries.FlowResult:
-        await async_setup_qr_frontend(self.hass)
-        self._reauth_entry = self.hass.config_entries.async_get_entry(
-            self.context["entry_id"]
-        )
-        self._country_code = str(entry_data.get(CONF_COUNTRY_CODE, "CN")).upper()
-        return await self.async_step_refresh_qr()
 
     async def async_step_refresh_qr(
         self, user_input: dict[str, Any] | None = None
@@ -171,10 +161,6 @@ class TCLConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_TOKEN_EXPIRES: api.token_expires,
             CONF_VERIFY_SSL: True,
         }
-        if self._reauth_entry:
-            return self.async_update_reload_and_abort(
-                self._reauth_entry, data={**self._reauth_entry.data, **token_data}
-            )
         return self.async_create_entry(
             title=f"{NAME} ({self._country_code})", data=token_data
         )

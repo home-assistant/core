@@ -62,7 +62,6 @@
     },
     "abort": {
       "already_configured": "TCL Smart Home is already configured for this country or region.",
-      "reauth_successful": "TCL Smart Home was reauthenticated.",
       "missing_application_credentials": "Mainland China setup could not load the domestic app secret. Reinstall the integration or set tcl_smart_home.domestic_app_secret in configuration.yaml, then restart Home Assistant."
     }
   },
@@ -93,26 +92,6 @@
         "description": "A shorter interval gives faster updates but increases cloud API traffic.",
         "data": {
           "scan_interval": "Polling interval (seconds)"
-        }
-      }
-    }
-  },
-  "services": {
-    "set_property": {
-      "name": "Set property",
-      "description": "Send a writable TSL property to a TCL overseas device.",
-      "fields": {
-        "device_id": {
-          "name": "Device ID",
-          "description": "The TCL deviceId."
-        },
-        "property": {
-          "name": "Property",
-          "description": "The writable TSL property identifier."
-        },
-        "value": {
-          "name": "Value",
-          "description": "Property value. Boolean properties are encoded as 0 or 1 for TCL."
         }
       }
     }

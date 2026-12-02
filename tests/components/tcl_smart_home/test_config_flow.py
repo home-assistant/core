@@ -12,7 +12,7 @@ from homeassistant.components.tcl_smart_home.const import (
     CONF_TOKEN_EXPIRES,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from tcl_iot_cloud import TCLApiError, TCLAuthError, TCLConnectionError
@@ -170,33 +170,3 @@ async def test_missing_application_credentials(
     mock_api.async_get_qr.assert_not_awaited()
 
 
-async def test_reauth_flow(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_create_api: MagicMock,
-    mock_api: MagicMock,
-) -> None:
-    """Test reauthentication updates the existing entry."""
-    mock_config_entry.add_to_hass(hass)
-    mock_api.access_token = "new-access"
-    mock_api.refresh_token = "new-refresh"
-    mock_api.token_expires = 111
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": mock_config_entry.entry_id,
-            "unique_id": mock_config_entry.unique_id,
-        },
-        data=mock_config_entry.data,
-    )
-    assert result["type"] is FlowResultType.MENU
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={"next_step_id": "check_authorization"}
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert mock_config_entry.data[CONF_ACCESS_TOKEN] == "new-access"
-    assert mock_config_entry.data[CONF_REFRESH_TOKEN] == "new-refresh"

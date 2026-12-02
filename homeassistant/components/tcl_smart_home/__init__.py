@@ -4,20 +4,13 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import (
-    ConfigEntryNotReady,
-    HomeAssistantError,
-    Unauthorized,
-)
-from homeassistant.helpers import aiohttp_client, service
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers import config_validation as cv
 
-from tcl_iot_cloud import TCLAuthError, TCLConnectionError, create_api
+from tcl_iot_cloud import TCLAuthError, TCLConnectionError, create_api, get_country_route
 from .const import (
-    ATTR_DEVICE_ID,
-    ATTR_PROPERTY,
-    ATTR_VALUE,
     CONF_ACCESS_TOKEN,
     CONF_COUNTRY_CODE,
     CONF_REFRESH_TOKEN,
@@ -29,13 +22,11 @@ from .const import (
     MIN_SCAN_INTERVAL_SECONDS,
     NAME,
     PLATFORMS,
-    SERVICE_SET_PROPERTY,
 )
 from .coordinator import TCLCoordinator
 from .credentials import application_secret
 from .qr_frontend import async_setup_qr_frontend
 from .registry import apply_capability_policy
-from tcl_iot_cloud import get_country_route
 
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -54,44 +45,6 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the TCL Smart Home integration."""
     hass.data[DOMAIN] = dict(config.get(DOMAIN, {}))
     await async_setup_qr_frontend(hass)
-
-    async def handle_set_property(call: ServiceCall) -> None:
-        if not call.context.user_id:
-            raise Unauthorized()
-        device_id = str(call.data[ATTR_DEVICE_ID])
-        property_name = str(call.data[ATTR_PROPERTY])
-        value = call.data[ATTR_VALUE]
-        for config_entry in hass.config_entries.async_entries(DOMAIN):
-            coordinator = getattr(config_entry, "runtime_data", None)
-            if coordinator is None:
-                continue
-            if coordinator.get_device(device_id):
-                await coordinator.async_set_property(device_id, property_name, value)
-                return
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="device_not_found",
-            translation_placeholders={"device_id": device_id},
-        )
-
-    service.async_register_admin_service(
-        hass,
-        DOMAIN,
-        SERVICE_SET_PROPERTY,
-        handle_set_property,
-        schema=vol.Schema(
-            {
-                vol.Required(ATTR_DEVICE_ID): cv.string,
-                vol.Required(ATTR_PROPERTY): cv.string,
-                vol.Required(ATTR_VALUE): vol.Any(
-                    str,
-                    bool,
-                    int,
-                    float,
-                ),
-            }
-        ),
-    )
     return True
 
 

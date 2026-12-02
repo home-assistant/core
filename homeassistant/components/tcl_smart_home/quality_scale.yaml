@@ -1,6 +1,8 @@
 rules:
   # Bronze
-  action-setup: done
+  action-setup:
+    status: exempt
+    comment: No actions in the initial single-platform PR.
   appropriate-polling: done
   brands:
     status: done
@@ -13,7 +15,9 @@ rules:
     status: done
     comment: >-
       Cloud client is the published PyPI package tcl-iot-cloud==0.1.0.
-  docs-actions: done
+  docs-actions:
+    status: exempt
+    comment: No actions in the initial single-platform PR.
   docs-conditions:
     status: exempt
     comment: This integration does not provide conditions.
@@ -42,12 +46,12 @@ rules:
   integration-owner: done
   log-when-unavailable: todo
   parallel-updates: done
-  reauthentication-flow: done
+  reauthentication-flow: todo
   test-coverage: done
 
   # Gold
   devices: done
-  diagnostics: done
+  diagnostics: todo
   discovery-update-info:
     status: exempt
     comment: Cloud account hub; no local discovery protocols.
