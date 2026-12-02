@@ -120,6 +120,7 @@ _DEVICE_DESCRIPTION = (
     "devices. stat_consumption is the meter of the device, included_in_stat the "
     "stat_consumption of a device whose meter also measures this device."
 )
+_FIXED_COST_FIELDS = ("type", "name", "number_amount", "entity_amount", "period")
 _FIXED_COST: VolDictType = {
     probatio.Optional("id"): _STR_OR_NONE,
     probatio.Required("type"): str,
@@ -219,24 +220,29 @@ def _with_ids(
 ) -> list[dict[str, Any]]:
     """Return the fixed costs, each with an ID.
 
-    A fixed cost without an ID reuses the ID of the only current fixed cost with
-    the same type and name, so a repeated call keeps its sensor. Otherwise it gets
-    a new ID.
+    A fixed cost without an ID reuses the ID of a current fixed cost that is the
+    same, or else of the only one with the same type and name, so a repeated call
+    keeps the sensors. Otherwise it gets a new ID.
     """
     given = {fixed_cost.get("id") for fixed_cost in fixed_costs}
-    unused: dict[tuple[str, str], list[str]] = {}
-    for existing in current:
-        if existing["id"] not in given:
-            key = (existing["type"], existing["name"])
-            unused.setdefault(key, []).append(existing["id"])
-    with_ids: list[dict[str, Any]] = []
-    for fixed_cost in fixed_costs:
-        if not fixed_cost.get("id"):
-            ids = unused.get((fixed_cost["type"], fixed_cost["name"]), [])
-            new_id = ids.pop() if len(ids) == 1 else str(uuid.uuid4())
-            fixed_cost = {**fixed_cost, "id": new_id}
-        with_ids.append(fixed_cost)
-    return with_ids
+    unclaimed = [existing for existing in current if existing["id"] not in given]
+    ids = [fixed_cost.get("id") for fixed_cost in fixed_costs]
+    for fields, unique in ((_FIXED_COST_FIELDS, False), (("type", "name"), True)):
+        for index, fixed_cost in enumerate(fixed_costs):
+            if ids[index]:
+                continue
+            matches = [
+                existing
+                for existing in unclaimed
+                if all(existing.get(field) == fixed_cost.get(field) for field in fields)
+            ]
+            if matches and not (unique and len(matches) > 1):
+                unclaimed.remove(matches[0])
+                ids[index] = matches[0]["id"]
+    return [
+        {**fixed_cost, "id": fixed_cost_id or str(uuid.uuid4())}
+        for fixed_cost, fixed_cost_id in zip(fixed_costs, ids, strict=True)
+    ]
 
 
 def _format_preferences(preferences: EnergyPreferences) -> JsonObjectType:

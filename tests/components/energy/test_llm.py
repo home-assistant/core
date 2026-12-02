@@ -386,31 +386,33 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
 async def test_update_fixed_costs_same_name(
     hass: HomeAssistant, api: llm.APIInstance
 ) -> None:
-    """Test that a fixed cost without ID gets a new ID when its name is not unique."""
+    """Test the IDs that fixed costs without ID get when their name is not unique."""
+    monthly = {**FIXED_COST, "id": "monthly", "number_amount": 10.0, "period": "month"}
     manager = await async_get_manager(hass)
-    await manager.async_update(
-        {
-            "fixed_costs": [
-                FIXED_COST,
-                {**FIXED_COST, "id": "monthly", "number_amount": 10, "period": "month"},
-            ]
-        }
-    )
-    fixed_cost = {
-        "type": "grid",
-        "name": "Standing charge",
-        "number_amount": 10,
-        "period": "month",
-    }
+    await manager.async_update({"fixed_costs": [FIXED_COST, monthly]})
+    monthly_without_id = {key: value for key, value in monthly.items() if key != "id"}
+    daily_without_id = {key: value for key, value in FIXED_COST.items() if key != "id"}
 
+    # Unchanged fixed costs keep their IDs, also in another order
     result = await api.async_call_tool(
-        llm.ToolInput(UPDATE_TOOL, {"fixed_costs": [fixed_cost]})
+        llm.ToolInput(
+            UPDATE_TOOL, {"fixed_costs": [monthly_without_id, daily_without_id]}
+        )
+    )
+
+    assert not result.error
+    assert manager.data["fixed_costs"] == [monthly, FIXED_COST]
+
+    # A changed fixed cost cannot tell which of the two it was
+    yearly = {**daily_without_id, "number_amount": 100.0, "period": "year"}
+    result = await api.async_call_tool(
+        llm.ToolInput(UPDATE_TOOL, {"fixed_costs": [yearly]})
     )
 
     assert not result.error
     [stored] = manager.data["fixed_costs"]
     assert stored["id"] not in ("standing_charge", "monthly")
-    assert stored == {**fixed_cost, "id": stored["id"], "entity_amount": None}
+    assert stored == {**yearly, "id": stored["id"]}
 
 
 async def test_update_preferences_round_trip(
