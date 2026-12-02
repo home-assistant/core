@@ -2644,6 +2644,26 @@ async def test_a_delivering_webhook_is_not_re_armed(
     assert auth.async_addwebhook.call_count == 1
 
 
+async def test_a_push_inside_the_grace_period_cancels_the_re_arm(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that any push proves delivery, though it is no activation."""
+    with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
+        auth.async_addwebhook.return_value = (
+            pyatmo.WebhookRegistration.ALREADY_REGISTERED
+        )
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await simulate_webhook(hass, config_entry.data[CONF_WEBHOOK_ID], FAKE_WEBHOOK)
+
+        await _advance(hass, freezer, TEST_REARM_GRACE + TEST_REARM_PAUSE + 1)
+
+    auth.async_dropwebhook.assert_not_called()
+    assert auth.async_addwebhook.call_count == 1
+
+
 async def test_a_new_registration_is_not_re_armed(
     hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
 ) -> None:

@@ -179,6 +179,7 @@ class NetatmoDataHandler:
         self.publisher: dict[str, NetatmoPublisher] = {}
         self._queue: deque[NetatmoPublisher] = deque()
         self._webhook_delivering: bool = False
+        self.last_webhook_at: float | None = None
         self.webhook_registered: bool = False
         # Netatmo can hold a registration made before this load, so the first
         # teardown drops one even though this load never registered

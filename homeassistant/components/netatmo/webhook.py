@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 import logging
 import secrets
+from time import time
 from typing import Any
 
 import aiohttp
@@ -79,6 +80,7 @@ async def async_handle_webhook(
     if entry is None:
         return
     data_handler = entry.runtime_data
+    data_handler.last_webhook_at = time()
 
     event_type = data.get(ATTR_EVENT_TYPE)
 
@@ -378,7 +380,8 @@ class NetatmoWebhookManager:
         """Arm a re-arm for a registration Netatmo had already, once per load.
 
         Netatmo sends no activation for a registration that is unchanged, so
-        after an unclean restart nothing proves the webhook is delivering.
+        after an unclean restart nothing proves the webhook is delivering, other
+        than a push of any kind reaching this entry.
         """
         data_handler = self.entry.runtime_data
         if (
@@ -397,7 +400,11 @@ class NetatmoWebhookManager:
         async with self._register_lock:
             self._cancel_rearm = None
             data_handler = self.entry.runtime_data
-            if not self._registered or data_handler.webhook_delivering:
+            if (
+                not self._registered
+                or data_handler.webhook_delivering
+                or data_handler.last_webhook_at is not None
+            ):
                 return
 
             self._rearm_used = True
