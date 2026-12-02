@@ -1,6 +1,7 @@
 """LLM tools for the energy integration."""
 
 from typing import TYPE_CHECKING, Any, cast, override
+import uuid
 
 import probatio
 
@@ -22,9 +23,11 @@ from .const import BATTERY_DIRECTIONS, DOMAIN
 from .data import (
     DEVICE_CONSUMPTION_SCHEMA,
     ENERGY_SOURCE_SCHEMA,
+    FIXED_COSTS_SCHEMA,
     EnergyManager,
     EnergyPreferences,
     EnergyPreferencesUpdate,
+    FixedCostType,
     async_get_manager,
 )
 from .validate import async_validate
@@ -117,6 +120,15 @@ _DEVICE_DESCRIPTION = (
     "devices. stat_consumption is the meter of the device, included_in_stat the "
     "stat_consumption of a device whose meter also measures this device."
 )
+_FIXED_COST_FIELDS = ("type", "name", "number_amount", "entity_amount", "period")
+_FIXED_COST: VolDictType = {
+    probatio.Optional("id"): _STR_OR_NONE,
+    probatio.Required("type"): str,
+    probatio.Required("name"): str,
+    probatio.Optional("number_amount"): _FLOAT_OR_NONE,
+    probatio.Optional("entity_amount"): _STR_OR_NONE,
+    probatio.Required("period"): str,
+}
 
 _PARAMETERS = probatio.Schema(
     {
@@ -178,6 +190,20 @@ _PARAMETERS = probatio.Schema(
         probatio.Optional(
             "device_consumption_gas", description=f"Gas {_DEVICE_DESCRIPTION}"
         ): [DEVICE_CONSUMPTION_SCHEMA],
+        probatio.Optional(
+            "fixed_costs",
+            description=(
+                "Fixed costs, like standing charges, that are charged at the start "
+                "of each period. type is grid, gas or water, and period is day, "
+                "month or year. The amount per period, in the currency of Home "
+                "Assistant, is the number in number_amount or the state of the "
+                "entity in entity_amount. id identifies an existing fixed cost: "
+                "send it back to change that fixed cost and keep its history. "
+                "Without id, a fixed cost takes the id of the current one with the "
+                "same type and name when it is clear which one that is. Send a new "
+                "id to start a fixed cost with a new history."
+            ),
+        ): [_FIXED_COST],
     }
 )
 
@@ -192,6 +218,36 @@ def _split_by_type(
     return split
 
 
+def _with_ids(
+    current: list[FixedCostType], fixed_costs: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return the fixed costs, each with an ID.
+
+    A fixed cost without an ID reuses the ID of a current fixed cost that is the
+    same, or else of the only one with the same type and name, so a repeated call
+    keeps the sensors. Otherwise it gets a new ID.
+    """
+    given = {fixed_cost.get("id") for fixed_cost in fixed_costs}
+    unclaimed = [existing for existing in current if existing["id"] not in given]
+    ids = [fixed_cost.get("id") for fixed_cost in fixed_costs]
+    for fields, unique in ((_FIXED_COST_FIELDS, False), (("type", "name"), True)):
+        for index, fixed_cost in enumerate(fixed_costs):
+            if ids[index]:
+                continue
+            matches = [
+                existing
+                for existing in unclaimed
+                if all(existing.get(field) == fixed_cost.get(field) for field in fields)
+            ]
+            if matches and not (unique and len(matches) > 1):
+                unclaimed.remove(matches[0])
+                ids[index] = matches[0]["id"]
+    return [
+        {**fixed_cost, "id": fixed_cost_id or str(uuid.uuid4())}
+        for fixed_cost, fixed_cost_id in zip(fixed_costs, ids, strict=True)
+    ]
+
+
 def _format_preferences(preferences: EnergyPreferences) -> JsonObjectType:
     """Return the preferences with the energy sources per type, without the type."""
     sources = [
@@ -203,6 +259,7 @@ def _format_preferences(preferences: EnergyPreferences) -> JsonObjectType:
         {
             **_split_by_type(preferences, sources),
             **{key: preferences.get(key, []) for key in _DEVICE_KEYS},
+            "fixed_costs": preferences.get("fixed_costs", []),
         },
     )
 
@@ -214,8 +271,9 @@ class GetPreferencesTool(Tool):
     title = "Get energy preferences"
     description = (
         "Get the energy preferences that the energy dashboard uses: the grid, "
-        "solar, battery, gas, water and home energy sources, and the devices that "
-        "track their electricity, water and gas consumption."
+        "solar, battery, gas, water and home energy sources, the devices that "
+        "track their electricity, water and gas consumption, and the fixed costs, "
+        "like standing charges, of the grid, gas and water."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -238,12 +296,13 @@ class UpdatePreferencesTool(Tool):
     name = "energy__update_preferences"
     title = "Update energy preferences"
     description = (
-        "Update the energy preferences that the energy dashboard uses. Each given "
-        "list replaces the complete current list, so get the preferences first and "
-        "send all items of a list, also the items that do not change. Lists that "
-        "are not given stay the same. Fields that start with stat_ hold statistic "
-        "IDs, usually the entity IDs of sensors. stat_rate is a power or flow rate "
-        "sensor. Returns the new preferences and the validation issues of each item."
+        "Update the energy preferences that the energy dashboard uses: the energy "
+        "sources, the devices and the fixed costs. Each given list replaces the "
+        "complete current list, so get the preferences first and send all items of "
+        "a list, also the items that do not change. Lists that are not given stay "
+        "the same. Fields that start with stat_ hold statistic IDs, usually the "
+        "entity IDs of sensors. stat_rate is a power or flow rate sensor. Returns "
+        "the new preferences and the validation issues of each item."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=False
@@ -270,6 +329,12 @@ class UpdatePreferencesTool(Tool):
             ]
             try:
                 update["energy_sources"] = ENERGY_SOURCE_SCHEMA(sources)
+            except probatio.Invalid as err:
+                return ToolResult(data={"error": str(err)}, error=True)
+        if "fixed_costs" in args:
+            fixed_costs = _with_ids(current.get("fixed_costs", []), args["fixed_costs"])
+            try:
+                update["fixed_costs"] = FIXED_COSTS_SCHEMA(fixed_costs)
             except probatio.Invalid as err:
                 return ToolResult(data={"error": str(err)}, error=True)
 

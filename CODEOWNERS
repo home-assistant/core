@@ -112,6 +112,8 @@ AGENTS.md @home-assistant/core
 /tests/components/aladdin_connect/ @swcloudgenie
 /homeassistant/components/alarm_control_panel/ @home-assistant/core
 /tests/components/alarm_control_panel/ @home-assistant/core
+/homeassistant/components/alarmdecoder/ @pleasantone
+/tests/components/alarmdecoder/ @pleasantone
 /homeassistant/components/alert/ @home-assistant/core @frenck
 /tests/components/alert/ @home-assistant/core @frenck
 /homeassistant/components/alexa/ @home-assistant/cloud @ochlocracy @jbouwh
@@ -255,6 +257,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/bitvis/ @MandusBorjesson @real-tintin @simontegelid
 /tests/components/bitvis/ @MandusBorjesson @real-tintin @simontegelid
 /homeassistant/components/bizkaibus/ @UgaitzEtxebarria
+/tests/components/bizkaibus/ @UgaitzEtxebarria
 /homeassistant/components/blebox/ @bbx-a @swistakm @bkobus-bbx
 /tests/components/blebox/ @bbx-a @swistakm @bkobus-bbx
 /homeassistant/components/blink/ @fronzbot
@@ -477,6 +480,8 @@ AGENTS.md @home-assistant/core
 /tests/components/duco/ @ronaldvdmeer
 /homeassistant/components/duotecno/ @cereal2nd
 /tests/components/duotecno/ @cereal2nd
+/homeassistant/components/dvla/ @jampez77
+/tests/components/dvla/ @jampez77
 /homeassistant/components/dwd_weather_warnings/ @runningman84 @stephan192
 /tests/components/dwd_weather_warnings/ @runningman84 @stephan192
 /homeassistant/components/dynalite/ @ziv1234
@@ -544,8 +549,8 @@ AGENTS.md @home-assistant/core
 /tests/components/energenie_power_sockets/ @gnumpi
 /homeassistant/components/energieleser/ @AjinkyaGokhale @NiccoFink @rohit0407org
 /tests/components/energieleser/ @AjinkyaGokhale @NiccoFink @rohit0407org
-/homeassistant/components/energy/ @home-assistant/core
-/tests/components/energy/ @home-assistant/core
+/homeassistant/components/energy/ @home-assistant/frontend
+/tests/components/energy/ @home-assistant/frontend
 /homeassistant/components/energyid/ @JrtPec @Molier
 /tests/components/energyid/ @JrtPec @Molier
 /homeassistant/components/energyzero/ @klaasnicolaas
@@ -1216,8 +1221,8 @@ AGENTS.md @home-assistant/core
 /tests/components/media_extractor/ @joostlek
 /homeassistant/components/media_player/ @home-assistant/core
 /tests/components/media_player/ @home-assistant/core
-/homeassistant/components/media_source/ @hunterjm
-/tests/components/media_source/ @hunterjm
+/homeassistant/components/media_source/ @home-assistant/core @hunterjm
+/tests/components/media_source/ @home-assistant/core @hunterjm
 /homeassistant/components/mediaroom/ @dgomes
 /homeassistant/components/melcloud/ @erwindouna
 /tests/components/melcloud/ @erwindouna
@@ -1971,8 +1976,6 @@ AGENTS.md @home-assistant/core
 /tests/components/systemmonitor/ @gjohansson-ST
 /homeassistant/components/systemnexa2/ @konsulten
 /tests/components/systemnexa2/ @konsulten
-/homeassistant/components/tado/ @erwindouna
-/tests/components/tado/ @erwindouna
 /homeassistant/components/tag/ @home-assistant/core
 /tests/components/tag/ @home-assistant/core
 /homeassistant/components/tailscale/ @frenck

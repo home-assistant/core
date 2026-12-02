@@ -63,6 +63,7 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ATTR_TEMPERATURE,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
@@ -477,6 +478,7 @@ async def test_send_failure_keeps_state(
     assert state.state == HVACMode.OFF
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize(
     "split",
     [
@@ -519,6 +521,8 @@ async def test_receiver_updates_state(
     assert state.attributes[ATTR_SWING_MODE] == "off"
     assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == "on"
     assert state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
 
     await _call(hass, SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 22})
 
@@ -535,6 +539,7 @@ async def test_receiver_updates_state(
     assert command.comfort == remote_comfort
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_applies_comfort_frame_on_its_own(
     hass: HomeAssistant,
@@ -544,7 +549,17 @@ async def test_receiver_applies_comfort_frame_on_its_own(
     """Test a lone comfort frame is passed on, while leaving the state alone."""
     remote_comfort = DaikinAcComfort(comfort=True)
     wake_up, comfort, clock, _ = _frames(_remote(_COOL_24, remote_comfort))
-    _receive(mock_infrared_receiver_entity, [wake_up, comfort, clock, [9000, -4500]])
+    _receive(mock_infrared_receiver_entity, [wake_up])
+
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == STATE_UNKNOWN
+
+    _receive(mock_infrared_receiver_entity, [comfort])
+
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
+
+    _receive(mock_infrared_receiver_entity, [clock, [9000, -4500]])
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None

@@ -21,7 +21,6 @@ from zwave_js_server.const.command_class.humidity_control import (
 )
 from zwave_js_server.const.command_class.lock import (
     CURRENT_MODE_PROPERTY,
-    DOOR_STATUS_PROPERTY,
     LOCKED_PROPERTY,
 )
 from zwave_js_server.const.command_class.meter import (
@@ -888,19 +887,6 @@ DISCOVERY_SCHEMAS = [
         ),
         absent_values=[DOOR_LOCK_CURRENT_MODE_SCHEMA],
     ),
-    # door lock door status
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="property",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.LOCK,
-                CommandClass.DOOR_LOCK,
-            },
-            property={DOOR_STATUS_PROPERTY},
-            type={ValueType.ANY},
-        ),
-    ),
     # thermostat fan
     ZWaveDiscoverySchema(
         platform=Platform.FAN,
@@ -947,53 +933,6 @@ DISCOVERY_SCHEMAS = [
                 type={ValueType.NUMBER},
             ),
         ],
-    ),
-    # binary sensors
-    # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
-    # be enabled by default
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        device_class_generic={"Binary Sensor"},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_BINARY},
-            type={ValueType.BOOLEAN},
-        ),
-    ),
-    # Legacy binary sensors are phased out (replaced by notification sensors)
-    # Disable by default to not confuse users
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_BINARY},
-            type={ValueType.BOOLEAN},
-        ),
-        entity_registry_enabled_default=False,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.BATTERY,
-                CommandClass.SENSOR_ALARM,
-            },
-            type={ValueType.BOOLEAN},
-        ),
-    ),
-    # binary sensor for Indicator CC
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="boolean",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.BOOLEAN},
-            readable=True,
-            writeable=False,
-        ),
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
     ),
     # generic text sensors
     ZWaveDiscoverySchema(

@@ -471,16 +471,17 @@ class DaikinAcClimateWithReceiver(DaikinAcClimate, InfraredReceiverConsumerEntit
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update the state from what the physical remote sent.
 
         A signal holds one frame or a whole transmission, depending on how long the
         receiver waits before ending a capture, so each part is applied on its own.
         """
         if (frames := DaikinAcFrames.from_raw_timings(signal.timings)) is None:
-            return
+            return False
         if frames.comfort is not None:
             self._comfort = frames.comfort
         if frames.state is not None:
             self._async_set_ac_state(frames.state)
             self.async_write_ha_state()
+        return True

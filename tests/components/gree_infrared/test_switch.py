@@ -46,6 +46,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
     TargetKey,
 )
@@ -683,6 +684,7 @@ async def test_state_restored_on_restart(
     assert timings == expected_command.get_raw_timings()
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_updates_state(
@@ -712,8 +714,11 @@ async def test_receiver_updates_state(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == expected_state
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.parametrize("platforms", [[Platform.CLIMATE, Platform.SWITCH]])
 @pytest.mark.usefixtures("init_integration")
@@ -738,6 +743,8 @@ async def test_next_frame_keeps_the_louvres_the_remote_set(
         )
     )
     await hass.async_block_till_done()
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
@@ -761,6 +768,7 @@ async def test_next_frame_keeps_the_louvres_the_remote_set(
     )
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.parametrize("platforms", [[Platform.CLIMATE, Platform.SWITCH]])
 @pytest.mark.usefixtures("init_integration")
@@ -797,6 +805,8 @@ async def test_unconfigured_mode_frame_reaches_neither_entity(
     state = hass.states.get(_TURBO_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == "2026-01-01T12:00:00.000+00:00"
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -833,3 +843,5 @@ async def test_receiver_ignores_non_gree_ac_signal(
     state = hass.states.get(_TURBO_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == STATE_UNKNOWN

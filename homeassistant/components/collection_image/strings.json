@@ -17,10 +17,12 @@
       },
       "user": {
         "data": {
-          "media": "Media"
+          "media": "Media",
+          "name": "[%key:common::config_flow::data::name%]"
         },
         "data_description": {
-          "media": "The media where images will be retrieved from."
+          "media": "The media where images will be retrieved from.",
+          "name": "The name of the image entity."
         },
         "description": "The Collection Image integration creates an image entity which renders an image from the selected media.",
         "submit": "Create"
@@ -28,6 +30,12 @@
     }
   },
   "exceptions": {
+    "collection_not_found": {
+      "message": "The image collection could not be found."
+    },
+    "collection_not_playable": {
+      "message": "Select an image from the collection to play."
+    },
     "invalid_media_type": {
       "message": "Selected media {id} has type {mime_type}, which is not an image, and cannot be shown by {entity}."
     },

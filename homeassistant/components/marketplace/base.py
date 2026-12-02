@@ -88,7 +88,7 @@ from .repositories.base import (
     REPOSITORY_MANIFEST_KEYS_TO_EXPORT,
     RepositoryData,
     RepositoryManifest,
-    valid_integration_categories,
+    valid_string_list,
 )
 from .utils.data import MarketplaceData
 from .utils.file_system import async_exists, async_run_to_completion
@@ -1252,7 +1252,7 @@ class MarketplaceManager:
         # The catalog calls them categories, here that word means the kind of
         # repository. Taken on every pass: storage from before they existed
         # has none, and the catalog entry need not be newer than that.
-        repository.data.integration_categories = valid_integration_categories(
+        repository.data.integration_categories = valid_string_list(
             repo_data.get("categories")
         )
 
@@ -1273,6 +1273,17 @@ class MarketplaceManager:
             # Storage keeps versions for installed repositories only
             repository.data.last_version = repo_data.get("last_version")
             repository.data.last_commit = repo_data.get("last_commit")
+            if repository.data.last_fetched.timestamp() == repo_data["last_fetched"]:
+                if repository.data.manifest_name is None:
+                    repository.data.manifest_name = repo_data.get("manifest_name")
+                if repository.repository_manifest.name is None:
+                    repository.repository_manifest.name = (
+                        repo_data.get("manifest") or {}
+                    ).get("name")
+
+        # Set on every pass, like the categories. It comes after update_data,
+        # because update_data takes the catalog value without a check.
+        repository.data.connectivity = valid_string_list(repo_data.get("connectivity"))
 
     def _async_unregister_stale_custom_repositories(
         self, category: RepositoryCategory

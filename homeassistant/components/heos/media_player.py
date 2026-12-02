@@ -25,13 +25,13 @@ from pyheos.util import mediauri as heos_source
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ENQUEUE,
     BrowseError,
     BrowseMedia,
     MediaClass,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -305,7 +305,7 @@ class HeosMediaPlayer(CoordinatorEntity[HeosCoordinator], MediaPlayerEntity):
                 raise ValueError(f"Invalid media id '{media_id}'")
             await self._player.play_media(
                 media,
-                HA_HEOS_ENQUEUE_MAP[kwargs.get(ATTR_MEDIA_ENQUEUE)],
+                HA_HEOS_ENQUEUE_MAP[kwargs.get(MediaPlayerServiceArgument.ENQUEUE)],
             )
             return
 
@@ -343,7 +343,9 @@ class HeosMediaPlayer(CoordinatorEntity[HeosCoordinator], MediaPlayerEntity):
             playlist = next((p for p in playlists if p.name == media_id), None)
             if not playlist:
                 raise ValueError(f"Invalid playlist '{media_id}'")
-            add_queue_option = HA_HEOS_ENQUEUE_MAP[kwargs.get(ATTR_MEDIA_ENQUEUE)]
+            add_queue_option = HA_HEOS_ENQUEUE_MAP[
+                kwargs.get(MediaPlayerServiceArgument.ENQUEUE)
+            ]
             await self._player.play_media(playlist, add_queue_option)
             return
 
