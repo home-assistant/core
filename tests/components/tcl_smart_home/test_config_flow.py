@@ -3,9 +3,6 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
-from tcl_iot_cloud import TCLApiError, TCLAuthError, TCLConnectionError
-
 from homeassistant.components.tcl_smart_home.const import (
     CONF_ACCESS_TOKEN,
     CONF_COUNTRY_CODE,
@@ -16,6 +13,8 @@ from homeassistant.components.tcl_smart_home.const import (
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant.common import MockConfigEntry
+from tcl_iot_cloud import TCLApiError, TCLAuthError, TCLConnectionError
 
 pytestmark = pytest.mark.usefixtures(
     "mock_setup_entry", "mock_qr_frontend", "mock_create_api"
