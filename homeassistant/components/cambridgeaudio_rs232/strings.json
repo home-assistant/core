@@ -1,5 +1,12 @@
 {
   "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
     "step": {
       "user": {
         "data": {
@@ -9,13 +16,6 @@
           "device": "The serial port or ESPHome serial proxy connected to the receiver."
         }
       }
-    },
-    "error": {
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
-    },
-    "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     }
   },
   "entity": {
@@ -24,16 +24,16 @@
         "state_attributes": {
           "source": {
             "state": {
-              "tuner": "Tuner",
-              "dvd": "DVD",
-              "video1": "Video 1",
-              "video2": "Video 2",
-              "video3": "Video 3",
-              "rec1": "Rec 1",
               "aux": "Aux",
               "cd": "CD",
+              "direct_7_1": "7.1 Direct In",
+              "dvd": "DVD",
+              "rec1": "Rec 1",
               "rec2": "Rec 2",
-              "direct_7_1": "7.1 Direct In"
+              "tuner": "Tuner",
+              "video1": "Video 1",
+              "video2": "Video 2",
+              "video3": "Video 3"
             }
           }
         }
