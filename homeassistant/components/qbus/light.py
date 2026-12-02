@@ -24,7 +24,12 @@ from homeassistant.components.light import (
 from homeassistant.components.mqtt import client as mqtt
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.util.color import brightness_to_value, value_to_brightness
+from homeassistant.util.color import (
+    brightness_to_value,
+    color_temperature_kelvin_to_mired,
+    color_temperature_mired_to_kelvin,
+    value_to_brightness,
+)
 
 from .coordinator import QbusConfigEntry
 from .entity import QbusEntity, create_new_entities
@@ -34,24 +39,31 @@ PARALLEL_UPDATES = 0
 # Same key for all color outputs
 _PRESET_MOVIE = MultiColorStateProperty.PRESET_MOVIE
 
-# Qbus reports the WWCW temperature as 0 (warm white) to 100 (cold white)
+# Qbus mixes the warm (0) and cold (100) white channels without knowing the
+# Kelvin range of the LED strip, so assume a typical CCT strip range.
+# Mixing two whites is linear in mired, not in Kelvin.
 _WWCW_MIN_KELVIN = 2700
 _WWCW_MAX_KELVIN = 6500
+_WWCW_WARM_MIRED = color_temperature_kelvin_to_mired(_WWCW_MIN_KELVIN)
+_WWCW_COLD_MIRED = color_temperature_kelvin_to_mired(_WWCW_MAX_KELVIN)
 
 
 def _kelvin_to_temperature(kelvin: int) -> float:
     """Convert a color temperature in Kelvin to the Qbus 0-100 scale."""
-    kelvin = max(_WWCW_MIN_KELVIN, min(_WWCW_MAX_KELVIN, kelvin))
+    mired = color_temperature_kelvin_to_mired(
+        max(_WWCW_MIN_KELVIN, min(_WWCW_MAX_KELVIN, kelvin))
+    )
     return round(
-        (kelvin - _WWCW_MIN_KELVIN) / (_WWCW_MAX_KELVIN - _WWCW_MIN_KELVIN) * 100, 1
+        (_WWCW_WARM_MIRED - mired) / (_WWCW_WARM_MIRED - _WWCW_COLD_MIRED) * 100, 1
     )
 
 
 def _temperature_to_kelvin(temperature: float) -> int:
     """Convert the Qbus 0-100 temperature scale to Kelvin."""
-    return round(
-        _WWCW_MIN_KELVIN + (_WWCW_MAX_KELVIN - _WWCW_MIN_KELVIN) * temperature / 100
-    )
+    mired = _WWCW_WARM_MIRED - (_WWCW_WARM_MIRED - _WWCW_COLD_MIRED) * temperature / 100
+    kelvin = color_temperature_mired_to_kelvin(mired)
+    # Whole mired endpoints map the cold end slightly above the max Kelvin
+    return max(_WWCW_MIN_KELVIN, min(_WWCW_MAX_KELVIN, kelvin))
 
 
 async def async_setup_entry(

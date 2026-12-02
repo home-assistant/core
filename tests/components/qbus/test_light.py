@@ -32,9 +32,9 @@ _BRIGHTNESS = 186
 _BRIGHTNESS_PCT = 73
 _EFFECT = "Summer"
 _HS_COLOR = (243.0, 92.0)
-# 4600 K = 50% on the Qbus WWCW temperature scale (2700 K - 6500 K)
-_COLOR_TEMP_KELVIN = 4600
-_WWCW_TEMPERATURE = 50.0
+# 3830 K = 50.2% on the Qbus WWCW temperature scale (2700 K - 6500 K, linear in mired)
+_COLOR_TEMP_KELVIN = 3830
+_WWCW_TEMPERATURE = 50.2
 _WWCW_EFFECT = "Sunset"
 
 _PAYLOAD_DIMMER_STATE_ON = '{"id":"UL15","properties":{"value":60},"type":"state"}'
