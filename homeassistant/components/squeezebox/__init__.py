@@ -17,7 +17,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -169,16 +169,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SqueezeboxConfigEntry) -
         and status[STATUS_QUERY_LIBRARYNAME]
     ) or host
     version = (STATUS_QUERY_VERSION in status and status[STATUS_QUERY_VERSION]) or None
-    # mac can be missing
-    mac_connect = (
-        {(CONNECTION_NETWORK_MAC, status[STATUS_QUERY_MAC])}
-        if STATUS_QUERY_MAC in status
-        else None
-    )
-
-    device_registry = dr.async_get(hass)
-    device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
+    device_info = dr.DeviceInfo(
         identifiers={(DOMAIN, lms.uuid)},
         name=lms.name,
         manufacturer=SERVER_MANUFACTURER,
@@ -186,16 +177,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: SqueezeboxConfigEntry) -
         model_id=SERVER_MODEL_ID,
         sw_version=version,
         entry_type=DeviceEntryType.SERVICE,
-        connections=mac_connect,
+    )
+    # mac can be missing
+    if STATUS_QUERY_MAC in status:
+        device_info.connections = {(CONNECTION_NETWORK_MAC, status[STATUS_QUERY_MAC])}
+
+    device_registry = dr.async_get(hass)
+    device = device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=device_info
     )
     _LOGGER.debug("LMS Device %s", device)
 
     server_coordinator = LMSStatusDataUpdateCoordinator(hass, entry, lms)
 
     entry.runtime_data = SqueezeboxData(coordinator=server_coordinator, server=lms)
+    cancel_discovery: CALLBACK_TYPE | None = None
+    discovery_stopped = False
+
+    @callback
+    def _stop_player_discovery() -> None:
+        nonlocal discovery_stopped
+        discovery_stopped = True
+        if cancel_discovery is not None:
+            cancel_discovery()
+
+    entry.async_on_unload(_stop_player_discovery)
 
     async def _player_discovery(now: datetime | None = None) -> None:
         """Discover squeezebox players by polling server."""
+        nonlocal cancel_discovery
 
         async def _discovered_player(player: Player) -> None:
             """Handle a (re)discovered player."""
@@ -221,13 +231,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: SqueezeboxConfigEntry) -
                     hass, SIGNAL_PLAYER_DISCOVERED + entry.entry_id, player_coordinator
                 )
 
-        if players := await lms.async_get_players():
+        players = await lms.async_get_players()
+        if discovery_stopped:
+            return
+
+        if players:
             for player in players:
                 hass.async_create_task(_discovered_player(player))
 
-        entry.async_on_unload(
-            async_call_later(hass, DISCOVERY_INTERVAL, _player_discovery)
-        )
+        cancel_discovery = async_call_later(hass, DISCOVERY_INTERVAL, _player_discovery)
 
     await server_coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

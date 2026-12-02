@@ -3,11 +3,12 @@
 import datetime as dt
 from unittest.mock import AsyncMock, patch
 
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+
 from homeassistant.components.wiz.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
 from . import (
@@ -19,8 +20,6 @@ from . import (
     _patch_wizlight,
     async_setup_integration,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 async def test_setup_retry(hass: HomeAssistant) -> None:
@@ -62,7 +61,7 @@ async def test_cleanup_on_failed_first_update(hass: HomeAssistant) -> None:
         patch("homeassistant.components.wiz.discovery.find_wizlights", return_value=[]),
         _patch_wizlight(device=bulb),
     ):
-        await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.SETUP_RETRY
     bulb.async_close.assert_called_once()
@@ -74,8 +73,8 @@ async def test_wrong_device_now_has_our_ip(hass: HomeAssistant) -> None:
     bulb.mac = "dddddddddddd"
     _, entry = await async_setup_integration(hass, wizlight=bulb)
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    # Each retry creates a new bulb, so the socket of this one must not leak
-    bulb.async_close.assert_called_once()
+    # Each retry creates a new bulb, so every attempt must close its socket
+    assert bulb.async_close.call_count == bulb.getMac.call_count
 
     with _patch_wizlight():
         await hass.async_block_till_done(wait_background_tasks=True)

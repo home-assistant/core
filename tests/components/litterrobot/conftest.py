@@ -15,12 +15,11 @@ from pylitterbot import (
 from pylitterbot.exceptions import InvalidCommandException
 from pylitterbot.robot.litterrobot4 import HopperStatus
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.core import HomeAssistant
 
 from .common import ACCOUNT_USER_ID, CONFIG, DOMAIN
-
-from tests.common import MockConfigEntry, load_json_object_fixture
 
 ROBOT_DATA = load_json_object_fixture("litter_robot_3_data.json", DOMAIN)
 ROBOT_4_DATA = load_json_object_fixture("litter_robot_4_data.json", DOMAIN)
@@ -115,8 +114,10 @@ def create_mock_account(
             )
         ]
     )
-    account.get_robots = lambda robot_class: [
-        robot for robot in account.robots if isinstance(robot, robot_class)
+    account.get_robots = lambda robot_class, ignore_removed=False: [
+        robot
+        for robot in account.robots
+        if isinstance(robot, robot_class) and (robot.is_onboarded or not ignore_removed)
     ]
     account.pets = [create_mock_pet(PET_DATA, account, side_effect)] if pet else []
     return account

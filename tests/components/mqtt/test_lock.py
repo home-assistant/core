@@ -4,27 +4,8 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
-from homeassistant.components import lock
-from homeassistant.components.lock import (
-    SERVICE_LOCK,
-    SERVICE_OPEN,
-    SERVICE_UNLOCK,
-    LockEntityFeature,
-    LockState,
-)
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.mqtt.lock import MQTT_LOCK_ATTRIBUTES_BLOCKED
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_CODE,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_UNKNOWN,
-)
-from homeassistant.core import HomeAssistant
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -54,9 +35,24 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
+from homeassistant.components import lock
+from homeassistant.components.lock import (
+    LockEntityFeature,
+    LockService,
+    LockServiceArgument,
+    LockState,
+)
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.mqtt.lock import MQTT_LOCK_ATTRIBUTES_BLOCKED
+from homeassistant.const import (
+    ATTR_ASSUMED_STATE,
+    ATTR_SUPPORTED_FEATURES,
+    STATE_UNKNOWN,
+    TargetKey,
+)
+from homeassistant.core import HomeAssistant
 
 DEFAULT_CONFIG = {
     DOMAIN: {lock.DOMAIN: {"name": "test", "command_topic": "test-topic"}}
@@ -349,7 +345,7 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_LOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.LOCK, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -361,7 +357,10 @@ async def test_sending_mqtt_commands_and_optimistic(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_UNLOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -405,8 +404,8 @@ async def test_sending_mqtt_commands_with_template(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        SERVICE_LOCK,
-        {ATTR_ENTITY_ID: "lock.test", ATTR_CODE: "1234"},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: "lock.test", LockServiceArgument.CODE: "1234"},
         blocking=True,
     )
 
@@ -420,8 +419,8 @@ async def test_sending_mqtt_commands_with_template(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: "lock.test", ATTR_CODE: "1234"},
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.test", LockServiceArgument.CODE: "1234"},
         blocking=True,
     )
 
@@ -464,7 +463,7 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_LOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.LOCK, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -476,7 +475,10 @@ async def test_sending_mqtt_commands_and_explicit_optimistic(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_UNLOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -518,7 +520,7 @@ async def test_sending_mqtt_commands_support_open_and_optimistic(
     assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == LockEntityFeature.OPEN
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_LOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.LOCK, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -530,7 +532,10 @@ async def test_sending_mqtt_commands_support_open_and_optimistic(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_UNLOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -542,7 +547,7 @@ async def test_sending_mqtt_commands_support_open_and_optimistic(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_OPEN, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.OPEN, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -586,7 +591,7 @@ async def test_sending_mqtt_commands_support_open_and_explicit_optimistic(
     assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == LockEntityFeature.OPEN
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_LOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.LOCK, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -598,7 +603,10 @@ async def test_sending_mqtt_commands_support_open_and_explicit_optimistic(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_UNLOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -610,7 +618,7 @@ async def test_sending_mqtt_commands_support_open_and_explicit_optimistic(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_OPEN, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.OPEN, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -656,7 +664,7 @@ async def test_sending_mqtt_commands_pessimistic(
 
     # send lock command to lock
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_LOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.LOCK, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -672,7 +680,10 @@ async def test_sending_mqtt_commands_pessimistic(
     assert state.state == LockState.LOCKED
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_UNLOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -688,7 +699,7 @@ async def test_sending_mqtt_commands_pessimistic(
     assert state.state == LockState.UNLOCKED
 
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_OPEN, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.OPEN, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -705,7 +716,7 @@ async def test_sending_mqtt_commands_pessimistic(
 
     # send lock command to lock
     await hass.services.async_call(
-        lock.DOMAIN, SERVICE_LOCK, {ATTR_ENTITY_ID: "lock.test"}, blocking=True
+        lock.DOMAIN, LockService.LOCK, {TargetKey.ENTITY_ID: "lock.test"}, blocking=True
     )
 
     # Go to locking state
@@ -981,7 +992,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         lock.DOMAIN,
         DEFAULT_CONFIG,
-        SERVICE_LOCK,
+        LockService.LOCK,
         command_payload="LOCK",
     )
 
@@ -990,7 +1001,7 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            SERVICE_LOCK,
+            LockService.LOCK,
             "command_topic",
             None,
             "LOCK",

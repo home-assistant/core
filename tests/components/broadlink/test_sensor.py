@@ -2,6 +2,8 @@
 
 from datetime import timedelta
 
+from pytest_homeassistant.common import async_fire_time_changed
+
 from homeassistant.components.broadlink.const import DOMAIN
 from homeassistant.components.broadlink.updater import BroadlinkSP4UpdateManager
 from homeassistant.const import ATTR_FRIENDLY_NAME, Platform
@@ -11,8 +13,6 @@ from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.util import dt as dt_util
 
 from . import get_device
-
-from tests.common import async_fire_time_changed
 
 
 async def test_a1_sensor_setup(
@@ -316,6 +316,43 @@ async def test_rm4_pro_no_sensor(
     entries = er.async_entries_for_device(entity_registry, device_entry.id)
     sensors = {entry for entry in entries if entry.domain == Platform.SENSOR}
     assert len(sensors) == 0
+
+
+async def test_rm4_pro_hts2_sensor_added_after_setup(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test RM4 pro sensors are added when the HTS2 cable reports after setup."""
+    device = get_device("Garage")
+    mock_api = device.get_mock_api()
+    mock_api.check_sensors.return_value = {"temperature": 0, "humidity": 0}
+
+    mock_setup = await device.setup_entry(hass, mock_api=mock_api)
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_setup.entry.unique_id), mock_setup.entry.entry_id
+    )
+    entries = er.async_entries_for_device(entity_registry, device_entry.id)
+    assert not [entry for entry in entries if entry.domain == Platform.SENSOR]
+
+    mock_setup.api.check_sensors.return_value = {"temperature": 21.4, "humidity": 52.3}
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=2))
+    await hass.async_block_till_done()
+
+    entries = er.async_entries_for_device(entity_registry, device_entry.id)
+    sensors = [entry for entry in entries if entry.domain == Platform.SENSOR]
+    sensors_and_states = {
+        (
+            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).state,
+        )
+        for sensor in sensors
+    }
+    assert sensors_and_states == {
+        (f"{device.name} Temperature", "21.4"),
+        (f"{device.name} Humidity", "52.3"),
+    }
 
 
 async def test_scb1e_sensor_setup(

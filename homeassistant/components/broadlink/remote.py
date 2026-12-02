@@ -4,6 +4,7 @@ import asyncio
 from base64 import b64encode
 from collections import defaultdict
 from collections.abc import Iterable
+from contextlib import suppress
 from datetime import timedelta
 from itertools import product
 import logging
@@ -20,21 +21,15 @@ import probatio
 
 from homeassistant.components import persistent_notification
 from homeassistant.components.remote import (
-    ATTR_ALTERNATIVE,
-    ATTR_COMMAND_TYPE,
-    ATTR_DELAY_SECS,
-    ATTR_DEVICE,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     DOMAIN as RM_DOMAIN,
-    SERVICE_DELETE_COMMAND,
-    SERVICE_LEARN_COMMAND,
-    SERVICE_SEND_COMMAND,
     RemoteEntity,
     RemoteEntityFeature,
+    RemoteService,
+    RemoteServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_COMMAND, STATE_OFF
+from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -64,7 +59,7 @@ FLAG_SAVE_DELAY = 15
 
 COMMAND_SCHEMA = probatio.Schema(
     {
-        probatio.Required(ATTR_COMMAND): probatio.All(
+        probatio.Required(RemoteServiceArgument.COMMAND): probatio.All(
             probatio.EnsureList(),
             [probatio.All(cv.string, probatio.NonEmpty())],
             probatio.NonEmpty(),
@@ -75,25 +70,33 @@ COMMAND_SCHEMA = probatio.Schema(
 
 SERVICE_SEND_SCHEMA = COMMAND_SCHEMA.extend(
     {
-        probatio.Optional(ATTR_DEVICE): probatio.All(cv.string, probatio.NonEmpty()),
-        probatio.Optional(ATTR_DELAY_SECS, default=DEFAULT_DELAY_SECS): probatio.Coerce(
-            float
+        probatio.Optional(RemoteServiceArgument.DEVICE): probatio.All(
+            cv.string, probatio.NonEmpty()
         ),
+        probatio.Optional(
+            RemoteServiceArgument.DELAY_SECS, default=DEFAULT_DELAY_SECS
+        ): probatio.Coerce(float),
     }
 )
 
 SERVICE_LEARN_SCHEMA = COMMAND_SCHEMA.extend(
     {
-        probatio.Required(ATTR_DEVICE): probatio.All(cv.string, probatio.NonEmpty()),
-        probatio.Optional(ATTR_COMMAND_TYPE, default=COMMAND_TYPE_IR): probatio.In(
-            COMMAND_TYPES
+        probatio.Required(RemoteServiceArgument.DEVICE): probatio.All(
+            cv.string, probatio.NonEmpty()
         ),
-        probatio.Optional(ATTR_ALTERNATIVE, default=False): cv.boolean,
+        probatio.Optional(
+            RemoteServiceArgument.COMMAND_TYPE, default=COMMAND_TYPE_IR
+        ): probatio.In(COMMAND_TYPES),
+        probatio.Optional(RemoteServiceArgument.ALTERNATIVE, default=False): cv.boolean,
     }
 )
 
 SERVICE_DELETE_SCHEMA = COMMAND_SCHEMA.extend(
-    {probatio.Required(ATTR_DEVICE): probatio.All(cv.string, probatio.NonEmpty())}
+    {
+        probatio.Required(RemoteServiceArgument.DEVICE): probatio.All(
+            cv.string, probatio.NonEmpty()
+        )
+    }
 )
 
 
@@ -217,13 +220,13 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
     @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a list of commands to a device."""
-        kwargs[ATTR_COMMAND] = command
+        kwargs[RemoteServiceArgument.COMMAND] = command
         kwargs = SERVICE_SEND_SCHEMA(kwargs)
-        commands = kwargs[ATTR_COMMAND]
-        subdevice = kwargs.get(ATTR_DEVICE)
-        repeat = kwargs[ATTR_NUM_REPEATS]
-        delay = kwargs[ATTR_DELAY_SECS]
-        service = f"{RM_DOMAIN}.{SERVICE_SEND_COMMAND}"
+        commands = kwargs[RemoteServiceArgument.COMMAND]
+        subdevice = kwargs.get(RemoteServiceArgument.DEVICE)
+        repeat = kwargs[RemoteServiceArgument.NUM_REPEATS]
+        delay = kwargs[RemoteServiceArgument.DELAY_SECS]
+        service = f"{RM_DOMAIN}.{RemoteService.SEND_COMMAND}"
         device = self._device
 
         if not self._attr_is_on:
@@ -238,16 +241,22 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         try:
             code_list = self._extract_codes(commands, subdevice)
         except ValueError as err:
-            _LOGGER.error("Failed to call %s: %s", service, err)
-            raise
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_command",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
-        rf_flags = {0xB2, 0xD7}
+        # 0xB1 is what an RM4 Pro returns for a learned 433 MHz code.
+        rf_flags = {0xB1, 0xB2, 0xB4, 0xD7}
         if not hasattr(device.api, "sweep_frequency") and any(
-            c[0] in rf_flags for codes in code_list for c in codes
+            c and c[0] in rf_flags for codes in code_list for c in codes
         ):
-            err_msg = f"{self.entity_id} doesn't support sending RF commands"
-            _LOGGER.error("Failed to call %s: %s", service, err_msg)
-            raise ValueError(err_msg)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="rf_not_supported",
+                translation_placeholders={"entity_id": self.entity_id},
+            )
 
         at_least_one_sent = False
         try:
@@ -282,11 +291,11 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
     async def async_learn_command(self, **kwargs: Any) -> None:
         """Learn a list of commands from a remote."""
         kwargs = SERVICE_LEARN_SCHEMA(kwargs)
-        commands = kwargs[ATTR_COMMAND]
-        command_type = kwargs[ATTR_COMMAND_TYPE]
-        subdevice = kwargs[ATTR_DEVICE]
-        toggle = kwargs[ATTR_ALTERNATIVE]
-        service = f"{RM_DOMAIN}.{SERVICE_LEARN_COMMAND}"
+        commands = kwargs[RemoteServiceArgument.COMMAND]
+        command_type = kwargs[RemoteServiceArgument.COMMAND_TYPE]
+        subdevice = kwargs[RemoteServiceArgument.DEVICE]
+        toggle = kwargs[RemoteServiceArgument.ALTERNATIVE]
+        service = f"{RM_DOMAIN}.{RemoteService.LEARN_COMMAND}"
         device = self._device
 
         if not self._attr_is_on:
@@ -306,9 +315,11 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
                 learn_command = self._async_learn_rf_command
 
             else:
-                err_msg = f"{self.entity_id} doesn't support learning RF commands"
-                _LOGGER.error("Failed to call %s: %s", service, err_msg)
-                raise ValueError(err_msg)
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="rf_not_supported",
+                    translation_placeholders={"entity_id": self.entity_id},
+                )
 
             should_store = False
             failed_commands: list[str] = []
@@ -434,11 +445,17 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
                     _LOGGER.debug("Radiofrequency detected: %s MHz", frequency)
                     break
             else:
-                await device.async_request(device.api.cancel_sweep_frequency)
                 raise TimeoutError(
                     "No radiofrequency found within "
                     f"{LEARNING_TIMEOUT.total_seconds()} seconds"
                 )
+
+        except BroadlinkException, OSError, asyncio.CancelledError:
+            # Leave the device out of sweep mode so later learning still works,
+            # also when the action is cancelled while polling.
+            with suppress(BroadlinkException, OSError):
+                await device.async_request(device.api.cancel_sweep_frequency)
+            raise
 
         finally:
             persistent_notification.async_dismiss(
@@ -448,7 +465,7 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         await asyncio.sleep(1)
 
         try:
-            await device.async_request(device.api.find_rf_packet)
+            await device.async_request(device.api.find_rf_packet, frequency)
 
         except (BroadlinkException, OSError) as err:
             _LOGGER.debug("Failed to enter learning mode: %s", err)
@@ -485,9 +502,9 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
     async def async_delete_command(self, **kwargs: Any) -> None:
         """Delete a list of commands from a remote."""
         kwargs = SERVICE_DELETE_SCHEMA(kwargs)
-        commands = kwargs[ATTR_COMMAND]
-        subdevice = kwargs[ATTR_DEVICE]
-        service = f"{RM_DOMAIN}.{SERVICE_DELETE_COMMAND}"
+        commands = kwargs[RemoteServiceArgument.COMMAND]
+        subdevice = kwargs[RemoteServiceArgument.DEVICE]
+        service = f"{RM_DOMAIN}.{RemoteService.DELETE_COMMAND}"
 
         if not self._attr_is_on:
             _LOGGER.warning(

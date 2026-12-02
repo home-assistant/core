@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import ollama
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API
@@ -13,8 +14,6 @@ from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
 from . import TEST_AI_TASK_OPTIONS, TEST_OPTIONS, TEST_USER_DATA
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
@@ -111,7 +110,7 @@ async def mock_init_component(hass: HomeAssistant, mock_config_entry: MockConfig
     with patch(
         "ollama.AsyncClient.list",
     ):
-        assert await async_setup_component(hass, ollama.DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         yield
 

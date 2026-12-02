@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from discovery30303 import AIODiscovery30303
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import steamist
 from homeassistant.components.steamist.const import DOMAIN
@@ -12,7 +13,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
 from . import (
@@ -26,8 +26,6 @@ from . import (
     _async_setup_entry_with_status,
     _patch_status,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 @pytest.fixture
@@ -63,7 +61,7 @@ async def test_config_entry_retry_later(hass: HomeAssistant) -> None:
         "homeassistant.components.steamist.Steamist.async_get_status",
         side_effect=TimeoutError,
     ):
-        await async_setup_component(hass, steamist.DOMAIN, {steamist.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
@@ -100,7 +98,7 @@ async def test_config_entry_fills_unique_id_with_directed_discovery(
             return_value=mock_aio_discovery,
         ),
     ):
-        await async_setup_component(hass, steamist.DOMAIN, {steamist.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
         assert config_entry.state is ConfigEntryState.LOADED
 
@@ -134,7 +132,7 @@ async def test_discovery_happens_at_interval(
         ),
         _patch_status(MOCK_ASYNC_GET_STATUS_ACTIVE),
     ):
-        await async_setup_component(hass, steamist.DOMAIN, {steamist.DOMAIN: {}})
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 
         assert len(mock_aio_discovery.async_scan.mock_calls) == 2

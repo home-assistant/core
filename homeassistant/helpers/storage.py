@@ -447,10 +447,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
                         corrupt_path,
                         err,
                     )
-                    from .issue_registry import (  # noqa: PLC0415
-                        IssueSeverity,
-                        async_create_issue,
-                    )
+                    from .issue_registry import IssueSeverity, async_create_issue  # noqa: PLC0415
 
                     issue_domain = HOMEASSISTANT_DOMAIN
                     if (
@@ -608,6 +605,8 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         if self._delay_handle is not None:
             self._delay_handle.cancel()
             self._delay_handle = None
+        # The write time belongs to the timer that was just cleaned up.
+        self._next_write_time = 0.0
 
     async def _async_callback_delayed_write(self) -> None:
         """Handle a delayed write callback."""
@@ -641,7 +640,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
 
             try:
                 await self._async_write_data(data)
-            except (json_util.SerializationError, WriteError) as err:
+            except WriteError as err:
                 _LOGGER.error("Error writing config for %s: %s", self.key, err)
 
     async def _async_write_data(self, data: dict) -> None:

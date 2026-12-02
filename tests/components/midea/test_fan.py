@@ -11,24 +11,17 @@ from midealocal.devices.fa import DeviceAttributes as FAAttributes, MideaFADevic
 from midealocal.devices.x40 import DeviceAttributes as X40Attributes
 from midealocal.exceptions import SocketException
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_OSCILLATE,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
+    FanEntityCapabilityAttribute,
+    FanEntityStateAttribute,
+    FanService,
+    FanServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -36,8 +29,6 @@ from homeassistant.helpers import entity_registry as er
 from . import setup_integration
 from .conftest import DummyDevice, entity_entries
 from .const import TEST_DEVICE_ID
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 async def _assert_service_call(
@@ -53,7 +44,7 @@ async def _assert_service_call(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
     assert device.calls == expected_calls
@@ -160,25 +151,25 @@ async def test_fa_fan_services(
 
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "on"
-    assert state.attributes[ATTR_PERCENTAGE] == 66
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset_mode
-    assert state.attributes[ATTR_PRESET_MODES] == [
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 66
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == expected_preset_mode
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == [
         preset for preset in device.preset_modes if preset != "none"
     ]
-    assert state.attributes[ATTR_OSCILLATING] is True
+    assert state.attributes[FanEntityStateAttribute.OSCILLATING] is True
 
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
-        {ATTR_PERCENTAGE: 100},
+        FanService.TURN_ON,
+        {FanServiceArgument.PERCENTAGE: 100},
         [("turn_on", 3, None)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        FanService.TURN_ON,
         {},
         [("turn_on", None, None)],
         device,
@@ -186,47 +177,47 @@ async def test_fa_fan_services(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_PRESET_MODE: "sleep"},
+        FanService.SET_PRESET_MODE,
+        {FanServiceArgument.PRESET_MODE: "sleep"},
         [("set_attribute", "mode", "sleep")],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_OSCILLATE,
-        {"oscillating": False},
+        FanService.OSCILLATE,
+        {FanServiceArgument.OSCILLATING: False},
         [("set_attribute", "oscillate", False)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_PERCENTAGE: 33},
+        FanService.SET_PERCENTAGE,
+        {FanServiceArgument.PERCENTAGE: 33},
         [("set_attribute", "fan_speed", 1)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_PERCENTAGE: 10},
+        FanService.SET_PERCENTAGE,
+        {FanServiceArgument.PERCENTAGE: 10},
         [("set_attribute", "fan_speed", 1)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_PERCENTAGE: 0},
+        FanService.SET_PERCENTAGE,
+        {FanServiceArgument.PERCENTAGE: 0},
         [("set_attribute", "power", False)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        FanService.TURN_OFF,
         {},
         [("set_attribute", "power", False)],
         device,
@@ -248,8 +239,8 @@ async def test_ce_fan_turn_on_applies_percentage_and_preset(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
-        {ATTR_PERCENTAGE: 100, "preset_mode": "eco"},
+        FanService.TURN_ON,
+        {FanServiceArgument.PERCENTAGE: 100, FanServiceArgument.PRESET_MODE: "eco"},
         [
             ("set_attribute", "power", True),
             ("set_attribute", "fan_speed", 7),
@@ -260,8 +251,8 @@ async def test_ce_fan_turn_on_applies_percentage_and_preset(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
-        {ATTR_PERCENTAGE: 0},
+        FanService.TURN_ON,
+        {FanServiceArgument.PERCENTAGE: 0},
         [("set_attribute", "power", False)],
         device,
     )
@@ -281,30 +272,30 @@ async def test_x40_fan_on_off_and_speed(
 
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "on"
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.attributes[ATTR_PRESET_MODE] is None
-    assert ATTR_OSCILLATING not in state.attributes
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert FanEntityStateAttribute.OSCILLATING not in state.attributes
 
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
-        {ATTR_PERCENTAGE: 100},
+        FanService.TURN_ON,
+        {FanServiceArgument.PERCENTAGE: 100},
         [("set_attribute", "fan_speed", 2)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
-        {ATTR_PERCENTAGE: 10},
+        FanService.TURN_ON,
+        {FanServiceArgument.PERCENTAGE: 10},
         [("set_attribute", "fan_speed", 1)],
         device,
     )
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
+        FanService.TURN_ON,
         {},
         [("set_attribute", "fan_speed", 1)],
         device,
@@ -312,7 +303,7 @@ async def test_x40_fan_on_off_and_speed(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_OFF,
+        FanService.TURN_OFF,
         {},
         [("set_attribute", "fan_speed", 0)],
         device,
@@ -320,8 +311,8 @@ async def test_x40_fan_on_off_and_speed(
     await _assert_service_call(
         hass,
         entity_entry.entity_id,
-        SERVICE_TURN_ON,
-        {ATTR_PERCENTAGE: 0},
+        FanService.TURN_ON,
+        {FanServiceArgument.PERCENTAGE: 0},
         [("set_attribute", "fan_speed", 0)],
         device,
     )
@@ -331,7 +322,7 @@ async def test_x40_fan_on_off_and_speed(
     await hass.async_block_till_done()
     assert (state := hass.states.get(entity_entry.entity_id))
     assert state.state == "off"
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
 
 
 async def test_fa_fan_unknown_when_attributes_missing(
@@ -349,7 +340,7 @@ async def test_fa_fan_unknown_when_attributes_missing(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_fan"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "unknown"
-    assert state.attributes[ATTR_OSCILLATING] is None
+    assert state.attributes[FanEntityStateAttribute.OSCILLATING] is None
 
 
 async def test_x40_fan_unknown_when_fan_speed_missing(
@@ -408,7 +399,7 @@ async def test_fan_turn_on_raises_on_device_communication_error(
     ):
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_entry.entity_id},
+            FanService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_entry.entity_id},
             blocking=True,
         )

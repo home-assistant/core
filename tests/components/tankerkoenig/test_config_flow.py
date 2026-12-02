@@ -9,6 +9,7 @@ from aiotankerkoenig.exceptions import (
     TankerkoenigInvalidKeyError,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.tankerkoenig.const import CONF_STATIONS, DOMAIN
 from homeassistant.config_entries import SOURCE_USER
@@ -23,11 +24,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.setup import async_setup_component
 
 from .const import NEARBY_STATIONS
-
-from tests.common import MockConfigEntry
 
 MOCK_USER_DATA = {
     CONF_NAME: "Home",
@@ -63,7 +61,7 @@ async def test_user(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.tankerkoenig.async_setup_entry", return_value=True
+            "homeassistant.components.tankerkoenig.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "homeassistant.components.tankerkoenig.config_flow.Tankerkoenig.nearby_stations",
@@ -157,7 +155,7 @@ async def test_user_errors(
 
     with (
         patch(
-            "homeassistant.components.tankerkoenig.async_setup_entry", return_value=True
+            "homeassistant.components.tankerkoenig.async_setup_entry", return_value=None
         ),
         patch(
             "homeassistant.components.tankerkoenig.config_flow.Tankerkoenig.nearby_stations",
@@ -197,7 +195,7 @@ async def test_user_no_stations(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.tankerkoenig.async_setup_entry", return_value=True
+            "homeassistant.components.tankerkoenig.async_setup_entry", return_value=None
         ),
         patch(
             "homeassistant.components.tankerkoenig.config_flow.Tankerkoenig.nearby_stations",
@@ -249,7 +247,7 @@ async def test_reauth(
 
     with (
         patch(
-            "homeassistant.components.tankerkoenig.async_setup_entry", return_value=True
+            "homeassistant.components.tankerkoenig.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "homeassistant.components.tankerkoenig.config_flow.Tankerkoenig.nearby_stations",
@@ -294,7 +292,7 @@ async def test_options_flow(hass: HomeAssistant, tankerkoenig: AsyncMock) -> Non
         unique_id=f"{DOMAIN}_{MOCK_USER_DATA[CONF_LOCATION][CONF_LATITUDE]}_{MOCK_USER_DATA[CONF_LOCATION][CONF_LONGITUDE]}",
     )
     mock_config.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config.entry_id)
     await hass.async_block_till_done()
 
     with (

@@ -12,6 +12,7 @@ import aiohue.v2 as aiohue_v2
 from aiohue.v2.controllers.events import EventType
 from aiohue.v2.scene_activity import SceneActivityTracker
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_array_fixture
 
 from homeassistant.components import hue
 from homeassistant.components.hue.v1 import sensor_base as hue_sensor_base
@@ -19,12 +20,19 @@ from homeassistant.components.hue.v2.device import async_setup_devices
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonArrayType
 
 from .const import FAKE_BRIDGE, FAKE_BRIDGE_DEVICE
 
-from tests.common import MockConfigEntry, load_json_array_fixture
+
+@pytest.fixture
+def mock_create_app_key() -> Generator[AsyncMock]:
+    """Mock creating an app key on the Hue bridge."""
+    with patch(
+        "homeassistant.components.hue.config_flow.create_app_key",
+        return_value="123456789",
+    ) as mock_create_app_key:
+        yield mock_create_app_key
 
 
 @pytest.fixture(autouse=True)
@@ -245,19 +253,6 @@ def create_config_entry(
     )
 
 
-async def setup_component(hass: HomeAssistant) -> None:
-    """Mock setup Hue component."""
-    with patch.object(hue, "async_setup_entry", return_value=True):
-        assert (
-            await async_setup_component(
-                hass,
-                hue.DOMAIN,
-                {},
-            )
-            is True
-        )
-
-
 async def setup_bridge(
     hass: HomeAssistant, mock_bridge: Mock, config_entry: MockConfigEntry
 ) -> None:
@@ -292,7 +287,6 @@ async def setup_platform(
 
     # simulate a full setup by manually adding the bridge config entry
     await setup_bridge(hass, mock_bridge, config_entry)
-    assert await async_setup_component(hass, hue.DOMAIN, {}) is True
     await hass.async_block_till_done()
 
     config_entry.mock_state(hass, ConfigEntryState.LOADED)

@@ -13,6 +13,12 @@ from unittest.mock import Mock, patch
 from freezegun.api import FrozenDateTimeFactory
 import py
 import pytest
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    async_fire_time_changed_exact,
+    async_test_home_assistant,
+    mock_storage,
+)
 
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_FINAL_WRITE,
@@ -31,14 +37,7 @@ from homeassistant.helpers import issue_registry as ir, storage
 from homeassistant.helpers.json import json_bytes, prepare_save_json
 from homeassistant.util import dt as dt_util
 from homeassistant.util.color import RGBColor
-from homeassistant.util.json import JsonValueType
-
-from tests.common import (
-    async_fire_time_changed,
-    async_fire_time_changed_exact,
-    async_test_home_assistant,
-    mock_storage,
-)
+from homeassistant.util.json import JsonValueType, SerializationError
 
 MOCK_VERSION = 1
 MOCK_VERSION_2 = 2
@@ -220,6 +219,37 @@ async def test_saving_with_delay(
         "key": MOCK_KEY,
         "data": MOCK_DATA,
     }
+
+
+async def test_saving_unserializable_data_raises(
+    store: storage.Store, hass_storage: dict[str, Any]
+) -> None:
+    """Test saving data that cannot be serialized raises."""
+    with pytest.raises(SerializationError):
+        await store.async_save({"bad": object()})
+    assert store.key not in hass_storage
+
+
+async def test_saving_unserializable_data_with_delay_raises(
+    hass: HomeAssistant, store: storage.Store, hass_storage: dict[str, Any]
+) -> None:
+    """Test a delayed save of data that cannot be serialized is not swallowed."""
+    loop = asyncio.get_running_loop()
+    original_handler = loop.get_exception_handler()
+    exceptions: list[BaseException] = []
+    loop.set_exception_handler(
+        lambda _loop, context: exceptions.append(context["exception"])
+    )
+    try:
+        store.async_delay_save(lambda: {"bad": object()}, 1)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+    finally:
+        loop.set_exception_handler(original_handler)
+
+    assert len(exceptions) == 1
+    assert isinstance(exceptions[0], SerializationError)
+    assert store.key not in hass_storage
 
 
 async def test_saving_with_delay_threading(tmp_path: Path) -> None:
@@ -613,6 +643,45 @@ async def test_multiple_delay_save_calls(
 
     data = await store.async_load()
     assert data == {"delay": "no"}
+
+
+async def test_delay_save_shorter_delay_after_longer(
+    hass: HomeAssistant,
+    store: storage.Store,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a shorter delay after a longer one writes at the shorter delay."""
+    store.async_delay_save(lambda: MOCK_DATA, 1)
+    store.async_delay_save(lambda: MOCK_DATA, 5)
+    store.async_delay_save(lambda: MOCK_DATA, 0.2)
+    assert store.key not in hass_storage
+
+    freezer.tick(0.5)
+    async_fire_time_changed_exact(hass)
+    await hass.async_block_till_done()
+
+    assert hass_storage[store.key]["data"] == MOCK_DATA
+
+
+async def test_delay_save_after_cancelled_longer_delay(
+    hass: HomeAssistant,
+    store: storage.Store,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a delay after a cancelled longer delay writes at the new delay."""
+    store.async_delay_save(lambda: {"delay": "long"}, 5)
+    store.async_delay_save(lambda: {"delay": "long"}, 10)
+    await store.async_save({"delay": "saved"})
+
+    store.async_delay_save(lambda: {"delay": "short"}, 0.2)
+
+    freezer.tick(0.5)
+    async_fire_time_changed_exact(hass)
+    await hass.async_block_till_done()
+
+    assert hass_storage[store.key]["data"] == {"delay": "short"}
 
 
 async def test_delay_save_zero(

@@ -9,7 +9,8 @@ import pytest
 from homeassistant.components.cover import CoverState
 from homeassistant.components.light import ColorMode
 from homeassistant.components.template import DOMAIN, entity as abstract_entity
-from homeassistant.const import SERVICE_RELOAD, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.components.template.const import TemplateService
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -81,7 +82,7 @@ async def test_reload_stops_entity_action_scripts(
         autospec=True,
         return_value={"template": []},
     ):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
         await hass.async_block_till_done()
 
     assert not turn_on_script.is_running
@@ -124,7 +125,7 @@ async def test_reload_rendered_value_not_replaced_by_restored_value(
         autospec=True,
         return_value=make_config(153),
     ):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
         await hass.async_block_till_done()
 
     state = hass.states.get("light.test_light")
@@ -140,7 +141,7 @@ async def _reload(hass: HomeAssistant, config: dict) -> None:
         autospec=True,
         return_value=config,
     ):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
         await hass.async_block_till_done()
 
 
@@ -169,12 +170,7 @@ _BASE_CONFIGS: dict[str, dict] = {
     },
     "light": {"state": "{{ true }}", "turn_on": [], "turn_off": []},
     "sensor": {},
-    "vacuum": {
-        "state": "{{ 'docked' }}",
-        "start": [],
-        "fan_speeds": ["low", "high"],
-        "set_fan_speed": [],
-    },
+    "vacuum": {"state": "{{ 'docked' }}", "start": []},
     "lock": {"state": "{{ 'locked' }}", "lock": [], "unlock": []},
     "weather": {
         "condition": "{{ 'sunny' }}",
@@ -340,7 +336,12 @@ def _config(domain: str, **extra_config: str | list) -> dict:
             id="fan_preset_mode",
         ),
         pytest.param(
-            _config("vacuum", fan_speed="{{ 'low' }}"),
+            _config(
+                "vacuum",
+                fan_speed="{{ 'low' }}",
+                fan_speeds=["low", "high"],
+                set_fan_speed=[],
+            ),
             _config("vacuum"),
             "vacuum.test",
             {"fan_speed": None},

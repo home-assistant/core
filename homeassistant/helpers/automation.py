@@ -1,6 +1,7 @@
 """Helpers for automation."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Final, Self
@@ -11,7 +12,7 @@ from homeassistant.const import CONF_OPTIONS
 from homeassistant.core import HomeAssistant, split_entity_id
 
 from .entity import get_device_class_or_undefined
-from .typing import UNDEFINED, ConfigType, UndefinedType
+from .typing import ConfigType, Undefined
 
 CONF_UNIT: Final = "unit"
 
@@ -136,6 +137,62 @@ def move_options_fields_to_top_level(
     return new_config
 
 
+def _iter_errors(err: probatio.Invalid) -> Generator[probatio.Invalid]:
+    """Iterate over the errors of a validation error."""
+    if not isinstance(err, probatio.MultipleInvalid):
+        yield err
+        return
+    for sub_err in err.errors:
+        yield from _iter_errors(sub_err)
+
+
+@contextmanager
+def validate_top_level_schema_fields_in_options(
+    config: ConfigType, options_schema_dict: dict[probatio.Marker, Any]
+) -> Generator[ConfigType]:
+    """Move top-level fields to options for validation.
+
+    Yields the config returned by move_top_level_schema_fields_to_options. Errors
+    raised in the context about a moved field are reported at the top-level, where
+    the field was before it was moved.
+    """
+    moved_config = move_top_level_schema_fields_to_options(config, options_schema_dict)
+    moved_keys: Collection[str] = (
+        () if CONF_OPTIONS in config else set(moved_config[CONF_OPTIONS])
+    )
+    try:
+        yield moved_config
+    except probatio.Invalid as err:
+        for sub_err in _iter_errors(err):
+            path = sub_err.path
+            if len(path) > 1 and path[0] == CONF_OPTIONS and path[1] in moved_keys:
+                del path[0]
+        raise
+
+
+@contextmanager
+def validate_options_fields_at_top_level(
+    config: ConfigType, base_schema: probatio.Schema
+) -> Generator[ConfigType]:
+    """Move options fields to top-level for validation.
+
+    Yields the config returned by move_options_fields_to_top_level. Errors raised
+    in the context about a field are reported in options, unless the field was
+    set at the top-level.
+    """
+    moved_config = move_options_fields_to_top_level(config, base_schema)
+    try:
+        yield moved_config
+    except probatio.Invalid as err:
+        if moved_config is not config:
+            options = config[CONF_OPTIONS]
+            for sub_err in _iter_errors(err):
+                path = sub_err.path
+                if path and (path[0] in options or path[0] not in config):
+                    sub_err.prepend([CONF_OPTIONS])
+        raise
+
+
 @dataclass(frozen=True, kw_only=True)
 class ThresholdConfig:
     """Configuration for threshold conditions and triggers."""
@@ -143,7 +200,7 @@ class ThresholdConfig:
     numerical: bool
     entity: str | None
     number: float | None
-    unit: str | UndefinedType | None
+    unit: str | Undefined | None
 
     @classmethod
     def from_config(cls, config: dict[str, Any] | None) -> Self | None:
@@ -153,11 +210,11 @@ class ThresholdConfig:
 
         entity: str | None = None
         number: float | None = None
-        unit: str | UndefinedType | None = UNDEFINED
+        unit: str | Undefined | None = Undefined
         numerical = "number" in config
         if numerical:
             number = config["number"]
-            unit = config.get("unit_of_measurement", UNDEFINED)
+            unit = config.get("unit_of_measurement", Undefined)
         else:
             entity = config["entity"]
 
