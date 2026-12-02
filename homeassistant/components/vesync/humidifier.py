@@ -4,21 +4,24 @@ import logging
 from typing import TYPE_CHECKING, Any, override
 
 from pyvesync.base_devices.humidifier_base import VeSyncHumidifier
+from pyvesync.const import DeviceStatus
 
 from homeassistant.components.humidifier import (
     MODE_AUTO,
     MODE_NORMAL,
     MODE_SLEEP,
+    HumidifierDeviceClass,
     HumidifierEntity,
     HumidifierEntityFeature,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .common import is_humidifier
 from .const import (
+    DOMAIN,
     VS_DEVICES,
     VS_DISCOVERY,
     VS_HUMIDIFIER_MODE_AUTO,
@@ -99,6 +102,7 @@ class VeSyncHumidifierHA(VeSyncBaseEntity[VeSyncHumidifier], HumidifierEntity):
     # and this is to follow the device name
     _attr_name = None
 
+    _attr_device_class = HumidifierDeviceClass.HUMIDIFIER
     _attr_supported_features = HumidifierEntityFeature.MODES
 
     _attr_translation_key = "vesync"
@@ -167,25 +171,21 @@ class VeSyncHumidifierHA(VeSyncBaseEntity[VeSyncHumidifier], HumidifierEntity):
     @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set the target humidity of the device."""
-        if not await self.device.set_humidity(humidity):
-            if self.device.last_response:
-                raise HomeAssistantError(self.device.last_response.message)
-            raise HomeAssistantError("Failed to set humidity.")
+        await self._async_send_command(self.device.set_humidity(humidity))
 
     @override
     async def async_set_mode(self, mode: str) -> None:
         """Set the mode of the device."""
         if mode not in self.available_modes:
-            raise HomeAssistantError(
-                f"Invalid mode {mode}. Available modes: {self.available_modes}"
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_mode",
+                translation_placeholders={
+                    "mode": mode,
+                    "available_modes": ", ".join(self.available_modes),
+                },
             )
-        set_mode = self._get_vs_mode(mode)
-        if set_mode is None:
-            raise HomeAssistantError(f"Could not map mode {mode} to VeSync mode.")
-        if not await self.device.set_mode(self._get_vs_mode(mode)):
-            if self.device.last_response:
-                raise HomeAssistantError(self.device.last_response.message)
-            raise HomeAssistantError("Failed to set mode.")
+        await self._async_send_command(self.device.set_mode(self._get_vs_mode(mode)))
 
         if mode == MODE_SLEEP:
             # We successfully changed the mode. Consider it
@@ -197,22 +197,14 @@ class VeSyncHumidifierHA(VeSyncBaseEntity[VeSyncHumidifier], HumidifierEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        success = await self.device.turn_on()
-        if not success:
-            if self.device.last_response:
-                raise HomeAssistantError(self.device.last_response.message)
-            raise HomeAssistantError("Failed to turn on humidifier.")
+        await self._async_send_command(self.device.turn_on())
 
         self.async_write_ha_state()
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
-        success = await self.device.turn_off()
-        if not success:
-            if self.device.last_response:
-                raise HomeAssistantError(self.device.last_response.message)
-            raise HomeAssistantError("Failed to turn off humidifier.")
+        await self._async_send_command(self.device.turn_off())
 
         self.async_write_ha_state()
 
@@ -220,4 +212,4 @@ class VeSyncHumidifierHA(VeSyncBaseEntity[VeSyncHumidifier], HumidifierEntity):
     @override
     def is_on(self) -> bool:
         """Return True if device is on."""
-        return self.device.state.device_status == "on"
+        return self.device.state.device_status == DeviceStatus.ON

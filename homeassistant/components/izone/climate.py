@@ -366,9 +366,6 @@ class ControllerDevice(IZoneCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if not self.supported_features & ClimateEntityFeature.TARGET_TEMPERATURE:
-            self.async_schedule_update_ha_state(True)
-            return
         if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
             temp = _normalize_setpoint(temp)
             await self._async_run_and_update(self.controller.set_temp_setpoint(temp))
@@ -505,12 +502,12 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         return self.controller.temp_max
 
     @property
-    def airflow_min(self):
+    def airflow_min(self) -> int:
         """Return the minimum air flow."""
         return self._zone.airflow_min
 
     @property
-    def airflow_max(self):
+    def airflow_max(self) -> int:
         """Return the maximum air flow."""
         return self._zone.airflow_max
 
@@ -527,8 +524,6 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if self._zone.mode is not Zone.Mode.AUTO:
-            return
         if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
             temp = _normalize_setpoint(temp)
             await self._async_run_and_update(self._zone.set_temp_setpoint(temp))
@@ -553,7 +548,7 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         await self._async_run_and_update(self._zone.set_mode(Zone.Mode.CLOSE))
 
     @property
-    def zone_index(self):
+    def zone_index(self) -> int:
         """Return the zone index for matching to CtrlZone."""
         return self._zone.index
 

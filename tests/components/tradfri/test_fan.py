@@ -12,21 +12,18 @@ from pytradfri.const import (
 from pytradfri.device import Device
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PERCENTAGE_STEP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    FanEntityCapabilityAttribute,
+    FanEntityStateAttribute,
+    FanService,
+    FanServiceArgument,
 )
 from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
 
@@ -46,10 +43,12 @@ async def test_fan_available(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 18
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(2.040816)
-    assert state.attributes[ATTR_PRESET_MODES] == ["Auto"]
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 18
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        2.040816
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == ["Auto"]
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == 57
 
     await command_store.trigger_observe_callback(
@@ -73,8 +72,8 @@ async def test_fan_available(
     ),
     [
         (
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_PERCENTAGE: 50},
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 50},
             {
                 ATTR_AIR_PURIFIER_FAN_SPEED: 25,
                 ATTR_AIR_PURIFIER_MODE: 25,
@@ -84,8 +83,8 @@ async def test_fan_available(
             None,
         ),
         (
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_PERCENTAGE: 0},
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 0},
             {
                 ATTR_AIR_PURIFIER_FAN_SPEED: 0,
                 ATTR_AIR_PURIFIER_MODE: 0,
@@ -95,8 +94,8 @@ async def test_fan_available(
             None,
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_PERCENTAGE: 50},
+            FanService.TURN_ON,
+            {FanServiceArgument.PERCENTAGE: 50},
             {
                 ATTR_AIR_PURIFIER_FAN_SPEED: 25,
                 ATTR_AIR_PURIFIER_MODE: 25,
@@ -106,8 +105,8 @@ async def test_fan_available(
             None,
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_PRESET_MODE: "Auto"},
+            FanService.TURN_ON,
+            {FanServiceArgument.PRESET_MODE: "Auto"},
             {
                 ATTR_AIR_PURIFIER_MODE: 1,
             },
@@ -116,7 +115,7 @@ async def test_fan_available(
             "Auto",
         ),
         (
-            SERVICE_TURN_ON,
+            FanService.TURN_ON,
             {},
             {
                 ATTR_AIR_PURIFIER_MODE: 1,
@@ -126,8 +125,8 @@ async def test_fan_available(
             "Auto",
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "Auto"},
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "Auto"},
             {
                 ATTR_AIR_PURIFIER_MODE: 1,
             },
@@ -136,7 +135,7 @@ async def test_fan_available(
             "Auto",
         ),
         (
-            SERVICE_TURN_OFF,
+            FanService.TURN_OFF,
             {},
             {
                 ATTR_AIR_PURIFIER_FAN_SPEED: 0,
@@ -166,10 +165,12 @@ async def test_services(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 18
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(2.040816)
-    assert state.attributes[ATTR_PRESET_MODES] == ["Auto"]
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 18
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        2.040816
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == ["Auto"]
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == 57
 
     await hass.services.async_call(
@@ -189,5 +190,18 @@ async def test_services(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes[ATTR_PERCENTAGE] == expected_percentage
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset_mode
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == expected_percentage
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == expected_preset_mode
+
+
+@pytest.mark.parametrize("device", ["air_purifier_without_values"], indirect=True)
+@pytest.mark.usefixtures("device")
+async def test_fan_without_values(hass: HomeAssistant) -> None:
+    """Test a fan whose control reports no values."""
+    await setup_integration(hass)
+
+    state = hass.states.get("fan.test")
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, overload
 from aiogithubapi import (
     GitHubAPI,
     GitHubAuthenticationException,
+    GitHubConnectionException,
     GitHubException,
     GitHubNotModifiedException,
     GitHubRatelimitException,
@@ -87,7 +88,7 @@ from .repositories.base import (
     REPOSITORY_MANIFEST_KEYS_TO_EXPORT,
     RepositoryData,
     RepositoryManifest,
-    valid_integration_categories,
+    valid_string_list,
 )
 from .utils.data import MarketplaceData
 from .utils.file_system import async_exists, async_run_to_completion
@@ -595,6 +596,8 @@ class MarketplaceManager:
                         gzip.open(compressed, "wb") as f_out,
                     ):
                         shutil.copyfileobj(f_in, f_out)
+                    # mkstemp creates the file readable by its owner only
+                    shutil.copymode(file_path, compressed)
                     os.replace(compressed, f"{file_path}.gz")
                 finally:
                     if os.path.exists(compressed):
@@ -627,8 +630,15 @@ class MarketplaceManager:
                 f"{reset.hour}:{reset.minute}:{reset.second}",
             )
             self.disable(DisabledReason.RATE_LIMIT)
-        except MarketplaceError:
-            LOGGER.exception("Could not get the GitHub API rate limit")
+        except MarketplaceError as err:
+            # The queue tries again on its next run, a network hiccup needs no traceback
+            if isinstance(err.__cause__, GitHubConnectionException):
+                LOGGER.debug(
+                    "Could not reach GitHub to get the API rate limit: %s",
+                    err.__cause__,
+                )
+            else:
+                LOGGER.exception("Could not get the GitHub API rate limit")
 
         return 0
 
@@ -812,7 +822,9 @@ class MarketplaceManager:
         if RepositoryFile.REPOSITORY_MANIFEST in probe.treefiles and (
             manifest := await probe.async_get_repository_manifest()
         ):
-            probe.repository_manifest = RepositoryManifest.from_dict(manifest)
+            probe.repository_manifest = RepositoryManifest.from_dict(
+                manifest, probe.data.full_name
+            )
 
         categories: list[RepositoryCategory] = []
         for category, repository_class in REPOSITORY_CLASSES.items():
@@ -977,7 +989,7 @@ class MarketplaceManager:
     ) -> bytes | None:
         """Download a file, from the first endpoint of the profile that has it.
 
-        A mirror can be down or lag behind, any failure tries the next
+        A relay can be down or lag behind, any failure tries the next
         endpoint. Only the last one retries, and reports what went wrong.
         """
         if remote_file is None:
@@ -1240,7 +1252,7 @@ class MarketplaceManager:
         # The catalog calls them categories, here that word means the kind of
         # repository. Taken on every pass: storage from before they existed
         # has none, and the catalog entry need not be newer than that.
-        repository.data.integration_categories = valid_integration_categories(
+        repository.data.integration_categories = valid_string_list(
             repo_data.get("categories")
         )
 
@@ -1261,6 +1273,10 @@ class MarketplaceManager:
             # Storage keeps versions for installed repositories only
             repository.data.last_version = repo_data.get("last_version")
             repository.data.last_commit = repo_data.get("last_commit")
+
+        # Set on every pass, like the categories. It comes after update_data,
+        # because update_data takes the catalog value without a check.
+        repository.data.connectivity = valid_string_list(repo_data.get("connectivity"))
 
     def _async_unregister_stale_custom_repositories(
         self, category: RepositoryCategory
