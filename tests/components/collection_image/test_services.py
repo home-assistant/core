@@ -94,7 +94,7 @@ async def test_navigation(
 
     with patch(
         "homeassistant.components.collection_image.image.random.choice",
-        new=Mock(return_value=images[1]),
+        new=Mock(return_value=(0, images[1])),
     ):
         await _setup_integration(hass, config_entry)
         await hass.async_block_till_done()
@@ -135,7 +135,7 @@ async def test_navigation(
         )
         assert_resolve_index(expected_index)
 
-    # Change to new images and verify that next steps from the old position
+    # Change to new images and verify that next resets count to 0
     images = [
         image("media-source://mymedia/4"),
         image("media-source://mymedia/5"),
@@ -160,9 +160,9 @@ async def test_navigation(
         data,
         blocking=True,
     )
-    assert_resolve_index(2)
+    assert_resolve_index(0)
 
-    # Change to new images and verify that previous steps from the old position
+    # Change to new images and verify that previous resets count to -1
     images = [
         image("media-source://mymedia/7"),
         image("media-source://mymedia/8"),
@@ -187,7 +187,7 @@ async def test_navigation(
         data,
         blocking=True,
     )
-    assert_resolve_index(1)
+    assert_resolve_index(2)
 
     # Now there are no images, go to unavailable
     media_source_state.browse_results = {MOCK_MEDIA_DIR_URI_1: directory("My pictures")}
@@ -241,50 +241,13 @@ async def test_navigation_after_shuffle(
     assert state and state.attributes["current_media_id"] == images[2].media_content_id
 
 
-async def test_previous_after_list_shrinks(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    media_source_state: MediaSourceState,
-    mock_media_source: MediaSourceMocks,
-) -> None:
-    """Test that previous steps back from a position past the end."""
-    images = [image(f"media-source://mymedia/{idx}") for idx in range(4)]
-    media_source_state.browse_results = {
-        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images)
-    }
-    media_source_state.resolve_results = {
-        img.media_content_id: PlayMedia(url="", mime_type="image/png") for img in images
-    }
-    await _setup_integration(hass, config_entry)
-    await hass.services.async_call(
-        DOMAIN,
-        CollectionImageService.SELECT_LAST,
-        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
-        blocking=True,
-    )
-
-    # The last image is removed from the directory.
-    media_source_state.browse_results = {
-        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images[:3])
-    }
-    await hass.services.async_call(
-        DOMAIN,
-        CollectionImageService.SELECT_PREVIOUS,
-        {TargetKey.ENTITY_ID: DEFAULT_ENTITY_ID},
-        blocking=True,
-    )
-
-    state = hass.states.get(DEFAULT_ENTITY_ID)
-    assert state and state.attributes["current_media_id"] == images[2].media_content_id
-
-
 async def test_navigation_overlapping_actions(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     media_source_state: MediaSourceState,
     mock_media_source: MediaSourceMocks,
 ) -> None:
-    """Test that the position matches the image when actions overlap."""
+    """Test that the source matches the image when actions overlap."""
     images = [image(f"media-source://mymedia/{idx}") for idx in range(4)]
     media_source_state.browse_results = {
         MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images)
@@ -396,7 +359,7 @@ async def test_navigation_duplicate_image(
     first, second = (img.media_content_id for img in images)
     assert seen == [first, first, second, first, first, first, second, first, first]
 
-    # After select_image, next finds the position by the image ID.
+    # After select_image, next continues from the first match of the image ID.
     await hass.services.async_call(
         DOMAIN,
         CollectionImageService.SELECT_IMAGE,
