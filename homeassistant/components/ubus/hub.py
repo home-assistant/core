@@ -29,9 +29,8 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
-    EVENT_HOMEASSISTANT_STOP,
 )
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import (
     device_registry as dr,
@@ -74,8 +73,6 @@ def hub_manager(hass: HomeAssistant) -> HubLifecycleManager:
     """
     if (manager := hass.data.get(DATA_UBUS)) is None:
         manager = hass.data[DATA_UBUS] = HubLifecycleManager(hass)
-        # So the constructor doesn't add the listener.
-        manager.activate()
     return manager
 
 
@@ -94,17 +91,6 @@ class HubLifecycleManager:
         self._hass = hass
         self._hub_entry_id: str | None = None
         self._merging: set[str] = set()
-        self._retry_tasks: set[asyncio.Task[None]] = set()
-
-    def activate(self) -> None:
-        """Start the actual lifecycle of the manager.
-
-        When the manager begins to be used, call this once.
-        """
-        # A pending consolidation retry must not hold up the stop.
-        self._hass.bus.async_listen_once(
-            EVENT_HOMEASSISTANT_STOP, self._async_cancel_consolidation_retries
-        )
 
     @property
     def hub(self) -> ConfigEntry | None:
@@ -377,19 +363,11 @@ class HubLifecycleManager:
                 continue
             await self._async_consolidate_other(hub, other)
         if retry:
-            task = hass.async_create_task(self._async_consolidation_retry(hub))
-            self._retry_tasks.add(task)
-            task.add_done_callback(self._retry_tasks.discard)
-
-    @callback
-    def _async_cancel_consolidation_retries(self, _event: Event) -> None:
-        """Cancel the pending consolidation retries at the stop.
-
-        The stop waits on every task, so a retry which reschedules
-        itself would hold it up forever.
-        """
-        for task in self._retry_tasks:
-            task.cancel()
+            hub.async_create_background_task(
+                hass,
+                self._async_consolidation_retry(hub),
+                name=f"{DOMAIN}_consolidation_retry_{hub.entry_id}",
+            )
 
     async def _async_consolidation_retry(self, hub: ConfigEntry) -> None:
         """Re-run the disabled consolidation once a skipped unload settles.
@@ -399,8 +377,10 @@ class HubLifecycleManager:
         other pass; without it the entry would keep its routers and
         tracker ids until a reload or restart. The re-run is the same
         pass, so an unload which has not settled reschedules itself.
-        The task is tracked and cancelled at the stop, as a pending
-        retry must not hold up the shutdown.
+        The task is owned by the hub, so it is cancelled when the hub
+        unloads and can neither outlive it nor hold up the shutdown;
+        a hub re-setup re-runs the pass, so the cancellation loses
+        nothing.
         """
         await asyncio.sleep(_CONSOLIDATION_RETRY_DELAY)
         if (
