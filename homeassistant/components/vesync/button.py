@@ -210,7 +210,11 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="fryer_status_unknown"
             )
-        if state.cook_status in FRYER_BUSY_STATUSES:
+        # A drawer pulled out during a cook keeps its set values; an empty
+        # slot reports the same status without them
+        if state.cook_status in FRYER_BUSY_STATUSES or (
+            state.cook_status == AirFryerCookStatus.PULL_OUT and state.cook_set_time
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="fryer_basket_busy"
             )

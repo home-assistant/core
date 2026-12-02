@@ -448,6 +448,11 @@ def _cooking(fryer: VeSyncFryer) -> None:
     fryer.state_chamber_1.cook_status = AirFryerCookStatus.COOKING
 
 
+def _pulled_out_while_cooking(fryer: VeSyncFryer) -> None:
+    fryer.state_chamber_1.cook_status = AirFryerCookStatus.PULL_OUT
+    fryer.state_chamber_1.cook_set_time = 600
+
+
 def _no_status(fryer: VeSyncFryer) -> None:
     fryer.state_chamber_1.cook_status = None
 
@@ -460,6 +465,12 @@ def _celsius(fryer: VeSyncFryer) -> None:
     ("refreshed", "error", "message"),
     [
         pytest.param(_cooking, ServiceValidationError, "already cooking", id="busy"),
+        pytest.param(
+            _pulled_out_while_cooking,
+            ServiceValidationError,
+            "already cooking",
+            id="pulled_out_while_cooking",
+        ),
         pytest.param(
             _no_status, HomeAssistantError, "did not report", id="unknown_status"
         ),
@@ -498,3 +509,33 @@ async def test_fryer_send_cook_checks_refreshed_state(
         )
 
     send_mock.assert_not_called()
+
+
+async def test_fryer_send_cook_empty_slot(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test an empty slot, which also reports pulled out, can still get a cook."""
+    mock_devices_response(aioclient_mock, "CS158-AF Air Fryer Standby")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    def empty_slot(fryer: VeSyncFryer) -> None:
+        fryer.state_chamber_1.cook_status = AirFryerCookStatus.PULL_OUT
+        fryer.state_chamber_1.cook_set_time = None
+
+    with (
+        patch(f"{FRYER_CLASS}.update", autospec=True, side_effect=empty_slot),
+        patch(f"{FRYER_CLASS}.set_mode_from_recipe", return_value=True) as send_mock,
+        patch(UPDATE_ALL_DEVICES),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.cs158_af_air_fryer_standby_send_to_fryer"},
+            blocking=True,
+        )
+
+    send_mock.assert_called_once()
