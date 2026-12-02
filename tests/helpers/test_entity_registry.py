@@ -5240,6 +5240,77 @@ async def test_has_entity_name_false_entity_added_after_user_renamed_device(
     assert entry_after.entity_id == entity_id_after
 
 
+async def test_has_entity_name_false_device_name_not_a_word_prefix(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the shorter device name is stripped when the longer one is no word prefix.
+
+    "Kitchen Plug" is a string prefix of "Kitchen Plugs Power" but not followed by
+    a separator, so the registry must fall back to the user's name "Kitchen".
+    """
+    config_entry = MockConfigEntry(domain="sensor")
+    config_entry.add_to_hass(hass)
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+        name="Kitchen Plug",
+    )
+    device_registry.async_update_device(device_entry.id, name_by_user="Kitchen")
+
+    entry = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "power",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=False,
+        object_id_base="Kitchen Plugs Power",
+        original_name="Kitchen Plugs Power",
+    )
+    assert entry.original_name_unprefixed == "Plugs Power"
+    assert er.async_get_full_entity_name(hass, entry) == "Kitchen Plugs Power"
+    assert entry.entity_id == "sensor.kitchen_plugs_power"
+
+
+async def test_has_entity_name_false_load_strips_device_name(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test loading strips the integration's device name from a legacy name."""
+    config_entry = MockConfigEntry(domain="sensor")
+    config_entry.add_to_hass(hass)
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+        name="Kitchen Plug",
+    )
+    device_registry.async_update_device(device_entry.id, name_by_user="Espresso")
+
+    entry = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "frequency",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=False,
+        object_id_base="Kitchen Plug Frequency",
+        original_name="Kitchen Plug Frequency",
+    )
+
+    registry2 = er.EntityRegistry(hass)
+    await flush_store(entity_registry._store)
+    await registry2.async_load()
+
+    loaded = registry2.async_get(entry.entity_id)
+    assert loaded.original_name_unprefixed == "Frequency"
+    assert er.async_get_full_entity_name(hass, loaded) == "Espresso Frequency"
+
+
 async def test_disable_device_disables_entities(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
