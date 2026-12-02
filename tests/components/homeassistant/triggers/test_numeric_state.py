@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -24,7 +25,12 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import Context, HomeAssistant, ServiceCall
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    entity_registry as er,
+    script,
+    trace,
+)
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -2009,3 +2015,76 @@ async def test_template_variable(
         assert len(service_calls) == 1
     else:
         assert len(service_calls) == 0
+
+
+@pytest.mark.parametrize(
+    ("initial_state", "action", "expected_params"),
+    [
+        pytest.param(
+            False,
+            {
+                "action": "automation.turn_on",
+                "target": {"entity_id": "automation.watched"},
+            },
+            {
+                "domain": "automation",
+                "service": "turn_on",
+                "service_data": {},
+                "target": {"entity_id": ["automation.watched"]},
+            },
+            id="enable_automation",
+        ),
+        pytest.param(
+            True,
+            {"action": "test.set_state", "data": {"value": 5}},
+            {
+                "domain": "test",
+                "service": "set_state",
+                "service_data": {"value": 5},
+                "target": {},
+            },
+            id="change_watched_state",
+        ),
+    ],
+)
+async def test_check_does_not_change_trace_of_caller(
+    hass: HomeAssistant,
+    initial_state: bool,
+    action: dict[str, Any],
+    expected_params: dict[str, Any],
+) -> None:
+    """Test the trigger check does not overwrite the trace of the calling action."""
+    hass.states.async_set("test.entity", 11)
+
+    async def set_state(call: ServiceCall) -> None:
+        hass.states.async_set("test.entity", call.data["value"])
+
+    hass.services.async_register("test", "set_state", set_state)
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "alias": "watched",
+                "initial_state": initial_state,
+                "triggers": {
+                    "trigger": "numeric_state",
+                    "entity_id": "test.entity",
+                    "below": 10,
+                },
+                "actions": {"action": "test.automation"},
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    trace.trace_get()
+    script_obj = script.Script(hass, cv.SCRIPT_SCHEMA(action), "Test Name", "test")
+    await script_obj.async_run(context=Context())
+    await hass.async_block_till_done()
+
+    action_trace = trace.trace_get(clear=False)
+    assert action_trace["0"][0].as_dict()["result"] == {
+        "params": expected_params,
+        "running_script": False,
+    }
