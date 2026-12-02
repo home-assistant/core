@@ -69,6 +69,29 @@ def _create_option_entities(
     async_add_entities(option_entities_to_add)
 
 
+def _create_setting_status_entities(
+    appliance_coordinator: HomeConnectApplianceCoordinator,
+    known_entity_unique_ids: dict[str, str],
+    get_entities_for_appliance: Callable[
+        [HomeConnectApplianceCoordinator], list[HomeConnectEntity]
+    ],
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Create the required setting and status entities for the appliances."""
+    entities_to_add = [
+        entity
+        for entity in get_entities_for_appliance(appliance_coordinator)
+        if entity.unique_id not in known_entity_unique_ids
+    ]
+    known_entity_unique_ids.update(
+        {
+            cast(str, entity.unique_id): appliance_coordinator.data.info.ha_id
+            for entity in entities_to_add
+        }
+    )
+    async_add_entities(entities_to_add)
+
+
 def _handle_paired_or_connected_appliance(
     hass: HomeAssistant,
     entry: HomeConnectConfigEntry,
@@ -81,7 +104,7 @@ def _handle_paired_or_connected_appliance(
         list[HomeConnectEntity],
     ]
     | None,
-    changed_options_listener_remove_callbacks: dict[str, list[Callable[[], None]]],
+    listener_remove_callbacks: dict[str, list[Callable[[], None]]],
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Handle a new paired appliance or an appliance that has been connected.
@@ -108,30 +131,35 @@ def _handle_paired_or_connected_appliance(
                 )
                 if entity.unique_id not in known_entity_unique_ids
             )
-            if not (
-                callbacks_for_appliance := changed_options_listener_remove_callbacks[
-                    appliance_ha_id
-                ]
-            ):
+
+        if not (callbacks_for_appliance := listener_remove_callbacks[appliance_ha_id]):
+            callbacks_for_appliance.append(
+                appliance_coordinator.async_add_listener(
+                    partial(
+                        _create_setting_status_entities,
+                        appliance_coordinator,
+                        known_entity_unique_ids,
+                        get_entities_for_appliance,
+                        async_add_entities,
+                    ),
+                    EventKey,
+                )
+            )
+            if get_option_entities_for_appliance:
+                _callback = partial(
+                    _create_option_entities,
+                    entity_registry,
+                    appliance_coordinator,
+                    known_entity_unique_ids,
+                    get_option_entities_for_appliance,
+                    async_add_entities,
+                )
                 for event_key in (
                     EventKey.BSH_COMMON_ROOT_ACTIVE_PROGRAM,
                     EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM,
                 ):
-                    changed_options_listener_remove_callback = (
-                        appliance_coordinator.async_add_listener(
-                            partial(
-                                _create_option_entities,
-                                entity_registry,
-                                appliance_coordinator,
-                                known_entity_unique_ids,
-                                get_option_entities_for_appliance,
-                                async_add_entities,
-                            ),
-                            event_key,
-                        )
-                    )
                     callbacks_for_appliance.append(
-                        changed_options_listener_remove_callback
+                        appliance_coordinator.async_add_listener(_callback, event_key)
                     )
         known_entity_unique_ids.update(
             {cast(str, entity.unique_id): appliance_ha_id for entity in entities_to_add}
@@ -143,16 +171,14 @@ def _handle_paired_or_connected_appliance(
 def _handle_depaired_appliance(
     entry: HomeConnectConfigEntry,
     known_entity_unique_ids: dict[str, str],
-    changed_options_listener_remove_callbacks: dict[str, list[Callable[[], None]]],
+    listener_remove_callbacks: dict[str, list[Callable[[], None]]],
 ) -> None:
     """Handle a removed appliance."""
     for entity_unique_id, appliance_id in known_entity_unique_ids.copy().items():
         if appliance_id not in entry.runtime_data.appliance_coordinators:
             known_entity_unique_ids.pop(entity_unique_id, None)
-            if appliance_id in changed_options_listener_remove_callbacks:
-                for listener in changed_options_listener_remove_callbacks.pop(
-                    appliance_id
-                ):
+            if appliance_id in listener_remove_callbacks:
+                for listener in listener_remove_callbacks.pop(appliance_id):
                     listener()
 
 
@@ -171,18 +197,16 @@ def setup_home_connect_entry(
 ) -> None:
     """Set up the callbacks for paired and depaired appliances."""
     known_entity_unique_ids: dict[str, str] = {}
-    changed_options_listener_remove_callbacks: dict[str, list[Callable[[], None]]] = (
-        defaultdict(list)
-    )
+    listener_remove_callbacks: dict[str, list[Callable[[], None]]] = defaultdict(list)
 
     @callback
-    def _remove_changed_options_listeners() -> None:
+    def _remove_listeners() -> None:
         """Remove the option listeners of appliances that are still paired."""
-        for listeners in changed_options_listener_remove_callbacks.values():
+        for listeners in listener_remove_callbacks.values():
             for listener in listeners:
                 listener()
 
-    entry.async_on_unload(_remove_changed_options_listeners)
+    entry.async_on_unload(_remove_listeners)
 
     entry.async_on_unload(
         entry.runtime_data.async_add_global_listener(
@@ -193,7 +217,7 @@ def setup_home_connect_entry(
                 known_entity_unique_ids,
                 get_entities_for_appliance,
                 get_option_entities_for_appliance,
-                changed_options_listener_remove_callbacks,
+                listener_remove_callbacks,
                 async_add_entities,
             ),
             (
@@ -208,7 +232,7 @@ def setup_home_connect_entry(
                 _handle_depaired_appliance,
                 entry,
                 known_entity_unique_ids,
-                changed_options_listener_remove_callbacks,
+                listener_remove_callbacks,
             ),
             (EventKey.BSH_COMMON_APPLIANCE_DEPAIRED,),
         )

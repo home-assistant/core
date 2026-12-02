@@ -141,6 +141,63 @@ def platforms() -> list[Platform]:
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+@pytest.mark.parametrize(
+    ("entity_key", "event_key", "updates"),
+    [
+        pytest.param(
+            EventKey.BSH_COMMON_STATUS_DOOR_STATE,
+            EventKey.BSH_COMMON_STATUS_DOOR_STATE,
+            ((BSH_DOOR_STATE_CLOSED, "closed"), (BSH_DOOR_STATE_OPEN, "open")),
+            id="status",
+        )
+    ],
+)
+async def test_entity_is_created_when_data_first_arrives(
+    hass: HomeAssistant,
+    client: MagicMock,
+    appliance: HomeAppliance,
+    entity_registry: er.EntityRegistry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    entity_key: EventKey,
+    event_key: EventKey,
+    updates: tuple[tuple[str, str], ...],
+) -> None:
+    """Test entity creation when its status is missing during setup."""
+    status_response: ArrayOfStatus = client.get_status.return_value
+    client.get_status.return_value = ArrayOfStatus(
+        [
+            status
+            for status in status_response.status
+            if status.key.value != entity_key.value
+        ]
+    )
+    assert await integration_setup(client)
+
+    unique_id = f"{appliance.ha_id}-{entity_key.value}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id) is None
+    )
+
+    for event_value, expected_state in updates:
+        await client.add_events(
+            [
+                create_event_message(
+                    appliance.ha_id,
+                    EventType.STATUS,
+                    {event_key: event_value},
+                )
+            ]
+        )
+        await hass.async_block_till_done()
+
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, unique_id
+        )
+        assert entity_id
+        assert hass.states.is_state(entity_id, expected_state)
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_paired_depaired_devices_flow(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

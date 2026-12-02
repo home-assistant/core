@@ -65,6 +65,86 @@ def platforms() -> list[Platform]:
     return [Platform.SELECT]
 
 
+@pytest.mark.parametrize("appliance", [ApplianceType.HOOD], indirect=True)
+@pytest.mark.parametrize(
+    ("entity_key", "event_key", "updates"),
+    [
+        pytest.param(
+            EventKey(SettingKey.COOKING_HOOD_COLOR_TEMPERATURE.value),
+            EventKey(SettingKey.COOKING_HOOD_COLOR_TEMPERATURE.value),
+            (
+                (
+                    "Cooking.Hood.EnumType.ColorTemperature.warm",
+                    "cooking_hood_enum_type_color_temperature_warm",
+                ),
+                (
+                    "Cooking.Hood.EnumType.ColorTemperature.cold",
+                    "cooking_hood_enum_type_color_temperature_cold",
+                ),
+            ),
+            id="setting",
+        )
+    ],
+)
+async def test_entity_is_created_when_data_first_arrives(
+    hass: HomeAssistant,
+    client: MagicMock,
+    appliance: HomeAppliance,
+    entity_registry: er.EntityRegistry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    entity_key: EventKey,
+    event_key: EventKey,
+    updates: tuple[tuple[str, str], ...],
+) -> None:
+    """Test entity creation when its setting is missing during setup."""
+    original_get_settings = client.get_settings
+    settings_response: ArrayOfSettings = await original_get_settings(appliance.ha_id)
+    client.get_settings = AsyncMock(
+        return_value=ArrayOfSettings(
+            [
+                setting
+                for setting in settings_response.settings
+                if setting.key.value != entity_key.value
+            ]
+        )
+    )
+    assert await integration_setup(client)
+
+    unique_id = f"{appliance.ha_id}-{entity_key.value}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SELECT, DOMAIN, unique_id) is None
+    )
+
+    for event_value, expected_state in updates:
+        await client.add_events(
+            [
+                EventMessage(
+                    appliance.ha_id,
+                    EventType.NOTIFY,
+                    ArrayOfEvents(
+                        [
+                            Event(
+                                event_key,
+                                event_key.value,
+                                0,
+                                level="",
+                                handling="",
+                                value=event_value,
+                            )
+                        ]
+                    ),
+                )
+            ]
+        )
+        await hass.async_block_till_done()
+
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SELECT, DOMAIN, unique_id
+        )
+        assert entity_id
+        assert hass.states.is_state(entity_id, expected_state)
+
+
 @pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_paired_depaired_devices_flow(
     hass: HomeAssistant,
