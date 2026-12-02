@@ -122,7 +122,6 @@ class WithingsMeasurementDataUpdateCoordinator(
         self._previous_data: dict[
             tuple[MeasurementType, MeasurementPosition | None], float
         ] = {}
-        self._history_start: datetime | None = None
 
     @override
     async def _internal_update_data(
@@ -133,7 +132,6 @@ class WithingsMeasurementDataUpdateCoordinator(
             now = dt_util.utcnow()
             startdate = now - MEASUREMENT_HISTORY
             measurements = await self._client.get_measurement_in_period(startdate, now)
-            self._history_start = startdate
         else:
             measurements = await self._client.get_measurement_since(
                 self._last_valid_update
@@ -150,12 +148,11 @@ class WithingsMeasurementDataUpdateCoordinator(
         measurements: set[tuple[MeasurementType, MeasurementPosition | None]],
     ) -> None:
         """Load the latest reading of measurements the first refresh did not reach."""
-        if self._history_start is None:
-            return
+        enddate = dt_util.utcnow() - MEASUREMENT_HISTORY
         try:
             older_measurements = await self._client.get_measurement_in_period(
-                self._history_start - OLDER_MEASUREMENT_HISTORY,
-                self._history_start,
+                enddate - OLDER_MEASUREMENT_HISTORY,
+                enddate,
                 sorted({measurement_type for measurement_type, _ in measurements}),
             )
         except WithingsError as err:
