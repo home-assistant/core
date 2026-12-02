@@ -13,6 +13,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+_LOGGER = logging.getLogger(__name__)
+
 type TasmotaConfigEntry = ConfigEntry[TasmotaData]
 
 
@@ -32,7 +34,7 @@ class TasmotaLatestReleaseUpdateCoordinator(DataUpdateCoordinator[GitHubReleaseM
         self.client = GitHubAPI(token="", session=async_get_clientsession(hass))
         super().__init__(
             hass,
-            logger=logging.getLogger(__name__),
+            logger=_LOGGER,
             config_entry=config_entry,
             name="Tasmota latest release",
             update_interval=timedelta(days=1),
