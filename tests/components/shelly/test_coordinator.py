@@ -692,6 +692,26 @@ async def test_rpc_connection_error_during_unload(
     assert entry.state is ConfigEntryState.NOT_LOADED
 
 
+async def test_rpc_call_error_stopping_scanner_during_unload(
+    hass: HomeAssistant, mock_rpc_device: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test RPC call error stopping the BLE scanner does not fail the unload."""
+    entry = await init_integration(hass, 2)
+
+    assert entry.state is ConfigEntryState.LOADED
+
+    with patch(
+        "homeassistant.components.shelly.coordinator.async_stop_scanner",
+        side_effect=RpcCallError(-109, "shutting down in 935 ms"),
+    ):
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert "Error stopping BLE scanner for device" in caplog.text
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    mock_rpc_device.shutdown.assert_called_once()
+
+
 async def test_block_shutdown_on_ha_stop(
     hass: HomeAssistant,
     mock_block_device: Mock,
