@@ -9,6 +9,7 @@ from homeassistant.components.media_player import BrowseError, MediaClass
 from homeassistant.components.media_source import URI_SCHEME, async_browse_media
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import MediaSelector
 
 from .const import CONF_MEDIA, DOMAIN
@@ -27,6 +28,7 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
 async def _async_validate_media(
     hass: HomeAssistant,
     user_input: dict[str, Any],
+    own_media_id: str | None = None,
 ) -> tuple[str | None, dict[str, str], dict[str, str]]:
     """Validate selected directories and images and return title and form errors."""
     errors: dict[str, str] = {}
@@ -36,9 +38,10 @@ async def _async_validate_media(
     title = "Unnamed collection"
 
     for user_media in user_input[CONF_MEDIA]:
-        if user_media["media_content_id"] == IMAGE_MEDIA_URI:
+        # The collection cannot show its own image.
+        if user_media["media_content_id"] in (IMAGE_MEDIA_URI, own_media_id):
             errors[CONF_MEDIA] = "invalid_selection"
-            placeholders["error"] = IMAGE_MEDIA_URI
+            placeholders["error"] = user_media["media_content_id"]
             break
 
         # Media sources cannot browse a single image.
@@ -82,9 +85,13 @@ class CollectionImageConfigFlow(ConfigFlow, domain=DOMAIN):
         placeholders: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
         if user_input is not None:
+            own_entity_id = er.async_get(self.hass).async_get_entity_id(
+                IMAGE_DOMAIN, DOMAIN, entry.entry_id
+            )
             title, errors, placeholders = await _async_validate_media(
                 self.hass,
                 user_input,
+                f"{IMAGE_MEDIA_URI}/{own_entity_id}" if own_entity_id else None,
             )
             if title is not None:
                 return self.async_update_reload_and_abort(

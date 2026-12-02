@@ -235,3 +235,42 @@ async def test_reconfigure_flow(
 
     state = hass.states.get("image.test_collection")
     assert state and state.state == TEST_TIME_NEXT
+
+
+@pytest.mark.usefixtures("mock_media_source")
+async def test_reconfigure_rejects_own_image(hass: HomeAssistant) -> None:
+    """Test reconfigure rejects the image entity of the collection itself."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Test collection",
+        data=data_from_uri([MOCK_MEDIA_DIR_URI_1]),
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    own_uri = f"{IMAGE_MEDIA_URI}/image.test_collection"
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_MEDIA: [
+                {
+                    "media_content_id": own_uri,
+                    "media_content_type": "image/jpeg",
+                    "metadata": {},
+                }
+            ]
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_MEDIA: "invalid_selection"}
+    assert result["description_placeholders"] == {"error": own_uri}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], data_from_uri([MOCK_MEDIA_DIR_URI_2])
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
