@@ -231,17 +231,17 @@ async def test_image_url(
     [
         (
             MOCK_MEDIA_DIR_URI_EMPTY,
-            [f"image.random_image: No valid images in {MOCK_MEDIA_DIR_URI_EMPTY}"],
+            [f"Random Image: No valid images in {MOCK_MEDIA_DIR_URI_EMPTY}"],
         ),
         (
             [MOCK_MEDIA_DIR_URI_BROWSE_ERROR],
-            ["image.random_image: Mock directory failed to browse"],
+            ["Random Image: Mock directory failed to browse"],
         ),
         (
             [MOCK_MEDIA_DIR_URI_EMPTY, MOCK_MEDIA_DIR_URI_BROWSE_ERROR],
             [
-                f"image.random_image: No valid images in {MOCK_MEDIA_DIR_URI_EMPTY}",
-                "image.random_image: Mock directory failed to browse",
+                f"Random Image: No valid images in {MOCK_MEDIA_DIR_URI_EMPTY}",
+                "Random Image: Mock directory failed to browse",
             ],
         ),
     ],
