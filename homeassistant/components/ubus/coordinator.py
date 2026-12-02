@@ -182,7 +182,6 @@ class _UbusHost:
             timeout=REQUEST_TIMEOUT.total_seconds(),
         )
         self._poll_deadline: datetime | None = None
-        self.leasefile: str | None = None
         self.mac2name: dict[str, str] | None = None
         self.unnamed: set[str] = set()
         self.last_lease_read: datetime = datetime.min.replace(tzinfo=dt_util.UTC)
@@ -353,13 +352,15 @@ class _UbusHost:
     def _dnsmasq_mac2name(self) -> dict[str, str] | None:
         """Read the dnsmasq lease file. Returns None to retry if unavailable."""
         try:
-            if self.leasefile is None:
-                self._adjust_ubus_timeout_to_deadline()
-                if not (result := self.ubus.get_uci_config("dhcp", "dnsmasq")):
-                    return None
-                self.leasefile = next(iter(result["values"].values()))["leasefile"]
+            # The leasefile path is re-read from UCI on every call, as
+            # the router's configuration can change without the
+            # subentry's, and a cached path would read a stale file.
             self._adjust_ubus_timeout_to_deadline()
-            result = self.ubus.file_read(self.leasefile)
+            if not (result := self.ubus.get_uci_config("dhcp", "dnsmasq")):
+                return None
+            leasefile = next(iter(result["values"].values()))["leasefile"]
+            self._adjust_ubus_timeout_to_deadline()
+            result = self.ubus.file_read(leasefile)
         except ConnectionError as err:
             raise UpdateFailed(
                 f"Error reading leases from ubus at {self.host}"

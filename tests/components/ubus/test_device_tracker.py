@@ -3961,6 +3961,63 @@ async def test_missing_uci_config_falls_back_to_mac_names(
     assert device_registry.async_get(laptop.id).name == "my-laptop"
 
 
+async def test_moved_leasefile_is_followed_on_lease_reread(
+    hass: HomeAssistant,
+    mock_ubus: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a leasefile moved on the router is re-read from the uci config."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The router moved the leasefile, and the guest joined the network.
+    mock_ubus.return_value.get_uci_config.return_value = {
+        "values": {"cfg01": {"leasefile": "/var/dhcp/dnsmasq.leases.v2"}}
+    }
+
+    def file_read(path: str) -> dict:
+        if path == "/var/dhcp/dnsmasq.leases.v2":
+            return {"data": ("1600000000 99:88:77:66:55:44 192.168.1.12 my-guest *\n")}
+        return {
+            "data": (
+                "1600000000 aa:bb:cc:dd:ee:ff 192.168.1.10 my-phone *\n"
+                "1600000000 11:22:33:44:55:66 192.168.1.11 my-laptop *"
+            )
+        }
+
+    mock_ubus.return_value.file_read.side_effect = file_read
+
+    def hostapd_clients(interface: str) -> dict:
+        if interface == "hostapd.wlan0":
+            return {
+                "clients": {
+                    MAC_PHONE: {"authorized": True},
+                    MAC_LAPTOP: {"authorized": True},
+                }
+            }
+        return {
+            "clients": {
+                MAC_PHONE: {"authorized": False},
+                MAC_GUEST: {"authorized": True},
+            }
+        }
+
+    mock_ubus.return_value.get_hostapd_clients.side_effect = hostapd_clients
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    guest = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, MAC_GUEST), mock_config_entry.entry_id
+    )
+    assert guest is not None
+    # The lease read followed the move, so the guest got its hostname.
+    assert guest.name == "my-guest"
+
+
 @pytest.mark.parametrize(
     "enabled", [pytest.param(False, id="disabled"), pytest.param(True, id="enabled")]
 )
