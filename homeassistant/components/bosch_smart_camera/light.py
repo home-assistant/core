@@ -4,11 +4,7 @@ from typing import Any, override
 
 from bosch_shc_camera_client.cameras import CameraModel
 
-from homeassistant.components.light import (
-    ColorMode,
-    LightEntity,
-    LightServiceArgument,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
