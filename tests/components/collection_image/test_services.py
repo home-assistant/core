@@ -243,19 +243,22 @@ async def test_navigation_after_shuffle(
 
 async def test_navigation_overlapping_actions(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
     media_source_state: MediaSourceState,
     mock_media_source: MediaSourceMocks,
 ) -> None:
     """Test that the source matches the image when actions overlap."""
     images = [image(f"media-source://mymedia/{idx}") for idx in range(4)]
+    # Two directories, so the next and last images come from different sources.
     media_source_state.browse_results = {
-        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images)
+        MOCK_MEDIA_DIR_URI_1: directory("My pictures", *images[:2]),
+        MOCK_MEDIA_DIR_URI_2: directory("Other pictures", *images[2:]),
     }
     media_source_state.resolve_results = {
         img.media_content_id: PlayMedia(url="", mime_type="image/png") for img in images
     }
-    await _setup_integration(hass, config_entry)
+    await _setup_integration(
+        hass, config_entry_from_uri([MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2])
+    )
     await hass.services.async_call(
         DOMAIN,
         CollectionImageService.SELECT_FIRST,
