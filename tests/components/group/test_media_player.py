@@ -671,3 +671,188 @@ async def test_state_listener_removed_with_entity(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     assert entity.state is None
+
+
+async def test_first_available_state_reporting(hass: HomeAssistant) -> None:
+    """Test the state reporting in first available mode.
+
+    The group mirrors the first member in the configured order whose state is
+    neither unavailable nor unknown. The group is unavailable only if all
+    members are unavailable or missing.
+    """
+    await async_setup_component(
+        hass,
+        MEDIA_DOMAIN,
+        {
+            MEDIA_DOMAIN: {
+                "platform": DOMAIN,
+                "entities": ["media_player.player_1", "media_player.player_2"],
+                "mode": "first_available",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    # No member in the state machine -> unavailable
+    state = hass.states.get("media_player.media_group")
+    assert state.state == STATE_UNAVAILABLE
+
+    # All members unavailable -> unavailable
+    hass.states.async_set("media_player.player_1", STATE_UNAVAILABLE)
+    hass.states.async_set("media_player.player_2", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    assert hass.states.get("media_player.media_group").state == STATE_UNAVAILABLE
+
+    # Members unknown or unavailable -> unknown, no member selected
+    hass.states.async_set("media_player.player_2", STATE_UNKNOWN)
+    await hass.async_block_till_done()
+    state = hass.states.get("media_player.media_group")
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["first_available_entity_id"] is None
+
+    # Only the second member available -> mirror the second member
+    hass.states.async_set("media_player.player_2", STATE_PLAYING)
+    await hass.async_block_till_done()
+    state = hass.states.get("media_player.media_group")
+    assert state.state == STATE_PLAYING
+    assert state.attributes["first_available_entity_id"] == "media_player.player_2"
+
+    # The first member becomes available -> mirror the first member, even if off
+    hass.states.async_set("media_player.player_1", STATE_OFF)
+    await hass.async_block_till_done()
+    state = hass.states.get("media_player.media_group")
+    assert state.state == STATE_OFF
+    assert state.attributes["first_available_entity_id"] == "media_player.player_1"
+
+    # The first member drops out again -> fall back to the second member
+    hass.states.async_set("media_player.player_1", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    state = hass.states.get("media_player.media_group")
+    assert state.state == STATE_PLAYING
+    assert state.attributes["first_available_entity_id"] == "media_player.player_2"
+
+
+async def test_first_available_supported_features(hass: HomeAssistant) -> None:
+    """Test supported features are taken from the first available member only."""
+    await async_setup_component(
+        hass,
+        MEDIA_DOMAIN,
+        {
+            MEDIA_DOMAIN: {
+                "platform": DOMAIN,
+                "entities": ["media_player.player_1", "media_player.player_2"],
+                "mode": "first_available",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    play_media = MediaPlayerEntityFeature.PLAY_MEDIA
+    announce = MediaPlayerEntityFeature.MEDIA_ANNOUNCE
+    hass.states.async_set(
+        "media_player.player_1", STATE_IDLE, {ATTR_SUPPORTED_FEATURES: play_media}
+    )
+    hass.states.async_set(
+        "media_player.player_2",
+        STATE_IDLE,
+        {ATTR_SUPPORTED_FEATURES: play_media | announce},
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("media_player.media_group")
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == play_media
+
+    hass.states.async_set(
+        "media_player.player_1",
+        STATE_UNAVAILABLE,
+        {ATTR_SUPPORTED_FEATURES: play_media},
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("media_player.media_group")
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == play_media | announce
+
+
+async def test_first_available_service_calls(hass: HomeAssistant) -> None:
+    """Test commands are only sent to the first available member."""
+    await async_setup_component(
+        hass,
+        MEDIA_DOMAIN,
+        {
+            MEDIA_DOMAIN: [
+                {"platform": "demo"},
+                {
+                    "platform": DOMAIN,
+                    "entities": [
+                        "media_player.bedroom",
+                        "media_player.living_room",
+                    ],
+                    "mode": "first_available",
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    platform = entity_platform.async_get_platforms(hass, "media_player")[0]
+    mp_bedroom = platform.domain_entities["media_player.bedroom"]
+    mp_bedroom.play_media = MagicMock()
+    mp_living_room = platform.domain_entities["media_player.living_room"]
+    mp_living_room.play_media = MagicMock()
+
+    play_media_data = {
+        TargetKey.ENTITY_ID: "media_player.media_group",
+        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "some_id",
+        MediaPlayerServiceArgument.ANNOUNCE: True,
+    }
+
+    await hass.services.async_call(
+        MEDIA_DOMAIN, MediaPlayerService.PLAY_MEDIA, play_media_data, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert mp_bedroom.play_media.call_count == 1
+    mp_bedroom.play_media.assert_called_with(
+        "music", "some_id", announce=True, extra={}
+    )
+    assert mp_living_room.play_media.call_count == 0
+
+    # The first member drops out -> commands go to the next member
+    mp_bedroom._attr_available = False
+    mp_bedroom.async_write_ha_state()
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get("media_player.media_group").attributes[
+            "first_available_entity_id"
+        ]
+        == "media_player.living_room"
+    )
+
+    await hass.services.async_call(
+        MEDIA_DOMAIN, MediaPlayerService.PLAY_MEDIA, play_media_data, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert mp_bedroom.play_media.call_count == 1
+    assert mp_living_room.play_media.call_count == 1
+
+    # Volume is only set on the selected member
+    await hass.services.async_call(
+        MEDIA_DOMAIN,
+        MediaPlayerService.VOLUME_SET,
+        {
+            TargetKey.ENTITY_ID: "media_player.media_group",
+            MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        == 0.3
+    )
+    assert (
+        hass.states.get("media_player.bedroom").attributes.get(ATTR_MEDIA_VOLUME_LEVEL)
+        != 0.3
+    )

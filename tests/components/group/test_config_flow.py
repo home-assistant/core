@@ -47,7 +47,16 @@ from homeassistant.helpers import entity_registry as er, issue_registry as ir
         ("light", "on", "on", {}, {"all": True}, {"all": True}, {}),
         ("lock", "locked", "locked", {}, {}, {}, {}),
         ("notify", STATE_UNKNOWN, "2021-01-01T23:59:59.123+00:00", {}, {}, {}, {}),
-        ("media_player", "on", "on", {}, {}, {}, {}),
+        ("media_player", "on", "on", {}, {}, {"mode": "all"}, {}),
+        (
+            "media_player",
+            "on",
+            "on",
+            {},
+            {"mode": "first_available"},
+            {"mode": "first_available"},
+            {"first_available_entity_id": "media_player.one"},
+        ),
         (
             "sensor",
             "20.0",
@@ -216,7 +225,7 @@ async def test_config_flow_hides_members(
         ("light", "on", {"all": False}, {}),
         ("lock", "locked", {}, {}),
         ("notify", "2021-01-01T23:59:59.123+00:00", {}, {}),
-        ("media_player", "on", {}, {}),
+        ("media_player", "on", {"mode": "all"}, {}),
         (
             "sensor",
             "10",
@@ -323,6 +332,8 @@ async def test_options(
         ("light", {"all": True}, {"all": False}),
         ("switch", {"all": False}, {"all": False}),
         ("switch", {"all": True}, {"all": False}),
+        ("media_player", {"mode": "all"}, {"mode": "all"}),
+        ("media_player", {"mode": "first_available"}, {"mode": "all"}),
     ],
 )
 async def test_all_options(

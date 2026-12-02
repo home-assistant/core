@@ -20,6 +20,7 @@ from homeassistant.components.media_player import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_ENTITIES,
+    CONF_MODE,
     CONF_NAME,
     CONF_UNIQUE_ID,
     STATE_UNAVAILABLE,
@@ -43,7 +44,9 @@ from homeassistant.helpers.entity_platform import (
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import GroupEntityStateAttribute
+from .const import GroupEntityStateAttribute, MediaPlayerGroupMode
+
+ATTR_FIRST_AVAILABLE_ENTITY_ID = "first_available_entity_id"
 
 KEY_ANNOUNCE = "announce"
 KEY_CLEAR_PLAYLIST = "clear_playlist"
@@ -63,6 +66,9 @@ PLATFORM_SCHEMA = MEDIA_PLAYER_PLATFORM_SCHEMA.extend(
         probatio.Required(CONF_ENTITIES): cv.entities_domain(MEDIA_PLAYER_DOMAIN),
         probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
         probatio.Optional(CONF_UNIQUE_ID): cv.string,
+        probatio.Optional(CONF_MODE, default=MediaPlayerGroupMode.ALL): probatio.All(
+            cv.string, probatio.Coerce(MediaPlayerGroupMode)
+        ),
     }
 )
 
@@ -77,7 +83,10 @@ async def async_setup_platform(
     async_add_entities(
         [
             MediaPlayerGroup(
-                config.get(CONF_UNIQUE_ID), config[CONF_NAME], config[CONF_ENTITIES]
+                config.get(CONF_UNIQUE_ID),
+                config[CONF_NAME],
+                config[CONF_ENTITIES],
+                config[CONF_MODE],
             )
         ]
     )
@@ -95,7 +104,16 @@ async def async_setup_entry(
     )
 
     async_add_entities(
-        [MediaPlayerGroup(config_entry.entry_id, config_entry.title, entities)]
+        [
+            MediaPlayerGroup(
+                config_entry.entry_id,
+                config_entry.title,
+                entities,
+                MediaPlayerGroupMode(
+                    config_entry.options.get(CONF_MODE, MediaPlayerGroupMode.ALL)
+                ),
+            )
+        ]
     )
 
 
@@ -108,6 +126,7 @@ def async_create_preview_media_player(
         None,
         name,
         validated_config[CONF_ENTITIES],
+        MediaPlayerGroupMode(validated_config.get(CONF_MODE, MediaPlayerGroupMode.ALL)),
     )
 
 
@@ -119,12 +138,20 @@ class MediaPlayerGroup(MediaPlayerEntity):
     _attr_available: bool = False
     _attr_should_poll = False
 
-    def __init__(self, unique_id: str | None, name: str, entities: list[str]) -> None:
+    def __init__(
+        self,
+        unique_id: str | None,
+        name: str,
+        entities: list[str],
+        mode: MediaPlayerGroupMode = MediaPlayerGroupMode.ALL,
+    ) -> None:
         """Initialize a Media Group entity."""
         self._name = name
         self._attr_unique_id = unique_id
 
         self._entities = entities
+        self._first_available = mode is MediaPlayerGroupMode.FIRST_AVAILABLE
+        self._first_available_entity_id: str | None = None
         self._features: dict[str, set[str]] = {
             KEY_ANNOUNCE: set(),
             KEY_CLEAR_PLAYLIST: set(),
@@ -262,12 +289,28 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     def extra_state_attributes(self) -> Mapping[str, Any]:
         """Return the state attributes for the media group."""
-        return {GroupEntityStateAttribute.ENTITY_ID: self._entities}
+        attributes: dict[str, Any] = {
+            GroupEntityStateAttribute.ENTITY_ID: self._entities
+        }
+        if self._first_available:
+            attributes[ATTR_FIRST_AVAILABLE_ENTITY_ID] = self._first_available_entity_id
+        return attributes
+
+    def _targets(self, key: str) -> set[str]:
+        """Return the members a service call for the given feature is sent to.
+
+        In first available mode, only the first available member is targeted.
+        """
+        if not self._first_available:
+            return self._features[key]
+        if self._first_available_entity_id in self._features[key]:
+            return {self._first_available_entity_id}
+        return set()
 
     @override
     async def async_clear_playlist(self) -> None:
         """Clear players playlist."""
-        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._features[KEY_CLEAR_PLAYLIST]}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_CLEAR_PLAYLIST)}
         await self.hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.CLEAR_PLAYLIST,
@@ -278,7 +321,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_media_next_track(self) -> None:
         """Send next track command."""
-        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._features[KEY_TRACKS]}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_TRACKS)}
         await self.hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_NEXT_TRACK,
@@ -289,9 +332,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_media_pause(self) -> None:
         """Send pause command."""
-        data: dict[str, Any] = {
-            TargetKey.ENTITY_ID: self._features[KEY_PAUSE_PLAY_STOP]
-        }
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_PAUSE_PLAY_STOP)}
         await self.hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_PAUSE,
@@ -302,9 +343,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_media_play(self) -> None:
         """Send play command."""
-        data: dict[str, Any] = {
-            TargetKey.ENTITY_ID: self._features[KEY_PAUSE_PLAY_STOP]
-        }
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_PAUSE_PLAY_STOP)}
         await self.hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_PLAY,
@@ -315,7 +354,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_media_previous_track(self) -> None:
         """Send previous track command."""
-        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._features[KEY_TRACKS]}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_TRACKS)}
         await self.hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_PREVIOUS_TRACK,
@@ -327,7 +366,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     async def async_media_seek(self, position: float) -> None:
         """Send seek command."""
         data: dict[str, Any] = {
-            TargetKey.ENTITY_ID: self._features[KEY_SEEK],
+            TargetKey.ENTITY_ID: self._targets(KEY_SEEK),
             MediaPlayerServiceArgument.SEEK_POSITION: position,
         }
         await self.hass.services.async_call(
@@ -340,9 +379,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_media_stop(self) -> None:
         """Send stop command."""
-        data: dict[str, Any] = {
-            TargetKey.ENTITY_ID: self._features[KEY_PAUSE_PLAY_STOP]
-        }
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_PAUSE_PLAY_STOP)}
         await self.hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.MEDIA_STOP,
@@ -354,7 +391,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute the volume."""
         data: dict[str, Any] = {
-            TargetKey.ENTITY_ID: self._features[KEY_VOLUME],
+            TargetKey.ENTITY_ID: self._targets(KEY_VOLUME),
             MediaPlayerServiceArgument.IS_VOLUME_MUTED: mute,
         }
         await self.hass.services.async_call(
@@ -370,7 +407,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     ) -> None:
         """Play a piece of media."""
         data: dict[str, Any] = {
-            TargetKey.ENTITY_ID: self._features[KEY_PLAY_MEDIA],
+            TargetKey.ENTITY_ID: self._targets(KEY_PLAY_MEDIA),
             MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
             MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
         }
@@ -387,7 +424,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     async def async_set_shuffle(self, shuffle: bool) -> None:
         """Enable/disable shuffle mode."""
         data: dict[str, Any] = {
-            TargetKey.ENTITY_ID: self._features[KEY_SHUFFLE],
+            TargetKey.ENTITY_ID: self._targets(KEY_SHUFFLE),
             MediaPlayerServiceArgument.SHUFFLE: shuffle,
         }
         await self.hass.services.async_call(
@@ -400,7 +437,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_turn_on(self) -> None:
         """Forward the turn_on command to all media in the media group."""
-        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._features[KEY_ON_OFF]}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_ON_OFF)}
         await self.hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.TURN_ON,
@@ -412,7 +449,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level(s)."""
         data: dict[str, Any] = {
-            TargetKey.ENTITY_ID: self._features[KEY_VOLUME],
+            TargetKey.ENTITY_ID: self._targets(KEY_VOLUME),
             MediaPlayerServiceArgument.VOLUME_LEVEL: volume,
         }
         await self.hass.services.async_call(
@@ -425,7 +462,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_turn_off(self) -> None:
         """Forward the turn_off command to all media in the media group."""
-        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._features[KEY_ON_OFF]}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: self._targets(KEY_ON_OFF)}
         await self.hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             MediaPlayerService.TURN_OFF,
@@ -436,7 +473,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_volume_up(self) -> None:
         """Turn volume up for media player(s)."""
-        for entity in self._features[KEY_VOLUME]:
+        for entity in self._targets(KEY_VOLUME):
             volume_level = self.hass.states.get(entity).attributes[  # type: ignore[union-attr]
                 MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
             ]
@@ -446,7 +483,7 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @override
     async def async_volume_down(self) -> None:
         """Turn volume down for media player(s)."""
-        for entity in self._features[KEY_VOLUME]:
+        for entity in self._targets(KEY_VOLUME):
             volume_level = self.hass.states.get(entity).attributes[  # type: ignore[union-attr]
                 MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
             ]
@@ -456,6 +493,37 @@ class MediaPlayerGroup(MediaPlayerEntity):
     @callback
     def async_update_group_state(self) -> None:
         """Query all members and determine the media group state."""
+        if self._first_available:
+            self._async_update_first_available_state()
+        else:
+            self._async_update_all_members_state()
+        self._async_update_supported_features_from_targets()
+
+    @callback
+    def _async_update_first_available_state(self) -> None:
+        """Mirror the state of the first available member."""
+        self._first_available_entity_id = None
+        self._attr_state = None
+        any_member_reachable = False
+        for entity_id in self._entities:
+            if (state := self.hass.states.get(entity_id)) is None:
+                continue
+            if state.state == STATE_UNAVAILABLE:
+                continue
+            any_member_reachable = True
+            if state.state == STATE_UNKNOWN:
+                continue
+            self._first_available_entity_id = entity_id
+            with suppress(ValueError):
+                self._attr_state = MediaPlayerState(state.state)
+            break
+
+        # Set group as unavailable if all members are unavailable or missing
+        self._attr_available = any_member_reachable
+
+    @callback
+    def _async_update_all_members_state(self) -> None:
+        """Determine the group state from the states of all members."""
         states = [
             state.state
             for entity_id in self._entities
@@ -482,39 +550,42 @@ class MediaPlayerGroup(MediaPlayerEntity):
             else:
                 self._attr_state = MediaPlayerState.OFF
 
+    @callback
+    def _async_update_supported_features_from_targets(self) -> None:
+        """Derive the supported features from the members commands go to."""
         supported_features = MediaPlayerEntityFeature(0)
-        if self._features[KEY_CLEAR_PLAYLIST]:
+        if self._targets(KEY_CLEAR_PLAYLIST):
             supported_features |= MediaPlayerEntityFeature.CLEAR_PLAYLIST
-        if self._features[KEY_TRACKS]:
+        if self._targets(KEY_TRACKS):
             supported_features |= (
                 MediaPlayerEntityFeature.NEXT_TRACK
                 | MediaPlayerEntityFeature.PREVIOUS_TRACK
             )
-        if self._features[KEY_PAUSE_PLAY_STOP]:
+        if self._targets(KEY_PAUSE_PLAY_STOP):
             supported_features |= (
                 MediaPlayerEntityFeature.PAUSE
                 | MediaPlayerEntityFeature.PLAY
                 | MediaPlayerEntityFeature.STOP
             )
-        if self._features[KEY_PLAY_MEDIA]:
+        if self._targets(KEY_PLAY_MEDIA):
             supported_features |= MediaPlayerEntityFeature.PLAY_MEDIA
-        if self._features[KEY_SEEK]:
+        if self._targets(KEY_SEEK):
             supported_features |= MediaPlayerEntityFeature.SEEK
-        if self._features[KEY_SHUFFLE]:
+        if self._targets(KEY_SHUFFLE):
             supported_features |= MediaPlayerEntityFeature.SHUFFLE_SET
-        if self._features[KEY_ON_OFF]:
+        if self._targets(KEY_ON_OFF):
             supported_features |= (
                 MediaPlayerEntityFeature.TURN_ON | MediaPlayerEntityFeature.TURN_OFF
             )
-        if self._features[KEY_VOLUME]:
+        if self._targets(KEY_VOLUME):
             supported_features |= (
                 MediaPlayerEntityFeature.VOLUME_MUTE
                 | MediaPlayerEntityFeature.VOLUME_SET
                 | MediaPlayerEntityFeature.VOLUME_STEP
             )
-        if self._features[KEY_ANNOUNCE]:
+        if self._targets(KEY_ANNOUNCE):
             supported_features |= MediaPlayerEntityFeature.MEDIA_ANNOUNCE
-        if self._features[KEY_ENQUEUE]:
+        if self._targets(KEY_ENQUEUE):
             supported_features |= MediaPlayerEntityFeature.MEDIA_ENQUEUE
 
         self._attr_supported_features = supported_features

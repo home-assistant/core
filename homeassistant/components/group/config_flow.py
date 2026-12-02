@@ -7,7 +7,7 @@ from typing import Any, cast, override
 import probatio
 
 from homeassistant.components import websocket_api
-from homeassistant.const import CONF_ENTITIES, CONF_TYPE
+from homeassistant.const import CONF_ENTITIES, CONF_MODE, CONF_TYPE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector
@@ -23,7 +23,12 @@ from homeassistant.helpers.schema_config_entry_flow import (
 from .binary_sensor import CONF_ALL, async_create_preview_binary_sensor
 from .button import async_create_preview_button
 from .calendar import async_create_preview_calendar
-from .const import CONF_HIDE_MEMBERS, CONF_IGNORE_NON_NUMERIC, DOMAIN
+from .const import (
+    CONF_HIDE_MEMBERS,
+    CONF_IGNORE_NON_NUMERIC,
+    DOMAIN,
+    MediaPlayerGroupMode,
+)
 from .cover import async_create_preview_cover
 from .entity import GroupEntity
 from .event import async_create_preview_event
@@ -160,6 +165,32 @@ LIGHT_CONFIG_SCHEMA = basic_group_config_schema("light").extend(
 )
 
 
+MEDIA_PLAYER_OPTIONS = {
+    probatio.Required(
+        CONF_MODE, default=MediaPlayerGroupMode.ALL
+    ): selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[mode.value for mode in MediaPlayerGroupMode],
+            translation_key=CONF_MODE,
+        ),
+    ),
+}
+
+
+async def media_player_options_schema(
+    handler: SchemaCommonFlowHandler | None,
+) -> probatio.Schema:
+    """Generate options schema."""
+    return (await basic_group_options_schema("media_player", handler)).extend(
+        MEDIA_PLAYER_OPTIONS
+    )
+
+
+MEDIA_PLAYER_CONFIG_SCHEMA = basic_group_config_schema("media_player").extend(
+    MEDIA_PLAYER_OPTIONS
+)
+
+
 SWITCH_CONFIG_SCHEMA = basic_group_config_schema("switch").extend(
     {
         probatio.Required(CONF_ALL, default=False): selector.BooleanSelector(),
@@ -248,7 +279,7 @@ CONFIG_FLOW = {
         validate_user_input=set_group_type("lock"),
     ),
     "media_player": SchemaFlowFormStep(
-        basic_group_config_schema("media_player"),
+        MEDIA_PLAYER_CONFIG_SCHEMA,
         preview="group",
         validate_user_input=set_group_type("media_player"),
     ),
@@ -310,7 +341,7 @@ OPTIONS_FLOW = {
         preview="group",
     ),
     "media_player": SchemaFlowFormStep(
-        partial(basic_group_options_schema, "media_player"),
+        media_player_options_schema,
         preview="group",
     ),
     "notify": SchemaFlowFormStep(
