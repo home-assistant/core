@@ -4,6 +4,7 @@ from ipaddress import ip_address
 from unittest.mock import AsyncMock, MagicMock
 
 from androidtvremote2 import CannotConnect, ConnectionClosed, InvalidAuth
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
@@ -882,16 +883,27 @@ async def test_zeroconf_flow_abort_if_mac_is_missing(
     assert result["reason"] == "cannot_connect"
 
 
+@pytest.mark.parametrize(
+    "get_name_and_mac",
+    [
+        AsyncMock(return_value=("Other Android TV", "AA:BB:CC:DD:EE:FF")),
+        AsyncMock(side_effect=CannotConnect()),
+    ],
+    ids=["other_device", "cannot_connect"],
+)
 async def test_zeroconf_flow_configured_zeroconf_invalid_ips(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
     mock_unload_entry: AsyncMock,
     mock_api: MagicMock,
+    get_name_and_mac: AsyncMock,
 ) -> None:
     """Test we abort zeroconf flow if already configured.
 
     Zeroconf has invalid ip addresses.
     """
+    mock_api.async_generate_cert_if_missing = AsyncMock(return_value=True)
+    mock_api.async_get_name_and_mac = get_name_and_mac
     host = "1.2.3.4"
     name = "My Android TV"
     mac = "1A:2B:3C:4D:5E:6F"
@@ -936,6 +948,66 @@ async def test_zeroconf_flow_configured_zeroconf_invalid_ips(
     }
     assert len(mock_unload_entry.mock_calls) == 0
     assert len(mock_setup_entry.mock_calls) == 0
+    get_name_and_mac.assert_awaited_once()
+
+
+async def test_zeroconf_flow_configured_old_ip_cached(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_unload_entry: AsyncMock,
+    mock_api: MagicMock,
+) -> None:
+    """Test we update the host if zeroconf still lists the old one.
+
+    The old address of the same device is still cached after it moved.
+    """
+    host = "1.2.3.5"
+    host_existing = "1.2.3.4"
+    name = "My Android TV"
+    mac = "1A:2B:3C:4D:5E:6F"
+    unique_id = "1a:2b:3c:4d:5e:6f"
+    mock_api.async_generate_cert_if_missing = AsyncMock(return_value=True)
+    mock_api.async_get_name_and_mac = AsyncMock(return_value=(name, mac))
+
+    mock_config_entry = MockConfigEntry(
+        title=name,
+        domain=DOMAIN,
+        data={
+            "host": host_existing,
+            "name": name,
+            "mac": mac,
+        },
+        unique_id=unique_id,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address(host),
+            ip_addresses=[ip_address(host), ip_address(host_existing)],
+            port=6466,
+            hostname=host,
+            type="mock_type",
+            name=name + "._androidtvremote2._tcp.local.",
+            properties={"bt": mac},
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    await hass.async_block_till_done()
+    assert mock_config_entry.data == {
+        "host": host,
+        "name": name,
+        "mac": mac,
+    }
+    mock_api.async_get_name_and_mac.assert_awaited_once()
+    assert len(mock_unload_entry.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 2
 
 
 async def test_reauth_flow_success(
