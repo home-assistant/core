@@ -95,6 +95,11 @@ async def test_config_flow(
             "invalid_selection",
             {"error": IMAGE_MEDIA_URI},
         ),
+        (
+            [f"{IMAGE_MEDIA_URI}/image.example"],
+            "invalid_selection",
+            {"error": f"{IMAGE_MEDIA_URI}/image.example"},
+        ),
     ],
 )
 @freeze_time(TEST_TIME)

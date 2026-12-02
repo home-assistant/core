@@ -36,9 +36,13 @@ async def _async_validate_media(
     title = "Unnamed collection"
 
     for user_media in user_input[CONF_MEDIA]:
-        if user_media["media_content_id"] == IMAGE_MEDIA_URI:
+        # Image entities resolve to a stream, which the entity cannot show.
+        media_content_id = user_media["media_content_id"]
+        if media_content_id == IMAGE_MEDIA_URI or media_content_id.startswith(
+            f"{IMAGE_MEDIA_URI}/"
+        ):
             errors[CONF_MEDIA] = "invalid_selection"
-            placeholders["error"] = IMAGE_MEDIA_URI
+            placeholders["error"] = media_content_id
             break
 
         # Media sources cannot browse a single image.
