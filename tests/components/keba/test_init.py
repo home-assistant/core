@@ -212,6 +212,8 @@ async def test_setup_unreachable_station_is_retried(
 
     mock_keba.setup_error = None
     await async_advance(hass, freezer, 15)
+    # The retry runs as a background task.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_keba.open_transports_at_setup == [0, 0]
