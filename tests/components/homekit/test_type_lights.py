@@ -465,6 +465,41 @@ async def test_max_color_temp_kelvin_override_rounds_inward(
     assert acc.char_color_temp.properties[PROP_MIN_VALUE] == 154
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {CONF_MAX_COLOR_TEMP_KELVIN: 1500},
+        {CONF_MIN_COLOR_TEMP_KELVIN: 7000},
+    ],
+)
+async def test_inverted_kelvin_override_falls_back_to_the_entity_range(
+    hass: HomeAssistant,
+    hk_driver,
+    caplog: pytest.LogCaptureFixture,
+    overrides: dict[str, int],
+) -> None:
+    """An override that would invert the range is ignored, not sorted."""
+    entity_id = "light.demo"
+
+    hass.states.async_set(
+        entity_id,
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp"],
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 6500,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = Light(hass, hk_driver, "Light", entity_id, 1, overrides)
+
+    # Both overrides cross the entity's 2000-6500 K range, so the advertised
+    # range stays the entity one instead of sorting into 1500-2000 K.
+    assert acc.char_color_temp.properties[PROP_MIN_VALUE] == 153
+    assert acc.char_color_temp.properties[PROP_MAX_VALUE] == 500
+    assert "invert the colour temperature range" in caplog.text
+
+
 async def test_rgbww_mixing_uses_the_range_the_entity_reports(
     hass: HomeAssistant, hk_driver
 ) -> None:

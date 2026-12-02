@@ -141,42 +141,59 @@ class Light(HomeAccessory):
         if CHAR_COLOR_TEMPERATURE in self.chars:
             # Some bulbs report a wider range than the hardware accepts and go
             # dark instead of clamping, so the range can be overridden per entity.
-            if max_kelvin := self.config.get(CONF_MAX_COLOR_TEMP_KELVIN):
-                # The configured maximum is a ceiling: ceil keeps the mired
-                # bound from converting back above it.
-                min_mireds = -(-1_000_000 // max_kelvin)
-            else:
-                min_mireds = color_temperature_kelvin_to_mired(
-                    attributes.get(
-                        LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
-                        DEFAULT_MAX_COLOR_TEMP,
-                    )
+            entity_min_mireds: float = color_temperature_kelvin_to_mired(
+                attributes.get(
+                    LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
+                    DEFAULT_MAX_COLOR_TEMP,
                 )
-            max_mireds = color_temperature_kelvin_to_mired(
-                self.config.get(CONF_MIN_COLOR_TEMP_KELVIN)
-                or attributes.get(
+            )
+            entity_max_mireds: float = color_temperature_kelvin_to_mired(
+                attributes.get(
                     LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN,
                     DEFAULT_MIN_COLOR_TEMP,
                 )
             )
-            # Ensure min is less than max
-            self.min_mireds, self.max_mireds = get_min_max(min_mireds, max_mireds)
             # The override only changes what HomeKit advertises. Mixing the
             # white channels still has to use the range the entity reports.
             self._entity_min_mireds, self._entity_max_mireds = get_min_max(
-                color_temperature_kelvin_to_mired(
-                    attributes.get(
-                        LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
-                        DEFAULT_MAX_COLOR_TEMP,
-                    )
-                ),
-                color_temperature_kelvin_to_mired(
-                    attributes.get(
-                        LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN,
-                        DEFAULT_MIN_COLOR_TEMP,
-                    )
-                ),
+                entity_min_mireds, entity_max_mireds
             )
+            entity_min_mireds, entity_max_mireds = (
+                self._entity_min_mireds,
+                self._entity_max_mireds,
+            )
+
+            # Mireds run opposite to kelvin: the cold end is the smaller
+            # value. Each override is kept only while it leaves a valid
+            # interval; an inverted one is ignored so HomeKit never sees
+            # a min above the max.
+            max_mireds = entity_max_mireds
+            if min_kelvin := self.config.get(CONF_MIN_COLOR_TEMP_KELVIN):
+                candidate = color_temperature_kelvin_to_mired(min_kelvin)
+                if candidate >= entity_min_mireds:
+                    max_mireds = candidate
+                else:
+                    _LOGGER.warning(
+                        "%s: ignoring min_color_temp_kelvin=%s, it would "
+                        "invert the colour temperature range",
+                        self.entity_id,
+                        min_kelvin,
+                    )
+            min_mireds = entity_min_mireds
+            if max_kelvin := self.config.get(CONF_MAX_COLOR_TEMP_KELVIN):
+                # The configured maximum is a ceiling: ceil keeps the mired
+                # bound from converting back above it.
+                candidate = -(-1_000_000 // max_kelvin)
+                if candidate <= max_mireds:
+                    min_mireds = candidate
+                else:
+                    _LOGGER.warning(
+                        "%s: ignoring max_color_temp_kelvin=%s, it would "
+                        "invert the colour temperature range",
+                        self.entity_id,
+                        max_kelvin,
+                    )
+            self.min_mireds, self.max_mireds = min_mireds, max_mireds
             if not self.color_temp_supported and not self.rgbww_supported:
                 self.max_mireds = self.min_mireds
             self.char_color_temp = serv_light.configure_char(
