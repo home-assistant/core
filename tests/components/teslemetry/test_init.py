@@ -2970,6 +2970,28 @@ async def test_energy_stream_disconnect_marks_unavailable_and_recovers(
     ]
 
 
+@pytest.mark.usefixtures("mock_legacy")
+async def test_vehicle_stream_disconnect_marks_unavailable_and_recovers(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_add_listener: MagicMock,
+    mock_add_connection_listener: MagicMock,
+) -> None:
+    """A dropped stream marks polled vehicle entities unavailable until data resumes."""
+    await setup_platform(hass, [Platform.SENSOR])
+    assert hass.states.get(BATTERY_LEVEL_ENTITY_ID).state != STATE_UNAVAILABLE
+
+    mock_add_connection_listener.send(False)
+    await _tick(hass, freezer, STREAM_GRACE)
+
+    assert hass.states.get(BATTERY_LEVEL_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_add_listener.send({"vin": VIN, "vehicle_data": VEHICLE_DATA["response"]})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(BATTERY_LEVEL_ENTITY_ID).state != STATE_UNAVAILABLE
+
+
 LIVE_STATUS_TIMEOUT_MESSAGE = "No live status received from the Teslemetry stream"
 
 

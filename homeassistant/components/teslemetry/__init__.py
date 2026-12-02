@@ -1166,13 +1166,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
         entry.async_on_unload(
             stream.listen_Credits(partial(async_handle_credits, hass, entry))
         )
-        # The stream is the only freshness signal for the energy coordinators, so
-        # a dropped connection must mark their entities unavailable rather than
-        # leaving stale live/info/tariff data available indefinitely.
-        if energysites:
+        # The stream is the only freshness signal for the energy and polled
+        # vehicle coordinators, so a dropped connection must mark their entities
+        # unavailable rather than leaving stale data available indefinitely.
+        polled_vehicles = [vehicle for vehicle in vehicles if vehicle.poll]
+        if energysites or polled_vehicles:
             entry.async_on_unload(
                 stream.async_add_connection_listener(
-                    create_handle_energy_stream_connection(hass, entry, energysites)
+                    create_handle_stream_connection(
+                        hass, entry, energysites, polled_vehicles
+                    )
                 )
             )
 
@@ -1214,12 +1217,13 @@ def _setup_subentry_change_reload(
     entry.async_on_unload(entry.add_update_listener(_handle_update))
 
 
-def create_handle_energy_stream_connection(
+def create_handle_stream_connection(
     hass: HomeAssistant,
     entry: TeslemetryConfigEntry,
     energysites: list[TeslemetryEnergyData],
+    polled_vehicles: list[TeslemetryVehicleData],
 ) -> Callable[[bool], None]:
-    """Create a stream connection listener for the energy coordinators."""
+    """Create a stream connection listener for the stream-driven coordinators."""
     cancel_grace: CALLBACK_TYPE | None = None
 
     @callback
@@ -1231,7 +1235,7 @@ def create_handle_energy_stream_connection(
 
     @callback
     def fail_coordinators(_now: datetime) -> None:
-        """Fail stream-driven energy coordinators while the stream is down.
+        """Fail stream-driven coordinators while the stream is down.
 
         Each subsequent streamed document restores its coordinator via
         async_set_updated_data, so no reload is required on reconnect.
@@ -1255,10 +1259,12 @@ def create_handle_energy_stream_connection(
                 energysite.wall_connector_totals_coordinator.async_set_update_error(
                     error
                 )
+        for vehicle in polled_vehicles:
+            vehicle.coordinator.async_set_update_error(error)
 
     @callback
     def handle_connection(connected: bool) -> None:
-        """Fail the energy coordinators if the stream stays down past the grace."""
+        """Fail the coordinators if the stream stays down past the grace."""
         nonlocal cancel_grace
         if connected:
             cancel_grace_timer()
