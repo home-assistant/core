@@ -336,13 +336,10 @@ class HubLifecycleManager:
             ),
             key=lambda candidate: candidate.entry_id,
         ):
-            # The candidates were listed before the loop ran, so one which
-            # is re-enabled, removed, or merging into the hub meanwhile
-            # must be skipped: each settles on its own. A candidate in a
-            # transient state would hold its setup lock, and waiting on
-            # it from a setup could wait on the hub in turn, so it is
-            # skipped too, and a candidate whose unload is in progress
-            # gets a re-run scheduled for when it settles.
+            # The candidates were listed before the loop ran, so a
+            # re-enabled, removed, or merging candidate is skipped:
+            # each settles on its own, and a transient state holds
+            # its setup lock while its operation waits on the hub.
             if (
                 other.disabled_by is None
                 or other.entry_id in self._merging
