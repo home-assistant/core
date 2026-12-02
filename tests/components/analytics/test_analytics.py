@@ -1259,14 +1259,15 @@ async def test_devices_payload_with_entities(
         device_id=device_entry_3.id,
     )
 
-    # Entity without device with unit of measurement and state class
+    # Entity without device with converted unit of measurement and state class
     entity_registry.async_get_or_create(
         domain="sensor",
         platform="hue",
         unique_id="1",
         capabilities={"state_class": "measurement"},
         original_device_class=SensorDeviceClass.TEMPERATURE,
-        unit_of_measurement="°C",
+        original_unit_of_measurement="°C",
+        unit_of_measurement="°F",
     )
 
     client = await hass_client()
