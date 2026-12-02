@@ -1,6 +1,7 @@
 """Tests for the cheapest window extension of the Nord Pool integration."""
 
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import probatio
@@ -15,7 +16,7 @@ from homeassistant.components.nordpool.cheapest_window import (
     find_cheapest_window,
 )
 from homeassistant.components.nordpool.const import DOMAIN
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -78,6 +79,44 @@ async def test_request_updates_sensor(
     state_se4 = hass.states.get(CHEAPEST_WINDOW_SE4)
     assert state_se4 is not None
     assert float(state_se4.state) == pytest.approx(response["SE4"]["average_price"])
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_request_updates_when_price_coverage_becomes_available(
+    hass: HomeAssistant, load_int: MockConfigEntry
+) -> None:
+    """Test a stored request updates when complete prices become available."""
+    coordinator = load_int.runtime_data
+    complete_data = coordinator.data
+    coordinator.async_set_updated_data(
+        replace(
+            complete_data,
+            entries={
+                day: data
+                for day, data in complete_data.entries.items()
+                if day != date(2025, 10, 2)
+            },
+        )
+    )
+
+    response = await submit_request(hass, load_int, 3, 12)
+    await hass.async_block_till_done()
+
+    assert response["SE3"] is None
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+
+    coordinator.async_set_updated_data(complete_data)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CHEAPEST_WINDOW_SE3)
+    assert state is not None
+    assert float(state.state) == pytest.approx(0.7249825)
+    assert state.attributes["start"] == "2025-10-01T23:30:00+00:00"
+    assert state.attributes["end"] == "2025-10-02T02:30:00+00:00"
+    assert state.attributes["search_start"] == "2025-10-01T18:00:00+00:00"
+    assert state.attributes["search_end"] == "2025-10-02T06:00:00+00:00"
 
 
 @pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
@@ -169,3 +208,60 @@ def test_cheapest_window_requires_full_coverage() -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("search_start", "search_end", "prices", "expected_start"),
+    [
+        pytest.param(
+            datetime(2025, 10, 25, 22, 0, tzinfo=UTC),
+            datetime(2025, 10, 26, 23, 0, tzinfo=UTC),
+            [1000.0] * 8 + [100.0] * 4 + [300.0] * 4 + [1000.0] * 84,
+            datetime(2025, 10, 26, 0, 0, tzinfo=UTC),
+            id="autumn_repeated_hour",
+        ),
+        pytest.param(
+            datetime(2025, 10, 25, 22, 0, tzinfo=UTC),
+            datetime(2025, 10, 26, 23, 0, tzinfo=UTC),
+            [1000.0] * 92 + [100.0] * 4 + [300.0] * 4,
+            datetime(2025, 10, 26, 21, 0, tzinfo=UTC),
+            id="autumn_end_of_day",
+        ),
+        pytest.param(
+            datetime(2025, 3, 29, 23, 0, tzinfo=UTC),
+            datetime(2025, 3, 30, 22, 0, tzinfo=UTC),
+            [1000.0] * 4 + [100.0] * 4 + [300.0] * 4 + [1000.0] * 80,
+            datetime(2025, 3, 30, 0, 0, tzinfo=UTC),
+            id="spring_skipped_hour",
+        ),
+    ],
+)
+def test_cheapest_window_dst(
+    search_start: datetime,
+    search_end: datetime,
+    prices: list[float],
+    expected_start: datetime,
+) -> None:
+    """Test cheapest windows during daylight saving time changes."""
+    entries = [
+        DeliveryPeriodEntry(
+            start=search_start + timedelta(minutes=15 * index),
+            end=search_start + timedelta(minutes=15 * (index + 1)),
+            entry={"SE3": price},
+        )
+        for index, price in enumerate(prices)
+    ]
+
+    window = find_cheapest_window(
+        entries,
+        "SE3",
+        search_start,
+        search_end,
+        timedelta(hours=2),
+    )
+
+    assert window is not None
+    assert window.start == expected_start
+    assert window.end == expected_start + timedelta(hours=2)
+    assert window.end - window.start == timedelta(hours=2)
+    assert window.average_price == pytest.approx(0.2)
