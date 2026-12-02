@@ -396,7 +396,7 @@ async def test_navigation_duplicate_image(
     first, second = (img.media_content_id for img in images)
     assert seen == [first, first, second, first, first, first, second, first, first]
 
-    # select_image stores the position of the image in the list.
+    # After select_image, next finds the position by the image ID.
     await hass.services.async_call(
         DOMAIN,
         CollectionImageService.SELECT_IMAGE,

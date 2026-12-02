@@ -65,7 +65,8 @@ class CollectionImageImageEntity(ImageEntity):
     path: Path | None
     _current_image_id: str | None = None
     # The same image can be in the list more than once, so navigation tracks
-    # the position instead of looking up the image ID.
+    # the position. After select_image, the position is unknown, and next and
+    # previous look up the image ID.
     _current_index: int | None = None
 
     def __init__(
@@ -164,17 +165,8 @@ class CollectionImageImageEntity(ImageEntity):
     async def select_image(self, image: dict[str, Any]) -> None:
         """Select a specific image."""
         # The selected image overrides the list, so it does not have to be in
-        # the list. Next then starts at the first image.
-        filtered = await self.get_valid_images()
-        index = next(
-            (
-                i
-                for i, item in enumerate(filtered)
-                if item.media_content_id == image["media_content_id"]
-            ),
-            None,
-        )
-        await self.update_image(image["media_content_id"], index)
+        # the list. Next and previous find its position.
+        await self.update_image(image["media_content_id"], None)
 
     async def _get_image_at_position(self, position: Literal[0, -1]) -> None:
         """Get the first or last image."""
@@ -198,6 +190,15 @@ class CollectionImageImageEntity(ImageEntity):
 
         last_index = len(filtered) - 1
         current_index = self._current_index
+        if current_index is None:
+            current_index = next(
+                (
+                    i
+                    for i, item in enumerate(filtered)
+                    if item.media_content_id == self._current_image_id
+                ),
+                None,
+            )
         if current_index is None:
             new_index = last_index if reverse else 0
         else:
