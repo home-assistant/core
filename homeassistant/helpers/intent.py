@@ -326,8 +326,8 @@ class MatchTargetsConstraints:
     device_classes: Collection[str] | None = None
     """Device class names."""
 
-    features: int | None = None
-    """Required supported features."""
+    features: int | tuple[int, ...] | None = None
+    """Required feature mask, or alternative masks of which one must match."""
 
     states: Collection[str] | None = None
     """Required states for entities."""
@@ -504,21 +504,21 @@ def _filter_by_name(
 
 
 def _filter_by_features(
-    features: int,
+    features: int | tuple[int, ...],
     candidates: Iterable[MatchTargetsCandidate],
 ) -> Iterable[MatchTargetsCandidate]:
     """Filter candidates by supported features."""
+    feature_sets = (features,) if isinstance(features, int) else features
     for candidate in candidates:
-        if (candidate.entity is not None) and (
-            (candidate.entity.supported_features & features) == features
-        ):
-            yield candidate
-            continue
-
-        supported_features = candidate.state.attributes.get(
+        state_features = candidate.state.attributes.get(
             EntityStateAttribute.SUPPORTED_FEATURES, 0
         )
-        if (supported_features & features) == features:
+        entity_features = candidate.entity.supported_features if candidate.entity else 0
+        if any(
+            supported_features & mask == mask
+            for supported_features in (entity_features, state_features)
+            for mask in feature_sets
+        ):
             yield candidate
 
 
