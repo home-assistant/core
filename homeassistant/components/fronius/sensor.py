@@ -6,6 +6,7 @@ import logging
 from typing import Any, Final, cast, override
 
 from fronius_solarapi import (
+    BatteryMode,
     CommonInverterData,
     DeviceDetails,
     DeviceStatus,
@@ -220,6 +221,23 @@ def _inverter_state(data: CommonInverterData) -> InverterState | None:
 
 
 # the entity states and their translations use these, not the library's names
+_BATTERY_MODE_OPTIONS: Final[dict[BatteryMode, str]] = {
+    BatteryMode.DISABLED: "disabled",
+    BatteryMode.NORMAL: "normal",
+    BatteryMode.SERVICE: "service",
+    BatteryMode.CHARGE_BOOST: "charge_boost",
+    BatteryMode.NEARLY_DEPLETED: "nearly_depleted",
+    BatteryMode.SUSPENDED: "suspended",
+    BatteryMode.CALIBRATE: "calibrate",
+    BatteryMode.GRID_SUPPORT: "grid_support",
+    BatteryMode.DEPLETE_RECOVERY: "deplete_recovery",
+    BatteryMode.NON_OPERABLE_VOLTAGE: "non_operable_voltage",
+    BatteryMode.NON_OPERABLE_TEMPERATURE: "non_operable_temperature",
+    BatteryMode.PREHEATING: "preheating",
+    BatteryMode.STARTUP: "startup",
+    BatteryMode.STOPPED_TEMPERATURE: "stopped_temperature",
+    BatteryMode.BATTERY_FULL: "battery_full",
+}
 _METER_LOCATION_OPTIONS: Final[dict[MeterLocation, str]] = {
     MeterLocation.GRID: "feed_in",
     MeterLocation.LOAD: "consumption_path",
@@ -235,6 +253,28 @@ _OHMPILOT_STATE_OPTIONS: Final[dict[OhmpilotState, str]] = {
     OhmpilotState.FAULT: "fault",
     OhmpilotState.BOOST_MODE: "boost_mode",
 }
+
+
+def _power_flow_battery_mode(data: PowerFlow) -> str | None:
+    """Return the battery mode of the first inverter reporting one."""
+    return next(
+        (
+            inverter.battery_mode
+            for inverter in data.inverters.values()
+            if inverter.battery_mode is not None
+        ),
+        None,
+    )
+
+
+def _battery_mode_option(data: PowerFlow) -> str | None:
+    """Return the battery mode as entity state, `None` when undocumented."""
+    if (mode := _power_flow_battery_mode(data)) is None:
+        return None
+    try:
+        return _BATTERY_MODE_OPTIONS[BatteryMode(mode)]
+    except ValueError:
+        return None
 
 
 def _positive(value: float | None) -> float | None:
@@ -892,6 +932,15 @@ OHMPILOT_ENTITY_DESCRIPTIONS: list[FroniusSensorEntityDescription[OhmpilotData]]
 ]
 
 POWER_FLOW_ENTITY_DESCRIPTIONS: list[FroniusSensorEntityDescription[PowerFlow]] = [
+    FroniusSensorEntityDescription(
+        key="battery_mode",
+        value_fn=_battery_mode_option,
+        exists_fn=lambda data: _power_flow_battery_mode(data) is not None,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.ENUM,
+        options=list(_BATTERY_MODE_OPTIONS.values()),
+        entity_registry_enabled_default=False,
+    ),
     FroniusSensorEntityDescription(
         key="energy_day",
         value_fn=lambda data: data.site.energy_day,

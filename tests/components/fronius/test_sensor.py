@@ -395,7 +395,7 @@ async def test_gen24(
     with patch("homeassistant.components.fronius.PLATFORMS", [Platform.SENSOR]):
         config_entry = await setup_fronius_integration(hass, is_logger=False)
 
-    assert len(hass.states.async_all(domain_filter=SENSOR_DOMAIN)) == 59
+    assert len(hass.states.async_all(domain_filter=SENSOR_DOMAIN)) == 60
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     assert_state("sensor.inverter_name_total_energy", 1530193.42)
@@ -438,7 +438,7 @@ async def test_gen24_storage(
             hass, is_logger=False, unique_id="12345678"
         )
 
-    assert len(hass.states.async_all(domain_filter=SENSOR_DOMAIN)) == 73
+    assert len(hass.states.async_all(domain_filter=SENSOR_DOMAIN)) == 74
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     # Devices
@@ -494,6 +494,78 @@ async def test_gen24_storage(
     assert storage.manufacturer == "BYD"
     assert storage.model == "BYD Battery-Box Premium HV"
     assert storage.name == "BYD Battery-Box Premium HV"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("battery_mode", "expected_state"),
+    [
+        ("calibrate", "calibrate"),
+        ("non operable (voltage)", "non_operable_voltage"),
+        ("undocumented mode", STATE_UNKNOWN),
+        (None, STATE_UNKNOWN),
+    ],
+)
+async def test_gen24_storage_battery_mode(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    battery_mode: str | None,
+    expected_state: str,
+) -> None:
+    """Test the battery mode of the power flow following the inverter."""
+    entity_id = "sensor.solarnet_battery_mode"
+    mock_responses(aioclient_mock, fixture_set="gen24_storage")
+    with patch("homeassistant.components.fronius.PLATFORMS", [Platform.SENSOR]):
+        await setup_fronius_integration(hass, is_logger=False, unique_id="12345678")
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "suspended"
+
+    mock_responses(
+        aioclient_mock,
+        fixture_set="gen24_storage",
+        override_data={
+            "gen24_storage/GetPowerFlowRealtimeData.json": [
+                (["Body", "Data", "Inverters", "1", "Battery_Mode"], battery_mode),
+            ],
+        },
+    )
+    freezer.tick(FroniusPowerFlowUpdateCoordinator.default_interval)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(entity_id))
+    assert state.state == expected_state
+
+
+async def test_battery_mode_disabled_by_default(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the battery mode sensor is added disabled."""
+    mock_responses(aioclient_mock, fixture_set="gen24_storage")
+    with patch("homeassistant.components.fronius.PLATFORMS", [Platform.SENSOR]):
+        await setup_fronius_integration(hass, is_logger=False, unique_id="12345678")
+
+    assert (entry := entity_registry.async_get("sensor.solarnet_battery_mode"))
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get("sensor.solarnet_battery_mode") is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_no_battery_mode_without_key(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test no battery mode sensor is added when the API omits the key."""
+    # The Symo power flow response has no Battery_Mode.
+    mock_responses(aioclient_mock, fixture_set="symo")
+    with patch("homeassistant.components.fronius.PLATFORMS", [Platform.SENSOR]):
+        await setup_fronius_integration(hass)
+
+    assert entity_registry.async_get("sensor.solarnet_battery_mode") is None
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
