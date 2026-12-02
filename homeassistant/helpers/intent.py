@@ -528,15 +528,16 @@ def _filter_by_features(
         return
 
     for candidate in candidates:
+        if (entity := candidate.entity) is not None and any(
+            entity.supported_features & mask == mask for mask in features
+        ):
+            yield candidate
+            continue
+
         state_features = candidate.state.attributes.get(
             EntityStateAttribute.SUPPORTED_FEATURES, 0
         )
-        entity_features = candidate.entity.supported_features if candidate.entity else 0
-        if any(
-            supported_features & mask == mask
-            for supported_features in (entity_features, state_features)
-            for mask in features
-        ):
+        if any(state_features & mask == mask for mask in features):
             yield candidate
 
 
