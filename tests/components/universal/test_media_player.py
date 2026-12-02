@@ -1,6 +1,7 @@
 """The tests for the Universal Media player platform."""
 
 from copy import copy
+from typing import Any
 from unittest.mock import Mock, patch
 
 from probatio.error import MultipleInvalid
@@ -27,7 +28,7 @@ from homeassistant.const import (
     STATE_PLAYING,
     STATE_UNKNOWN,
 )
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.core import Context, CoreState, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityPlatformState
 from homeassistant.helpers.event import async_track_state_change_event
@@ -1091,6 +1092,7 @@ async def test_service_call_to_command(hass: HomeAssistant, mock_states) -> None
 
 async def test_state_template(hass: HomeAssistant) -> None:
     """Test with a simple valid state template."""
+    hass.set_state(CoreState.not_running)
     hass.states.async_set("sensor.test_sensor", STATE_ON)
 
     await async_setup_component(
@@ -1113,6 +1115,31 @@ async def test_state_template(hass: HomeAssistant) -> None:
     hass.states.async_set("sensor.test_sensor", STATE_OFF)
     await hass.async_block_till_done()
     assert hass.states.get("media_player.tv").state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"state_template": "{{ states.sensor.test_sensor.state }}"}, STATE_ON),
+        ({"children": ["media_player.mock1"]}, STATE_PLAYING),
+    ],
+)
+async def test_state_after_start(
+    hass: HomeAssistant, config: dict[str, Any], expected: str
+) -> None:
+    """Test the state is correct right away when set up after Home Assistant started."""
+    hass.states.async_set("sensor.test_sensor", STATE_ON)
+    hass.states.async_set("media_player.mock1", STATE_PLAYING)
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    await async_setup_component(
+        hass,
+        "media_player",
+        {"media_player": {"platform": "universal", "name": "tv", **config}},
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("media_player.tv").state == expected
 
 
 async def test_browse_media(hass: HomeAssistant) -> None:
