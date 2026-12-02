@@ -167,6 +167,40 @@ async def test_fan_controls(
     ]
 
 
+@pytest.mark.parametrize(("device", "entity_id", "commands", "preset"), FAN_MODELS)
+async def test_turn_on_preserves_preset(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device: Device,
+    entity_id: str,
+    commands: type[
+        CirculatorFanCommands
+        | StandingCirculatorFanCommands
+        | BatteryCirculatorFanCommands
+        | BatteryCirculatorFan2ProCommands
+    ],
+    preset: str,
+) -> None:
+    """Test that turning on without arguments preserves the current preset."""
+    mock_list_devices.return_value = [device]
+    mock_get_status.return_value = {"power": "off", "mode": preset, "fanSpeed": 40}
+    await configure_integration(hass)
+
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            FAN_DOMAIN,
+            FanService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+
+    assert mock_send_command.await_args_list == [
+        call(device.device_id, commands.ON, "command", "default"),
+        call(device.device_id, commands.SET_WIND_MODE, "command", preset),
+    ]
+
+
 async def test_air_purifier(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
