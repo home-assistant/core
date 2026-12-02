@@ -277,12 +277,12 @@ class OsramIrLightWithReceiver(OsramIrLight, InfraredReceiverConsumerEntity):
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update the assumed light state after receiving an OSRAM command."""
         nec_command = NECCommand.from_raw_timings(signal.timings)
 
         if nec_command is None or nec_command.address != OSRAM_ADDRESS:
-            return
+            return False
 
         try:
             code = OsramLightCode(nec_command.command)
@@ -291,7 +291,7 @@ class OsramIrLightWithReceiver(OsramIrLight, InfraredReceiverConsumerEntity):
                 "Ignoring unknown OSRAM infrared command: 0x%02X",
                 nec_command.command,
             )
-            return
+            return True
 
         _LOGGER.debug(
             "Received OSRAM infrared command: %s (0x%02X)",
@@ -301,6 +301,7 @@ class OsramIrLightWithReceiver(OsramIrLight, InfraredReceiverConsumerEntity):
 
         self._apply_received_code(code)
         self.async_write_ha_state()
+        return True
 
     @callback
     def _apply_received_code(self, code: OsramLightCode) -> None:
