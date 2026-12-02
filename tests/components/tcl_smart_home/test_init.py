@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from pytest_homeassistant.common import MockConfigEntry
 from tcl_iot_cloud import TCLAuthError, TCLConnectionError
 
-from homeassistant.components import tcl_smart_home as component
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.tcl_smart_home.const import (
     CONF_ACCESS_TOKEN,
@@ -17,6 +16,7 @@ from homeassistant.components.tcl_smart_home.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 
 async def test_setup_and_unload(
@@ -165,5 +165,5 @@ async def test_async_setup_registers_frontend(hass: HomeAssistant) -> None:
         "homeassistant.components.tcl_smart_home.async_setup_qr_frontend",
         new_callable=AsyncMock,
     ) as mock_qr:
-        assert await component.async_setup(hass, {})
+        assert await async_setup_component(hass, DOMAIN, {})
         mock_qr.assert_awaited()

@@ -1,5 +1,7 @@
 """Test fail-closed capability helpers."""
 
+import math
+
 import pytest
 
 from homeassistant.components.tcl_smart_home.capabilities import (
@@ -66,9 +68,7 @@ def test_profile_and_climate_helpers() -> None:
     assert climate_property(TEST_DEVICE, TEST_MODEL, "power") is not None
     assert climate_property(TEST_DEVICE, TEST_MODEL, "fan") is None
     power = TEST_MODEL["properties"][0]
-    assert "电源" in reviewed_property_name(
-        TEST_DEVICE, TEST_MODEL, power, "zh-Hans"
-    )
+    assert "电源" in reviewed_property_name(TEST_DEVICE, TEST_MODEL, power, "zh-Hans")
     assert "Power" in reviewed_property_name(TEST_DEVICE, TEST_MODEL, power, "en")
     assert schema_signature(power)["accessMode"] == "rw"
     assert Capability(tier="blocked").enabled is False
@@ -77,14 +77,14 @@ def test_profile_and_climate_helpers() -> None:
 def test_capability_enabled_and_blocked() -> None:
     """Test primary rules and unknown properties stay blocked."""
     power = next(
-        prop
-        for prop in TEST_MODEL["properties"]
-        if prop["identifier"] == "powerSwitch"
+        prop for prop in TEST_MODEL["properties"] if prop["identifier"] == "powerSwitch"
     )
     rule = capability(TEST_DEVICE, TEST_MODEL, power)
     assert rule.enabled
     assert rule.writable
-    assert capability(TEST_DEVICE, TEST_MODEL, {"identifier": "unknownThing"}) is BLOCKED
+    assert (
+        capability(TEST_DEVICE, TEST_MODEL, {"identifier": "unknownThing"}) is BLOCKED
+    )
     mutated = {
         **power,
         "dataType": {"type": "bool", "mappingType": "bool", "specs": {}},
@@ -95,9 +95,7 @@ def test_capability_enabled_and_blocked() -> None:
 def test_platform_for_variants() -> None:
     """Test platform mapping for reviewed composites and standalone controls."""
     power = next(
-        prop
-        for prop in TEST_MODEL["properties"]
-        if prop["identifier"] == "powerSwitch"
+        prop for prop in TEST_MODEL["properties"] if prop["identifier"] == "powerSwitch"
     )
     current = next(
         prop
@@ -114,9 +112,7 @@ def test_platform_for_variants() -> None:
 def test_validate_write_bool_enum_number() -> None:
     """Test write validation for bool, enum and numeric properties."""
     power = next(
-        prop
-        for prop in TEST_MODEL["properties"]
-        if prop["identifier"] == "powerSwitch"
+        prop for prop in TEST_MODEL["properties"] if prop["identifier"] == "powerSwitch"
     )
     mode = next(
         prop for prop in TEST_MODEL["properties"] if prop["identifier"] == "workMode"
@@ -148,7 +144,7 @@ def test_validate_write_bool_enum_number() -> None:
     assert validate_write(TEST_DEVICE, TEST_MODEL, target, 24.0) == 24.0
     assert validate_write(TEST_DEVICE, TEST_MODEL, WIND_PERCENT, 50) == 50
     with pytest.raises(ValueError, match="finite"):
-        validate_write(TEST_DEVICE, TEST_MODEL, target, float("nan"))
+        validate_write(TEST_DEVICE, TEST_MODEL, target, math.nan)
     with pytest.raises(ValueError, match="outside"):
         validate_write(TEST_DEVICE, TEST_MODEL, target, 99)
     with pytest.raises(ValueError, match="integer"):
