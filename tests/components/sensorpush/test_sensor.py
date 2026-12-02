@@ -32,6 +32,7 @@ from homeassistant.util import dt as dt_util
 
 from . import (
     HT1_SERVICE_INFO,
+    HTPWX_EMPTY_NEW_RSSI_SERVICE_INFO,
     HTPWX_EMPTY_SERVICE_INFO,
     HTPWX_NEW_PRESSURE_SERVICE_INFO,
     HTPWX_SERVICE_INFO,
@@ -136,7 +137,7 @@ async def test_stale_readings(
     assert "HTP.xw F4D is still advertising" in caplog.text
 
     # An advertisement without readings only updates the signal strength
-    inject_bluetooth_service_info(hass, HTPWX_EMPTY_SERVICE_INFO)
+    inject_bluetooth_service_info(hass, HTPWX_EMPTY_NEW_RSSI_SERVICE_INFO)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.htp_xw_f4d_temperature").state == STATE_UNAVAILABLE
 

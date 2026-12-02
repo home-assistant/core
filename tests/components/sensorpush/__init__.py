@@ -105,3 +105,14 @@ HTPWX_EMPTY_SERVICE_INFO = make_bluetooth_service_info(
     service_uuids=["ef090000-11d6-42ba-93b8-9dd7ec090ab0"],
     source="local",
 )
+
+# HTPWX_EMPTY_SERVICE_INFO with a different signal strength
+HTPWX_EMPTY_NEW_RSSI_SERVICE_INFO = make_bluetooth_service_info(
+    name="SensorPush HTP.xw F4D",
+    address="4125DDBA-2774-4851-9889-6AADDD4CAC3D",
+    rssi=-70,
+    manufacturer_data={},
+    service_data={},
+    service_uuids=["ef090000-11d6-42ba-93b8-9dd7ec090ab0"],
+    source="local",
+)
