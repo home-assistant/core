@@ -214,6 +214,7 @@ class Light(HomeAccessory):
         """Start the accessory and resume a saved adaptive lighting schedule."""
         super().run()
         if self.adaptive_lighting:
+            self.adaptive_lighting.start()
             self.adaptive_lighting.schedule_restore()
 
     @override

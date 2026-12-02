@@ -602,29 +602,6 @@ async def test_an_unreadable_stored_schedule_is_dropped(
     assert await _get_store(hass).async_get("", "light.demo") is not None
 
 
-async def test_brightness_shifts_the_colour_temperature(
-    hass: HomeAssistant, hk_driver
-) -> None:
-    """Apple dims a light towards warmer white with the adjustment factor."""
-    acc = await _setup_light(hass, hk_driver)
-    assert acc.adaptive_lighting is not None
-    acc.adaptive_lighting._lib.char_brightness.set_value(100)
-    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
-
-    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
-    await _wait_for_light_coalesce(hass)
-    at_full = call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN]
-
-    # Dimming re-applies the same curve point with a smaller multiplier.
-    acc.adaptive_lighting._lib.char_brightness.set_value(10)
-    acc.adaptive_lighting.discard_applied()
-    acc.adaptive_lighting.update_now()
-    await _wait_for_light_coalesce(hass)
-
-    assert len(call_turn_on) == 2
-    assert call_turn_on[1].data[LightServiceArgument.COLOR_TEMP_KELVIN] != at_full
-
-
 async def test_switching_the_light_on_applies_the_curve_at_once(
     hass: HomeAssistant, hk_driver
 ) -> None:
@@ -658,7 +635,6 @@ async def test_a_brightness_change_applies_the_curve_at_once(
     """Apple shifts the colour with brightness, so a new level is a new colour."""
     acc = await _setup_light(hass, hk_driver)
     assert acc.adaptive_lighting is not None
-    acc.adaptive_lighting._lib.char_brightness.set_value(100)
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
@@ -667,7 +643,6 @@ async def test_a_brightness_change_applies_the_curve_at_once(
     at_full = call_turn_on[0].data[LightServiceArgument.COLOR_TEMP_KELVIN]
 
     # Dimming lands on another point of the curve, with no update in between.
-    acc.adaptive_lighting._lib.char_brightness.set_value(10)
     hass.states.async_set(
         "light.demo",
         STATE_ON,

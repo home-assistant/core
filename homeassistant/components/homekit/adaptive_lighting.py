@@ -152,9 +152,7 @@ class AdaptiveLightingController:
             loop=accessory.driver.loop,
             on_apply_temperature=self._apply_temperature,
         )
-        self._cancel_state: Callable[[], None] | None = async_track_state_change_event(
-            self.hass, [entity_id], self._handle_state_change
-        )
+        self._cancel_state: Callable[[], None] | None = None
 
     @property
     def transition(self) -> ActiveTransition | None:
@@ -173,6 +171,21 @@ class AdaptiveLightingController:
         callbacks and Accessory.run already run on it.
         """
         self.hass.async_create_task(coro)
+
+    @callback
+    def start(self) -> None:
+        """Subscribe to the light's state changes.
+
+        Called from ``Accessory.run`` after the accessory's own state
+        listener is in place, so a brightness change reaches the
+        characteristics before the curve is re-evaluated against them.
+        Registering here also means an accessory that never runs never
+        leaks the subscription.
+        """
+        if self._cancel_state is None:
+            self._cancel_state = async_track_state_change_event(
+                self.hass, [self.entity_id], self._handle_state_change
+            )
 
     def schedule_restore(self) -> None:
         """Queue the restore, migrating any schedule stored by the old store."""
