@@ -1,0 +1,12 @@
+{
+  "domain": "pironman5",
+  "name": "Pironman 5",
+  "categories": ["computers_network.monitoring"],
+  "codeowners": ["@ChristophKomenda"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "documentation": "https://www.home-assistant.io/integrations/pironman5",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "requirements": ["python-pironman==0.4.0"]
+}
