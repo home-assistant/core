@@ -21,18 +21,18 @@ from didl_lite import didl_lite
 from homeassistant import config_entries
 from homeassistant.components import media_source, ssdp
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_EXTRA,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     BrowseMedia,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
     async_process_play_media_url,
 )
 from homeassistant.const import CONF_DEVICE_ID, CONF_MAC, CONF_TYPE, CONF_URL
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -372,6 +372,7 @@ class DlnaDmrEntity(MediaPlayerEntity):
         # Device was de/re-connected, state might have changed
         self.async_write_ha_state()
 
+    @callback
     @override
     def _async_write_ha_state(self) -> None:
         """Write the state."""
@@ -465,7 +466,7 @@ class DlnaDmrEntity(MediaPlayerEntity):
 
         self._updated_registry = True
         # Create linked HA DeviceEntry now the information is known.
-        device_entry = dr.async_get(self.hass).async_get_or_create_device(
+        device_entry = dr.async_get(self.hass).async_get_or_create_from_info(
             config_entry_id=self._config_entry.entry_id, device_info=device_info
         )
 
@@ -558,6 +559,11 @@ class DlnaDmrEntity(MediaPlayerEntity):
     def available(self) -> bool:
         """Device is available when we have a connection to it."""
         return self._device is not None and self._device.profile_device.available
+
+    @property
+    def device(self) -> DmrDevice | None:
+        """Return the connected DMR device, if any."""
+        return self._device
 
     @property
     @override
@@ -712,7 +718,7 @@ class DlnaDmrEntity(MediaPlayerEntity):
         # If media ID is a relative URL, we serve it from HA.
         media_id = async_process_play_media_url(self.hass, media_id)
 
-        extra: dict[str, Any] = kwargs.get(ATTR_MEDIA_EXTRA) or {}
+        extra: dict[str, Any] = kwargs.get(MediaPlayerServiceArgument.EXTRA) or {}
         metadata: dict[str, Any] = extra.get("metadata") or {}
 
         if not title:

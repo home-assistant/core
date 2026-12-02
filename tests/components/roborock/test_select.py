@@ -23,11 +23,11 @@ from homeassistant.components.roborock.select import (
     A01_SELECT_DESCRIPTIONS,
     RoborockSelectEntityA01,
 )
-from homeassistant.const import SERVICE_SELECT_OPTION, STATE_UNKNOWN, Platform
+from homeassistant.components.select import ATTR_OPTIONS, SelectService
+from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from .conftest import FakeDevice
 
@@ -81,7 +81,7 @@ async def test_update_success(
     assert hass.states.get(entity_id) is not None
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": value},
         blocking=True,
         target={"entity_id": entity_id},
@@ -112,7 +112,7 @@ async def test_update_success_selected_map(
     assert hass.states.get(entity_id) is not None
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": value},
         blocking=True,
         target={"entity_id": entity_id},
@@ -134,7 +134,7 @@ async def test_update_failure(
     with pytest.raises(HomeAssistantError, match="Error while calling SET_MOP_MOD"):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": "deep"},
             blocking=True,
             target={"entity_id": "select.roborock_s7_maxv_mop_mode"},
@@ -149,7 +149,7 @@ async def test_none_map_select(
     """Test that the select entity correctly handles not having a current map."""
     # Set map status to None so that current map is never set
     fake_vacuum.v1_properties.home.current_map_data = None
-    await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
     select_entity = hass.states.get("select.roborock_s7_maxv_selected_map")
     assert select_entity
     assert select_entity.state == STATE_UNKNOWN
@@ -160,7 +160,7 @@ async def test_selected_map_name(
     mock_roborock_entry: MockConfigEntry,
 ) -> None:
     """Test that the selected map is set to the correct map name."""
-    await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
     select_entity = hass.states.get("select.roborock_s7_maxv_selected_map")
     assert select_entity.state == "Upstairs"
 
@@ -176,11 +176,44 @@ async def test_selected_map_without_name(
     fake_vacuum.v1_properties.home.home_map_info[0].name = ""
     fake_vacuum.v1_properties.home.refresh = AsyncMock()
 
-    await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
 
     select_entity = hass.states.get("select.roborock_s7_maxv_selected_map")
     assert select_entity
     assert select_entity.state == "Map 0"
+
+
+@pytest.mark.usefixtures("setup_entry")
+async def test_mop_intensity_select_state(
+    hass: HomeAssistant,
+) -> None:
+    """Test the V1 mop intensity select state and options."""
+    state = hass.states.get("select.roborock_s7_maxv_mop_intensity")
+    assert state is not None
+    assert state.state == "intense"
+    assert state.attributes[ATTR_OPTIONS] == [
+        "off",
+        "low",
+        "mild",
+        "medium",
+        "standard",
+        "high",
+        "intense",
+        "min",
+        "max",
+        "custom",
+        "custom_water_flow",
+        "extreme",
+        "smart_mode",
+        "smart_water",
+        "slight",
+        "low",
+        "gentle",
+        "medium",
+        "moderate",
+        "high",
+        "extreme",
+    ]
 
 
 async def test_cleaning_mode_select_current_option(
@@ -209,7 +242,7 @@ async def test_cleaning_mode_select_update_success(
 
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": "vacuum"},
         blocking=True,
         target={"entity_id": entity_id},
@@ -233,7 +266,7 @@ async def test_cleaning_mode_select_update_failure(
     with pytest.raises(HomeAssistantError, match="cleaning_mode"):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": "vacuum"},
             blocking=True,
             target={"entity_id": entity_id},
@@ -260,7 +293,7 @@ async def test_dust_collection_mode_none(
     assert fake_vacuum.v1_properties.dust_collection_mode
     fake_vacuum.v1_properties.dust_collection_mode.mode = dust_collection_mode
 
-    await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
 
     select_entity = hass.states.get("select.roborock_s7_maxv_dock_empty_mode")
     assert select_entity
@@ -286,7 +319,7 @@ async def test_update_success_q7_water_level(
     # Test setting value
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": "high"},
         blocking=True,
         target={"entity_id": entity_id},
@@ -313,7 +346,7 @@ async def test_update_failure_q7_water_level(
     with pytest.raises(HomeAssistantError, match="Error while calling water_flow"):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": "high"},
             blocking=True,
             target={"entity_id": entity_id},
@@ -332,7 +365,7 @@ async def test_update_failure_q7_cleaning_mode(
     with pytest.raises(HomeAssistantError, match="Error while calling cleaning_mode"):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": "vacuum"},
             blocking=True,
             target={"entity_id": "select.roborock_q7_cleaning_mode"},
@@ -366,7 +399,7 @@ async def test_update_failure_q7_cleaning_route(
     with pytest.raises(HomeAssistantError, match="Error while calling cleaning_route"):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": "deep"},
             blocking=True,
             target={"entity_id": "select.roborock_q7_cleaning_route"},
@@ -384,7 +417,7 @@ async def test_update_success_q7_cleaning_route(
 
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": "deep"},
         blocking=True,
         target={"entity_id": entity_id},
@@ -409,7 +442,7 @@ async def test_update_success_q7_cleaning_mode(
     # Test setting value
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": "vacuum"},
         blocking=True,
         target={"entity_id": entity_id},
@@ -432,7 +465,7 @@ async def test_update_success_q7_cleaning_cycles(
 
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": "two"},
         blocking=True,
         target={"entity_id": entity_id},
@@ -459,7 +492,7 @@ async def test_update_failure_q7_cleaning_cycles(
     with pytest.raises(HomeAssistantError, match="Error while calling cleaning_cycles"):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": "two"},
             blocking=True,
             target={"entity_id": entity_id},
@@ -501,7 +534,7 @@ async def test_update_success_zeo_program(
 
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": option},
         blocking=True,
         target={"entity_id": entity_id},
@@ -550,7 +583,7 @@ async def test_update_failure_zeo_program(
     with pytest.raises(HomeAssistantError, match="Error while calling program"):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": option},
             blocking=True,
             target={"entity_id": entity_id},
@@ -611,7 +644,7 @@ async def test_q10_cleaning_mode_select_update_success(
     # Test setting value
     await hass.services.async_call(
         "select",
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_data={"option": "vac_and_mop"},
         blocking=True,
         target={"entity_id": entity_id},
@@ -640,7 +673,7 @@ async def test_q10_cleaning_mode_select_update_failure(
     with pytest.raises(HomeAssistantError, match="cleaning_mode"):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": "vac_and_mop"},
             blocking=True,
             target={"entity_id": entity_id},
@@ -659,7 +692,7 @@ async def test_q10_cleaning_mode_select_invalid_option(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             "select",
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             service_data={"option": "invalid_option"},
             blocking=True,
             target={"entity_id": entity_id},

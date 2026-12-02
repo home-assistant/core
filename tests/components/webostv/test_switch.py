@@ -8,6 +8,7 @@ import pytest
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.webostv.const import DOMAIN
 from homeassistant.const import (
+    ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
@@ -69,6 +70,27 @@ async def test_screen_switch_state_updates(
     state = hass.states.get(SWITCH_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_screen_switch_assumed_state(
+    hass: HomeAssistant,
+    client: AsyncMock,
+) -> None:
+    """Test the screen switch follows the client assumed screen state."""
+    await setup_webostv(hass)
+
+    state = hass.states.get(SWITCH_ENTITY_ID)
+    assert state is not None
+    assert ATTR_ASSUMED_STATE not in state.attributes
+
+    client.screen_state_assumed = True
+    await client.mock_state_update()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(SWITCH_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[ATTR_ASSUMED_STATE] is True
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

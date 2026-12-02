@@ -24,6 +24,7 @@ from .coordinator import (
     GoogleHealthBodyCoordinator,
     GoogleHealthDataUpdateCoordinator,
     GoogleHealthDeviceCoordinator,
+    GoogleHealthHeartRateCoordinator,
     GoogleHealthNutritionCoordinator,
     GoogleHealthSleepCoordinator,
 )
@@ -38,6 +39,7 @@ class GoogleHealthData:
     activity_coordinator: GoogleHealthActivityCoordinator | None = None
     body_coordinator: GoogleHealthBodyCoordinator | None = None
     device_coordinator: GoogleHealthDeviceCoordinator | None = None
+    heart_rate_coordinator: GoogleHealthHeartRateCoordinator | None = None
     nutrition_coordinator: GoogleHealthNutritionCoordinator | None = None
     sleep_coordinator: GoogleHealthSleepCoordinator | None = None
 
@@ -78,6 +80,13 @@ async def async_setup_entry(
         body_coordinator = GoogleHealthBodyCoordinator(hass, entry, api_client)
         coordinators.append(body_coordinator)
 
+    heart_rate_coordinator = None
+    if all(scope in scopes for scope in api_client.heart_rate.required_read_scopes):
+        heart_rate_coordinator = GoogleHealthHeartRateCoordinator(
+            hass, entry, api_client
+        )
+        coordinators.append(heart_rate_coordinator)
+
     sleep_coordinator = None
     if all(scope in scopes for scope in api_client.sleep.required_read_scopes):
         sleep_coordinator = GoogleHealthSleepCoordinator(hass, entry, api_client)
@@ -104,6 +113,7 @@ async def async_setup_entry(
         activity_coordinator=activity_coordinator,
         body_coordinator=body_coordinator,
         device_coordinator=device_coordinator,
+        heart_rate_coordinator=heart_rate_coordinator,
         nutrition_coordinator=nutrition_coordinator,
         sleep_coordinator=sleep_coordinator,
     )
@@ -112,13 +122,11 @@ async def async_setup_entry(
     # it as their via_device parent even when only the device scope is granted
     # (the account-level sensors that would otherwise create it are gated on
     # different scopes).
-    dr.async_get(hass).async_get_or_create_device(
+    dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
-        device_info=dr.DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Google",
-            entry_type=dr.DeviceEntryType.SERVICE,
-        ),
+        identifiers={(DOMAIN, entry.entry_id)},
+        manufacturer="Google",
+        entry_type=dr.DeviceEntryType.SERVICE,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)

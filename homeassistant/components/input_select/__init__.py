@@ -29,7 +29,14 @@ from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
 
-from .const import CONF_INITIAL, DATA_INPUT_SELECT, DOMAIN, SERVICE_SET_OPTIONS
+from .const import (
+    CONF_INITIAL,
+    DATA_INPUT_SELECT,
+    DOMAIN,
+    SERVICE_SET_OPTIONS,
+    InputSelectService,
+    InputSelectServiceArgument,
+)
 from .entity import InputSelect
 from .services import async_setup_services
 
@@ -52,6 +59,8 @@ __all__ = [
     "SERVICE_SET_OPTIONS",
     "STORAGE_FIELDS",
     "InputSelect",
+    "InputSelectService",
+    "InputSelectServiceArgument",
 ]
 
 
@@ -132,8 +141,8 @@ class InputSelectStore(Store):
         if old_major_version == 1:
             if old_minor_version < 2:
                 for item in old_data["items"]:
-                    options = item[ATTR_OPTIONS]
-                    item[ATTR_OPTIONS] = _remove_duplicates(
+                    options = item[CONF_OPTIONS]
+                    item[CONF_OPTIONS] = _remove_duplicates(
                         options, item.get(CONF_NAME)
                     )
         return old_data
