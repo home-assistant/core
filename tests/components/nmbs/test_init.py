@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 from pyrail import ApiUnavailableError
 from pyrail.models import StationsApiResponse
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.nmbs.const import (
     CONF_STATION_FROM,
@@ -32,36 +32,38 @@ async def test_setup_entry(
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
-async def test_setup_entry_api_unavailable(
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(
+            ApiUnavailableError("The iRail API is unavailable"), id="api_unavailable"
+        ),
+        pytest.param(None, id="station_list_not_modified"),
+    ],
+)
+async def test_setup_retry_after_failed_fetch(
     hass: HomeAssistant,
     mock_nmbs_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    side_effect: Exception | None,
 ) -> None:
-    """Test the entry is retried when the station list cannot be fetched."""
-    mock_nmbs_client.get_stations.side_effect = ApiUnavailableError(
-        "The iRail API is unavailable"
-    )
-    mock_config_entry.add_to_hass(hass)
-
-    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-
-
-async def test_setup_entry_station_list_not_modified(
-    hass: HomeAssistant,
-    mock_nmbs_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test the entry is retried when the station list is not modified."""
+    """Test the entry is retried and refetches the station list after a failure."""
+    stations_response = mock_nmbs_client.get_stations.return_value
+    mock_nmbs_client.get_stations.side_effect = side_effect
     mock_nmbs_client.get_stations.return_value = None
     mock_config_entry.add_to_hass(hass)
 
     assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    mock_nmbs_client.get_stations.side_effect = None
+    mock_nmbs_client.get_stations.return_value = stations_response
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_nmbs_client.get_stations.call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -106,30 +108,22 @@ async def test_second_entry_reuses_station_list(
     hass: HomeAssistant,
     mock_nmbs_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    mock_second_config_entry: MockConfigEntry,
 ) -> None:
     """Test that a second entry reuses the station list of a loaded entry."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    second_entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Train from Brussel-Zuid/Bruxelles-Midi to Brussel-Noord/Bruxelles-Nord",
-        data={
-            CONF_STATION_FROM: "BE.NMBS.008814001",
-            CONF_STATION_TO: "BE.NMBS.008812005",
-        },
-        unique_id="BE.NMBS.008814001_BE.NMBS.008812005",
-    )
-    second_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(second_entry.entry_id)
+    mock_second_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_second_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert second_entry.state is ConfigEntryState.LOADED
+    assert mock_second_config_entry.state is ConfigEntryState.LOADED
     # The two entries use the same stations swapped, so resolving both against
     # the same shared list yields the very same station objects.
     assert (
-        second_entry.runtime_data.station_from
+        mock_second_config_entry.runtime_data.station_from
         is mock_config_entry.runtime_data.station_to
     )
     mock_nmbs_client.get_stations.assert_called_once()
@@ -139,6 +133,7 @@ async def test_concurrent_setup_shares_station_fetch(
     hass: HomeAssistant,
     mock_nmbs_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    mock_second_config_entry: MockConfigEntry,
 ) -> None:
     """Test that entries set up concurrently share one in-flight station fetch."""
     stations_response = mock_nmbs_client.get_stations.return_value
@@ -151,16 +146,7 @@ async def test_concurrent_setup_shares_station_fetch(
     mock_nmbs_client.get_stations.side_effect = _blocked_get_stations
 
     mock_config_entry.add_to_hass(hass)
-    second_entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Train from Brussel-Zuid/Bruxelles-Midi to Brussel-Noord/Bruxelles-Nord",
-        data={
-            CONF_STATION_FROM: "BE.NMBS.008814001",
-            CONF_STATION_TO: "BE.NMBS.008812005",
-        },
-        unique_id="BE.NMBS.008814001_BE.NMBS.008812005",
-    )
-    second_entry.add_to_hass(hass)
+    mock_second_config_entry.add_to_hass(hass)
 
     setup_task = hass.async_create_task(async_setup_component(hass, DOMAIN, {}))
     # Release the fetch only after both entry setups are underway, so the
@@ -169,7 +155,7 @@ async def test_concurrent_setup_shares_station_fetch(
     async with asyncio.timeout(10):
         while (
             mock_config_entry.state is not ConfigEntryState.SETUP_IN_PROGRESS
-            or second_entry.state is not ConfigEntryState.SETUP_IN_PROGRESS
+            or mock_second_config_entry.state is not ConfigEntryState.SETUP_IN_PROGRESS
         ):
             await asyncio.sleep(0)
     release_fetch.set()
@@ -178,31 +164,9 @@ async def test_concurrent_setup_shares_station_fetch(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert second_entry.state is ConfigEntryState.LOADED
+    assert mock_second_config_entry.state is ConfigEntryState.LOADED
     assert (
-        second_entry.runtime_data.station_from
+        mock_second_config_entry.runtime_data.station_from
         is mock_config_entry.runtime_data.station_to
     )
     mock_nmbs_client.get_stations.assert_called_once()
-
-
-async def test_setup_retry_after_failed_fetch(
-    hass: HomeAssistant,
-    mock_nmbs_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test that a failed station fetch is not reused on a setup retry."""
-    mock_nmbs_client.get_stations.return_value = None
-    mock_config_entry.add_to_hass(hass)
-
-    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-
-    mock_nmbs_client.get_stations.return_value = StationsApiResponse.from_dict(
-        await async_load_json_object_fixture(hass, "stations.json", DOMAIN)
-    )
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert mock_config_entry.state is ConfigEntryState.LOADED
