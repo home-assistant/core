@@ -9,6 +9,7 @@ import probatio
 from homeassistant.components.calendar import (
     DOMAIN as CALENDAR_DOMAIN,
     PLATFORM_SCHEMA as CALENDAR_PLATFORM_SCHEMA,
+    SIGNAL_CALENDAR_EVENTS_UPDATED,
     CalendarEntity,
     CalendarEvent,
 )
@@ -16,6 +17,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ENTITIES, CONF_NAME, CONF_UNIQUE_ID
 from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
@@ -124,6 +126,7 @@ class CalendarGroup(GroupEntity, CalendarEntity):
         }
         self._attr_unique_id = unique_id
         self._member_events: list[CalendarEvent] = []
+        self._report_passed_on = False
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -144,6 +147,34 @@ class CalendarGroup(GroupEntity, CalendarEntity):
                 self.hass, self._entity_ids, async_member_reported
             )
         )
+        for entity_id in self._entity_ids:
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass,
+                    SIGNAL_CALENDAR_EVENTS_UPDATED.format(entity_id),
+                    self._async_member_events_updated,
+                )
+            )
+
+    @callback
+    def _async_member_events_updated(self) -> None:
+        """Pass on that the events of a member have changed."""
+        # A report can reach a group through several members, or come back around
+        # a cycle of nested groups. Pass reports on once per event loop iteration:
+        # triggers fetch events after a cooldown, so they still see every change.
+        if self._report_passed_on:
+            # The push for the report passed on may already have run
+            if self._event_listener_debouncer:
+                self._event_listener_debouncer.async_schedule_call()
+            return
+        self._report_passed_on = True
+        self.hass.loop.call_soon(self._async_allow_report)
+        self.async_update_event_listeners()
+
+    @callback
+    def _async_allow_report(self) -> None:
+        """Allow passing on the next report of a member."""
+        self._report_passed_on = False
 
     @property
     @override
