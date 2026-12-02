@@ -2745,6 +2745,96 @@ async def test_stt_cooldown_different_ids(
     assert {event_type_1, event_type_2} == {"stt-start"}
 
 
+async def test_stt_wake_word_audio_ms(
+    hass: HomeAssistant,
+    init_components,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test wake_word_audio_ms is passed to the pipeline run."""
+    client = await hass_ws_client(hass)
+
+    with patch(
+        "homeassistant.components.assist_pipeline.pipeline.PipelineInput.execute",
+        autospec=True,
+    ) as mock_execute:
+        await client.send_json_auto_id(
+            {
+                "type": "assist_pipeline/run",
+                "start_stage": "stt",
+                "end_stage": "tts",
+                "input": {
+                    "sample_rate": SAMPLE_RATE,
+                    "wake_word_phrase": "ok_nabu",
+                    "wake_word_audio_ms": 1500,
+                },
+            }
+        )
+
+        msg = await client.receive_json()
+        assert msg["success"], msg
+        await hass.async_block_till_done()
+
+    mock_execute.assert_called_once()
+    pipeline_input = mock_execute.call_args.args[0]
+    assert pipeline_input.wake_word_phrase == "ok_nabu"
+    assert pipeline_input.wake_word_audio_ms == 1500
+
+
+async def test_stt_wake_word_audio_ms_requires_phrase(
+    hass: HomeAssistant,
+    init_components,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test wake_word_audio_ms without wake_word_phrase is rejected."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/run",
+            "start_stage": "stt",
+            "end_stage": "tts",
+            "input": {
+                "sample_rate": SAMPLE_RATE,
+                "wake_word_audio_ms": 1500,
+            },
+        }
+    )
+
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "validation-error"
+    assert (
+        msg["error"]["message"]
+        == "wake_word_phrase is required with wake_word_audio_ms"
+    )
+
+
+async def test_stt_wake_word_audio_ms_negative(
+    hass: HomeAssistant,
+    init_components,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a negative wake_word_audio_ms is rejected by the schema."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/run",
+            "start_stage": "stt",
+            "end_stage": "tts",
+            "input": {
+                "sample_rate": SAMPLE_RATE,
+                "wake_word_phrase": "ok_nabu",
+                "wake_word_audio_ms": -1,
+            },
+        }
+    )
+
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+
+
 async def test_intent_progress_event(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
