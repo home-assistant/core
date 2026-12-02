@@ -182,6 +182,9 @@
       }
     },
     "button": {
+      "calibrate_valve": {
+        "name": "Calibrate valve"
+      },
       "cancel_boost": {
         "name": "Cancel boost"
       },
@@ -780,6 +783,14 @@
           "high": "[%key:common::state::high%]",
           "low": "[%key:common::state::low%]",
           "medium": "[%key:common::state::medium%]"
+        }
+      },
+      "valve_calibration_status": {
+        "name": "Valve calibration status",
+        "state": {
+          "calibrated": "Calibrated",
+          "in_progress": "In progress",
+          "not_calibrated": "Not calibrated"
         }
       },
       "valve_position": {

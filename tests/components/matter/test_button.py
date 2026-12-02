@@ -4,7 +4,10 @@ from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
 from matter_server.client.models.node import MatterNode
-from matter_server.common.custom_clusters import HeimanCluster
+from matter_server.common.custom_clusters import (
+    HeimanCluster,
+    IkeaValveCalibrationCluster,
+)
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
@@ -121,6 +124,46 @@ async def test_heiman_temporary_mute_button_not_discovered_without_muting_comman
 ) -> None:
     """Test mute button not created when MutingSensor absent from commands."""
     assert hass.states.get("button.smoke_sensor_temporary_mute") is None
+
+
+@pytest.mark.parametrize("node_fixture", ["ikea_liljebagge_thermostat"])
+async def test_ikea_calibrate_valve_button(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the IKEA ValveCalibration trigger button."""
+    entity_id = "button.liljebagge_radiator_thermostat_calibrate_valve"
+    assert hass.states.get(entity_id)
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id}, blocking=True
+    )
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=IkeaValveCalibrationCluster.Commands.TriggerCalibration(),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["ikea_liljebagge_thermostat"])
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {
+            f"1/{IkeaValveCalibrationCluster.id}/"
+            f"{IkeaValveCalibrationCluster.Attributes.AcceptedCommandList.attribute_id}": []
+        }
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_ikea_calibrate_valve_button_not_discovered(
+    hass: HomeAssistant,
+) -> None:
+    """Test the button is not created when TriggerCalibration is not accepted."""
+    assert (
+        hass.states.get("button.liljebagge_radiator_thermostat_calibrate_valve") is None
+    )
 
 
 @pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])

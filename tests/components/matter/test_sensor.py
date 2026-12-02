@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 from chip.clusters import Objects as clusters
 from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
 from matter_server.client.models.node import MatterNode
+from matter_server.common.custom_clusters import IkeaValveCalibrationCluster
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
@@ -1102,6 +1103,41 @@ async def test_aqara_thermostat_w500_setpoint_change_amount_null_at_startup(
     state = hass.states.get("sensor.floor_heating_thermostat_setpoint_change_amount")
     assert state
     assert state.state == "2.0"
+
+
+@pytest.mark.parametrize("node_fixture", ["ikea_liljebagge_thermostat"])
+async def test_ikea_valve_calibration_status_sensor(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the IKEA ValveCalibration status sensor."""
+    entity_id = "sensor.liljebagge_radiator_thermostat_valve_calibration_status"
+    cluster_id = IkeaValveCalibrationCluster.id
+    attribute_id = IkeaValveCalibrationCluster.Attributes.CalibrationStatus.attribute_id
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "calibrated"
+
+    set_node_attribute(matter_node, 1, cluster_id, attribute_id, 1)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "in_progress"
+
+    set_node_attribute(matter_node, 1, cluster_id, attribute_id, 0)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "not_calibrated"
+
+    # Unknown values are not mapped
+    set_node_attribute(matter_node, 1, cluster_id, attribute_id, 7)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])

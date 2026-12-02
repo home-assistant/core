@@ -5,7 +5,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, override
 
 from chip.clusters import Objects as clusters
-from matter_server.common.custom_clusters import HeimanCluster
+from matter_server.common.custom_clusters import (
+    HeimanCluster,
+    IkeaValveCalibrationCluster,
+)
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
@@ -178,5 +181,19 @@ DISCOVERY_SCHEMAS = [
         entity_class=MatterCommandButton,
         required_attributes=(HeimanCluster.Attributes.AcceptedCommandList,),
         value_contains=HeimanCluster.Commands.MutingSensor.command_id,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.BUTTON,
+        entity_description=MatterButtonEntityDescription(
+            key="IkeaValveCalibrationTrigger",
+            translation_key="calibrate_valve",
+            entity_category=EntityCategory.CONFIG,
+            command=IkeaValveCalibrationCluster.Commands.TriggerCalibration,
+        ),
+        entity_class=MatterCommandButton,
+        required_attributes=(
+            IkeaValveCalibrationCluster.Attributes.AcceptedCommandList,
+        ),
+        value_contains=IkeaValveCalibrationCluster.Commands.TriggerCalibration.command_id,
     ),
 ]
