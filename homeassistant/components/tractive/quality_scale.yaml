@@ -3,9 +3,7 @@ rules:
   action-setup:
     status: exempt
     comment: Integration does not register custom actions.
-  appropriate-polling:
-    status: exempt
-    comment: Integration is push-based (cloud push).
+  appropriate-polling: done
   brands: done
   common-modules: done
   config-flow: done
