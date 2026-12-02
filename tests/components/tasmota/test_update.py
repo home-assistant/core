@@ -20,7 +20,7 @@ from hatasmota.utils import (
 )
 import pytest
 from pytest_homeassistant.common import async_fire_mqtt_message, async_fire_time_changed
-from pytest_homeassistant.typing import MqttMockHAClient
+from pytest_homeassistant.typing import MqttMockHAClient, WebSocketGenerator
 
 from homeassistant.components.tasmota import discovery
 from homeassistant.components.tasmota.const import DEFAULT_PREFIX, DOMAIN
@@ -112,6 +112,7 @@ async def test_device_update_entity(
     mqtt_mock: MqttMockHAClient,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
     mock_github_latest_release: str,
     expected_update_state: str,
 ) -> None:
@@ -152,12 +153,43 @@ async def test_device_update_entity(
     assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
     assert state.state == expected_update_state
 
-    update_entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
-    assert update_entity is not None
-    result = await update_entity.async_release_notes()
-    assert result
-    assert "<picture>" not in result
-    assert "# RELEASE NOTES" in result
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "update/release_notes", "entity_id": entity_id}
+    )
+    result = await client.receive_json()
+    assert result["success"]
+    release_notes = result["result"]["release_notes"]
+    assert release_notes
+    assert "<picture>" not in release_notes
+    assert "# RELEASE NOTES" in release_notes
+
+
+async def test_device_update_entity_without_release_notes(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a release without a body has no release notes."""
+    await setup_tasmota_helper(hass)
+
+    config = copy.deepcopy(DEVICE_CONFIG)
+    mac = config["mac"]
+    async_fire_mqtt_message(hass, f"{DEFAULT_PREFIX}/{mac}/config", json.dumps(config))
+    await hass.async_block_till_done()
+    await async_report_firmware(hass, config, RELEASE_FIRMWARE)
+
+    entity_id = get_update_entity_id(entity_registry, mac)
+    assert entity_id is not None
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "update/release_notes", "entity_id": entity_id}
+    )
+    result = await client.receive_json()
+    assert result["success"]
+    assert result["result"]["release_notes"] is None
 
 
 async def test_device_update_entity_rediscovered(
