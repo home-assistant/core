@@ -92,8 +92,9 @@ class ClientView(dict[str, ClientStamp]):
 class ClientPresence(dict[str, dict[str, ClientStamp]]):
     """The merged presence: MAC -> subentry id -> stamp.
 
-    Only the views of the routers that answered the last tick are held,
-    so every stamp is grounded on a reachable router.
+    Failed routers feed no view; unpolled and lame routers keep feeding
+    their retained views, so every stamp stands within the keep-home
+    window, whatever tick its router last answered on.
     """
 
     def __init__(self, complete: bool = False) -> None:
@@ -124,11 +125,7 @@ class ClientPresence(dict[str, dict[str, ClientStamp]]):
         return subentry_id, stamp
 
     def has_reportable_stamp(self, mac: str, consider_home: timedelta) -> bool:
-        """Return whether the client's state is grounded on a reachable router.
-
-        The client is reported while its most recent stamp is within
-        consider_home.
-        """
+        """Return whether the client's most recent stamp is within consider_home."""
         return self.latest_stamp(mac, consider_home) is not None
 
     def reportable_macs(self, consider_home: timedelta) -> set[str]:
@@ -413,6 +410,16 @@ class _UbusHostOutcome:
         self.host = host
         return self
 
+    def newest_sighting(self) -> datetime:
+        """Return the newest stamp's time, or the epoch if there is none."""
+        epoch = datetime.fromtimestamp(0, tz=dt_util.UTC)
+        if self.result is None:
+            return epoch
+        return max(
+            (stamp.last_seen for stamp in self.result.values()),
+            default=epoch,
+        )
+
     def prune_older_than(self, now: datetime, keep: timedelta) -> None:
         """Drop the sightings that have left the keep-home window."""
         if self.result is not None:
@@ -422,7 +429,9 @@ class _UbusHostOutcome:
 class _UbusHostUnpolled(_UbusHostOutcome):
     """The router did not get a fresh poll on the last tick.
 
-    Preserve the last result if any.
+    A poll which settled after the deadline with a result counts as
+    unpolled, its late view discarded. Preserve the last result if
+    any.
     """
 
     __slots__ = ()
@@ -476,25 +485,41 @@ class _UbusHostLame(_UbusHostOutcome):
         super().__init__(host.host, host.result)
         self.future = future
 
-    def delamify_if_possibly(self) -> _UbusHostLame | _UbusHostFailed:
+    def delamify_if_possibly(
+        self,
+    ) -> _UbusHostLame | _UbusHostUnpolled | _UbusHostFailed:
         # By the time this is called, it is too late to merge any
         # successful results into the view, so we discard the view.
         # Doing otherwise opens a gap whereby presence data points
         # would not retrigger the recomputation of the notify
         # deadline for signals updated.
-        # This router is slow and the result of the future is
-        # probably an error anyway, so this is a bullet we bite.
         # TL;DR: we don't accept even useful outcomes when outside
         # the poll deadline — it'd be an invariant-breaking action.
+        # The settled poll's own outcome decides the router's: a late
+        # failure keeps its failure, and is deprioritized and excluded
+        # from presence with every other failure; a late success goes
+        # unpolled, as nothing is wrong with it, its poll merely
+        # finished late, and its retained view keeps feeding presence
+        # under the keep-home window.
         if not self.future.done():
             return self
-        return _UbusHostFailed(self, TimeoutError())
+        if self.future.cancelled():
+            return _UbusHostFailed(self, asyncio.CancelledError())
+        if (exc := self.future.exception()) is not None:
+            return _UbusHostFailed(self, exc)
+        _LOGGER.error(
+            "Router %s is slow: its poll settled after the deadline",
+            self.host.host,
+        )
+        return _UbusHostUnpolled(self)
 
 
 # The order a tick polls its routers: the unpolled first, so a fixed
 # host order cannot starve the routers a stalled queue keeps behind
 # the cap, then the answered, the failed, and last the lame, whose
-# previous poll still holds a shared executor worker.
+# previous poll still holds a shared executor worker. Within a class
+# the stalest view goes first, so a capacity deficit is shared fairly
+# instead of going to the hosts that happen to sort first.
 _OUTCOME_ORDER = {
     _UbusHostUnpolled: 0,
     _UbusHostSucceeded: 1,
@@ -718,10 +743,14 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
 
     def _compute_presence(self) -> ClientPresence:
-        """Sum the client views of the hosts that answered, into one presence.
+        """Sum the client views of the polled hosts, into one presence.
 
         The routers report MACs in whatever case they keep, so the
         presence is keyed by lowercase MAC, as the trackers are.
+        Failed hosts feed nothing, as their retained views are
+        unverifiable; unpolled and lame hosts keep feeding theirs, so
+        a host's staleness is bounded by the keep-home window, not by
+        the tick that last polled it.
         """
         complete = bool(self._outcome_by_subentry) and all(
             isinstance(outcome, _UbusHostSucceeded)
@@ -729,7 +758,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
         presence = ClientPresence(complete)
         for outcome in self._outcome_by_subentry.values():
-            if not isinstance(outcome, _UbusHostSucceeded):
+            if isinstance(outcome, _UbusHostFailed):
                 continue
             result = outcome.result
             if result is None:
@@ -774,7 +803,11 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
 
         poll_order = sorted(
             outcomes.values(),
-            key=lambda outcome: _OUTCOME_ORDER[type(outcome)],
+            key=lambda outcome: (
+                _OUTCOME_ORDER[type(outcome)],
+                outcome.newest_sighting(),
+                outcome.host.subentry_id,
+            ),
         )
 
         # Count still-running lame outcomes, even ones deleted in the past.
@@ -845,7 +878,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         replaces the host of a router whose data changed, potentially
         clearing the router's sightings (if the CONF_HOST changed); a
         still-running poll keeps its future, and a poll which has since
-        settled goes failed, deprioritizing the host's next poll.
+        settled goes failed with its failure, or unpolled if it
+        succeeded, its late result discarded either way.
         """
         subentries = self.config_entry.subentries
         for subentry_id in list(outcomes):

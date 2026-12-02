@@ -1,6 +1,7 @@
 """Tests for the OpenWrt (ubus) device tracker."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import threading
 from types import CoroutineType, MappingProxyType
@@ -67,6 +68,7 @@ from homeassistant.helpers import (
     label_registry as lr,
 )
 from homeassistant.helpers.translation import async_get_translations
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -97,6 +99,15 @@ async def _wait_for_tracker_change(hass: HomeAssistant, entity_id: str) -> None:
         await asyncio.wait_for(state_changed.wait(), timeout=10)
     finally:
         unsub()
+
+
+async def _yield_until(condition: Callable[[], bool], description: str) -> None:
+    """Yield to the loop until the condition holds, failing fast if not."""
+    for _ in range(1000):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError(description)
 
 
 @pytest.mark.parametrize(
@@ -2772,11 +2783,17 @@ async def test_unpolled_router_is_polled_first_the_next_tick(
 ) -> None:
     """Test a router a tick left unpolled is polled first the next tick.
 
-    A stalled router holds the single poll slot until the tick's
-    deadline, leaving the other router unpolled; the next tick must
-    query the unpolled router before repolling the answered one, or a
-    fixed host order could starve the routers a stalled queue keeps
-    behind the cap.
+    With one poll slot, each tick polls the stalest router and leaves
+    the other unpolled. The polled router's poll is held past the
+    tick's deadline, where it fails late: it goes failed, and its
+    failure is what the next tick orders behind the unpolled router.
+    The hold keeps the executor's future the tick awaits pending, not
+    a worker thread.
+
+    Over three ticks the polled router must rotate, A, B, A: if a late
+    failure were folded into unpolled, both routers would tie on the
+    unpolled class and the subentry id tie-break could keep polling
+    one, starving the other.
     """
     _mock, ubus = mock_ubus_by_host
     entry = MockConfigEntry(
@@ -2791,50 +2808,66 @@ async def test_unpolled_router_is_polled_first_the_next_tick(
     entry.add_to_hass(hass)
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
     ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
-    # One poll slot, so the second router waits behind the first.
+    # One poll slot, so each tick polls exactly one router.
     monkeypatch.setattr(
         "homeassistant.components.ubus.coordinator.MAX_CONCURRENT_POLLS", 1
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
     poll_order: list[str] = []
+    held: dict[str, asyncio.Future] = {}
+    original = hass.loop.run_in_executor
 
-    def _recorded_b(interface: str) -> dict:
-        poll_order.append(MOCK_HOST_B)
-        return {"clients": {}}
+    def _held_poll(*args: Any, **kwargs: Any) -> asyncio.Future:
+        # The tick's poll is the only executor job the test holds: it
+        # returns a future the test keeps pending, so a poll can outlive
+        # its tick's deadline without a blocked worker thread.
+        if len(args) >= 3 and isinstance(args[2], _UbusHost):
+            host = args[2].host
+            poll_order.append(host)
+            held[host] = hass.loop.create_future()
+            return held[host]
+        return original(*args, **kwargs)
 
-    release = threading.Event()
+    with patch.object(hass.loop, "run_in_executor", side_effect=_held_poll):
+        try:
+            for expected_polls in (1, 2, 3):
+                # The tick publishes by replacing the outcome dict, so
+                # that is the completion marker.
+                published = coordinator._outcome_by_subentry
+                # The tick polls the stalest router, and the held
+                # future keeps that poll running past the tick's
+                # deadline: the tick ends with it lame, and the other
+                # router, which never got a slot, unpolled.
+                freezer.tick(timedelta(seconds=31))
+                async_fire_time_changed(hass)
+                await hass.async_block_till_done()
+                assert len(poll_order) == expected_polls
+                polled = poll_order[-1]
+                freezer.tick(REQUEST_TIMEOUT)
+                async_fire_time_changed(hass)
+                await _yield_until(
+                    lambda before=published: (
+                        coordinator._outcome_by_subentry is not before
+                    ),
+                    f"the tick did not publish after {polled} went lame",
+                )
+                # The held poll now fails late; the next tick's
+                # delamify orders the failed router behind the unpolled
+                # one.
+                held[polled].set_exception(UpdateFailed("the held poll failed late"))
+                await asyncio.sleep(0)
+        finally:
+            for future in held.values():
+                if not future.done():
+                    future.set_exception(UpdateFailed("the test ended"))
 
-    def _stalled_a(interface: str) -> dict:
-        poll_order.append(MOCK_HOST)
-        release.wait()
-        return {"clients": {}}
-
-    ubus[MOCK_HOST].get_hostapd_clients.side_effect = _stalled_a
-    ubus[MOCK_HOST_B].get_hostapd_clients.side_effect = _recorded_b
-
-    try:
-        freezer.tick(timedelta(seconds=31))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        # A holds the single poll slot past the tick's deadline, so B
-        # is left unpolled while A goes lame.
-        freezer.tick(REQUEST_TIMEOUT)
-        async_fire_time_changed(hass)
-        release.set()
-        await hass.async_block_till_done(wait_background_tasks=True)
-        assert poll_order == [MOCK_HOST]
-        freezer.tick(timedelta(seconds=31))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-    finally:
-        release.set()
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    # The second tick polled the unpolled B before repolling A, whose
-    # stale poll had settled by then.
-    assert poll_order == [MOCK_HOST, MOCK_HOST_B, MOCK_HOST]
+    # The poll order rotates away from a fixed host order: each tick
+    # polled the router the previous tick left behind.
+    assert poll_order == [poll_order[0], poll_order[1], poll_order[0]]
+    assert poll_order[0] != poll_order[1]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
