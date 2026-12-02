@@ -1255,19 +1255,6 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_category=EntityCategory.CONFIG,
     ),
-    ZWaveDiscoverySchema(
-        platform=Platform.BINARY_SENSOR,
-        hint="notification",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.NOTIFICATION,
-            },
-            type={ValueType.NUMBER},
-        ),
-        # set allow-multi to true because some of the notification sensors
-        # can not be mapped to a binary sensor and must be handled as a regular sensor
-        allow_multi=True,
-    ),
     # alarmType, alarmLevel (Notification CC)
     ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
@@ -1683,6 +1670,15 @@ def check_value(
         or not any(
             key in value.metadata.cc_specific and value.metadata.cc_specific[key] == val
             for key, val in schema.any_available_cc_specific
+        )
+    ):
+        return False
+    if (
+        schema.not_any_available_cc_specific is not None
+        and value.metadata.cc_specific is not None
+        and any(
+            key in value.metadata.cc_specific and value.metadata.cc_specific[key] == val
+            for key, val in schema.not_any_available_cc_specific
         )
     ):
         return False
