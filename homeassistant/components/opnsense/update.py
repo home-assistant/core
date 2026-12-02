@@ -16,7 +16,7 @@ from homeassistant.components.update import (
     UpdateEntityFeature,
 )
 from homeassistant.const import CONF_URL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -95,6 +95,7 @@ class OPNsenseFirmwareUpdate(
         self.async_on_remove(self._stop_upgrade_tracking)
 
     @override
+    @callback
     def _handle_coordinator_update(self) -> None:
         """Update the firmware privilege repair."""
         self._update_firmware_privilege_issue()
