@@ -1,4 +1,4 @@
-"""Support for Collection Image image."""
+"""Support for Image playlist images."""
 
 import logging
 from pathlib import Path
@@ -41,7 +41,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Collection Image image entities."""
+    """Set up the Image playlist image entities."""
     media = entry.data[CONF_MEDIA]
     if isinstance(media, dict):
         content_ids = [media["media_content_id"]]
@@ -60,7 +60,7 @@ async def async_setup_entry(
 
 
 class CollectionImageImageEntity(ImageEntity):
-    """Implement the image entity for Collection Image."""
+    """Implement the image entity for Image playlist."""
 
     path: Path | None
     _current_image_id: str | None = None

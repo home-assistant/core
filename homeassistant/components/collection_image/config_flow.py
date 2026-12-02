@@ -1,4 +1,4 @@
-"""Config flow for Collection Image integration."""
+"""Config flow for the Image playlist integration."""
 
 from typing import Any, override
 
@@ -32,7 +32,7 @@ async def _async_validate_media(
     errors: dict[str, str] = {}
     placeholders: dict[str, str] = {}
     found_pictures = False
-    title = "Unnamed collection"
+    title = "Unnamed playlist"
 
     for user_media in user_input[CONF_MEDIA]:
         if user_media["media_content_id"] == IMAGE_MEDIA_URI:
@@ -57,7 +57,7 @@ async def _async_validate_media(
         ):
             found_pictures = True
             if browse.title:
-                title = f"{browse.title} collection"
+                title = f"{browse.title} playlist"
 
     if not errors and not found_pictures:
         errors[CONF_MEDIA] = "selected_media_no_images"
@@ -66,7 +66,7 @@ async def _async_validate_media(
 
 
 class CollectionImageConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Collection Image."""
+    """Handle a config flow for Image playlist."""
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None

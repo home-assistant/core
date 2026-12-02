@@ -1,4 +1,4 @@
-"""Test the Collection Image config flow."""
+"""Test the Image playlist config flow."""
 
 from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
@@ -27,9 +27,9 @@ TEST_TIME_NEXT = "2026-09-12T07:30:00+00:00"
 @pytest.mark.parametrize(
     ("uris", "expected_title"),
     [
-        ([MOCK_MEDIA_DIR_URI_1], "My pictures collection"),
-        ([MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2], "My pictures collection"),
-        ([MOCK_MEDIA_DIR_URI_2, MOCK_MEDIA_DIR_URI_1], "Three pictures collection"),
+        ([MOCK_MEDIA_DIR_URI_1], "My pictures playlist"),
+        ([MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2], "My pictures playlist"),
+        ([MOCK_MEDIA_DIR_URI_2, MOCK_MEDIA_DIR_URI_1], "Three pictures playlist"),
     ],
 )
 @pytest.mark.usefixtures("mock_media_source")
@@ -134,7 +134,7 @@ async def test_config_flow_error(
 
     # Try again successfully to ensure we can recover from errors
     data = data_from_uri([MOCK_MEDIA_DIR_URI_1])
-    expected_title = "My pictures collection"
+    expected_title = "My pictures playlist"
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
 

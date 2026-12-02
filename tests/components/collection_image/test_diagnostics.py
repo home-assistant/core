@@ -1,4 +1,4 @@
-"""Tests for the Collection Image diagnostics."""
+"""Tests for the Image playlist diagnostics."""
 
 from pathlib import Path
 

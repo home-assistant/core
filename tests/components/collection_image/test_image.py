@@ -1,4 +1,4 @@
-"""The tests for the Collection Image image platform."""
+"""The tests for the Image playlist image platform."""
 
 import errno
 from http import HTTPStatus
