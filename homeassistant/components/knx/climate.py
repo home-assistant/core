@@ -629,7 +629,7 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
             hvac_mode = HVACMode(last_state.state)
         except ValueError:  # unknown, unavailable or invalid
             return
-        if self._device.supports_on_off and self._device.on.value is None:
+        if self._device.supports_on_off:
             self._device.on.value = hvac_mode != HVACMode.OFF
         if (mode := self._device.mode) is None:
             return
@@ -648,7 +648,7 @@ class _KnxClimate(ClimateEntity, _KnxEntityBase, RestoreEntity):
             if hvac_mode != HVACMode.OFF:
                 self._last_hvac_mode = hvac_mode
 
-        # preset_mode is only available if operation modes are writable
+        # the preset_mode state attribute only exists when operation modes are writable
         # inverse of the preset_mode property: operation_mode.name.lower()
         operation_mode = HVACOperationMode.__members__.get(
             str(

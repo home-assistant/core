@@ -382,8 +382,9 @@ async def test_climate_preset_mode(
 
 
 @pytest.mark.parametrize("restored_mode", [HVACMode.HEAT, HVACMode.OFF])
+@pytest.mark.parametrize("on_off_invert", [False, True])
 async def test_climate_restore_on_off(
-    hass: HomeAssistant, knx: KNXTestKit, restored_mode: HVACMode
+    hass: HomeAssistant, knx: KNXTestKit, restored_mode: HVACMode, on_off_invert: bool
 ) -> None:
     """Test KNX climate restores on/off state until bus read completes."""
     mock_restore_cache(hass, (State("climate.test", restored_mode),))
@@ -396,6 +397,7 @@ async def test_climate_restore_on_off(
                 ClimateSchema.CONF_TARGET_TEMPERATURE_STATE_ADDRESS: "1/2/5",
                 ClimateSchema.CONF_ON_OFF_ADDRESS: "1/2/8",
                 ClimateSchema.CONF_ON_OFF_STATE_ADDRESS: "1/2/9",
+                ClimateConf.ON_OFF_INVERT: on_off_invert,
             }
         }
     )
@@ -410,7 +412,9 @@ async def test_climate_restore_on_off(
     knx.assert_state("climate.test", restored_mode)
 
     # bus confirms restored value
-    await knx.receive_response("1/2/9", int(restored_mode != HVACMode.OFF))
+    await knx.receive_response(
+        "1/2/9", int((restored_mode != HVACMode.OFF) != on_off_invert)
+    )
     knx.assert_state("climate.test", restored_mode)
 
 
