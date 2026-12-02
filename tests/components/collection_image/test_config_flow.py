@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.components.collection_image.config_flow import IMAGE_MEDIA_URI
 from homeassistant.components.collection_image.const import CONF_MEDIA, DOMAIN
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util import slugify
@@ -22,21 +23,20 @@ from .helpers import data_from_uri
 
 TEST_TIME = "2026-09-12T07:12:00+00:00"
 TEST_TIME_NEXT = "2026-09-12T07:30:00+00:00"
+TEST_NAME = "My collection"
 
 
 @pytest.mark.parametrize(
-    ("uris", "expected_title"),
+    "uris",
     [
-        ([MOCK_MEDIA_DIR_URI_1], "My pictures collection"),
-        ([MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2], "My pictures collection"),
-        ([MOCK_MEDIA_DIR_URI_2, MOCK_MEDIA_DIR_URI_1], "Three pictures collection"),
+        [MOCK_MEDIA_DIR_URI_1],
+        [MOCK_MEDIA_DIR_URI_1, MOCK_MEDIA_DIR_URI_2],
+        [MOCK_MEDIA_DIR_URI_2, MOCK_MEDIA_DIR_URI_1],
     ],
 )
 @pytest.mark.usefixtures("mock_media_source")
 @freeze_time(TEST_TIME)
-async def test_config_flow(
-    hass: HomeAssistant, uris: list[str], expected_title: str
-) -> None:
+async def test_config_flow(hass: HomeAssistant, uris: list[str]) -> None:
     """Test the config flow."""
 
     result = await hass.config_entries.flow.async_init(
@@ -47,15 +47,17 @@ async def test_config_flow(
 
     data = data_from_uri(uris)
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: TEST_NAME, **data}
+    )
 
     assert result.get("type") is FlowResultType.CREATE_ENTRY
-    assert result.get("title") == expected_title
+    assert result.get("title") == TEST_NAME
     assert result.get("data") == data
 
     await hass.async_block_till_done()
 
-    state = hass.states.get(f"image.{slugify(expected_title)}")
+    state = hass.states.get(f"image.{slugify(TEST_NAME)}")
     assert state and state.state == TEST_TIME
 
 
@@ -110,7 +112,9 @@ async def test_config_flow_error(
     assert result.get("errors") == {}
 
     data = data_from_uri(uris)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: TEST_NAME, **data}
+    )
     await hass.async_block_till_done()
 
     assert result.get("type") is FlowResultType.FORM
@@ -134,17 +138,18 @@ async def test_config_flow_error(
 
     # Try again successfully to ensure we can recover from errors
     data = data_from_uri([MOCK_MEDIA_DIR_URI_1])
-    expected_title = "My pictures collection"
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: TEST_NAME, **data}
+    )
 
     assert result.get("type") is FlowResultType.CREATE_ENTRY
-    assert result.get("title") == expected_title
+    assert result.get("title") == TEST_NAME
     assert result.get("data") == data
 
     await hass.async_block_till_done()
 
-    state = hass.states.get(f"image.{slugify(expected_title)}")
+    state = hass.states.get(f"image.{slugify(TEST_NAME)}")
     assert state and state.state == TEST_TIME
 
 
