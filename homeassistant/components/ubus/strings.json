@@ -88,7 +88,7 @@
       "title": "Failed to migrate router {host}"
     },
     "migration_host_collision": {
-      "description": "The router `{host}` was also configured on an entry which was merged into the main entry, with a different setting ({differences}). The main entry kept its own configuration for that router; if the router stops responding, check the kept configuration against the removed entry's, and use \"Change router\" on the `{host}` subentry to update it.",
+      "description": "The router `{host}` was also configured on an entry which was merged into the main entry, with different settings. The main entry kept its own configuration for that router; if the router stops responding, check the kept configuration against the removed entry's, and use \"Change router\" on the `{host}` subentry to update it.",
       "title": "Conflicting configuration kept for router {host}"
     },
     "migration_polling_enabled": {

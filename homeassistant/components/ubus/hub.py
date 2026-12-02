@@ -617,12 +617,7 @@ class HubLifecycleManager:
             issue_domain=DOMAIN,
             severity=ir.IssueSeverity.WARNING,
             translation_key="migration_host_collision",
-            translation_placeholders={
-                "host": kept.title,
-                "differences": ", ".join(
-                    _COLLISION_FIELDS.get(key, key) for key in differing
-                ),
-            },
+            translation_placeholders={"host": kept.title},
             data={
                 **{
                     f"kept {key}": kept.data.get(key)
