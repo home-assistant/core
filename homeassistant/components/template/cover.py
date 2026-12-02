@@ -266,10 +266,10 @@ class CoverExtraStoredData(ExtraStoredData):
                 current_cover_tilt_position=restored["current_cover_tilt_position"],
                 is_opening=restored["is_opening"],
                 is_closing=restored["is_closing"],
-                open_tilt_position=restored["open_tilt_position"],
-                closed_tilt_positions=restored["closed_tilt_positions"],
-                tilt_start_angle=restored["tilt_start_angle"],
-                tilt_end_angle=restored["tilt_end_angle"],
+                open_tilt_position=restored.get("open_tilt_position"),
+                closed_tilt_positions=restored.get("closed_tilt_positions"),
+                tilt_start_angle=restored.get("tilt_start_angle"),
+                tilt_end_angle=restored.get("tilt_end_angle"),
             )
         except KeyError:
             return None
@@ -553,13 +553,19 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
         self._attr_is_closing = extra_data.is_closing
         # Removed options would otherwise keep their saved values forever
         if self.get_template(CONF_OPEN_TILT_POSITION):
-            self._attr_open_tilt_position = extra_data.open_tilt_position
+            self.check_tilt_capabilities(
+                CONF_OPEN_TILT_POSITION, extra_data.open_tilt_position
+            )
         if self.get_template(CONF_CLOSED_TILT_POSITIONS):
-            self._attr_closed_tilt_positions = extra_data.closed_tilt_positions
+            self.check_tilt_capabilities(
+                CONF_CLOSED_TILT_POSITIONS, extra_data.closed_tilt_positions
+            )
         if self.get_template(CONF_TILT_START_ANGLE):
-            self._attr_tilt_start_angle = extra_data.tilt_start_angle
+            self.check_tilt_capabilities(
+                CONF_TILT_START_ANGLE, extra_data.tilt_start_angle
+            )
         if self.get_template(CONF_TILT_END_ANGLE):
-            self._attr_tilt_end_angle = extra_data.tilt_end_angle
+            self.check_tilt_capabilities(CONF_TILT_END_ANGLE, extra_data.tilt_end_angle)
 
 
 class StateCoverEntity(TemplateEntity, AbstractTemplateCover):
