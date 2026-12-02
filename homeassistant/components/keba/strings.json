@@ -41,13 +41,39 @@
       "title": "[%key:component::keba::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     }
   },
+  "options": {
+    "error": {
+      "invalid_fallback": "The fallback current must be 0, or between 6 and 63 A.",
+      "invalid_rfid": "The RFID tag must be 1 to 16 hexadecimal characters."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "failsafe": "Enable failsafe mode",
+          "failsafe_fallback": "Failsafe fallback current",
+          "failsafe_persist": "Keep failsafe mode after the charging station restarts",
+          "failsafe_timeout": "Failsafe timeout",
+          "refresh_interval": "Refresh interval",
+          "rfid": "RFID tag"
+        },
+        "data_description": {
+          "failsafe": "Sets the failsafe mode each time the charging station is set up. While it is off, the failsafe mode of the charging station is switched off at each setup.",
+          "failsafe_fallback": "The current the charging station falls back to after the timeout. 0 stops charging.",
+          "failsafe_persist": "Stores the failsafe settings in the charging station, so they survive a restart of it.",
+          "failsafe_timeout": "The time without a 'Set current' action after which the charging station falls back to the fallback current.",
+          "refresh_interval": "How often the data of the charging station is fetched.",
+          "rfid": "The tag the 'Authorize' and 'Deauthorize' actions and the lock use."
+        }
+      }
+    }
+  },
   "services": {
     "authorize": {
-      "description": "Authorizes a charging process with the predefined RFID tag of the configuration file.",
+      "description": "Authorizes a charging process with the configured RFID tag.",
       "name": "Authorize"
     },
     "deauthorize": {
-      "description": "Deauthorizes the running charging process with the predefined RFID tag of the configuration file.",
+      "description": "Deauthorizes the running charging process with the configured RFID tag.",
       "name": "Deauthorize"
     },
     "disable": {
