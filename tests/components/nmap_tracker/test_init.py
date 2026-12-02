@@ -1,8 +1,11 @@
 """Tests for the nmap_tracker component."""
 
+import logging
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+from nmap import PortScannerError
+import pytest
 
 from homeassistant.components.nmap_tracker.const import (
     CONF_HOME_INTERVAL,
@@ -14,9 +17,9 @@ from homeassistant.components.nmap_tracker.const import (
     DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_EXCLUDE, CONF_HOSTS
+from homeassistant.const import CONF_EXCLUDE, CONF_HOSTS, STATE_HOME
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from tests.common import MockConfigEntry
@@ -179,3 +182,79 @@ async def test_scan_button_updates_last_scanned(
         await hass.async_block_till_done()
 
     assert hass.states.get(sensor_id).state == "2026-11-16T12:00:00+00:00"
+
+
+async def test_failed_scan_keeps_previous_result(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed scan keeps Last scanned and does not mark devices not_home."""
+    mac = "aa:bb:cc:dd:ee:ff"
+    # Device trackers stay disabled until the MAC belongs to a device.
+    known_device = MockConfigEntry(domain="something_else")
+    known_device.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=known_device.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+    )
+    mock_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=1,
+        minor_version=2,
+        options={
+            CONF_HOSTS_LIST: ["192.168.1.0/24"],
+            CONF_HOSTS_EXCLUDE: [],
+            CONF_MAC_EXCLUDE: [],
+            CONF_HOME_INTERVAL: 0,
+            CONF_OPTIONS: DEFAULT_OPTIONS,
+        },
+    )
+    mock_entry.add_to_hass(hass)
+    hass.set_state(CoreState.not_running)
+    freezer.move_to("2026-11-16 12:00:00+00:00")
+
+    with patch("homeassistant.components.nmap_tracker.PortScanner") as mock_cls:
+        mock_cls.return_value.scan.return_value = {
+            "scan": {
+                "192.168.1.10": {
+                    "status": {"state": "up", "reason": "arp-response"},
+                    "addresses": {"ipv4": "192.168.1.10", "mac": mac.upper()},
+                    "hostnames": [{"name": "phone.local", "type": "PTR"}],
+                    "vendor": {mac.upper(): "Test Vendor"},
+                }
+            }
+        }
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
+        await hass.async_block_till_done()
+
+        sensor_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{mock_entry.entry_id}_last_scan"
+        )
+        button_id = entity_registry.async_get_entity_id(
+            "button", DOMAIN, f"{mock_entry.entry_id}_scan"
+        )
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button_id}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+        device_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
+        assert hass.states.get(sensor_id).state == "2026-11-16T12:00:00+00:00"
+        assert hass.states.get(device_id).state == STATE_HOME
+
+        freezer.move_to("2026-11-16 12:00:30+00:00")
+        mock_cls.return_value.scan.side_effect = PortScannerError("Nmap failed to run")
+        with caplog.at_level(
+            logging.ERROR, logger="homeassistant.components.nmap_tracker"
+        ):
+            await hass.services.async_call(
+                "button", "press", {"entity_id": button_id}, blocking=True
+            )
+            await hass.async_block_till_done()
+
+    assert hass.states.get(sensor_id).state == "2026-11-16T12:00:00+00:00"
+    assert hass.states.get(device_id).state == STATE_HOME
+    assert "Nmap scanning failed: 'Nmap failed to run'" in caplog.text
