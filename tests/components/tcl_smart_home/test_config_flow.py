@@ -197,3 +197,171 @@ async def test_missing_application_credentials(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "missing_application_credentials"
     mock_api.async_get_qr.assert_not_awaited()
+
+
+async def test_legacy_cn_entry_without_country_blocks_new_cn(
+    hass: HomeAssistant,
+) -> None:
+    """Test CN flow aborts when a legacy entry has no country_code."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="TCL Smart Home",
+        unique_id=f"{DOMAIN}_legacy",
+        data={
+            CONF_ACCESS_TOKEN: "access-token",
+            CONF_REFRESH_TOKEN: "refresh-token",
+            CONF_TOKEN_EXPIRES: 9999999999999,
+        },
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_authorize_menu_redisplay(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+) -> None:
+    """Test HA can redisplay the QR menu step without losing the code."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
+    )
+    assert result["type"] is FlowResultType.MENU
+    flow = hass.config_entries.flow._progress[result["flow_id"]]
+    redisplay = await flow.async_step_authorize()
+    assert redisplay["type"] is FlowResultType.MENU
+    assert redisplay["step_id"] == "authorize"
+    assert "check_authorization" in redisplay["menu_options"]
+
+
+async def test_qr_fetch_unavailable_then_recover(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+) -> None:
+    """Test QR fetch errors show unavailable, then refresh recovers."""
+    mock_api.async_get_qr = AsyncMock(side_effect=TCLApiError("qr down"))
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "authorize_unavailable"
+    assert result["menu_options"] == ["refresh_qr"]
+
+    # Checking while the code is empty starts another QR fetch.
+    mock_api.async_get_qr = AsyncMock(
+        return_value={
+            "code": "recovered",
+            "image_url": "https://cn.account.tcl.com/recovered.png",
+        }
+    )
+    recovered = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "check_authorization"}
+    )
+    assert recovered["type"] is FlowResultType.MENU
+    assert "check_authorization" in recovered["menu_options"]
+
+    success = await hass.config_entries.flow.async_configure(
+        recovered["flow_id"], user_input={"next_step_id": "check_authorization"}
+    )
+    assert success["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_local_qr_expiry_refreshes_code(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+) -> None:
+    """Test locally expired QR codes fetch a replacement before checking."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
+    )
+    flow = hass.config_entries.flow._progress[result["flow_id"]]
+    flow._qr_created_at = 0.0
+
+    mock_api.async_get_qr = AsyncMock(
+        return_value={
+            "code": "replacement",
+            "image_url": "https://cn.account.tcl.com/replacement.png",
+        }
+    )
+    expired = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "check_authorization"}
+    )
+    assert expired["type"] is FlowResultType.MENU
+    assert expired["step_id"] == "authorize_expired"
+    mock_api.async_get_qr.assert_awaited()
+
+
+async def test_auth_error_without_expiry_wording(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+) -> None:
+    """Test auth failures that are not expiry stay on the failed menu."""
+    mock_api.async_try_authorize_qr = AsyncMock(side_effect=TCLAuthError("denied"))
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
+    )
+    failed = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "check_authorization"}
+    )
+    assert failed["type"] is FlowResultType.MENU
+    assert failed["step_id"] == "authorize_failed"
+
+
+async def test_device_list_failure_after_authorize(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+) -> None:
+    """Test post-auth device list failures keep the failed refresh path."""
+    mock_api.async_get_devices = AsyncMock(side_effect=TCLApiError("devices down"))
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_COUNTRY_CODE: "CN"}
+    )
+    failed = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "check_authorization"}
+    )
+    assert failed["type"] is FlowResultType.MENU
+    assert failed["step_id"] == "authorize_failed"
+
+
+async def test_overseas_account_flow(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+) -> None:
+    """Test overseas accounts do not require a domestic application secret."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_COUNTRY_CODE: "US"}
+    )
+    assert result["type"] is FlowResultType.MENU
+    success = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "check_authorization"}
+    )
+    assert success["type"] is FlowResultType.CREATE_ENTRY
+    assert success["title"] == "TCL Smart Home (US)"
+    assert success["result"].unique_id == f"{DOMAIN}_us"
