@@ -123,7 +123,7 @@ async def test_router_added_during_first_refresh_polls_immediately(
 
     # Hold the first refresh's poll while the second router is added,
     # so the addition lands while the first refresh polls.
-    with HeldPolls(ubus, hass) as held:
+    with HeldPolls(ubus) as held:
         setup_task = asyncio.create_task(
             hass.config_entries.async_setup(entry.entry_id)
         )
@@ -1560,7 +1560,7 @@ async def test_credentials_change_during_tick_keeps_sightings(
     assert state.state == STATE_NOT_HOME
 
     # Start the next tick and hold its poll in flight.
-    with HeldPolls(ubus, hass) as held:
+    with HeldPolls(ubus) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
@@ -1653,7 +1653,7 @@ async def test_slow_router_does_not_stretch_refresh_interval(
 
     # Start the next tick on the period, and hold the slow router's
     # poll in flight while the router takes twenty seconds to answer.
-    with HeldPolls(ubus, hass) as held:
+    with HeldPolls(ubus) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
@@ -1805,7 +1805,7 @@ async def test_router_addition_refreshes_while_tick_in_flight(
     await hass.async_block_till_done()
 
     # Start the next tick and hold its poll in flight.
-    with HeldPolls(ubus, hass) as held:
+    with HeldPolls(ubus) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
@@ -1974,7 +1974,7 @@ async def test_midtick_subentry_removal_keeps_client_on_older_stamp(
     # Start the next tick; both routers read in parallel. Remove the
     # second router while its result is still held, so the result
     # settles in a later batch and is discarded.
-    with HeldPolls(ubus, hass) as held:
+    with HeldPolls(ubus) as held:
         freezer.tick(timedelta(seconds=30))
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
@@ -2231,13 +2231,13 @@ def test_poll_deadline_restores_timeout_when_poll_fails(
     assert host._poll_deadline is None
 
 
-async def test_poll_deadline_is_inside_tick_deadline(
+async def test_poll_is_bounded_by_its_own_request_timeout(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a tick hands each poll a deadline two seconds inside its own."""
+    """Test a tick hands each poll a deadline a request timeout out."""
     _mock, _ubus = mock_ubus_by_host
     submitted: list[datetime] = []
     original_add_job = hass.async_add_executor_job
@@ -2254,7 +2254,7 @@ async def test_poll_deadline_is_inside_tick_deadline(
     hass.async_add_executor_job = original_add_job
 
     assert submitted, "the tick did not submit a poll"
-    assert submitted[0] - dt_util.utcnow() == REQUEST_TIMEOUT - timedelta(seconds=2)
+    assert submitted[0] - dt_util.utcnow() == REQUEST_TIMEOUT
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

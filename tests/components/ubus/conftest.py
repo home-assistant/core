@@ -23,7 +23,6 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant
 
 MOCK_HOST = "192.168.1.1"
 MOCK_HOST_B = "192.168.1.2"
@@ -82,7 +81,8 @@ class _Hold:
         self.holding = False
         self.released = asyncio.Event()
         self.finished = asyncio.Event()
-        self.poll_future: asyncio.Future | None = None
+        self.stamped = asyncio.Event()
+        self.stamped_delivered = False
 
     def install(self) -> None:
         """Hold the client call; remember the mock's prior effect."""
@@ -114,12 +114,22 @@ class _Hold:
             self.cond.notify_all()
         try:
             await self.released.wait()
-            return self._answer(args, kwargs)
+            result = self._answer(args, kwargs)
+            # Wrap the delivered table so the worker's first read of it
+            # marks that it has passed the poll's sighting stamp.
+            if isinstance(result, dict):
+                result = _DeliveredTable(result, self)
+                self.stamped_delivered = True
+            return result
         finally:
             async with self.cond:
                 self.holding = False
                 self.cond.notify_all()
             self.finished.set()
+
+    def _mark_stamped(self) -> None:
+        """Record that the worker has read the delivered table past the stamp."""
+        self.stamped.set()
 
     def _answer(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         """Answer with the mock's configured value or effect."""
@@ -133,6 +143,34 @@ class _Hold:
             if (result := effect(*args, **kwargs)) is not DEFAULT:
                 return result
         return self.method.return_value
+
+
+class _DeliveredTable(dict):
+    """The delivered hostapd table, signalling when the worker reads it.
+
+    The worker stamps the poll's sighting immediately after the held call
+    returns, then reads this table.  Signalling on the first read marks that
+    the worker has passed the stamp, so settle can wait for it on the clock
+    the test froze, without reaching into the poll's executor job.
+    """
+
+    def __init__(self, data: dict, hold: _Hold) -> None:
+        super().__init__(data)
+        self._hold = hold
+        self._signaled = False
+
+    def _signal(self) -> None:
+        if not self._signaled:
+            self._signaled = True
+            self._hold.loop.call_soon_threadsafe(self._hold._mark_stamped)
+
+    def __getitem__(self, key: Any) -> Any:
+        self._signal()
+        return super().__getitem__(key)
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        self._signal()
+        return super().get(key, default)
 
 
 class HeldPolls:
@@ -149,16 +187,10 @@ class HeldPolls:
     twice in parallel.
     """
 
-    def __init__(
-        self,
-        ubus_by_host: dict[str, MagicMock],
-        hass: HomeAssistant,
-    ) -> None:
+    def __init__(self, ubus_by_host: dict[str, MagicMock]) -> None:
         """Hold the client calls of every mocked router host."""
         loop = asyncio.get_running_loop()
-        self._hass = hass
         self._cond = asyncio.Condition()
-        self._original_add_job: Any = None
         self._holds = {
             host: _Hold(ubus_by_host[host].get_hostapd_clients, loop, self._cond)
             for host in ubus_by_host
@@ -168,29 +200,13 @@ class HeldPolls:
         """Start holding every host's client call."""
         for hold in self._holds.values():
             hold.install()
-        # Track each held host's poll executor job, so settle can wait for
-        # the poll's worker to finish before the test advances the clock.
-        self._original_add_job = self._hass.async_add_executor_job
-        self._hass.async_add_executor_job = self._tracking_add_job
         return self
-
-    def _tracking_add_job(self, target: Any, *args: Any) -> Any:
-        """Record the held host's poll future alongside the real job."""
-        future = self._original_add_job(target, *args)
-        # A poll is submitted as (host, deadline); anything else is a
-        # foreign executor job.
-        if len(args) == 2 and (hold := self._holds.get(getattr(args[0], "host", None))):
-            hold.poll_future = future
-        return future
 
     def __exit__(self, *exc_info: object) -> None:
         """Release the still-held polls and restore the mocks."""
         for hold in self._holds.values():
             hold.released.set()
             hold.uninstall()
-        if self._original_add_job is not None:
-            self._hass.async_add_executor_job = self._original_add_job
-            self._original_add_job = None
 
     async def await_started(self, host: str) -> None:
         """Yield until the host's poll has reached its held call."""
@@ -231,8 +247,8 @@ class HeldPolls:
     async def settle(self, host: str) -> None:
         """Release the host's held poll and wait until it has fully settled.
 
-        Waiting for the poll's worker to finish keeps the poll's sighting
-        stamp on the clock the test froze at settle time: the worker
+        Waiting for the worker to read the delivered table keeps the poll's
+        sighting stamp on the clock the test froze at settle time: the worker
         captures its observation time only after the hold is released, and
         would otherwise read whatever clock the test has advanced to.
         """
@@ -243,8 +259,10 @@ class HeldPolls:
         await hold.finished.wait()
         hold.finished.clear()
         hold.released.clear()
-        if hold.poll_future is not None:
-            await asyncio.wait([hold.poll_future])
+        if hold.stamped_delivered:
+            await hold.stamped.wait()
+            hold.stamped.clear()
+            hold.stamped_delivered = False
 
 
 @pytest.fixture
