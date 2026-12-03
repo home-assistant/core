@@ -160,6 +160,11 @@ async def test_device_update_failure_on_setup(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test entities start unavailable when their device fails to update on setup."""
+    # Without a first update, extra is still the device list's entry.
+    mock_nintendo_device.extra = {
+        "deviceId": "testdevid",
+        "device": mock_nintendo_device.extra,
+    }
     mock_nintendo_device.update.side_effect = HttpException(
         status_code=500, error_code="unknown", message="Unknown error"
     )
@@ -176,6 +181,12 @@ async def test_device_update_failure_on_setup(
     assert entity_ids
     for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    device_entry = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.serial_number == "SN12345678"
+    assert device_entry.sw_version == "99.99.99"
 
 
 async def test_device_update_invalid_session_token(

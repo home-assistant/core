@@ -94,7 +94,7 @@ class NintendoUpdateCoordinator(DataUpdateCoordinator[None]):
             except (HttpException, ClientError, TimeoutError) as err:
                 self._unavailable_devices.add(device.device_id)
                 if not was_unavailable:
-                    _LOGGER.warning(
+                    _LOGGER.info(
                         "Updating Nintendo device %s failed, marking it unavailable: %s",
                         device.name,
                         err,
