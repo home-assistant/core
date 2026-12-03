@@ -1,5 +1,6 @@
 """Test the LiteLLM config flow."""
 
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import httpx2
@@ -601,6 +602,35 @@ async def test_subentry_model_options_without_modes(
     """Test the model dropdown lists every model when `/model/info` fails."""
     await setup_integration(hass, mock_config_entry)
     mock_models.get.side_effect = side_effect
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["data_schema"].schema["model"].config["options"] == [
+        {"value": "gpt-4o", "label": "gpt-4o"},
+        {"value": "whisper-1", "label": "whisper-1"},
+    ]
+
+
+@pytest.mark.usefixtures("mock_openai_client")
+@pytest.mark.parametrize("proxy_models", [("gpt-4o", "whisper-1")])
+@pytest.mark.parametrize("model_info", ["<!doctype html><html></html>", {}, []])
+async def test_subentry_model_options_with_unreadable_model_info(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_models: AsyncMock,
+    model_info: Any,
+) -> None:
+    """Test every model stays selectable when `/model/info` is unusable.
+
+    A backend that is not a LiteLLM proxy may answer the endpoint with
+    something other than the LiteLLM deployment list, such as its web page.
+    """
+    await setup_integration(hass, mock_config_entry)
+    mock_models.get.return_value = model_info
 
     result = await hass.config_entries.subentries.async_init(
         (mock_config_entry.entry_id, "conversation"),

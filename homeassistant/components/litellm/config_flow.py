@@ -119,8 +119,16 @@ async def _get_models(
         _LOGGER.debug("Could not fetch model modes from the proxy: %s", err)
         return models
 
+    deployments = info.get("data") if isinstance(info, dict) else None
+    if not isinstance(deployments, list):
+        # A backend that is not a LiteLLM proxy may answer `/model/info` with
+        # something else, such as its own web page. Without modes to filter by,
+        # every model stays selectable.
+        _LOGGER.debug("Could not read the model modes from the proxy: %s", info)
+        return models
+
     model_modes: dict[str, set[str | None]] = {}
-    for deployment in info["data"]:
+    for deployment in deployments:
         model_modes.setdefault(deployment["model_name"], set()).add(
             deployment["model_info"].get("mode")
         )
