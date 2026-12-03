@@ -386,7 +386,9 @@ def local_addons_members(local_addons_name: str) -> dict[str, bytes]:
         ("share.tar", b"share"),
     ):
         with io.BytesIO() as stream:
-            with tarfile.open(fileobj=stream, mode="w") as archive:
+            with tarfile.open(
+                fileobj=stream, mode="w:gz" if name.endswith(".gz") else "w"
+            ) as archive:
                 member = tarfile.TarInfo("example.txt")
                 member.size = len(content)
                 archive.addfile(member, io.BytesIO(content))
