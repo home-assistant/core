@@ -262,8 +262,11 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 DOMAIN, endpoint.uid
             )
             assert entry is not None
-            if entry.data[CONF_HOST] == host:
+            if (old_host := entry.data.get(CONF_HOST)) == host:
                 return self.async_abort(reason="already_configured")
+            if old_host is None:
+                # Entries upgraded from before 2026.11 may not have a host yet.
+                return await self._async_update_entry_host(entry, host)
             self._update_host_entry = entry
             self._update_host = host
             return await self.async_step_confirm_update_host()

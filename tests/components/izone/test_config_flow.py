@@ -1694,6 +1694,31 @@ async def test_user_manual_host_configured_new_host_updates_entry(
     assert mock_reload.called is reloaded
 
 
+@pytest.mark.usefixtures("mock_entry_setup")
+async def test_user_manual_host_configured_without_host_saves_it(
+    hass: HomeAssistant,
+) -> None:
+    """Enter host saves the host of an upgraded entry that has none, unasked."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="iZone 000000001",
+        unique_id="000000001",
+        data={},
+        version=2,
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await _async_manual_host_for_configured(hass, "izone.example")
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "host_updated"
+    assert result["description_placeholders"] == {"title": "iZone 000000001"}
+    assert entry.data == {CONF_HOST: "izone.example"}
+    mock_reload.assert_called_once_with(entry.entry_id)
+
+
 @pytest.mark.usefixtures("mock_create_discovery")
 async def test_user_manual_host_fixes_entry_in_setup_retry(
     hass: HomeAssistant,
