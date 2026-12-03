@@ -16,7 +16,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_utc_time_change
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DATA_QUERY_LOCKS
+from .const import CONF_QUERY_OFFSET, DATA_QUERY_LOCKS, DEFAULT_QUERY_OFFSET
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,12 +79,21 @@ class SmgwSensorCoordinator(DataUpdateCoordinator[dict[str, ConexaSMGW.MeterValu
 
         # Currently the SMGW provides new data only every 15 minutes at the starting of the hour (in UTC).
         # So we leverage this information to set up a scheduled poll at
-        # exactly these times + some seconds to allow for processing.
+        # exactly these times + some seconds to allow for processing,
+        # with an optional offset to avoid collisions between multiple accounts on the same gateway.
+        query_offset = self.config_entry.options.get(
+            CONF_QUERY_OFFSET, DEFAULT_QUERY_OFFSET
+        )
+        base_second = 40 + query_offset
+        target_second = base_second % 60
+        minute_offset = base_second // 60
+        target_minutes = sorted((m + minute_offset) % 60 for m in (0, 15, 30, 45))
+
         self._scheduled_updates = async_track_utc_time_change(
             self.hass,
             self._scheduled_update,
-            minute=[0, 15, 30, 45],
-            second=40,
+            minute=target_minutes,
+            second=target_second,
         )
 
     @override

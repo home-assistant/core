@@ -35,6 +35,18 @@
       }
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "query_offset": "Query offset"
+        },
+        "data_description": {
+          "query_offset": "Delay in seconds for the initial data fetch on startup, as well as the recurring offset for the 15-minute polling interval. Useful to prevent conflicts when multiple accounts query the same gateway."
+        }
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "energy_consumed": {

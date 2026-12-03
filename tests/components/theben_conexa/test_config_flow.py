@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from theben_conexa_smgw import ConexaSMGW
 
 from homeassistant import config_entries
-from homeassistant.components.theben_conexa.const import DOMAIN
+from homeassistant.components.theben_conexa.const import CONF_QUERY_OFFSET, DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -438,3 +438,22 @@ async def test_reauth_flow_unique_id_mismatch(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
     assert mock_config_entry.data == TEST_CONFIG_DATA
+
+
+async def test_options_flow(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test options flow to configure query offset."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_QUERY_OFFSET: 30},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_config_entry.options == {CONF_QUERY_OFFSET: 30}

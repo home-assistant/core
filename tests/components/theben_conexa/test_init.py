@@ -3,12 +3,14 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import aiohttp
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from theben_conexa_smgw import UnexpectedReturnCode
 
+from homeassistant.components.theben_conexa.const import CONF_QUERY_OFFSET
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -294,3 +296,53 @@ async def test_scheduled_update_unexpected_reply(
     assert not mock_config_entry.runtime_data.last_update_success
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_setup_entry_with_offset(
+    hass: HomeAssistant,
+    mock_conexa_smgw: SimpleNamespace,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setup with query offset delays startup and adjusts schedule."""
+    mock_config_entry.options = {CONF_QUERY_OFFSET: 15}
+    mock_config_entry.add_to_hass(hass)
+
+    with (
+        patch("asyncio.sleep") as mock_sleep,
+        patch(
+            "homeassistant.components.theben_conexa.coordinator.async_track_utc_time_change"
+        ) as mock_track,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        mock_sleep.assert_called_once_with(15)
+        mock_track.assert_called_once()
+        _, kwargs = mock_track.call_args
+        assert kwargs["minute"] == [0, 15, 30, 45]
+        assert kwargs["second"] == 55
+
+
+async def test_setup_entry_with_minute_wrap_offset(
+    hass: HomeAssistant,
+    mock_conexa_smgw: SimpleNamespace,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setup with query offset wrapping past the minute boundary."""
+    mock_config_entry.options = {CONF_QUERY_OFFSET: 30}
+    mock_config_entry.add_to_hass(hass)
+
+    with (
+        patch("asyncio.sleep") as mock_sleep,
+        patch(
+            "homeassistant.components.theben_conexa.coordinator.async_track_utc_time_change"
+        ) as mock_track,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        mock_sleep.assert_called_once_with(30)
+        mock_track.assert_called_once()
+        _, kwargs = mock_track.call_args
+        assert kwargs["minute"] == [1, 16, 31, 46]
+        assert kwargs["second"] == 10

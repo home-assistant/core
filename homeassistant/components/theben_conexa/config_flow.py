@@ -6,14 +6,25 @@ import logging
 from typing import Any, override
 
 import aiohttp
-from probatio import Required, Schema, Secret
+from probatio import Optional, Required, Schema, Secret
 from theben_conexa_smgw import ConexaSMGW, checkNetworkConnection
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+)
 
-from .const import DATA_QUERY_LOCKS, DOMAIN
+from .const import CONF_QUERY_OFFSET, DATA_QUERY_LOCKS, DEFAULT_QUERY_OFFSET, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,11 +38,37 @@ STEP_USER_DATA_SCHEMA = Schema(
 
 STEP_REAUTH_DATA_SCHEMA = Schema({Required(Secret(CONF_PASSWORD)): str})
 
+STEP_OPTIONS_SCHEMA = Schema(
+    {
+        Optional(
+            CONF_QUERY_OFFSET,
+            default=DEFAULT_QUERY_OFFSET,
+        ): NumberSelector(
+            NumberSelectorConfig(
+                min=0,
+                max=300,
+                step=1,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement="s",
+            )
+        ),
+    }
+)
+
 
 class ThebenConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Theben Conexa Smartmeter gateway."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(
+        config_entry: ConfigEntry,
+    ) -> OptionsFlowWithReload:
+        """Create the options flow."""
+        return ThebenOptionsFlow()
 
     async def _async_validate_input(
         self, host: str, username: str, password: str, errors: dict[str, str]
@@ -128,4 +165,23 @@ class ThebenConfigFlow(ConfigFlow, domain=DOMAIN):
                 "host": reauth_entry.data[CONF_HOST],
                 "username": reauth_entry.data[CONF_USERNAME],
             },
+        )
+
+
+class ThebenOptionsFlow(OptionsFlowWithReload):
+    """Handle an options flow for Theben Conexa."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage the options."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_OPTIONS_SCHEMA,
+                self.config_entry.options,
+            ),
         )
