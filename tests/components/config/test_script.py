@@ -547,6 +547,67 @@ async def test_update_script_config_validator_unexpected_error(
     assert hass_config_store["scripts.yaml"] == {"moon": {}}
 
 
+_LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
+    raises=AssertionError,
+    strict=True,
+    reason=(
+        "An error at the legacy key service is reported at action until "
+        "SERVICE_SCHEMA reports it at service"
+    ),
+)
+
+
+@pytest.mark.parametrize("script_config", [{}])
+@pytest.mark.parametrize(
+    ("updated_config", "expected_path"),
+    [
+        pytest.param(
+            _input_paths_instance({"my_actions": [{"service": 5}]}),
+            ["use_blueprint", "input", "my_actions", 0, "service"],
+            id="input_with_legacy_service_action",
+            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+        pytest.param(
+            {
+                "use_blueprint": {
+                    "path": "test_service.yaml",
+                    "input": {"service_to_call": 5},
+                },
+            },
+            ["use_blueprint", "input", "service_to_call"],
+            id="input_at_legacy_service_key",
+            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+    ],
+)
+@pytest.mark.usefixtures("input_paths_blueprint")
+async def test_update_script_config_with_legacy_service_error(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+    updated_config: dict[str, Any],
+    expected_path: list[str | int],
+) -> None:
+    """Test an error at the legacy key service is reported at the key or its input."""
+    with patch.object(config, "SECTIONS", [script]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+    hass_config_store["scripts.yaml"] = {"sun": {}, "moon": {}}
+
+    resp = await client.post(
+        "/api/config/script/config/moon",
+        data=json.dumps(updated_config),
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    result = await resp.json()
+    assert [(error["path"], error["message"]) for error in result["errors"]] == [
+        (expected_path, "Service 5 does not match format <domain>.<name>")
+    ]
+
+
 @pytest.mark.parametrize("script_config", [{}])
 @pytest.mark.parametrize("config", _INVALID_CONFIGS)
 def test_block_schema_errors_match_script_schema(config: dict[str, Any]) -> None:

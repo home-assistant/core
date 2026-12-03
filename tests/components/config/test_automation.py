@@ -601,6 +601,67 @@ async def test_update_automation_config_validator_unexpected_error(
     assert hass_config_store["automations.yaml"] == [{"id": "moon"}]
 
 
+_LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
+    raises=AssertionError,
+    strict=True,
+    reason=(
+        "An error at the legacy key service is reported at action until "
+        "SERVICE_SCHEMA reports it at service"
+    ),
+)
+
+
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.parametrize(
+    ("updated_config", "expected_path"),
+    [
+        pytest.param(
+            _input_paths_instance({"my_actions": [{"service": 5}]}),
+            ["use_blueprint", "input", "my_actions", 0, "service"],
+            id="input_with_legacy_service_action",
+            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+        pytest.param(
+            {
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": _BLUEPRINT_INPUT | {"service_to_call": 5},
+                },
+            },
+            ["use_blueprint", "input", "service_to_call"],
+            id="input_at_legacy_service_key",
+            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_automation", "input_paths_blueprint")
+async def test_update_automation_config_with_legacy_service_error(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+    updated_config: dict[str, Any],
+    expected_path: list[str | int],
+) -> None:
+    """Test an error at the legacy key service is reported at the key or its input."""
+    with patch.object(config, "SECTIONS", [automation]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+    hass_config_store["automations.yaml"] = [{"id": "sun"}, {"id": "moon"}]
+
+    resp = await client.post(
+        "/api/config/automation/config/moon",
+        data=json.dumps(updated_config),
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    result = await resp.json()
+    assert [(error["path"], error["message"]) for error in result["errors"]] == [
+        (expected_path, "Service 5 does not match format <domain>.<name>")
+    ]
+
+
 @pytest.mark.parametrize("config", _INVALID_CONFIGS)
 def test_block_schema_errors_match_automation_schema(config: dict[str, Any]) -> None:
     """Test the schema of a block gives the errors the automation schema gives for it.
