@@ -4,7 +4,7 @@ from copy import deepcopy
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
-from librouteros.exceptions import LibRouterosError
+from librouteros.exceptions import ConnectionClosed, LibRouterosError
 import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -14,6 +14,7 @@ from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import setup_mikrotik_entry
 from .const import ROUTERBOARD_DATA, TEST_FIRMWARE, TEST_INSTALLED_VERSION, UPDATE_DATA
@@ -98,6 +99,33 @@ async def test_routerboard_upgrade_failure_does_not_reboot(
         )
 
     assert mock_api.call_args_list == [call("/system/routerboard/upgrade")]
+
+
+async def test_routerboard_reboot_disconnect_is_not_retried(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Test a disconnected reboot command is not sent twice."""
+    await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
+    mock_api.reset_mock()
+    mock_api.side_effect = [[], ConnectionClosed()]
+
+    with (
+        patch("librouteros.connect") as reconnect,
+        pytest.raises(UpdateFailed),
+    ):
+        await hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: ROUTERBOARD_UPDATE_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert mock_api.call_args_list == [
+        call("/system/routerboard/upgrade"),
+        call("/system/reboot"),
+    ]
+    mock_api.close.assert_called_once()
+    reconnect.assert_not_called()
 
 
 async def test_firmware_update_install_with_backup(
