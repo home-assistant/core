@@ -61,7 +61,6 @@ from homeassistant.const import (
     SERVICE_MEDIA_PREVIOUS_TRACK,
     SERVICE_MEDIA_STOP,
     SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     SERVICE_VOLUME_DOWN,
     SERVICE_VOLUME_MUTE,
     SERVICE_VOLUME_SET,
@@ -69,6 +68,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError
@@ -1477,7 +1477,10 @@ async def test_wake_after_restart(
         & MediaPlayerEntityFeature.TURN_ON
     )
     await hass.services.async_call(
-        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        "media_player",
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     client.turn_on.assert_awaited_once_with([MAC_ADDRESS])
 
@@ -1500,7 +1503,10 @@ async def test_discover_mac(
         & MediaPlayerEntityFeature.TURN_ON
     )
     await hass.services.async_call(
-        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        "media_player",
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     client.turn_on.assert_awaited_once_with([MAC_ADDRESS])
 
@@ -1546,7 +1552,10 @@ async def test_automation_priority(
         },
     )
     await hass.services.async_call(
-        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        "media_player",
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     assert service_calls[-1].service == "automation"
     client.turn_on.assert_not_awaited()
@@ -1561,7 +1570,10 @@ async def test_wake_error(hass: HomeAssistant, client: MagicMock) -> None:
     await client.mock_state_update()
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            "media_player",
+            MediaPlayerService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
     assert err.value.translation_key == "wake_failed"
 
@@ -1610,6 +1622,9 @@ async def test_wake_options(
     await mock_scan_interval(hass, freezer)
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
     await hass.services.async_call(
-        "media_player", SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        "media_player",
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     client.turn_on.assert_awaited_once_with(expected_macs, **kwargs)

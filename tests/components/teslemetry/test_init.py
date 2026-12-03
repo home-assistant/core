@@ -54,7 +54,7 @@ from tesla_protocol.command import vcsec_pb2
 from teslemetry_stream import TeslemetryStreamAuthenticationError
 
 from homeassistant.components.bluetooth import BluetoothReachabilityIntent
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     HomeAssistantService,
@@ -1414,8 +1414,8 @@ async def _async_raise_credits_issue(
     ):
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
-            {ATTR_ENTITY_ID: ["button.test_flash_lights"]},
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: ["button.test_flash_lights"]},
             blocking=True,
         )
     assert issue_registry.async_get_issue(
