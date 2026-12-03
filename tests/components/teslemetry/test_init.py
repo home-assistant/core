@@ -69,9 +69,9 @@ from homeassistant.components.number import (
     NumberServiceArgument,
 )
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.teslemetry import (
@@ -4307,10 +4307,10 @@ async def test_local_command_survives_poll_started_before_it(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4394,10 +4394,10 @@ async def test_local_command_survives_failed_poll(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4431,10 +4431,10 @@ async def test_local_command_survives_failed_poll(
             "operation",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_operation_mode",
-                    ATTR_OPTION: "backup",
+                    TargetKey.ENTITY_ID: "select.energy_site_operation_mode",
+                    SelectServiceArgument.OPTION: "backup",
                 },
             ),
             "select.energy_site_operation_mode",
@@ -4578,10 +4578,10 @@ async def _refresh_site_info(
             "grid_import_export",
             (
                 SELECT_DOMAIN,
-                SERVICE_SELECT_OPTION,
+                SelectService.SELECT_OPTION,
                 {
-                    ATTR_ENTITY_ID: "select.energy_site_allow_export",
-                    ATTR_OPTION: EnergyExportMode.NEVER,
+                    TargetKey.ENTITY_ID: "select.energy_site_allow_export",
+                    SelectServiceArgument.OPTION: EnergyExportMode.NEVER,
                 },
             ),
             "select.energy_site_allow_export",
