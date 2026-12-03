@@ -191,7 +191,7 @@ def mock_config_flow_next_flow(hass: HomeAssistant) -> Generator[None]:
         async def async_step_init(self, user_input=None) -> ce.ConfigFlowResult:
             return self.async_show_form(step_id="init")
 
-    class MockConfigFlow(ce.ConfigFlow, domain="fake_integration"):
+    class MockConfigFlow(ce.ConfigFlow):
         """Config flow that continues in other flows."""
 
         _flow_type: str
@@ -248,7 +248,7 @@ def mock_config_flow_next_flow(hass: HomeAssistant) -> Generator[None]:
 
     mock_integration(hass, MockModule("fake_integration"))
     mock_platform(hass, "fake_integration.config_flow")
-    with mock_config_flow(hass, MockConfigFlow):
+    with mock_config_flow("fake_integration", MockConfigFlow):
         yield
 
 
