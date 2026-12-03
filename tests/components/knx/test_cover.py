@@ -6,6 +6,7 @@ import probatio
 import pytest
 from pytest_homeassistant.common import async_capture_events, mock_restore_cache
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
@@ -281,6 +282,21 @@ async def test_cover_tilt_positions(
             {CoverConf.OPEN_TILT_POSITION: 101},
             "value must be at most 100",
             id="open_position_out_of_range",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 50.0},
+            "expected int",
+            id="open_position_float",
+        ),
+        pytest.param(
+            {CoverConf.CLOSED_TILT_POSITIONS: [0.0]},
+            "expected int",
+            id="closed_position_float",
+        ),
+        pytest.param(
+            {CoverConf.CLOSED_TILT_POSITIONS: [True]},
+            "value must be one of",
+            id="closed_position_bool",
         ),
         pytest.param(
             {CoverConf.CLOSED_TILT_POSITIONS: [50]},
@@ -588,10 +604,12 @@ async def test_cover_ui_create(
 async def test_cover_ui_tilt_positions(
     hass: HomeAssistant,
     knx: KNXTestKit,
+    hass_ws_client: WebSocketGenerator,
     create_ui_entity: KnxEntityGenerator,
 ) -> None:
     """Test open and closed tilt positions of a cover created from the UI."""
     await knx.setup_integration()
+    client = await hass_ws_client(hass)
     await create_ui_entity(
         platform=Platform.COVER,
         entity_data={"name": "test"},
@@ -617,6 +635,15 @@ async def test_cover_ui_tilt_positions(
         "cover", "open_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
     )
     await knx.assert_write("1/0/5", (0x80,))
+
+    # the stored values have to match the selectors when the entity is edited
+    await client.send_json_auto_id(
+        {"type": "knx/get_entity_config", "entity_id": "cover.test"}
+    )
+    res = await client.receive_json()
+    assert res["success"], res
+    assert res["result"]["data"]["knx"]["open_tilt_position"] == 50
+    assert res["result"]["data"]["knx"]["closed_tilt_positions"] == ["100", "0"]
 
     await hass.services.async_call(
         "cover", "close_cover_tilt", target={"entity_id": "cover.test"}, blocking=True

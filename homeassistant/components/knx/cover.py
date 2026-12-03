@@ -326,4 +326,4 @@ class KnxUiCover(_KnxCover, KnxUiEntity):
         self._device = _create_ui_cover(knx_module.xknx, config.knx, config.entity.name)
         self.init_base()
         self._attr_open_tilt_position = config.knx.open_tilt_position
-        self._attr_closed_tilt_positions = config.knx.closed_tilt_positions
+        self._attr_closed_tilt_positions = config.knx.closed_tilt_positions_int
