@@ -44,7 +44,6 @@ from homeassistant.components.mqtt.valve import (
     ValveEntityFeature,
 )
 from homeassistant.components.valve import (
-    SERVICE_SET_VALVE_POSITION,
     ValveEntityStateAttribute,
     ValveService,
     ValveServiceArgument,
@@ -54,8 +53,8 @@ from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
-    SERVICE_OPEN_VALVE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 
@@ -759,8 +758,8 @@ async def test_controlling_valve_by_set_valve_position(
 
     await hass.services.async_call(
         valve.DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -813,8 +812,8 @@ async def test_controlling_valve_optimistic_by_set_valve_position(
 
     await hass.services.async_call(
         valve.DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -866,8 +865,8 @@ async def test_controlling_valve_with_alt_range_by_set_valve_position(
 
     await hass.services.async_call(
         valve.DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -1042,8 +1041,8 @@ async def test_controlling_valve_optimistic_alt_range_by_set_valve_position(
 
     await hass.services.async_call(
         valve.DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -1338,7 +1337,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         valve.DOMAIN,
         DEFAULT_CONFIG,
-        SERVICE_OPEN_VALVE,
+        ValveService.OPEN,
         command_payload="OPEN",
     )
 
@@ -1347,7 +1346,7 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            SERVICE_OPEN_VALVE,
+            ValveService.OPEN,
             "command_topic",
             None,
             "OPEN",
