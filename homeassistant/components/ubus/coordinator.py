@@ -14,7 +14,7 @@ from homeassistant.components.device_tracker.const import (
     CONF_CONSIDER_HOME,
     DEFAULT_CONSIDER_HOME,
 )
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -685,7 +685,8 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         One follow-up is kept pending, as its tick reads the subentries
         live: a change while it waits for the refresh lock rides the
         same tick, and a change the tick misses is recorded by its
-        final reconcile, which the next tick polls. The task is owned
+        final reconcile, which the next tick polls, or a second
+        follow-up when polling is disabled. The task is owned
         by the entry, so removing the hub mid-poll cancels it instead
         of letting the old coordinator finish the tick. It starts
         lazily, as an empty hub's follow-up completes without
@@ -702,11 +703,26 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         )
 
     async def _async_followup_refresh(self) -> None:
-        """Run the follow-up refresh, clearing the pending flag on exit."""
+        """Run the follow-up refresh, clearing the pending flag on exit.
+
+        A change the refresh missed is recorded as unpolled by the
+        final reconcile, and the next tick polls it — which only
+        exists while polling is enabled, so with polling disabled the
+        missed change is chased with another follow-up instead.
+        """
         try:
             await self.async_refresh()
         finally:
             self._followup = None
+            if (
+                self.config_entry.state is ConfigEntryState.LOADED
+                and self.config_entry.pref_disable_polling
+                and any(
+                    isinstance(outcome, _UbusHostUnpolled)
+                    for outcome in self._outcome_by_subentry.values()
+                )
+            ):
+                self.async_schedule_subentry_refresh(self.hass, self.config_entry)
 
     def _compute_presence(
         self, outcomes: dict[str, _UbusHostOutcome]

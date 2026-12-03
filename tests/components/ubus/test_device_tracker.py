@@ -2342,6 +2342,89 @@ async def test_followup_on_an_empty_hub_stores_a_pending_task(
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_followup_reruns_on_a_missed_change_with_polling_disabled(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a router added while a follow-up polls is polled without a tick.
+
+    With polling disabled, a change which lands after a follow-up's
+    tick read the subentries cannot ride that poll: the tick's final
+    reconcile records it as unpolled, and no interval tick exists to
+    poll it — so the follow-up's completion chases it with a second
+    refresh instead of leaving the router unqueried.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[
+            router_subentry_data(MOCK_CONFIG),
+            router_subentry_data(MOCK_HOST_CONFIG_B),
+        ],
+    )
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, pref_disable_polling=True)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_B].get_hostapd_clients.return_value = {"clients": {}}
+    ubus[MOCK_HOST_C].get_hostapd_clients.return_value = {
+        "clients": {MAC_LAPTOP: {"authorized": True}}
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
+    subentry_b = next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.data[CONF_HOST] == MOCK_HOST_B
+    )
+
+    with HeldPolls(ubus) as held:
+        # A reconfigure starts a follow-up, whose tick polls A and B.
+        data = dict(subentry_b.data)
+        data[CONF_USERNAME] = "changed"
+        hass.config_entries.async_update_subentry(entry, subentry_b, data=data)
+        await held.await_started(MOCK_HOST)
+        await held.await_started(MOCK_HOST_B)
+        # A new router lands after the tick read the subentries, so it
+        # cannot ride the follow-up's poll, and its refresh request
+        # coalesces into the in-flight follow-up.
+        hass.config_entries.async_add_subentry(
+            entry,
+            ConfigSubentry(
+                data=MappingProxyType(MOCK_HOST_CONFIG_C),
+                subentry_type=SUBENTRY_TYPE_ROUTER,
+                title=MOCK_HOST_C,
+                unique_id=MOCK_HOST_C,
+            ),
+        )
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
+        # No interval tick polls the new router; the follow-up's own
+        # completion chases the missed change with a second refresh.
+        await held.await_started(MOCK_HOST_C)
+        await held.settle(MOCK_HOST_C)
+        await held.settle(MOCK_HOST)
+        await held.settle(MOCK_HOST_B)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The missed change was polled by the second follow-up, without a
+    # manual refresh, and no follow-up is left pending.
+    assert ubus[MOCK_HOST_C].get_hostapd_clients.call_count == 1
+    assert coordinator._followup is None
+    laptop = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert laptop is not None
+    state = hass.states.get(laptop)
+    assert state is not None
+    assert state.state == STATE_HOME
+    assert state.attributes["source"] == MOCK_HOST_C
+
+
 async def test_failed_router_is_ordered_ahead_of_answered_routers(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
