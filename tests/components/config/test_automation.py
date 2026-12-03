@@ -1,5 +1,6 @@
 """Test Automation config panel."""
 
+from collections.abc import Iterator
 from http import HTTPStatus
 import json
 from typing import Any
@@ -28,6 +29,7 @@ from .common import (
     BlockKind,
     assert_block_schema_errors_match,
     assert_error_paths_resolve,
+    patch_blueprint,
 )
 
 _BLOCK_KINDS: dict[str, BlockKind] = {
@@ -326,6 +328,131 @@ _INVALID_BLUEPRINT_CONFIGS = [
         id="blueprint_instance_key_and_generated_config_errors",
     ),
 ]
+_INPUT_PATHS_BLUEPRINT = """
+blueprint:
+  name: Input paths
+  domain: automation
+  input:
+    my_triggers:
+      default: []
+    my_entity:
+      default: light.kitchen
+    my_conditions:
+      default: []
+    my_actions:
+      default: []
+    my_branch:
+      default:
+        - device_id: ""
+          domain: light
+    first:
+      default: test.first
+    second:
+      default: test.second
+    my_name:
+      default: test.name
+triggers:
+  - triggers: !input my_triggers
+  - trigger: state
+    entity_id: !input my_entity
+conditions:
+  - or: !input my_conditions
+  - condition: state
+    entity_id: !input my_entity
+    state: "on"
+actions:
+  - choose:
+      conditions: "{{ true }}"
+      sequence: !input my_actions
+  - parallel:
+      - !input my_branch
+      - delay: 1
+  - action: !input first
+  - action: !input second
+  - condition: state
+    entity_id: !input my_name
+    state: "on"
+  - action: !input my_name
+"""
+_UNKNOWN_TRIGGER = {"trigger": "non_existing"}
+_INVALID_DEVICE_ACTION = {"device_id": "", "domain": "light"}
+
+
+def _input_paths_instance(
+    blueprint_input: dict[str, Any], **instance_keys: Any
+) -> dict[str, Any]:
+    """Return an instance of the input paths blueprint, with a valid my_branch."""
+    return instance_keys | {
+        "use_blueprint": {
+            "path": "input_paths.yaml",
+            "input": {"my_branch": [{"delay": 1}]} | blueprint_input,
+        }
+    }
+
+
+_INVALID_BLUEPRINT_INPUT_CONFIGS = [
+    pytest.param(
+        _input_paths_instance({"my_triggers": [_EVENT_TRIGGER, _UNKNOWN_TRIGGER]}),
+        id="blueprint_list_input",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_triggers": _UNKNOWN_TRIGGER}),
+        id="blueprint_single_item_input",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_conditions": {"or": [_UNKNOWN_ENTITY_CONDITION]}}),
+        id="blueprint_input_below_shorthand",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_actions": [{"delay": 1}, {"delay": "abc"}]}),
+        id="blueprint_input_schema_error",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_branch": [{"delay": 1}, _INVALID_DEVICE_ACTION]}),
+        id="blueprint_input_used_as_parallel_branch",
+    ),
+    pytest.param(
+        {"use_blueprint": {"path": "input_paths.yaml", "input": {}}},
+        id="blueprint_default",
+    ),
+    pytest.param(
+        # The error is at the condition, the input is its entity_id
+        _input_paths_instance({"my_entity": "abcdabcdabcdabcdabcdabcdabcdabcd"}),
+        id="blueprint_error_above_input",
+    ),
+    pytest.param(
+        _input_paths_instance({"my_entity": "not an entity"}),
+        id="blueprint_input_used_in_two_places",
+    ),
+    pytest.param(
+        # An entity ID in one place and an action in the other
+        _input_paths_instance({"my_name": 5}),
+        id="blueprint_input_with_two_different_errors",
+    ),
+    pytest.param(
+        _input_paths_instance({"first": 5}),
+        id="blueprint_scalar_input",
+    ),
+    pytest.param(
+        _input_paths_instance({"first": 5, "second": 5}),
+        id="blueprint_two_inputs_with_same_error",
+    ),
+    pytest.param(
+        _input_paths_instance({"first": 5}, mode="bogus"),
+        id="blueprint_instance_key_and_input_errors",
+    ),
+]
+
+
+@pytest.fixture
+def input_paths_blueprint() -> Iterator[None]:
+    """Add the input paths blueprint."""
+    with patch_blueprint(
+        "input_paths.yaml",
+        _INPUT_PATHS_BLUEPRINT,
+        automation_validation.AUTOMATION_BLUEPRINT_SCHEMA,
+    ):
+        yield
 
 
 @pytest.mark.parametrize("automation_config", [{}])
@@ -334,6 +461,7 @@ _INVALID_BLUEPRINT_CONFIGS = [
     [
         *_INVALID_CONFIGS,
         *_INVALID_BLUEPRINT_CONFIGS,
+        *_INVALID_BLUEPRINT_INPUT_CONFIGS,
         pytest.param(
             {"use_blueprint": {"path": "test_event_service.yaml", "input": {}}},
             id="blueprint_missing_input",
@@ -344,7 +472,7 @@ _INVALID_BLUEPRINT_CONFIGS = [
         ),
     ],
 )
-@pytest.mark.usefixtures("setup_automation")
+@pytest.mark.usefixtures("setup_automation", "input_paths_blueprint")
 async def test_update_automation_config_with_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,

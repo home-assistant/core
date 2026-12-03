@@ -1,7 +1,7 @@
 """Blueprint models."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Container, Iterable, Sequence
 import logging
 import os
 import pathlib
@@ -23,6 +23,11 @@ from homeassistant.const import (
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.field_visibility import get_hidden_fields
+from homeassistant.helpers.validation_errors import (
+    ValidationErrorDict,
+    ValidationErrorInfo,
+    validation_error_as_dict,
+)
 from homeassistant.util import yaml as yaml_util
 
 from .const import (
@@ -215,6 +220,57 @@ class BlueprintInputs:
         # From blueprint
         combined.pop(CONF_BLUEPRINT)
         return combined
+
+    def _instance_path(self, path: Sequence[Any]) -> tuple[Any, ...]:
+        """Return the path in the blueprint instance of a path in its config.
+
+        path is a path in the config async_substitute returns, as that config
+        is written. A path below a key of the instance is returned as it is. A
+        path which is at or below an input of the instance is returned below
+        the input: use_blueprint, input, the name of the input and the rest of
+        the path. Other paths are in the blueprint, which is not part of the
+        instance: they are located at use_blueprint.
+        """
+        if path and path[0] in self.config_with_inputs:
+            return tuple(path)
+        node: Any = self.blueprint.data
+        for index, segment in enumerate(path):
+            try:
+                node = node[segment]
+            except IndexError, KeyError, TypeError:
+                break
+            if isinstance(node, yaml_util.Input):
+                if node.name not in self.inputs:
+                    # A default of the blueprint
+                    break
+                return (CONF_USE_BLUEPRINT, CONF_INPUT, node.name, *path[index + 1 :])
+            if not isinstance(node, (dict, list)):
+                break
+        return (CONF_USE_BLUEPRINT,)
+
+    @callback
+    def async_instance_errors(
+        self, errors: Iterable[ValidationErrorInfo], instance_keys: Container[Any]
+    ) -> list[ValidationErrorInfo]:
+        """Return errors of the config located in the blueprint instance.
+
+        An error below one of instance_keys keeps its path, the path of the
+        other errors is given by _instance_path. Several paths in the config
+        can have the same path in the instance: of the errors which would be
+        reported to API clients identically, only the first is returned.
+        """
+        located: list[ValidationErrorInfo] = []
+        reported: list[ValidationErrorDict] = []
+        for info in errors:
+            if not info.path or info.path[0] not in instance_keys:
+                info = ValidationErrorInfo(
+                    info.exception, self._instance_path(info.path)
+                )
+            if (record := validation_error_as_dict(info)) in reported:
+                continue
+            located.append(info)
+            reported.append(record)
+        return located
 
 
 class DomainBlueprints:
