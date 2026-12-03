@@ -517,6 +517,9 @@ async def test_rpc_media_player_browse_media_root(
 
     assert msg["success"]
     assert msg["result"]["title"] == "Shelly"
+    assert {child["thumbnail"] for child in msg["result"]["children"]} == {
+        "/api/brands/integration/shelly/logo.png"
+    }
     assert msg["result"]["media_class"] == "directory"
     assert msg["result"]["media_content_id"] == ""
     assert [child["title"] for child in msg["result"]["children"]] == [
