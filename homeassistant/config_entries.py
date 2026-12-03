@@ -473,6 +473,7 @@ class ConfigEntry[_DataT = Any]:
     _background_tasks: set[asyncio.Future[Any]]
     _integration_for_domain: loader.Integration | None
     _tries: int
+    _migration_pending: bool
     created_at: datetime
     modified_at: datetime
     discovery_keys: MappingProxyType[str, tuple[DiscoveryKey, ...]]
@@ -605,6 +606,7 @@ class ConfigEntry[_DataT = Any]:
 
         _setter(self, "_integration_for_domain", None)
         _setter(self, "_tries", 0)
+        _setter(self, "_migration_pending", False)
         _setter(self, "created_at", created_at or utcnow())
         _setter(self, "modified_at", modified_at or utcnow())
         _setter(self, "discovery_keys", discovery_keys)
@@ -762,8 +764,6 @@ class ConfigEntry[_DataT = Any]:
         hass: HomeAssistant,
         integration: loader.Integration,
         exc: BaseException,
-        *,
-        migration: bool = False,
     ) -> tuple[_SetupErrorReason, bool]:
         """Log a config entry setup or migration error and extract its reason.
 
@@ -789,7 +789,7 @@ class ConfigEntry[_DataT = Any]:
             )
             logger.exception(
                 "Error migrating entry %s for %s: %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s: %s",
                 self.title,
                 self.domain,
@@ -815,9 +815,7 @@ class ConfigEntry[_DataT = Any]:
                 auth_message,
             )
             logger.debug("Full exception", exc_info=True)  # noqa: LOG014
-            if not migration:
-                # Reauth flows assume post-migration config entry state
-                self.async_start_reauth_if_available(hass)
+            self.async_start_reauth_if_available(hass)
 
         elif isinstance(exc, ConfigEntryNotReady):
             reason = _SetupErrorReason(
@@ -851,7 +849,7 @@ class ConfigEntry[_DataT = Any]:
             )
             logger.info(
                 "Config entry migration '%s' for %s integration not %s; Retrying in %d seconds"
-                if migration
+                if self._migration_pending
                 else "Config entry '%s' for %s integration not %s; Retrying in %d seconds",
                 self.title,
                 self.domain,
@@ -881,7 +879,7 @@ class ConfigEntry[_DataT = Any]:
             if (task := asyncio.current_task()) and task.cancelling() > 0:
                 logger.exception(
                     "Migration of config entry '%s' for %s integration cancelled"
-                    if migration
+                    if self._migration_pending
                     else "Setup of config entry '%s' for %s integration cancelled",
                     self.title,
                     self.domain,
@@ -899,7 +897,7 @@ class ConfigEntry[_DataT = Any]:
             # This was not a "real" cancellation, log it and treat as a normal error.
             logger.exception(
                 "Error migrating entry %s for %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s",
                 self.title,
                 integration.domain,
@@ -908,7 +906,7 @@ class ConfigEntry[_DataT = Any]:
         else:
             logger.exception(
                 "Error migrating entry %s for %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s",
                 self.title,
                 integration.domain,
@@ -1000,7 +998,7 @@ class ConfigEntry[_DataT = Any]:
                 Exception,  # noqa: BLE001
             ) as exc:
                 reason, retry_later = self.__async_handle_config_entry_setup_error(
-                    hass, integration, exc, migration=True
+                    hass, integration, exc
                 )
                 if retry_later:
                     return
@@ -1290,6 +1288,14 @@ class ConfigEntry[_DataT = Any]:
         Raises:
             Exception: Driven by the integration being migrated.
         """
+        self._migration_pending = True
+        if not await self._async_migrate(hass):
+            return False
+        self._migration_pending = False
+        return True
+
+    async def _async_migrate(self, hass: HomeAssistant) -> bool:
+        """Migrate an entry, see async_migrate."""
         if (handler := HANDLERS.get(self.domain)) is None:
             self.logger.error(
                 "Flow handler not found for entry %s for %s", self.title, self.domain
@@ -1437,7 +1443,18 @@ class ConfigEntry[_DataT = Any]:
         context: ConfigFlowContext | None = None,
         data: dict[str, Any] | None = None,
     ) -> None:
-        """Start a reauth flow."""
+        """Start a reauth flow.
+
+        Does nothing while a migration of the entry is in progress or has failed.
+        """
+        if self._migration_pending:
+            # Reauth flows assume post-migration config entry state
+            self.logger.debug(
+                "Not starting reauth flow for %s (%s), the entry is not migrated",
+                self.title,
+                self.domain,
+            )
+            return
         # We will check this again in the task when we hold the lock,
         # but we also check it now to try to avoid creating the task.
         if any(self.async_get_active_flows(hass, {SOURCE_RECONFIGURE, SOURCE_REAUTH})):
@@ -3186,7 +3203,7 @@ class ConfigEntries:
                     atomic_writes=True,
                 )
             )
-        except HomeAssistantError:
+        except HomeAssistantError as err:
             # The backup is retried on next start
             for entry, kept_entry in removed_entries:
                 _LOGGER.error(
@@ -3194,7 +3211,7 @@ class ConfigEntries:
                         "Config entry '%s' (%s) of integration %s was not loaded"
                         " because config entry '%s' (%s) has the same unique id"
                         " '%s'. It could not be backed up to %s and is kept in"
-                        " storage"
+                        " storage: %s"
                     ),
                     entry["title"],
                     entry["entry_id"],
@@ -3203,6 +3220,7 @@ class ConfigEntries:
                     kept_entry.entry_id,
                     kept_entry.unique_id,
                     path,
+                    err,
                 )
             return
 

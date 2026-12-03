@@ -1116,6 +1116,32 @@ async def test_golden_blue_hour_period_validation(
             ],
             id="options",
         ),
+        pytest.param(
+            {"platform": "sun"},
+            [([0, "event"], "required key not provided at '[0].event'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "sun", "offset": "bad"},
+            [
+                (
+                    [0, "offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at '[0].offset'",
+                ),
+                ([0, "event"], "required key not provided at '[0].event'"),
+            ],
+            id="top_level_missing_field_and_invalid_field",
+        ),
+        pytest.param(
+            {"platform": "sun", "options": {}},
+            [
+                (
+                    [0, "options", "event"],
+                    "required key not provided at '[0].options.event'",
+                )
+            ],
+            id="options_missing_field",
+        ),
     ],
 )
 async def test_legacy_trigger_error_paths(

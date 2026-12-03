@@ -1019,6 +1019,21 @@ async def test_zone_occupancy_trigger_for_duration(
             ],
             id="options",
         ),
+        pytest.param(
+            {"platform": "zone", "entity_id": "person.a"},
+            [([0, "zone"], "required key not provided at '[0].zone'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "zone", "options": {"entity_id": "person.a"}},
+            [
+                (
+                    [0, "options", "zone"],
+                    "required key not provided at '[0].options.zone'",
+                )
+            ],
+            id="options_missing_field",
+        ),
     ],
 )
 async def test_legacy_trigger_error_paths(
