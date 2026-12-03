@@ -94,8 +94,7 @@
       'BopFallbackCurrent': 6000,
       'BopHomeWizardAddress': '**REDACTED**',
       'BopSource': 'homewizard',
-      'BopSourceParameters': dict({
-      }),
+      'BopSourceParameters': '**REDACTED**',
       'ConnectedPhases': 3,
       'CurrentCtrlBopCtType': 'CTK05-14',
       'CurrentCtrlBopEnable': True,
