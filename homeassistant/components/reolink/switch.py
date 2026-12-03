@@ -280,8 +280,8 @@ SWITCH_ENTITIES = (
         lens_entity=True,
         entity_category=EntityCategory.CONFIG,
         supported=lambda api, ch, sub: api.supported(ch, "privacy_mask", sub),
-        value=lambda api, ch, sub: api.privacy_mask_enabled(ch),
-        method=lambda api, ch, sub, value: api.set_privacy_mask(ch, enable=value),
+        value=lambda api, ch, sub: api.privacy_mask_enabled(ch, sub),
+        method=lambda api, ch, sub, value: api.set_privacy_mask(ch, value, sub),
     ),
     ReolinkSwitchEntityDescription(
         key="hardwired_chime_enabled",
@@ -425,10 +425,12 @@ class ReolinkSwitchEntity(ReolinkChannelCoordinatorEntity, SwitchEntity):
         """Initialize Reolink switch entity."""
         self.entity_description = entity_description
         super().__init__(reolink_data, channel, sub_channel)
-        if self.entity_description.lens_entity and self._host.api.is_dual_lens:
+        if self.entity_description.lens_entity and (
+            self._host.api.is_dual_lens or sub_channel is not None
+        ):
             self._attr_translation_key = f"{entity_description.translation_key}_lens"
             self._attr_translation_placeholders = {
-                "channel": str(self._channel),
+                "channel": str(channel if sub_channel is None else sub_channel),
             }
 
     @property
