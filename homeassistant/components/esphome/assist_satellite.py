@@ -159,6 +159,7 @@ class EsphomeAssistSatellite(
         self._audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._tts_streaming_task: asyncio.Task | None = None
         self._udp_server: VoiceAssistantUDPServer | None = None
+        self._udp_start_generation = 0
 
         # Empty config. Updated when added to HA.
         self._satellite_config = assist_satellite.AssistSatelliteConfiguration(
@@ -924,7 +925,8 @@ class EsphomeAssistSatellite(
         _LOGGER.debug("Requested pipeline stop")
 
     def _cancel_pipeline_request(self, reason: str | None = None) -> None:
-        """Let a cancelled request finish its cleanup."""
+        """Invalidate pending UDP setup and cancel the pipeline request once."""
+        self._udp_start_generation += 1
         if (task := self._run_pipeline_task) is not None and not task.cancelling():
             task.cancel(reason)
 
@@ -956,6 +958,7 @@ class EsphomeAssistSatellite(
 
     async def _start_udp_server(self, audio_queue: asyncio.Queue[bytes | None]) -> int:
         """Start a UDP server on a random free port."""
+        generation = self._udp_start_generation
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setblocking(False)
         sock.bind(("", 0))  # random free port
@@ -968,7 +971,7 @@ class EsphomeAssistSatellite(
         )
 
         assert isinstance(protocol, VoiceAssistantUDPServer)
-        if audio_queue is not self._audio_queue:
+        if generation != self._udp_start_generation:
             protocol.close()
             raise asyncio.CancelledError
         self._udp_server = protocol

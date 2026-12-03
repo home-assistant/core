@@ -644,12 +644,14 @@ async def test_pipeline_udp_audio(
 
 
 @pytest.mark.usefixtures("socket_enabled")
-async def test_superseded_udp_start(
+@pytest.mark.parametrize("abort", [False, True], ids=["replacement", "device-abort"])
+async def test_cancel_udp_start(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
+    abort: bool,
 ) -> None:
-    """Only the latest UDP start can publish its port and start a pipeline."""
+    """A cancelled UDP start closes its socket and leaves the next request usable."""
     device = await mock_esphome_device(
         mock_client=mock_client,
         device_info={
@@ -708,9 +710,12 @@ async def test_superseded_udp_start(
                 )
                 first_transport = await first_socket
 
-            port = await satellite.handle_pipeline_start(
-                "", 0, VoiceAssistantAudioSettings(), None
-            )
+            if abort:
+                await satellite.handle_pipeline_stop(abort=True)
+            else:
+                port = await satellite.handle_pipeline_start(
+                    "", 0, VoiceAssistantAudioSettings(), None
+                )
             try:
                 release_previous.set()
                 resume_setup.set()
@@ -719,6 +724,12 @@ async def test_superseded_udp_start(
                 await previous_finished.wait()
 
                 assert first_transport.is_closing()
+                if abort:
+                    pipeline.assert_not_awaited()
+                    assert satellite._udp_server is None
+                    port = await satellite.handle_pipeline_start(
+                        "", 0, VoiceAssistantAudioSettings(), None
+                    )
                 assert (receiver := satellite._udp_server) is not None
                 assert (transport := receiver.transport) is not None
                 assert not transport.is_closing()
