@@ -187,7 +187,7 @@ async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> Non
     ("device_response", "expected_status", "expected_local_ip"),
     [
         pytest.param(LEAF_RESPONSE, "Online", "192.168.86.21", id="mesh-point"),
-        pytest.param(SPEAKER_RESPONSE, "Offline", STATE_UNKNOWN, id="speaker"),
+        pytest.param(SPEAKER_RESPONSE, "Offline", None, id="speaker"),
     ],
     indirect=["device_response"],
 )
@@ -195,7 +195,7 @@ async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> Non
 async def test_sensor_states_for_limited_device_data(
     hass: HomeAssistant,
     expected_status: str,
-    expected_local_ip: str,
+    expected_local_ip: str | None,
 ) -> None:
     """Test sensor states with leaf and speaker responses."""
     await setup_sensor_platform(hass, name="Test Wifi")
@@ -204,8 +204,10 @@ async def test_sensor_states_for_limited_device_data(
     local_ip = hass.states.get("sensor.test_wifi_local_ip")
     assert status is not None
     assert status.state == expected_status
-    assert local_ip is not None
-    assert local_ip.state == expected_local_ip
+    assert (local_ip is not None) is (expected_local_ip is not None)
+    if expected_local_ip is not None:
+        assert local_ip is not None
+        assert local_ip.state == expected_local_ip
 
 
 @pytest.mark.parametrize(

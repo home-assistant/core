@@ -50,6 +50,7 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
     """Describes GoogleWifi sensor entity."""
 
     value_fn: Callable[[GoogleWifiStatus], bool | datetime | float | str | None]
+    supported_fn: Callable[[GoogleWifiStatus], bool] = lambda _: True
 
 
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
@@ -85,6 +86,7 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
         value_fn=lambda status: (
             str(status.wan.local_ip_address) if status.wan.online else None
         ),
+        supported_fn=lambda status: status.wan.ip_address,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_STATUS,
@@ -119,6 +121,7 @@ async def async_setup_entry(
         GoogleWifiSensor(coordinator, description)
         for description in SENSOR_TYPES
         if description.key in monitored_conditions
+        and description.supported_fn(coordinator.data)
     )
 
 
