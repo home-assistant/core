@@ -153,6 +153,13 @@ _INVALID_CONFIGS = [
     ),
     pytest.param(
         {
+            "triggers": [{"trigger": 5}, {"triggers": [{"trigger": 5}]}],
+            "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
+        },
+        id="trigger_not_string",
+    ),
+    pytest.param(
+        {
             "triggers": [
                 _EVENT_TRIGGER,
                 {"trigger": "state"},

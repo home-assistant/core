@@ -3186,7 +3186,7 @@ class ConfigEntries:
                     atomic_writes=True,
                 )
             )
-        except HomeAssistantError:
+        except HomeAssistantError as err:
             # The backup is retried on next start
             for entry, kept_entry in removed_entries:
                 _LOGGER.error(
@@ -3194,7 +3194,7 @@ class ConfigEntries:
                         "Config entry '%s' (%s) of integration %s was not loaded"
                         " because config entry '%s' (%s) has the same unique id"
                         " '%s'. It could not be backed up to %s and is kept in"
-                        " storage"
+                        " storage: %s"
                     ),
                     entry["title"],
                     entry["entry_id"],
@@ -3203,6 +3203,7 @@ class ConfigEntries:
                     kept_entry.entry_id,
                     kept_entry.unique_id,
                     path,
+                    err,
                 )
             return
 
