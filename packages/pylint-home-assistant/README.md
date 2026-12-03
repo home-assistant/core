@@ -100,6 +100,7 @@ Every check has a code following the
 | `C7410` | [`home-assistant-enforce-greek-micro-char`](#c7410-home-assistant-enforce-greek-micro-char) | Use Greek mu (U+03BC), not ANSI micro sign (U+00B5) |
 | `C7411` | [`home-assistant-enforce-class-module`](#c7411-home-assistant-enforce-class-module) | Entity class should be in the correct platform module |
 | `C7412` | [`home-assistant-entity-description-redundant-default`](#c7412-home-assistant-entity-description-redundant-default) | Setting an EntityDescription field to its default value is redundant |
+| `C7413` | [`home-assistant-enforce-entity-description-module`](#c7413-home-assistant-enforce-entity-description-module) | Entity description should be created in the correct platform module |
 | `C7414` | [`home-assistant-enforce-utcnow`](#c7414-home-assistant-enforce-utcnow) | Use `homeassistant.util.dt.utcnow` instead of `datetime.now(UTC)` |
 | `C7415` | [`home-assistant-domain-argument`](#c7415-home-assistant-domain-argument) | Domain argument in tests should be a domain constant or variable |
 | `C7416` | [`home-assistant-noqa-f401-with-all`](#c7416-home-assistant-noqa-f401-with-all) | List re-exported names in `__all__` instead of using `# noqa: F401` |
@@ -433,6 +434,15 @@ Ensures entity classes are placed in the correct module.
 A class deriving from a platform entity (e.g., `SensorEntity`) should be
 placed in the corresponding platform module (e.g., `sensor.py`), not in
 `__init__.py` or an unrelated module.
+
+### `C7413`: `home-assistant-enforce-entity-description-module`
+
+An instance of a platform entity description (e.g.,
+`SensorEntityDescription(key="temperature")`) should be created in the
+corresponding platform module (e.g., `sensor.py`), not in `const.py`,
+`__init__.py` or an unrelated module. Other modules that need the descriptions
+can import them from the platform module. Type annotations and `isinstance`
+checks are allowed anywhere.
 
 
 ## `home_assistant_enforce_runtime_data` checker
