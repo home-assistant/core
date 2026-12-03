@@ -4,11 +4,13 @@ import pytest
 
 from homeassistant.components import switch
 from homeassistant.components.numato import DOMAIN
+from homeassistant.components.switch import SwitchService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -40,8 +42,8 @@ async def test_regular_hass_operations(hass: HomeAssistant, numato_fixture) -> N
     await hass.async_block_till_done()  # wait until services are registered
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.numato_switch_mock_port5"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.numato_switch_mock_port5"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -49,8 +51,8 @@ async def test_regular_hass_operations(hass: HomeAssistant, numato_fixture) -> N
     assert numato_fixture.devices[0].values[5] == 1
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.numato_switch_mock_port6"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.numato_switch_mock_port6"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -58,8 +60,8 @@ async def test_regular_hass_operations(hass: HomeAssistant, numato_fixture) -> N
     assert numato_fixture.devices[0].values[6] == 1
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.numato_switch_mock_port5"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.numato_switch_mock_port5"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -67,8 +69,8 @@ async def test_regular_hass_operations(hass: HomeAssistant, numato_fixture) -> N
     assert numato_fixture.devices[0].values[5] == 0
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.numato_switch_mock_port6"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.numato_switch_mock_port6"},
         blocking=True,
     )
     await hass.async_block_till_done()

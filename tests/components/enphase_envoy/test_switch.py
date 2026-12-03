@@ -397,8 +397,8 @@ async def test_switch_generator_charge_operation(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: GENERATOR_CHARGE_ENTITY},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: GENERATOR_CHARGE_ENTITY},
         blocking=True,
     )
     mock_envoy.set_generator_charge_from_generator.assert_awaited_once_with(False, True)
@@ -406,8 +406,8 @@ async def test_switch_generator_charge_operation(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: GENERATOR_CHARGE_ENTITY},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: GENERATOR_CHARGE_ENTITY},
         blocking=True,
     )
     mock_envoy.set_generator_charge_from_generator.assert_awaited_once_with(True, True)
