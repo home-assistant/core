@@ -11,7 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.ovhcloud_ai_endpoints.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
-from homeassistant.const import CONF_API_KEY, CONF_MODEL, CONF_PROMPT
+from homeassistant.const import CONF_API_KEY, CONF_MODEL, CONF_PROMPT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -77,13 +77,36 @@ async def test_setup_errors(
     assert mock_config_entry.state is state
 
 
+@pytest.mark.parametrize(
+    ("subentry_type", "subentry_data", "platform"),
+    [
+        pytest.param(
+            "conversation",
+            {
+                CONF_MODEL: "Meta-Llama-3_3-70B-Instruct",
+                CONF_PROMPT: "You are a helpful assistant.",
+            },
+            Platform.CONVERSATION,
+            id="conversation",
+        ),
+        pytest.param(
+            "stt",
+            {CONF_MODEL: "whisper-large-v3-turbo"},
+            Platform.STT,
+            id="stt",
+        ),
+    ],
+)
 async def test_new_subentry_creates_entity_and_device(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
+    subentry_type: str,
+    subentry_data: dict[str, str],
+    platform: Platform,
 ) -> None:
-    """A subentry added after setup must spawn its conversation entity and device."""
+    """A subentry added after setup must spawn its entity and device."""
     entry = MockConfigEntry(
         title="OVHcloud AI Endpoints",
         domain=DOMAIN,
@@ -94,12 +117,9 @@ async def test_new_subentry_creates_entity_and_device(
     assert not er.async_entries_for_config_entry(entity_registry, entry.entry_id)
 
     subentry = ConfigSubentry(
-        data={
-            CONF_MODEL: "Meta-Llama-3_3-70B-Instruct",
-            CONF_PROMPT: "You are a helpful assistant.",
-        },
-        subentry_type="conversation",
-        title="Meta-Llama-3_3-70B-Instruct",
+        data=subentry_data,
+        subentry_type=subentry_type,
+        title=subentry_data[CONF_MODEL],
         unique_id=None,
     )
     assert hass.config_entries.async_add_subentry(entry, subentry) is True
@@ -107,14 +127,14 @@ async def test_new_subentry_creates_entity_and_device(
 
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     assert len(entities) == 1
-    assert entities[0].domain == "conversation"
+    assert entities[0].domain == platform
     assert entities[0].unique_id == subentry.subentry_id
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, subentry.subentry_id), entry.entry_id
     )
     assert device is not None
-    assert device.name == "Meta-Llama-3_3-70B-Instruct"
+    assert device.name == subentry_data[CONF_MODEL]
 
 
 CHECK_CLIENT_RESOURCE_IMPORTS = """
@@ -135,14 +155,15 @@ def record_import(name, package=None):
 importlib.import_module = record_import
 client = openai.AsyncOpenAI(api_key="test")
 client.chat.completions
+client.audio.transcriptions
 print(imports)
 """
 
 
 def test_client_resources_are_imported_with_the_integration() -> None:
-    """Accessing the client chat resource must not import anything in the event loop.
+    """Accessing the client resources must not import anything in the event loop.
 
-    The OpenAI client imports its chat resource on first use through
+    The OpenAI client imports its chat and audio resources on first use through
     importlib.import_module, which Home Assistant reports as a blocking call
     when it happens in the event loop. Having the submodules in sys.modules is
     not enough: the call uses a relative name that the check does not resolve.

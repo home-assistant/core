@@ -7,9 +7,7 @@ rules:
     status: exempt
     comment: the integration does not poll
   brands: done
-  common-modules:
-    status: exempt
-    comment: the integration currently implements only one platform and has no coordinator
+  common-modules: done
   config-flow-test-coverage: done
   config-flow: done
   dependency-transparency: done
@@ -44,7 +42,7 @@ rules:
   docs-installation-parameters: done
   entity-unavailable:
     status: exempt
-    comment: the integration only implements a stateless conversation entity.
+    comment: the integration only implements stateless conversation and speech-to-text entities.
   integration-owner: done
   log-when-unavailable:
     status: exempt
@@ -74,16 +72,16 @@ rules:
     comment: devices are created via subentries, not discovered dynamically
   entity-category:
     status: exempt
-    comment: conversation entity does not use entity categories
+    comment: conversation and speech-to-text entities do not use entity categories
   entity-device-class:
     status: exempt
-    comment: no suitable device class for the conversation entity
+    comment: no suitable device class for conversation and speech-to-text entities
   entity-disabled-by-default:
     status: exempt
-    comment: only one conversation entity per subentry
+    comment: only one entity per subentry
   entity-translations:
     status: exempt
-    comment: conversation entity name comes from subentry title
+    comment: entity names come from the subentry title
   exception-translations: todo
   icon-translations: todo
   reconfiguration-flow: done

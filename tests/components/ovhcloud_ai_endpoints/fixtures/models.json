@@ -11,6 +11,18 @@
       "object": "model",
       "created": 1700000000,
       "owned_by": "ovhcloud"
+    },
+    {
+      "id": "whisper-large-v3",
+      "object": "model",
+      "created": 1700000000,
+      "owned_by": "OpenAi"
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "object": "model",
+      "created": 1700000000,
+      "owned_by": "OpenAi"
     }
   ]
 }
