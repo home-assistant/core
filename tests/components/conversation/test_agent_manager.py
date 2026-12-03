@@ -69,6 +69,7 @@ async def test_async_converse_audio(hass: HomeAssistant, init_components) -> Non
     audio = ConversationAudioInput(
         pcm_format=tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
         stream=_audio_stream(),
+        async_end_input=Mock(),
     )
     audio_output = Mock()
 
@@ -124,6 +125,7 @@ async def test_async_converse_audio(hass: HomeAssistant, init_components) -> Non
                         sample_rate=16000, sample_width=2, channels=1
                     ),
                     stream=_audio_stream(),
+                    async_end_input=Mock(),
                 )
             },
             "does not support audio input",
@@ -179,6 +181,7 @@ async def test_async_converse_text_with_audio(
             audio=ConversationAudioInput(
                 pcm_format=tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
                 stream=_audio_stream(),
+                async_end_input=Mock(),
             ),
         )
 
@@ -216,6 +219,7 @@ async def test_async_converse_error_in_open_spoken_turn(
     audio = ConversationAudioInput(
         pcm_format=tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
         stream=_audio_stream(),
+        async_end_input=Mock(),
     )
     with (
         chat_session.async_get_chat_session(hass, "koala", context=None) as session,

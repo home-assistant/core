@@ -1682,14 +1682,7 @@ async def test_chat_log_audio_input(
     hass: HomeAssistant, mock_conversation_input: ConversationInput
 ) -> None:
     """Test the agent adds the transcript of spoken audio to the chat log."""
-    audio_input = replace(
-        mock_conversation_input,
-        text="",
-        audio=ConversationAudioInput(
-            pcm_format=tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
-            stream=_audio_stream(),
-        ),
-    )
+    audio_input = _spoken_input(mock_conversation_input)
     deltas: list[dict] = []
 
     with (
@@ -1722,6 +1715,7 @@ def _spoken_input(conversation_input: ConversationInput) -> ConversationInput:
         audio=ConversationAudioInput(
             pcm_format=tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
             stream=_audio_stream(),
+            async_end_input=Mock(),
         ),
     )
 
@@ -1754,13 +1748,18 @@ async def _add_streamed(chat_log: ChatLog, content: AssistantContent) -> None:
         pytest.param(_add_streamed, id="streamed"),
     ],
 )
-async def test_chat_log_spoken_response_needs_transcript(
+async def test_chat_log_late_transcript(
     hass: HomeAssistant,
     mock_conversation_input: ConversationInput,
     add_content: Callable[[ChatLog, AssistantContent], Awaitable[None]],
 ) -> None:
-    """Test the response of a spoken turn can only come after its transcript."""
+    """Test a transcript that comes after the response goes before it."""
     answer = AssistantContent(agent_id="mock-agent-id", content="It's on")
+    events: list[tuple[ChatLogEventType, dict[str, Any]]] = []
+    unsubscribe = async_subscribe_chat_logs(
+        hass,
+        lambda conversation_id, event_type, data: events.append((event_type, data)),
+    )
 
     with (
         chat_session.async_get_chat_session(hass, context=None) as session,
@@ -1768,17 +1767,25 @@ async def test_chat_log_spoken_response_needs_transcript(
             hass, session, _spoken_input(mock_conversation_input)
         ) as chat_log,
     ):
-        with pytest.raises(ValueError, match="transcript of the spoken audio"):
-            await add_content(chat_log, answer)
-
-        chat_log.async_add_user_content(UserContent(content="turn on the light"))
+        # Like an agent that provides its LLM data at the start of the turn
+        chat_log.llm_input_provided_index = len(chat_log.content)
         await add_content(chat_log, answer)
+        chat_log.async_add_user_content(UserContent(content="turn on the light"))
+        transcript_event = events[-1]
 
+    unsubscribe()
     assert [(content.role, content.content) for content in chat_log.content] == [
         ("system", ""),
         ("user", "turn on the light"),
         ("assistant", "It's on"),
     ]
+    # Still from the response of this turn on
+    assert chat_log.llm_input_provided_index == 2
+    # Subscribers get the whole log, as they only append added content
+    assert transcript_event[0] is ChatLogEventType.UPDATED
+    assert [
+        content["content"] for content in transcript_event[1]["chat_log"]["content"]
+    ] == ["", "turn on the light", "It's on"]
 
 
 async def test_chat_log_transcript_in_delta_stream(

@@ -267,10 +267,8 @@ class _DefaultPipelineProcessor:
     """True if the conversation agent provides the response audio instead of TTS."""
     _pending_intent_start: dict[str, Any] | None = field(init=False, default=None)
     """Data of the start of intent recognition, held back while the agent listens."""
-    _held_response_audio: tuple[tts.PcmFormat, AsyncGenerator[bytes]] | None = field(
-        init=False, default=None
-    )
-    """Response audio the agent set while it was still listening."""
+    _agent_transcript: str | None = field(init=False, default=None)
+    """Transcript of the spoken audio, once the agent added it."""
     _agent_listening_ended: asyncio.Event = field(
         init=False, default_factory=asyncio.Event
     )
@@ -723,7 +721,7 @@ class _DefaultPipelineProcessor:
         """Start sending the spoken audio to the conversation agent.
 
         The agent finds the end of the voice command itself, so the audio goes
-        on until it adds the transcript.
+        on until the input ends.
         """
         assert self.intent_agent is not None
 
@@ -751,14 +749,12 @@ class _DefaultPipelineProcessor:
                 channels=SAMPLE_CHANNELS,
             ),
             stream=agent_audio_stream(),
+            async_end_input=self._async_end_agent_input,
         )
 
     @callback
-    def _async_end_agent_listening(self, transcript: str = "") -> None:
-        """End speech-to-text of the agent and start intent recognition, once.
-
-        Listening ends when the agent adds the transcript, or returns without one.
-        """
+    def _async_end_agent_input(self) -> None:
+        """End the spoken input of the agent and start intent recognition, once."""
         if (intent_start := self._pending_intent_start) is None:
             return
 
@@ -768,19 +764,35 @@ class _DefaultPipelineProcessor:
         self.host.hass.async_create_task(
             self._async_close_audio_run(), "close the audio run of the agent"
         )
-        # The agent found the end of speech; satellites stop listening there
+        # Satellites stop listening here
         self._async_stt_vad_end(self._stt_last_timestamp_ms or 0)
+        if self._agent_transcript is not None:
+            self._async_send_agent_stt_end(self._agent_transcript)
+        self.host.process_event(
+            PipelineEvent(PipelineEventType.INTENT_START, intent_start)
+        )
+        if self._streamed_response:
+            # The agent set its response audio while it listened
+            self._async_start_streaming_response_audio()
+
+    @callback
+    def _async_agent_transcript(self, transcript: str) -> None:
+        """Send the transcript of the spoken audio, once its input ended."""
+        if self._agent_transcript is not None:
+            return
+
+        self._agent_transcript = transcript
+        if self._pending_intent_start is None:
+            self._async_send_agent_stt_end(transcript)
+
+    @callback
+    def _async_send_agent_stt_end(self, transcript: str) -> None:
+        """Send STT_END with the transcript of the agent."""
         self.host.process_event(
             PipelineEvent(
                 PipelineEventType.STT_END, {"stt_output": {"text": transcript}}
             )
         )
-        self.host.process_event(
-            PipelineEvent(PipelineEventType.INTENT_START, intent_start)
-        )
-        if (held_audio := self._held_response_audio) is not None:
-            self._held_response_audio = None
-            self._async_play_response_audio(*held_audio)
 
     @callback
     def async_set_audio_stream(
@@ -788,28 +800,35 @@ class _DefaultPipelineProcessor:
     ) -> None:
         """Play the spoken response of the conversation agent.
 
-        With audio input, it plays once the agent has added the transcript.
+        With audio input, the first audio ends the input if it is still open.
         """
-        if self._streamed_response or (self._held_response_audio is not None):
+        if self._streamed_response:
             raise RuntimeError("The response audio of this turn is already set")
 
-        if self._pending_intent_start is not None:
-            self._held_response_audio = (pcm_format, audio_stream)
-            return
-
-        self._async_play_response_audio(pcm_format, audio_stream)
-
-    @callback
-    def _async_play_response_audio(
-        self, pcm_format: tts.PcmFormat, audio_stream: AsyncGenerator[bytes]
-    ) -> None:
-        """Start playing the spoken response of the conversation agent."""
         assert self.tts_stream is not None
         self._streamed_response = True
-        # Its audio would otherwise outlive a cancelled run
         self.tts_stream.async_set_audio_stream(
-            pcm_format, _async_until(audio_stream, self._stopped_early)
+            pcm_format,
+            # Its audio would otherwise outlive a cancelled run
+            _async_until(self._async_end_input_with(audio_stream), self._stopped_early),
         )
+        if self._pending_intent_start is None:
+            self._async_start_streaming_response_audio()
+
+    async def _async_end_input_with(
+        self, audio_stream: AsyncGenerator[bytes]
+    ) -> AsyncGenerator[bytes]:
+        """Yield the response audio, ending the spoken input at its first chunk."""
+        try:
+            async for chunk in audio_stream:
+                self._async_end_agent_input()
+                yield chunk
+        finally:
+            await audio_stream.aclose()
+
+    @callback
+    def _async_start_streaming_response_audio(self) -> None:
+        """Tell satellites to play the response audio of the agent."""
         self.host.process_event(
             PipelineEvent(
                 PipelineEventType.INTENT_PROGRESS,
@@ -992,10 +1011,12 @@ class _DefaultPipelineProcessor:
                 """Handle chat log delta."""
                 if delta.get("role") == "user":
                     # Listeners get the transcript of spoken audio in stt-end
-                    if self._pending_intent_start is not None:
-                        self._async_end_agent_listening(delta["content"])
+                    if audio is not None:
+                        self._async_agent_transcript(delta["content"])
                     return
 
+                # The agent heard the user once it responds
+                self._async_end_agent_input()
                 self.host.process_event(
                     PipelineEvent(
                         PipelineEventType.INTENT_PROGRESS,
@@ -1241,8 +1262,13 @@ class _DefaultPipelineProcessor:
                 message="Unexpected error during intent recognition",
             ) from src_error
         finally:
-            # For an agent that returns without a transcript
-            self._async_end_agent_listening()
+            # For an agent that returns while the input is open
+            self._async_end_agent_input()
+
+        if (audio is not None) and (self._agent_transcript is None):
+            raise SpeechToTextError(
+                code="stt-no-text-recognized", message="No text recognized"
+            )
 
         _LOGGER.debug("conversation result %s", conversation_result)
 

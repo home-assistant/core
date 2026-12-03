@@ -223,6 +223,7 @@ class MockAudioConversationEntity(conversation.ConversationEntity):
             chat_log.async_add_user_content(
                 conversation.UserContent(content=_AGENT_TRANSCRIPT)
             )
+            user_input.audio.async_end_input()
 
         async def reply() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
             yield {"role": "assistant", "content": self.response_text}

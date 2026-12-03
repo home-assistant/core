@@ -1,7 +1,7 @@
 """Agent foundation for conversation integration."""
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator, AsyncIterable
+from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -33,10 +33,17 @@ class ConversationAudioInput:
     """Format of the raw PCM audio."""
 
     stream: AsyncIterable[bytes]
-    """Audio chunks of the voice command, until the agent adds the transcript.
+    """Audio chunks of the voice command, until the input ends.
 
     The agent finds the end of the command itself: the pipeline doesn't end the
     audio before.
+    """
+
+    async_end_input: Callable[[], None]
+    """End the input once the agent no longer needs the audio.
+
+    Satellites stop listening. Without it, the input ends with the first
+    response audio or assistant content, or when the agent returns.
     """
 
 
@@ -49,7 +56,7 @@ class ConversationAudioOutput(Protocol):
         """Set the raw PCM audio of the spoken response.
 
         Set it once per turn, with all speech of the response, also after
-        tool calls. With audio input, it plays once the transcript is added.
+        tool calls.
         """
 
 
@@ -84,9 +91,9 @@ class ConversationInput:
     audio: ConversationAudioInput | None = None
     """Spoken audio of the user, only for agents that support audio input.
 
-    When the voice command is over, the agent adds its transcript to the chat
-    log as user content, before any other content of the response. That ends
-    listening, and satellites show the transcript.
+    A successful turn adds the transcript to the chat log as user content, also
+    after the response started. The chat log keeps it before the response, and
+    satellites show it.
     """
 
     audio_output: ConversationAudioOutput | None = None
