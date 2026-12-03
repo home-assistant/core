@@ -56,12 +56,12 @@ from homeassistant.components.mqtt.humidifier import (
 )
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ENTITY_MATCH_ALL,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 
@@ -79,7 +79,7 @@ DEFAULT_CONFIG = {
 
 async def async_turn_on(hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL) -> None:
     """Turn all or specified humidifier on."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
 
     await hass.services.async_call(
         humidifier.DOMAIN, HumidifierService.TURN_ON, data, blocking=True
@@ -90,7 +90,7 @@ async def async_turn_off(
     hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL
 ) -> None:
     """Turn all or specified humidier off."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
 
     await hass.services.async_call(
         humidifier.DOMAIN, HumidifierService.TURN_OFF, data, blocking=True
@@ -104,7 +104,7 @@ async def async_set_mode(
     data = {
         key: value
         for key, value in (
-            (ATTR_ENTITY_ID, entity_id),
+            (TargetKey.ENTITY_ID, entity_id),
             (HumidifierServiceArgument.MODE, mode),
         )
         if value is not None
@@ -122,7 +122,7 @@ async def async_set_humidity(
     data = {
         key: value
         for key, value in (
-            (ATTR_ENTITY_ID, entity_id),
+            (TargetKey.ENTITY_ID, entity_id),
             (HumidifierServiceArgument.HUMIDITY, humidity),
         )
         if value is not None

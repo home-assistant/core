@@ -22,7 +22,6 @@ from homeassistant.components.media_player import (
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_BUFFERING,
     STATE_IDLE,
@@ -178,7 +177,7 @@ async def test_media_play_pause_stop(
     """Test media next previous track service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
     # Test for play/pause command when separate play and pause controls are unavailable
     await hass.services.async_call(
@@ -218,7 +217,7 @@ async def test_media_next_previous_track(
     """Test media next previous track service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
     await hass.services.async_call(
         MP_DOMAIN, MediaPlayerService.MEDIA_NEXT_TRACK, data, True
@@ -325,7 +324,7 @@ async def test_power_service(
     """Test power service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
     await hass.services.async_call(MP_DOMAIN, MediaPlayerService.TURN_ON, data, True)
 

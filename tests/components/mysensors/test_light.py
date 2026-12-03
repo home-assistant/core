@@ -10,6 +10,7 @@ from homeassistant.components.light import (
     ATTR_RGB_COLOR,
     ATTR_RGBW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightServiceArgument,
 )
 from homeassistant.const import ATTR_BATTERY_LEVEL
 from homeassistant.core import HomeAssistant
@@ -186,7 +187,7 @@ async def test_rgb_node(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {"entity_id": entity_id, ATTR_RGB_COLOR: (255, 0, 0)},
+        {"entity_id": entity_id, LightServiceArgument.RGB_COLOR: (255, 0, 0)},
         blocking=True,
     )
 
@@ -297,7 +298,7 @@ async def test_rgbw_node(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {"entity_id": entity_id, ATTR_RGBW_COLOR: (255, 0, 0, 0)},
+        {"entity_id": entity_id, LightServiceArgument.RGBW_COLOR: (255, 0, 0, 0)},
         blocking=True,
     )
 
