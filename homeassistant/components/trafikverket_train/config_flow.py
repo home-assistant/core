@@ -91,6 +91,27 @@ async def validate_station(
     return (stations, errors)
 
 
+async def validate_api_key(
+    hass: HomeAssistant, api_key: str, station_signature: str
+) -> dict[str, str]:
+    """Validate an API key by looking up a configured station by its signature."""
+    try:
+        web_session = async_get_clientsession(hass)
+        train_api = TrafikverketTrain(web_session, api_key)
+        await train_api.async_get_train_station_from_signature(station_signature)
+    except InvalidAuthentication:
+        return {"base": "invalid_auth"}
+    except NoTrainStationFound:
+        return {"base": "invalid_station"}
+    except UnknownError as error:
+        _LOGGER.error("Unknown error occurred during validation %s", str(error))
+        return {"base": "cannot_connect"}
+    except Exception:
+        _LOGGER.exception("Unknown exception occurred during validation")
+        return {"base": "cannot_connect"}
+    return {}
+
+
 class TVTrainConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Trafikverket Train integration."""
 
@@ -129,11 +150,8 @@ class TVTrainConfigFlow(ConfigFlow, domain=DOMAIN):
             api_key = user_input[CONF_API_KEY]
 
             reauth_entry = self._get_reauth_entry()
-            _, errors = await validate_station(
-                self.hass,
-                api_key,
-                reauth_entry.data[CONF_FROM],
-                CONF_FROM,
+            errors = await validate_api_key(
+                self.hass, api_key, reauth_entry.data[CONF_FROM]
             )
             if not errors:
                 return self.async_update_reload_and_abort(
