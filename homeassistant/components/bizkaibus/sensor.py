@@ -149,9 +149,6 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
         """Initialize the sensor."""
         super().__init__(coordinator)
 
-        if not coordinator.config_entry:
-            raise ValueError("Config entry data is empty")
-
         self.line_id = line_id
         self.line_name = line_name
 
@@ -168,10 +165,10 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
     @property
     def _arrival(self) -> ArrivalData | None:
         """Return the arrival data of this line."""
-        index = self._find_index_by_bus_id()
-        if index is None or index < 0 or index >= len(self.coordinator.data):
-            return None
-        return self.coordinator.data[index]
+        return next(
+            (item for item in self.coordinator.data if item.bus_id == self.line_id),
+            None,
+        )
 
     @property
     @override
@@ -188,18 +185,6 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
         if (arrival := self._arrival) is None:
             return {}
         return {"next_arrival": arrival.next_arrival}
-
-    def _find_index_by_bus_id(self) -> int | None:
-        """Return the index of the element with the given bus_id."""
-        if not self.coordinator.config_entry:
-            return None
-
-        if not self.coordinator.data:
-            return None
-        for idx, item in enumerate(self.coordinator.data):
-            if getattr(item, "bus_id", None) == self.line_id:
-                return idx
-        return None
 
     @property
     @override

@@ -30,6 +30,8 @@ class ArrivalData:
 class BizkaibusUpdateCoordinator(DataUpdateCoordinator[list[ArrivalData]]):
     """Bizkaibus Update Coordinator class."""
 
+    config_entry: BizkaibusConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,

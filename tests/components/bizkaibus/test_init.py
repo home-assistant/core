@@ -130,18 +130,6 @@ async def test_setup_platform_successful_abort_creates_deprecation_issue(
     )
 
 
-async def test_sensor_without_config_entry_raises(hass: HomeAssistant) -> None:
-    """Test that a sensor requires config entry data."""
-    coordinator = Mock(config_entry=None)
-    description = sensor.BizkaibusSensorEntityDescription(
-        key="nearest_arrival",
-        value_fn=lambda arrival: arrival.nearest_arrival,
-    )
-
-    with pytest.raises(ValueError, match="Config entry data is empty"):
-        sensor.BizkaibusSensor(coordinator, description, "A", "Route A")
-
-
 async def test_sensor_without_data_is_unavailable(hass: HomeAssistant) -> None:
     """Test a sensor with no coordinator data."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_STOP_ID: "1234"})
@@ -174,14 +162,6 @@ async def test_sensor_ignores_unmatched_data(hass: HomeAssistant) -> None:
 
     assert entity.native_value is None
     assert entity.extra_state_attributes == {}
-
-
-async def test_sensor_without_config_entry_in_find_index_returns_none() -> None:
-    """Test finding a bus without config entry data."""
-    entity = object.__new__(sensor.BizkaibusSensor)
-    entity.coordinator = Mock(config_entry=None)
-
-    assert entity._find_index_by_bus_id() is None
 
 
 async def test_setup_entry_creates_sensors(
