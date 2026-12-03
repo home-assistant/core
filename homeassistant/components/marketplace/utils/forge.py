@@ -6,9 +6,13 @@ one of them is known by its host in front of its name: codeberg.org/owner/repo.
 A repository on GitHub keeps its plain owner/repo name.
 """
 
+import re
 from typing import NamedTuple
 
 FORGE_API_PATH = "/api/v1"
+
+# owner/repo as a forge answers it: two parts, neither "." nor ".."
+VALID_FORGE_NAME = re.compile(r"^(?!\.\.?/)[\w.-]+/(?!\.\.?$)[\w.-]+$")
 
 
 class ForgeName(NamedTuple):
@@ -37,6 +41,11 @@ def forge_api_base(host: str) -> str:
 def forge_web_base(host: str) -> str:
     """Return the base URL of the web pages, archives and assets of a forge."""
     return f"https://{host}"
+
+
+def valid_forge_name(name: object) -> bool:
+    """Return if a name a forge answers is a safe owner/repo."""
+    return isinstance(name, str) and VALID_FORGE_NAME.match(name) is not None
 
 
 def forge_repository_id(host: str, repository_id: int | str) -> str:

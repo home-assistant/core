@@ -1,12 +1,18 @@
 """Tests for repositories on Forgejo and Gitea forges."""
 
+from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiogithubapi import GitHubException, GitHubNotModifiedException
+from aiogithubapi import (
+    GitHubException,
+    GitHubNotModifiedException,
+    GitHubRatelimitException,
+)
 import pytest
 
 from homeassistant.components.marketplace.base import MarketplaceManager
 from homeassistant.components.marketplace.exceptions import (
+    GitHubRateLimitError,
     MarketplaceError,
     NotModifiedError,
 )
@@ -47,6 +53,13 @@ from .conftest import MarketplaceResponses
         ("http://codeberg.org/owner/repo", None),
         ("https://codeberg.org/owner", None),
         ("https://codeberg.org/owner/repo/src/branch/main", None),
+        # "." and ".." would change the API path
+        ("https://example.com/../..", None),
+        ("https://example.com/owner/..", None),
+        ("https://example.com/./repo", None),
+        # a forge on the home network: one-label host names and IPv4 addresses
+        ("https://forge/owner/repo", "forge/owner/repo"),
+        ("https://192.168.1.10:3000/owner/repo", "192.168.1.10:3000/owner/repo"),
     ],
 )
 def test_extract_repository_from_url(url: str, expected: str | None) -> None:
@@ -177,3 +190,108 @@ async def test_forge_file_downloads_from_the_forge(
         repository="codeberg.org/owner/repo", ref="main", path="hacs.json"
     )
     assert await marketplace.async_download_file(remote_file) == b"{}"
+
+
+async def test_forge_repository_name_is_checked(mock_repository: Repository) -> None:
+    """A name or id a forge answers that cannot be used is refused."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    for full_name, repository_id in (("x", 1), ("owner/..", 1), ("owner/repo", "7")):
+        response = MagicMock(
+            data=MagicMock(full_name=full_name, id=repository_id, _raw_data={}),
+            etag=None,
+        )
+        with (
+            patch.object(
+                mock_repository.api.repos, "get", AsyncMock(return_value=response)
+            ),
+            pytest.raises(MarketplaceError),
+        ):
+            await mock_repository.async_get_repository_object()
+
+
+async def test_forge_repository_details(mock_repository: Repository) -> None:
+    """Stars, open issues and the last change come from the forge's own names."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    raw = {
+        "stars_count": 12,
+        "open_issues_count": 3,
+        "updated_at": "2026-12-01T10:00:00Z",
+    }
+    response = MagicMock(
+        data=MagicMock(full_name="owner/repo", id=42, _raw_data=raw), etag=None
+    )
+    with patch.object(
+        mock_repository.api.repos, "get", AsyncMock(return_value=response)
+    ):
+        repository_object, _ = await mock_repository.async_get_repository_object()
+    assert repository_object.stargazers_count == 12
+    assert repository_object.open_issues == 3
+    assert repository_object.pushed_at == "2026-12-01T10:00:00Z"
+
+
+async def test_forge_rate_limit_stays_a_rate_limit(
+    mock_repository: Repository,
+) -> None:
+    """A forge out of requests is a rate limit, so what was known is kept."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    limited = AsyncMock(side_effect=GitHubRatelimitException("slow down"))
+    with pytest.raises(GitHubRateLimitError):
+        await mock_repository.async_api_method(limited)
+    assert (
+        await mock_repository.async_api_method(limited, raise_exception=False) is None
+    )
+
+
+async def test_forge_tree_is_read_page_by_page(mock_repository: Repository) -> None:
+    """A forge answers a large tree a page at a time, every page is read."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    pages = [
+        MagicMock(data=MagicMock(tree=["a", "b"], _raw_data={"truncated": True})),
+        MagicMock(data=MagicMock(tree=["c"], _raw_data={"truncated": False})),
+    ]
+    get_tree = AsyncMock(side_effect=pages)
+    with patch.object(mock_repository.api.repos.git, "get_tree", get_tree):
+        assert await mock_repository.get_tree("main") == ["a", "b", "c"]
+    assert [c.kwargs["params"]["page"] for c in get_tree.await_args_list] == ["1", "2"]
+
+
+async def test_forge_download_stays_on_the_forge(
+    marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
+) -> None:
+    """A redirect on the forge is followed; one to another host is not."""
+    base = "https://codeberg.org"
+    asset = f"{base}/owner/repo/releases/download/v1.0/card.js"
+    response_mocker.add(
+        asset,
+        mocked_response(
+            asset, status=HTTPStatus.FOUND, headers={"Location": "/attachments/abc"}
+        ),
+    )
+    attachment = f"{base}/attachments/abc"
+    response_mocker.add(attachment, mocked_response(attachment, content=b"card"))
+    assert (
+        await marketplace.async_download_file(
+            RemoteFile(
+                Endpoint.GITHUB, "owner/repo/releases/download/v1.0/card.js", base
+            )
+        )
+        == b"card"
+    )
+
+    other = f"{base}/owner/repo/releases/download/v1.0/other.js"
+    response_mocker.add(
+        other,
+        mocked_response(
+            other,
+            status=HTTPStatus.FOUND,
+            headers={"Location": "https://elsewhere.example.com/other.js"},
+        ),
+    )
+    assert (
+        await marketplace.async_download_file(
+            RemoteFile(
+                Endpoint.GITHUB, "owner/repo/releases/download/v1.0/other.js", base
+            )
+        )
+        is None
+    )

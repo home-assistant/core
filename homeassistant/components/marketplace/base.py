@@ -21,6 +21,7 @@ from aiogithubapi import (
 )
 from aiohttp.client import ClientSession, ClientTimeout
 from awesomeversion import AwesomeVersion
+from yarl import URL
 
 from homeassistant.components.lovelace import LOVELACE_DATA
 from homeassistant.config_entries import ConfigEntry
@@ -403,6 +404,10 @@ class Repositories:
         removed = RemovedRepository(repository=repository_full_name)
         self._removed_repositories_by_full_name[repository_full_name] = removed
         return removed
+
+
+# A forge may send a file on to its own attachments
+FORGE_MAX_REDIRECTS = 3
 
 
 class MarketplaceManager:
@@ -1020,6 +1025,7 @@ class MarketplaceManager:
         if remote_file.base is not None:
             return await self._async_download_url(
                 f"{remote_file.base}/{remote_file.path}",
+                same_site=remote_file.base,
                 final=True,
                 nolog=nolog,
                 handle_rate_limit=handle_rate_limit,
@@ -1049,6 +1055,36 @@ class MarketplaceManager:
 
         return None
 
+    async def _async_download_same_site(
+        self, url: str, site: str, limit: int | None
+    ) -> bytes | None:
+        """Download from a forge, following redirects on that site only.
+
+        A forge sends a release file on to its own attachments, never to
+        another host: anything else is refused.
+        """
+        origin = URL(site).origin()
+        for _ in range(FORGE_MAX_REDIRECTS + 1):
+            async with self.session.get(
+                url=url, timeout=DOWNLOAD_TIMEOUT, allow_redirects=False
+            ) as response:
+                if response.status == 200:
+                    return await async_read_limited(response, url, limit)
+                if response.status not in (301, 302, 303, 307, 308):
+                    LOGGER.debug("Downloading %s answered %s", url, response.status)
+                    return None
+                target = URL(url).join(URL(response.headers.get("Location", "")))
+                if target.origin() != origin:
+                    LOGGER.warning(
+                        "Not following %s to %s: a forge file is only downloaded "
+                        "from that forge",
+                        url,
+                        target.origin(),
+                    )
+                    return None
+                url = str(target)
+        return None
+
     async def _async_download_url(
         self,
         url: str,
@@ -1057,16 +1093,20 @@ class MarketplaceManager:
         nolog: bool,
         handle_rate_limit: bool,
         limit: int | None,
+        same_site: str | None = None,
     ) -> bytes | None:
         """Download a file from a URL, retrying on timeouts and rate limits.
 
         Not when another endpoint is left to try, that one is quicker.
+        With same_site, a redirect is only followed to that same site.
         """
         LOGGER.debug("Trying to download %s", url)
         attempt_count = 0
 
         while attempt_count < 5:
             try:
+                if same_site is not None:
+                    return await self._async_download_same_site(url, same_site, limit)
                 async with self.session.get(
                     url=url, timeout=DOWNLOAD_TIMEOUT
                 ) as response:

@@ -1584,6 +1584,27 @@ async def test_commands_need_github(
     assert not github_api_calls(aioclient_mock)
 
 
+@pytest.mark.parametrize("command", ["detect", "add"])
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("init_integration")
+async def test_forge_repository_needs_no_github(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, command: str
+) -> None:
+    """Test a repository on a forge is not refused for want of a GitHub account."""
+    client = await hass_ws_client(hass)
+
+    message: dict[str, Any] = {
+        "type": f"marketplace/repositories/{command}",
+        "repository": "https://codeberg.org/owner/repo",
+    }
+    if command == "add":
+        message["category"] = "integration"
+    await client.send_json_auto_id(message)
+    response = await client.receive_json()
+
+    assert response.get("error", {}).get("code") != "github_not_connected"
+
+
 @pytest.mark.parametrize("github_token", [None])
 async def test_connect_github(
     hass: HomeAssistant,

@@ -56,7 +56,7 @@ from ..utils.file_system import (
     async_remove_directory,
     async_run_to_completion,
 )
-from ..utils.forge import forge_repository_id, split_full_name
+from ..utils.forge import forge_repository_id, split_full_name, valid_forge_name
 from ..utils.logger import LOGGER
 from ..utils.path import entry_in_directory, is_safe, resolve_in_directory
 from ..utils.tree import tree_entry_filename, tree_entry_is_directory
@@ -204,6 +204,11 @@ def _check_archive_size(archive: zipfile.ZipFile) -> None:
                 "limit": str(MAX_DOWNLOAD_SIZE),
             },
         )
+
+
+# A forge answers a large tree a page at a time
+FORGE_TREE_PAGE_SIZE = 1000
+FORGE_TREE_MAX_PAGES = 50
 
 
 class FileInformation:
@@ -1588,13 +1593,14 @@ class Repository:
             return await method(*args, **kwargs)
         except GitHubNotModifiedException:
             raise
+        except GitHubRatelimitException as exception:
+            # Out of requests on that forge: what was known is kept, as on GitHub
+            if raise_exception:
+                raise GitHubRateLimitError from exception
+            return None
         except GitHubException as exception:
             if raise_exception:
-                raise MarketplaceError(
-                    translation_domain=DOMAIN,
-                    translation_key="github_failed",
-                    translation_placeholders={"error": str(exception)},
-                ) from exception
+                raise self._forge_error(exception) from exception
             return None
 
     async def async_get_repository_object(
@@ -1648,23 +1654,48 @@ class Repository:
             raise NotModifiedError(
                 translation_domain=DOMAIN, translation_key="not_modified"
             ) from exception
+        except GitHubRatelimitException as exception:
+            raise GitHubRateLimitError from exception
         except GitHubException as exception:
-            raise MarketplaceError(
-                translation_domain=DOMAIN,
-                translation_key="github_failed",
-                translation_placeholders={"error": str(exception)},
-            ) from exception
+            raise self._forge_error(exception) from exception
 
         repository_object = response.data
+        # The answer becomes a name and a folder here: it must be a plain
+        # owner/repo with a numeric id, or a forge could point anywhere
+        if not valid_forge_name(repository_object.full_name) or not isinstance(
+            repository_object.id, int
+        ):
+            raise MarketplaceError(
+                translation_domain=DOMAIN,
+                translation_key="forge_invalid_repository",
+                translation_placeholders={"host": host},
+            )
+        # Forgejo and Gitea name these differently from GitHub
+        raw = getattr(repository_object, "_raw_data", None) or {}
+        repository_object.stargazers_count = raw.get("stars_count", 0) or 0
+        repository_object.open_issues = raw.get("open_issues_count", 0) or 0
+        repository_object.pushed_at = (
+            raw.get("updated_at") or repository_object.pushed_at
+        )
         repository_object.full_name = f"{host}/{repository_object.full_name}"
         repository_object.id = forge_repository_id(host, repository_object.id)
         return repository_object, response.etag
+
+    def _forge_error(self, exception: Exception) -> MarketplaceError:
+        """Return the error of a forge's refusal, naming the forge."""
+        return MarketplaceError(
+            translation_domain=DOMAIN,
+            translation_key="forge_failed",
+            translation_placeholders={"host": self.forge_host or ""},
+        )
 
     def update_filenames(self) -> None:
         """Get the filename to target."""
 
     async def get_tree(self, ref: str | None) -> list[GitHubGitTreeEntryModel] | None:
         """Return the repository tree."""
+        if self.forge_host is not None:
+            return await self._async_get_forge_tree(ref)
         try:
             response = await self.async_api_method(
                 method=self.api.repos.git.get_tree,
@@ -1680,6 +1711,31 @@ class Repository:
             ) from exception
         tree: list[GitHubGitTreeEntryModel] = response.data.tree
         return tree
+
+    async def _async_get_forge_tree(
+        self, ref: str | None
+    ) -> list[GitHubGitTreeEntryModel]:
+        """Return the whole tree from a forge, which answers it a page at a time."""
+        tree: list[GitHubGitTreeEntryModel] = []
+        for page in range(1, FORGE_TREE_MAX_PAGES + 1):
+            response = await self.async_api_method(
+                method=self.api.repos.git.get_tree,
+                repository=self.api_name,
+                tree_sha=ref,
+                params={
+                    "recursive": "true",
+                    "page": str(page),
+                    "per_page": str(FORGE_TREE_PAGE_SIZE),
+                },
+            )
+            tree.extend(response.data.tree)
+            if not (getattr(response.data, "_raw_data", None) or {}).get("truncated"):
+                return tree
+        raise MarketplaceError(
+            translation_domain=DOMAIN,
+            translation_key="forge_tree_too_large",
+            translation_placeholders={"host": self.forge_host or ""},
+        )
 
     async def get_releases(
         self, prerelease: bool = False, returnlimit: int = RELEASE_LIMIT

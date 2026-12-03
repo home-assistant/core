@@ -9,8 +9,10 @@ RE_REPOSITORY = re.compile(
 # A repository on a Forgejo or Gitea host, by its web address: host/owner/repo
 RE_FORGE_REPOSITORY = re.compile(
     r"^https://"
-    r"((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?)"
-    r"/([\w.-]+/[\w.-]+?)(?:\.git)?/?$",
+    # a host name (one label or more, as on a home network) or an IPv4 address
+    r"([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?)"
+    # owner and repository, never "." or "..": they would change the API path
+    r"/((?!\.\.?/)[\w.-]+/(?!\.\.?(?:\.git)?/?$)[\w.-]+?)(?:\.git)?/?$",
     re.IGNORECASE,
 )
 

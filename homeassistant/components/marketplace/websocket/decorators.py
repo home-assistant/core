@@ -11,6 +11,8 @@ from homeassistant.exceptions import HomeAssistantError
 from ..base import MarketplaceConfigEntry, MarketplaceManager
 from ..const import DOMAIN
 from ..exceptions import MarketplaceError
+from ..utils.forge import split_full_name
+from ..utils.regex import extract_repository_from_url
 
 ERR_GITHUB_NOT_CONNECTED = "github_not_connected"
 ERR_GITHUB_RATE_LIMITED = "github_rate_limited"
@@ -99,6 +101,12 @@ type CommandHandler = Callable[
 ]
 
 
+def _is_forge_repository(msg: dict[str, Any]) -> bool:
+    """Return if the command is about a repository on a forge, not GitHub."""
+    repository = extract_repository_from_url(str(msg.get("repository") or ""))
+    return repository is not None and split_full_name(repository).host is not None
+
+
 def marketplace_command(
     *, requires_accepted_warning: bool = False, requires_github: bool = False
 ) -> Callable[[MarketplaceCommandHandler], CommandHandler]:
@@ -135,7 +143,11 @@ def marketplace_command(
                 )
                 return
 
-            if requires_github and not marketplace.github_connected:
+            if (
+                requires_github
+                and not marketplace.github_connected
+                and not _is_forge_repository(msg)
+            ):
                 send_translated_error(
                     connection,
                     msg["id"],

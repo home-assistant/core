@@ -327,6 +327,15 @@
     },
     "warning_not_accepted": {
       "message": "Open the Marketplace and read the warning first, installing and updating work once it is accepted."
+    },
+    "forge_failed": {
+      "message": "{host} answered with an error"
+    },
+    "forge_invalid_repository": {
+      "message": "{host} answered with a repository name that cannot be used"
+    },
+    "forge_tree_too_large": {
+      "message": "The repository on {host} has too many files to read"
     }
   },
   "issues": {
