@@ -1249,7 +1249,7 @@ async def test_ble_key_fix_flow_aborts_when_issue_already_gone(
     hass: HomeAssistant,
 ) -> None:
     """The flow aborts at the first step when the issue no longer exists."""
-    flow = BluetoothKeyRepairFlow("entry_id", "subentry_id")
+    flow = BluetoothKeyRepairFlow("entry_id", "subentry_id")  # pylint: disable=home-assistant-tests-direct-flow-handler
     flow.hass = hass
     flow.handler = DOMAIN
     flow.context = {"issue_id": BLE_KEY_ISSUE_ID}
