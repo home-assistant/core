@@ -233,18 +233,18 @@ async def test_move_options_fields_to_top_level(config, expected_config) -> None
         ),
         pytest.param(
             {"platform": "test", "nested": {"value": 1}},
-            [
-                (
-                    ["options", "number"],
-                    "required key not provided at 'options.number'",
-                )
-            ],
+            [(["number"], "required key not provided at 'number'")],
             id="missing_field",
         ),
         pytest.param(
             {"platform": "test", "options": {"number": "bad"}},
             [(["options", "number"], "expected int at 'options.number'")],
             id="field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"nested": {"value": 1}}},
+            [(["options", "number"], "required key not provided at 'options.number'")],
+            id="missing_field_in_options",
         ),
         pytest.param(
             {"platform": "test", "options": {"number": 1}, "nested": {"value": 1}},
@@ -256,7 +256,7 @@ async def test_move_options_fields_to_top_level(config, expected_config) -> None
 def test_validate_top_level_schema_fields_in_options_error_paths(
     config: dict[str, Any], expected_errors: list[tuple[list[Any], str]]
 ) -> None:
-    """Test errors about fields moved to options are reported at the top-level."""
+    """Test errors are reported at the top-level unless options was set."""
     original_config = config.copy()
     with (
         pytest.raises(probatio.MultipleInvalid) as exc_info,
@@ -275,12 +275,9 @@ def test_validate_top_level_schema_fields_in_options_error_paths(
     [
         pytest.param(["options", "number"], ["number"], "bad at 'number'", id="moved"),
         pytest.param(
-            ["options", "nested"],
-            ["options", "nested"],
-            "bad at 'options.nested'",
-            id="not_moved",
+            ["options", "nested"], ["nested"], "bad at 'nested'", id="not_written"
         ),
-        pytest.param(["options"], ["options"], "bad at 'options'", id="options"),
+        pytest.param(["options"], [], "bad", id="options"),
         pytest.param(["number"], ["number"], "bad at 'number'", id="top_level"),
         pytest.param([], [], "bad", id="no_path"),
     ],
@@ -299,6 +296,29 @@ def test_validate_top_level_schema_fields_in_options_single_error(
 
     assert exc_info.value.path == expected_path
     assert str(exc_info.value) == expected_message
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param(["options", "number"], id="set"),
+        pytest.param(["options", "nested"], id="not_written"),
+        pytest.param(["options"], id="options"),
+    ],
+)
+def test_validate_top_level_schema_fields_in_options_single_error_options_set(
+    path: list[Any],
+) -> None:
+    """Test the path of a single error is kept when options was set."""
+    with (
+        pytest.raises(probatio.Invalid) as exc_info,
+        validate_top_level_schema_fields_in_options(
+            {"platform": "test", "options": {"number": 1}}, _OPTIONS_SCHEMA_DICT
+        ),
+    ):
+        raise probatio.Invalid("bad", path=list(path))
+
+    assert exc_info.value.path == path
 
 
 def test_validate_top_level_schema_fields_in_options_nested_errors() -> None:

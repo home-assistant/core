@@ -5,7 +5,7 @@ from ritualsgenie import RitualsGenieConnectionError
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.number import (
     ATTR_MAX,
@@ -14,7 +14,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, TargetKey
+from homeassistant.const import CommonServiceArgument, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -78,8 +78,8 @@ async def test_set_number_value(hass: HomeAssistant) -> None:
     diffuser.perfume_amount = 1
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["number.genie_perfume_amount"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["number.genie_perfume_amount"]},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -112,8 +112,8 @@ async def test_set_number_value_out_of_range(hass: HomeAssistant) -> None:
         )
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["number.genie_perfume_amount"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["number.genie_perfume_amount"]},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -134,8 +134,8 @@ async def test_set_number_value_out_of_range(hass: HomeAssistant) -> None:
         )
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["number.genie_perfume_amount"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["number.genie_perfume_amount"]},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -169,8 +169,8 @@ async def test_set_number_value_to_float(hass: HomeAssistant) -> None:
     assert exc_info.value.translation_key == "perfume_amount_not_whole"
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["number.genie_perfume_amount"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["number.genie_perfume_amount"]},
         blocking=True,
     )
     await hass.async_block_till_done()

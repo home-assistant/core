@@ -311,7 +311,7 @@ _INVALID_CONDITION_ERROR = (
             [_VALID_CONDITION, {"condition": "sun"}],
             probatio.MultipleInvalid,
             "at least one of ['before', 'after'] is required",
-            [1, "options"],
+            [1],
             id="platform_path",
         ),
     ],
@@ -2900,13 +2900,18 @@ async def test_platform_migrate_condition(hass: HomeAssistant) -> None:
         ),
         pytest.param(
             {"condition": "test", "option_2": 2},
+            [(["option_1"], "required key not provided at 'option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_2": 2}},
             [
                 (
                     ["options", "option_1"],
                     "required key not provided at 'options.option_1'",
                 )
             ],
-            id="missing_field",
+            id="missing_field_in_options",
         ),
         pytest.param(
             {"condition": "test", "options": {"option_1": "value_1", "option_2": "x"}},

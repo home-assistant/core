@@ -1,6 +1,7 @@
 """The tests for RFXCOM RFXtrx device triggers."""
 
 from typing import Any, NamedTuple
+from unittest.mock import Mock
 
 import pytest
 from pytest_homeassistant.common import (
@@ -13,8 +14,12 @@ from pytest_unordered import unordered
 from homeassistant.components import automation
 from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.rfxtrx import DOMAIN, device_trigger
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.trigger import (
+    async_initialize_triggers,
+    async_validate_trigger_config,
+)
 from homeassistant.setup import async_setup_component
 
 from .conftest import create_rfx_test_entry, get_device_identifier
@@ -165,6 +170,63 @@ async def test_firing_event(
 
     assert len(calls) == 1
     assert calls[0].data["some"] == "device"
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param(EVENT_LIGHTING_1, id="command"),
+        pytest.param(EVENT_FIREALARM_1, id="status"),
+    ],
+)
+async def test_attach_validated_trigger(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    rfxtrx: Mock,
+    event: EventTestData,
+) -> None:
+    """Test attaching a listed trigger with its validated config."""
+    mock_entry = await setup_entry(hass, {event.code: {"fire_event": True}})
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        get_device_identifier(mock_entry, event.device_identifier[1]),
+        mock_entry.entry_id,
+    )
+    assert device_entry
+
+    trigger = {
+        "platform": "device",
+        "domain": DOMAIN,
+        "device_id": device_entry.id,
+        "type": event.type,
+        "subtype": event.subtype,
+    }
+    assert {**trigger, "metadata": {}} in await async_get_device_automations(
+        hass, DeviceAutomationType.TRIGGER, device_entry.id
+    )
+
+    validated = await async_validate_trigger_config(hass, [{**trigger, "metadata": {}}])
+    assert validated == [trigger]
+
+    calls: list[dict[str, Any]] = []
+
+    async def action(
+        run_variables: dict[str, Any], context: Context | None = None
+    ) -> None:
+        calls.append(run_variables)
+
+    remove = await async_initialize_triggers(
+        hass, validated, action, DOMAIN, "test", Mock()
+    )
+    assert remove
+
+    await rfxtrx.signal(event.code)
+    await hass.async_block_till_done()
+
+    assert len(calls) == 1
+    assert calls[0]["trigger"]["platform"] == "device"
+
+    remove()
 
 
 async def test_get_triggers_missing_identifier(
