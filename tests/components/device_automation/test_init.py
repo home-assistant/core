@@ -1399,6 +1399,128 @@ BAD_TRIGGERS = [
 ]
 
 
+_ENABLED_PARAMS = [
+    pytest.param({}, True, id="no_enabled"),
+    pytest.param({"enabled": True}, True, id="enabled_true"),
+    pytest.param({"enabled": False}, False, id="enabled_false"),
+    pytest.param({"enabled": "{{ true }}"}, True, id="enabled_template_true"),
+    pytest.param({"enabled": "{{ false }}"}, False, id="enabled_template_false"),
+]
+
+
+@pytest.mark.parametrize(("enabled_config", "enabled"), _ENABLED_PARAMS)
+async def test_automation_with_device_action_enabled(
+    hass: HomeAssistant,
+    service_calls: list[ServiceCall],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    enabled_config: ConfigType,
+    enabled: bool,
+) -> None:
+    """Test the enabled option of a device action."""
+    config_entry = MockConfigEntry(domain="test", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    entity_entry = entity_registry.async_get_or_create(
+        "light", "test", "5678", device_id=device_entry.id
+    )
+
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "alias": "hello",
+                "trigger": {"platform": "event", "event_type": "test_event1"},
+                "action": [
+                    {
+                        "device_id": device_entry.id,
+                        "domain": "light",
+                        "entity_id": entity_entry.id,
+                        "type": "turn_on",
+                        **enabled_config,
+                    },
+                    {"service": "test.automation"},
+                ],
+            }
+        },
+    )
+    assert hass.states.get("automation.hello").state == STATE_ON
+
+    hass.bus.async_fire("test_event1")
+    await hass.async_block_till_done()
+
+    assert [(call.domain, call.service) for call in service_calls] == [
+        *[("light", "turn_on")] * int(enabled),
+        ("test", "automation"),
+    ]
+
+
+@pytest.mark.parametrize(("enabled_config", "enabled"), _ENABLED_PARAMS)
+@pytest.mark.parametrize(
+    "condition_key",
+    [
+        pytest.param("condition", id="condition"),
+        pytest.param("action", id="condition_action"),
+    ],
+)
+async def test_automation_with_device_condition_enabled(
+    hass: HomeAssistant,
+    service_calls: list[ServiceCall],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    condition_key: str,
+    enabled_config: ConfigType,
+    enabled: bool,
+) -> None:
+    """Test the enabled option of a device condition."""
+    config_entry = MockConfigEntry(domain="test", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    entity_entry = entity_registry.async_get_or_create(
+        "light", "test", "5678", device_id=device_entry.id
+    )
+    hass.states.async_set(entity_entry.entity_id, STATE_OFF)
+
+    config: dict[str, Any] = {
+        "alias": "hello",
+        "trigger": {"platform": "event", "event_type": "test_event1"},
+        "condition": [],
+        "action": [{"service": "test.automation"}],
+    }
+    config[condition_key].insert(
+        0,
+        {
+            "condition": "device",
+            "device_id": device_entry.id,
+            "domain": "light",
+            "entity_id": entity_entry.id,
+            "type": "is_on",
+            **enabled_config,
+        },
+    )
+    assert await async_setup_component(
+        hass, automation.DOMAIN, {automation.DOMAIN: config}
+    )
+    assert hass.states.get("automation.hello").state == STATE_ON
+
+    # The condition is false, the action only runs if the condition is disabled
+    hass.bus.async_fire("test_event1")
+    await hass.async_block_till_done()
+    assert len(service_calls) == int(not enabled)
+
+    hass.states.async_set(entity_entry.entity_id, STATE_ON)
+    hass.bus.async_fire("test_event1")
+    await hass.async_block_till_done()
+    assert len(service_calls) == int(not enabled) + 1
+
+
 @patch("homeassistant.helpers.device_registry.DeviceEntry", MockDeviceEntry)
 @pytest.mark.parametrize(("action", "expected_error"), BAD_AUTOMATIONS)
 async def test_automation_with_bad_action(
