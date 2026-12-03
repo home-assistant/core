@@ -1,14 +1,22 @@
 """Test for the Switchbot Light Entity."""
 
-from unittest.mock import call, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
-from switchbot_api import (
+from switchbot_api import Device, SwitchBotAPI
+from switchbot_api.light import (
+    CandleWarmerLampCommands,
     CeilingLightCommands,
-    CommonCommands,
-    Device,
-    RGBWWLightCommands,
-    SwitchBotAPI,
+    CeilingLightProCommands,
+    ColorBulbCommands,
+    FloorLampCommands,
+    PermanentOutdoorLightsCommands,
+    RGBICNeonRopeLightCommands,
+    RGBICNeonWireRopeLightCommands,
+    RGBICWWFloorLampCommands,
+    RGBICWWStripLightCommands,
+    StripLight3Commands,
+    StripLightCommands,
 )
 
 from homeassistant.components.light import (
@@ -22,6 +30,11 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 
 from . import configure_integration
+
+CEILING_LIGHT_MODELS = [
+    ("Ceiling Light", CeilingLightCommands),
+    ("Ceiling Light Pro", CeilingLightProCommands),
+]
 
 
 async def test_coordinator_data_is_none(
@@ -118,7 +131,7 @@ async def test_rgbww_light_turn_off(
 
 
 async def test_strip_light_turn_on(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
+    hass: HomeAssistant, mock_list_devices: AsyncMock, mock_get_status: AsyncMock
 ) -> None:
     """Test strip light turn on."""
     mock_list_devices.return_value = [
@@ -181,7 +194,9 @@ async def test_strip_light_turn_on(
             {TargetKey.ENTITY_ID: entity_id, "rgb_color": (255, 246, 158)},
             blocking=True,
         )
-        mock_send_command.assert_called()
+        mock_send_command.assert_awaited_once_with(
+            "light-id-1", StripLightCommands.SET_COLOR, "command", "158:246:255"
+        )
     state = hass.states.get(entity_id)
     assert state.state is STATE_ON
 
@@ -311,9 +326,13 @@ async def test_rgbww_light_turn_on(
     assert state.state is STATE_ON
 
 
-@pytest.mark.parametrize("device_type", ["Ceiling Light", "Ceiling Light Pro"])
+@pytest.mark.parametrize(("device_type", "commands"), CEILING_LIGHT_MODELS)
 async def test_ceiling_light_turn_on(
-    hass: HomeAssistant, mock_list_devices, mock_get_status, device_type
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    commands: type[CeilingLightCommands | CeilingLightProCommands],
 ) -> None:
     """Test ceiling light turn on."""
     mock_list_devices.return_value = [
@@ -348,7 +367,7 @@ async def test_ceiling_light_turn_on(
         )
         mock_send_command.assert_called_with(
             "light-id-1",
-            CeilingLightCommands.SET_BRIGHTNESS,
+            commands.SET_BRIGHTNESS,
             "command",
             "38",
         )
@@ -366,7 +385,7 @@ async def test_ceiling_light_turn_on(
         )
         mock_send_command.assert_called_with(
             "light-id-1",
-            CeilingLightCommands.SET_COLOR_TEMPERATURE,
+            commands.SET_COLOR_TEMPERATURE,
             "command",
             "3333",
         )
@@ -383,7 +402,7 @@ async def test_ceiling_light_turn_on(
         )
         mock_send_command.assert_called_with(
             "light-id-1",
-            CommonCommands.ON,
+            commands.ON,
             "command",
             "default",
         )
@@ -392,9 +411,13 @@ async def test_ceiling_light_turn_on(
     assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
 
 
-@pytest.mark.parametrize("device_type", ["Ceiling Light", "Ceiling Light Pro"])
+@pytest.mark.parametrize(("device_type", "commands"), CEILING_LIGHT_MODELS)
 async def test_ceiling_light_turn_off(
-    hass: HomeAssistant, mock_list_devices, mock_get_status, device_type
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    commands: type[CeilingLightCommands | CeilingLightProCommands],
 ) -> None:
     """Test ceiling light turn off."""
     mock_list_devices.return_value = [
@@ -425,7 +448,7 @@ async def test_ceiling_light_turn_off(
         )
         mock_send_command.assert_called_with(
             "light-id-1",
-            CommonCommands.OFF,
+            commands.OFF,
             "command",
             "default",
         )
@@ -434,10 +457,18 @@ async def test_ceiling_light_turn_off(
 
 
 @pytest.mark.parametrize(
-    "device_type", ["RGBIC Neon Rope Light", "RGBIC Neon Wire Rope Light"]
+    ("device_type", "commands"),
+    [
+        ("RGBIC Neon Rope Light", RGBICNeonRopeLightCommands),
+        ("RGBIC Neon Wire Rope Light", RGBICNeonWireRopeLightCommands),
+    ],
 )
 async def test_rgbic_neon_rope_light(
-    hass: HomeAssistant, mock_list_devices, mock_get_status, device_type
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    commands: type[RGBICNeonRopeLightCommands | RGBICNeonWireRopeLightCommands],
 ) -> None:
     """Test rgbic neon rope light."""
     mock_list_devices.return_value = [
@@ -498,13 +529,15 @@ async def test_rgbic_neon_rope_light(
             {TargetKey.ENTITY_ID: entity_id, "rgb_color": (255, 246, 158)},
             blocking=True,
         )
-        mock_send_command.assert_called()
+        mock_send_command.assert_awaited_once_with(
+            "light-id-1", commands.SET_COLOR, "command", "255:246:158"
+        )
     state = hass.states.get(entity_id)
     assert state.state is STATE_ON
 
 
 async def test_candle_warmer_lamp(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
+    hass: HomeAssistant, mock_list_devices: AsyncMock, mock_get_status: AsyncMock
 ) -> None:
     """Test candle warmer lamp."""
     mock_list_devices.return_value = [
@@ -543,7 +576,9 @@ async def test_candle_warmer_lamp(
             {TargetKey.ENTITY_ID: entity_id, "brightness": 99},
             blocking=True,
         )
-        mock_send_command.assert_called()
+        mock_send_command.assert_awaited_once_with(
+            "light-id-1", CandleWarmerLampCommands.SET_BRIGHTNESS, "command", "38"
+        )
     state = hass.states.get(entity_id)
     assert state.state is STATE_ON
 
@@ -554,7 +589,9 @@ async def test_candle_warmer_lamp(
             {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
-        mock_send_command.assert_called()
+        mock_send_command.assert_awaited_once_with(
+            "light-id-1", CandleWarmerLampCommands.ON, "command", "default"
+        )
     state = hass.states.get(entity_id)
     assert state.state is STATE_ON
 
@@ -594,10 +631,10 @@ async def test_rgbww_light_brightness_and_color_temp(
         assert mock_send_command.call_count == 2
         mock_send_command.assert_has_calls(
             [
-                call("light-id-1", RGBWWLightCommands.SET_BRIGHTNESS, "command", "38"),
+                call("light-id-1", StripLight3Commands.SET_BRIGHTNESS, "command", "38"),
                 call(
                     "light-id-1",
-                    RGBWWLightCommands.SET_COLOR_TEMPERATURE,
+                    StripLight3Commands.SET_COLOR_TEMPERATURE,
                     "command",
                     "3000",
                 ),
@@ -608,8 +645,30 @@ async def test_rgbww_light_brightness_and_color_temp(
     assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
 
 
+@pytest.mark.parametrize(
+    ("device_type", "commands"),
+    [
+        ("Strip Light 3", StripLight3Commands),
+        ("Floor Lamp", FloorLampCommands),
+        ("Color Bulb", ColorBulbCommands),
+        ("RGBICWW Floor Lamp", RGBICWWFloorLampCommands),
+        ("Permanent Outdoor Lights", PermanentOutdoorLightsCommands),
+        ("RGBICWW Strip Light", RGBICWWStripLightCommands),
+    ],
+)
 async def test_rgbww_light_brightness_and_rgb_color(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    commands: type[
+        StripLight3Commands
+        | FloorLampCommands
+        | ColorBulbCommands
+        | RGBICWWFloorLampCommands
+        | PermanentOutdoorLightsCommands
+        | RGBICWWStripLightCommands
+    ],
 ) -> None:
     """Test RGBWW light turn on with both brightness and RGB color."""
     mock_list_devices.return_value = [
@@ -617,7 +676,7 @@ async def test_rgbww_light_brightness_and_rgb_color(
             version="V1.0",
             deviceId="light-id-1",
             deviceName="light-1",
-            deviceType="Strip Light 3",
+            deviceType=device_type,
             hubDeviceId="test-hub-id",
         ),
     ]
@@ -648,10 +707,10 @@ async def test_rgbww_light_brightness_and_rgb_color(
         assert mock_send_command.call_count == 2
         mock_send_command.assert_has_calls(
             [
-                call("light-id-1", RGBWWLightCommands.SET_BRIGHTNESS, "command", "38"),
+                call("light-id-1", commands.SET_BRIGHTNESS, "command", "38"),
                 call(
                     "light-id-1",
-                    RGBWWLightCommands.SET_COLOR,
+                    commands.SET_COLOR,
                     "command",
                     "255:246:158",
                 ),
@@ -662,9 +721,13 @@ async def test_rgbww_light_brightness_and_rgb_color(
     assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
 
 
-@pytest.mark.parametrize("device_type", ["Ceiling Light", "Ceiling Light Pro"])
+@pytest.mark.parametrize(("device_type", "commands"), CEILING_LIGHT_MODELS)
 async def test_ceiling_light_brightness_and_color_temp(
-    hass: HomeAssistant, mock_list_devices, mock_get_status, device_type
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    commands: type[CeilingLightCommands | CeilingLightProCommands],
 ) -> None:
     """Test ceiling light turn on with both brightness and color temperature."""
     mock_list_devices.return_value = [
@@ -698,12 +761,10 @@ async def test_ceiling_light_brightness_and_color_temp(
         assert mock_send_command.call_count == 2
         mock_send_command.assert_has_calls(
             [
-                call(
-                    "light-id-1", CeilingLightCommands.SET_BRIGHTNESS, "command", "38"
-                ),
+                call("light-id-1", commands.SET_BRIGHTNESS, "command", "38"),
                 call(
                     "light-id-1",
-                    CeilingLightCommands.SET_COLOR_TEMPERATURE,
+                    commands.SET_COLOR_TEMPERATURE,
                     "command",
                     "3000",
                 ),
