@@ -293,6 +293,9 @@ def find_paths_unserializable_data(
                 invalid[obj_path] = obj
                 continue
             obj_path += f"({desc})"
+            if any(as_dict is ancestor for ancestor in ancestors):
+                invalid[f"{obj_path}<circular reference>"] = obj
+                continue
             obj = as_dict
             ancestors = (*ancestors, obj)
 

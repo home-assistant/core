@@ -470,6 +470,16 @@ class _AsDictRaises:
         raise ValueError("boom")
 
 
+class _AsDictParent:
+    """Object whose as_dict returns its parent dict."""
+
+    def __init__(self, parent: dict[str, Any]) -> None:
+        self.parent = parent
+
+    def as_dict(self) -> dict[str, Any]:
+        return self.parent
+
+
 def _self_referencing_dict() -> tuple[Any, dict[str, Any]]:
     data: dict[str, Any] = {"ok": 1}
     data["self"] = data
@@ -492,6 +502,16 @@ def _mixed_dict_list_cycle() -> tuple[Any, dict[str, Any]]:
 def _as_dict_cycle() -> tuple[Any, dict[str, Any]]:
     obj = _AsDictSelf()
     return {"obj": obj}, {"$.obj(_AsDictSelf).self<circular reference>": obj}
+
+
+def _as_dict_returns_ancestor() -> tuple[Any, dict[str, Any]]:
+    data: dict[str, Any] = {}
+    objs = [_AsDictParent(data) for _ in range(3)]
+    data.update({f"o{idx}": obj for idx, obj in enumerate(objs)})
+    return data, {
+        f"$.o{idx}(_AsDictParent)<circular reference>": obj
+        for idx, obj in enumerate(objs)
+    }
 
 
 def _shared_reference() -> tuple[Any, dict[str, Any]]:
@@ -520,6 +540,7 @@ def _as_dict_raises() -> tuple[Any, dict[str, Any]]:
         pytest.param(_self_referencing_list, id="self_referencing_list"),
         pytest.param(_mixed_dict_list_cycle, id="mixed_dict_list_cycle"),
         pytest.param(_as_dict_cycle, id="as_dict_cycle"),
+        pytest.param(_as_dict_returns_ancestor, id="as_dict_returns_ancestor"),
         pytest.param(_shared_reference, id="shared_reference_without_cycle"),
         pytest.param(_as_dict_raises, id="as_dict_raises"),
     ],
