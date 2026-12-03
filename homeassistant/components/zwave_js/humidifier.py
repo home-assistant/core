@@ -54,6 +54,7 @@ class ZwaveHumidifierEntityDescription(HumidifierEntityDescription):
 
 HUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
     key="humidifier",
+    name="Humidifier",
     device_class=HumidifierDeviceClass.HUMIDIFIER,
     on_mode=HumidityControlMode.HUMIDIFY,
     inverse_mode=HumidityControlMode.DEHUMIDIFY,
@@ -63,6 +64,7 @@ HUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
 
 DEHUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
     key="dehumidifier",
+    name="Dehumidifier",
     device_class=HumidifierDeviceClass.DEHUMIDIFIER,
     on_mode=HumidityControlMode.DEHUMIDIFY,
     inverse_mode=HumidityControlMode.HUMIDIFY,
@@ -114,7 +116,6 @@ class ZWaveHumidifier(ZWaveBaseEntity, HumidifierEntity):
         super().__init__(config_entry, driver, info)
         description = self.entity_description
 
-        self._attr_name = f"{self._attr_name} {description.key}"
         self._attr_unique_id = f"{self._attr_unique_id}_{description.key}"
 
         self._current_mode = self.info.primary_value
