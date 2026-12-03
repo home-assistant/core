@@ -24,6 +24,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, TypedDict, cast, override
 
 from async_interrupt import interrupt
+import orjson
 import probatio
 from propcache.api import cached_property
 
@@ -79,6 +80,7 @@ from .helpers.json import (
     cached_json_fragment_sorted,
     find_paths_unserializable_data,
     json_dumps_sorted,
+    json_encoder_default,
     json_fragment,
     save_json,
 )
@@ -98,6 +100,7 @@ from .util.async_ import create_eager_task
 from .util.decorator import Registry
 from .util.dt import utc_from_timestamp, utcnow
 from .util.enum import try_parse_enum
+from .util.file import write_utf8_file_atomic
 
 if TYPE_CHECKING:
     from .components.bluetooth import BluetoothServiceInfoBleak
@@ -2305,6 +2308,14 @@ class ConfigEntryStore(storage.Store[dict[str, list[dict[str, Any]]]]):
         return data
 
 
+def _json_default_repr(obj: Any) -> Any:
+    """Encode objects which can't be serialized to JSON as their repr."""
+    try:
+        return json_encoder_default(obj)
+    except Exception:  # noqa: BLE001
+        return repr(obj)
+
+
 class ConfigEntries:
     """Manage the configuration entries.
 
@@ -3284,38 +3295,95 @@ class ConfigEntries:
     def _data_to_save(self) -> dict[str, list[dict[str, Any]]]:
         """Return data to save."""
         entries: list[dict[str, Any]] = [*self._unloaded_colliding_entries]
-        unserializable_entry_ids: set[str] = set()
+        unserializable_entries: list[ConfigEntry] = []
         for entry in self._entries.values():
             try:
                 # typing does not know that the storage fragment will serialize to a dict
                 entries.append(entry.as_storage_fragment)  # type: ignore[arg-type]
             except TypeError:
-                unserializable_entry_ids.add(entry.entry_id)
                 if entry.entry_id not in self._unserializable_entry_ids:
-                    self._log_unserializable_entry(entry)
-        self._unserializable_entry_ids = unserializable_entry_ids
+                    self._unserializable_entry_ids.add(entry.entry_id)
+                    unserializable_entries.append(entry)
+
+        if unserializable_entries:
+            # Remove once started, when the registries have loaded
+            async def _async_remove_unserializable(hass: HomeAssistant) -> None:
+                await self._async_remove_unserializable_entries(unserializable_entries)
+
+            async_at_started(self.hass, _async_remove_unserializable)
+
         return {"entries": entries}
 
-    def _log_unserializable_entry(self, entry: ConfigEntry) -> None:
-        """Log that a config entry can't be serialized and is not saved."""
-        # Only log paths and types, the data may contain secrets
-        bad_data = ", ".join(
+    async def _async_remove_unserializable_entries(
+        self, entries: list[ConfigEntry]
+    ) -> None:
+        """Back up and remove entries which can't be serialized."""
+        to_remove: list[tuple[ConfigEntry, str]] = []
+        for entry in entries:
+            if self._entries.get(entry.entry_id) is entry:
+                to_remove.append((entry, self._format_unserializable_data(entry)))
+            else:
+                self._unserializable_entry_ids.discard(entry.entry_id)
+        if not to_remove:
+            return
+
+        timestamp = f"{utcnow():%Y%m%d%H%M%S}"
+        path = self.hass.config.path(
+            storage.STORAGE_DIR, f"{STORAGE_KEY}.unserializable.{timestamp}.json"
+        )
+        backup_error: Exception | None = None
+        try:
+            backup = orjson.dumps(
+                {"entries": [entry.as_dict() for entry, _ in to_remove]},
+                option=orjson.OPT_INDENT_2 | orjson.OPT_NON_STR_KEYS,
+                default=_json_default_repr,
+            )
+        except TypeError as err:
+            backup_error = err
+        else:
+            try:
+                await self.hass.async_add_executor_job(
+                    write_utf8_file_atomic, path, backup, True, "wb"
+                )
+            except HomeAssistantError as err:
+                backup_error = err
+        if backup_error is None:
+            log_level = logging.WARNING
+            backup_result = f"It was backed up to {path}"
+        else:
+            log_level = logging.ERROR
+            backup_result = f"It could not be backed up to {path}: {backup_error}"
+
+        for entry, bad_data in to_remove:
+            self._unserializable_entry_ids.discard(entry.entry_id)
+            # The entry may have been removed while backing it up
+            if self._entries.get(entry.entry_id) is not entry:
+                continue
+            await self.async_remove(entry.entry_id)
+            entry.logger.log(
+                log_level,
+                (
+                    "Config entry '%s' (%s) of integration %s was removed because it"
+                    " contains data which can't be serialized to JSON: %s. %s,"
+                    " please %s"
+                ),
+                entry.title,
+                entry.entry_id,
+                entry.domain,
+                bad_data,
+                backup_result,
+                async_suggest_report_issue(self.hass, integration_domain=entry.domain),
+            )
+
+    @staticmethod
+    def _format_unserializable_data(entry: ConfigEntry) -> str:
+        """Return the paths and types of the data which can't be serialized."""
+        # Only paths and types, the data may contain secrets
+        return ", ".join(
             f"{path} ({type(value).__name__})"
             for path, value in find_paths_unserializable_data(
                 entry.as_dict(), dump=json_dumps_sorted
             ).items()
-        )
-        entry.logger.warning(
-            (
-                "Config entry '%s' (%s) from integration %s contains data which"
-                " can't be serialized to JSON: %s. The entry is not saved and will"
-                " be lost on restart until the data is fixed, please %s"
-            ),
-            entry.title,
-            entry.entry_id,
-            entry.domain,
-            bad_data,
-            async_suggest_report_issue(self.hass, integration_domain=entry.domain),
         )
 
     async def async_wait_component(self, entry: ConfigEntry) -> bool:
