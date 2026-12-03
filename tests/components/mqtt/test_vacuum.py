@@ -56,8 +56,6 @@ from homeassistant.components.mqtt.vacuum import (
     services_to_strings,
 )
 from homeassistant.components.vacuum import (
-    SERVICE_CLEAN_SPOT,
-    SERVICE_RETURN_TO_BASE,
     VacuumActivity,
     VacuumEntityCapabilityAttribute,
     VacuumEntityStateAttribute,
@@ -184,7 +182,7 @@ async def test_all_commands(
 
     await hass.services.async_call(
         vacuum.DOMAIN,
-        SERVICE_CLEAN_SPOT,
+        VacuumService.CLEAN_SPOT,
         {"entity_id": ENTITY_MATCH_ALL},
         blocking=True,
     )
@@ -195,7 +193,7 @@ async def test_all_commands(
 
     await hass.services.async_call(
         vacuum.DOMAIN,
-        SERVICE_RETURN_TO_BASE,
+        VacuumService.RETURN_TO_BASE,
         {"entity_id": ENTITY_MATCH_ALL},
         blocking=True,
     )
@@ -276,7 +274,7 @@ async def test_commands_without_supported_features(
 
     await hass.services.async_call(
         vacuum.DOMAIN,
-        SERVICE_RETURN_TO_BASE,
+        VacuumService.RETURN_TO_BASE,
         {"entity_id": ENTITY_MATCH_ALL},
         blocking=True,
     )
@@ -294,7 +292,7 @@ async def test_commands_without_supported_features(
 
     await hass.services.async_call(
         vacuum.DOMAIN,
-        SERVICE_CLEAN_SPOT,
+        VacuumService.CLEAN_SPOT,
         {"entity_id": ENTITY_MATCH_ALL},
         blocking=True,
     )
