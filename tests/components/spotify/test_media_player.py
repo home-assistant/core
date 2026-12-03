@@ -42,12 +42,7 @@ from homeassistant.components.spotify import DOMAIN
 from homeassistant.components.spotify.media_player import SUPPORT_SPOTIFY
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_ENTITY_PICTURE,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
     STATE_UNAVAILABLE,
     Platform,
     TargetKey,
@@ -396,10 +391,10 @@ async def test_idle(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_MEDIA_PLAY, "start_playback"),
-        (SERVICE_MEDIA_PAUSE, "pause_playback"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous_track"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next_track"),
+        (MediaPlayerService.MEDIA_PLAY, "start_playback"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause_playback"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous_track"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next_track"),
     ],
 )
 async def test_simple_actions(
@@ -414,7 +409,7 @@ async def test_simple_actions(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.spotify_spotify_1"},
+        {TargetKey.ENTITY_ID: "media_player.spotify_spotify_1"},
         blocking=True,
     )
     getattr(mock_spotify.return_value, method).assert_called_once_with()
