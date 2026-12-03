@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from probatio.error import MultipleInvalid
 import pytest
 
+from homeassistant.components.cover import CoverService
 from homeassistant.components.rflink import (
     CONF_KEEPALIVE_IDLE,
     CONF_RECONNECT_INTERVAL,
@@ -24,7 +25,6 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PORT,
     EVENT_LOGGING_CHANGED,
-    SERVICE_STOP_COVER,
     SERVICE_TURN_OFF,
     TargetKey,
 )
@@ -167,7 +167,7 @@ async def test_cover_send_no_wait(
     _, _, protocol, _ = await mock_rflink(hass, config, domain, monkeypatch)
 
     await hass.services.async_call(
-        domain, SERVICE_STOP_COVER, {ATTR_ENTITY_ID: "cover.test"}
+        domain, CoverService.STOP, {TargetKey.ENTITY_ID: "cover.test"}
     )
     await hass.async_block_till_done()
     assert protocol.send_command.call_args_list[0][0][0] == "RTS_0100F2_0"
