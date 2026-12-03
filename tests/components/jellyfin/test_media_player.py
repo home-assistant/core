@@ -35,6 +35,7 @@ from homeassistant.const import (
     ATTR_ENTITY_PICTURE,
     ATTR_FRIENDLY_NAME,
     ATTR_ICON,
+    ATTR_SUPPORTED_FEATURES,
     CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant
@@ -334,6 +335,18 @@ async def test_browse_media(
     """Test Jellyfin browse media."""
     client = await hass_ws_client()
 
+    folders = mock_api.get_media_folders.return_value["Items"]
+    folders.append(
+        {
+            "Id": "music-without-art",
+            "Name": "Music",
+            "Type": "CollectionFolder",
+            "CollectionType": "music",
+            "IsFolder": True,
+            "ImageTags": {},
+        }
+    )
+
     # browse root folder
     await client.send_json(
         {
@@ -360,6 +373,10 @@ async def test_browse_media(
     assert response["result"]["media_content_id"] == ""
     assert response["result"]["media_content_type"] == "root"
     assert response["result"]["title"] == "Jellyfin"
+    assert (
+        response["result"]["children"][1]["thumbnail"]
+        == "/api/brands/integration/jellyfin/logo.png"
+    )
     assert response["result"]["can_search"] is False
     assert response["result"]["children"][0] == expected_child_item
 
@@ -798,6 +815,54 @@ async def test_new_client_connected(
 
     state = hass.states.get("media_player.jellyfin_device_five")
     assert state
+
+
+async def test_capabilities_updated(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_jellyfin: MagicMock,
+    mock_api: MagicMock,
+) -> None:
+    """Test supported features follow capabilities posted after the session started."""
+    sessions = mock_api.sessions.return_value
+    mock_api.sessions.return_value = [
+        {
+            **sessions[0],
+            "Capabilities": {
+                **sessions[0]["Capabilities"],
+                "SupportedCommands": [],
+                "SupportsMediaControl": False,
+            },
+        },
+        *sessions[1:],
+    ]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("media_player.jellyfin_device")
+    assert state
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+
+    mock_api.sessions.return_value = sessions
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done()
+
+    state = hass.states.get("media_player.jellyfin_device")
+    assert state
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+        MediaPlayerEntityFeature.BROWSE_MEDIA
+        | MediaPlayerEntityFeature.PLAY_MEDIA
+        | MediaPlayerEntityFeature.PAUSE
+        | MediaPlayerEntityFeature.PLAY
+        | MediaPlayerEntityFeature.STOP
+        | MediaPlayerEntityFeature.SEEK
+        | MediaPlayerEntityFeature.SEARCH_MEDIA
+        | MediaPlayerEntityFeature.MEDIA_ENQUEUE
+        | MediaPlayerEntityFeature.VOLUME_MUTE
+        | MediaPlayerEntityFeature.VOLUME_SET
+    )
 
 
 async def test_supports_media_control_fallback(

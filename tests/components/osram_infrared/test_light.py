@@ -23,18 +23,18 @@ from homeassistant.components.light import (
     ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.osram_infrared.const import DOMAIN
 from homeassistant.components.osram_infrared.light import CMD_REPEAT_COUNT
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -83,8 +83,8 @@ async def test_turn_on_sends_on_code(
     """Test turning on the light sends the OSRAM on code."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.osram_light"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.osram_light"},
         blocking=True,
     )
 
@@ -109,8 +109,8 @@ async def test_turn_off_sends_off_code(
     """Test turning off the light sends the OSRAM off code."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "light.osram_light"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.osram_light"},
         blocking=True,
     )
 
@@ -146,10 +146,10 @@ async def test_turn_on_with_rgb_color_sends_nearest_color_code(
     """Test setting RGB color sends the nearest supported OSRAM color code."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.osram_light",
-            ATTR_RGB_COLOR: rgb_color,
+            TargetKey.ENTITY_ID: "light.osram_light",
+            LightServiceArgument.RGB_COLOR: rgb_color,
         },
         blocking=True,
     )
@@ -182,10 +182,10 @@ async def test_turn_on_with_effect_sends_effect_code(
     """Test setting an OSRAM effect sends the matching effect code."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.osram_light",
-            ATTR_EFFECT: effect,
+            TargetKey.ENTITY_ID: "light.osram_light",
+            LightServiceArgument.EFFECT: effect,
         },
         blocking=True,
     )
@@ -208,20 +208,20 @@ async def test_turn_on_with_effect_off_restores_last_static_color(
     """Test turning an effect off restores the last static color."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.osram_light",
-            ATTR_RGB_COLOR: (0, 255, 0),
+            TargetKey.ENTITY_ID: "light.osram_light",
+            LightServiceArgument.RGB_COLOR: (0, 255, 0),
         },
         blocking=True,
     )
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.osram_light",
-            ATTR_EFFECT: "flash",
+            TargetKey.ENTITY_ID: "light.osram_light",
+            LightServiceArgument.EFFECT: "flash",
         },
         blocking=True,
     )
@@ -230,10 +230,10 @@ async def test_turn_on_with_effect_off_restores_last_static_color(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.osram_light",
-            ATTR_EFFECT: EFFECT_OFF,
+            TargetKey.ENTITY_ID: "light.osram_light",
+            LightServiceArgument.EFFECT: EFFECT_OFF,
         },
         blocking=True,
     )
@@ -262,10 +262,10 @@ async def test_turn_on_with_unsupported_effect_raises(
     ):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             {
-                ATTR_ENTITY_ID: "light.osram_light",
-                ATTR_EFFECT: "invalid_effect",
+                TargetKey.ENTITY_ID: "light.osram_light",
+                LightServiceArgument.EFFECT: "invalid_effect",
             },
             blocking=True,
         )
@@ -285,6 +285,7 @@ async def test_light_availability_follows_ir_entity(
     )
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_off_code_updates_light_state(
@@ -306,6 +307,9 @@ async def test_receiver_off_code_updates_light_state(
 
     assert state is not None
     assert state.state == STATE_OFF
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
 
 
 @pytest.mark.parametrize(
@@ -398,6 +402,9 @@ async def test_receiver_ignores_other_nec_addresses(
 
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])
@@ -416,6 +423,9 @@ async def test_receiver_ignores_non_nec_signals(
 
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])
@@ -477,6 +487,7 @@ async def test_receiver_on_like_codes_turn_light_on(
     assert state.state == STATE_ON
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_ignores_unknown_osram_command(
@@ -497,3 +508,6 @@ async def test_receiver_ignores_unknown_osram_command(
     state = hass.states.get("light.osram_light")
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"

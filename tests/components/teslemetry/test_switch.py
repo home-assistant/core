@@ -1,5 +1,6 @@
 """Test the Teslemetry switch platform."""
 
+from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -12,21 +13,22 @@ from teslemetry_stream import Signal
 
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    SwitchService,
 )
 from homeassistant.components.teslemetry.const import (
     DOMAIN,
     LABS_CHARGE_ON_SOLAR_FEATURE,
 )
 from homeassistant.components.teslemetry.coordinator import VEHICLE_INTERVAL
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -39,7 +41,7 @@ from . import (
     reload_platform,
     setup_platform,
 )
-from .const import COMMAND_ERRORS, COMMAND_OK, VEHICLE_DATA_ALT, VIN
+from .const import COMMAND_ERRORS, COMMAND_OK, METADATA, VEHICLE_DATA_ALT, VIN
 
 
 async def _async_enable_charge_on_solar_preview_feature(hass: HomeAssistant) -> None:
@@ -72,6 +74,41 @@ async def test_switch_alt(
     mock_vehicle_data.return_value = VEHICLE_DATA_ALT
     entry = await setup_platform(hass, [Platform.SWITCH])
     assert_entities_alt(hass, entry.entry_id, entity_registry, snapshot)
+
+
+@pytest.mark.parametrize(
+    ("config", "created"),
+    [
+        pytest.param({"car_type": "models"}, False, id="models"),
+        pytest.param({"car_type": "models2"}, False, id="models2"),
+        pytest.param({"car_type": "modelx"}, False, id="modelx"),
+        pytest.param({"car_type": "model3"}, True, id="model3"),
+        pytest.param({"car_type": "tamarind"}, True, id="tamarind"),
+        pytest.param({}, True, id="missing"),
+    ],
+)
+async def test_auto_steering_wheel_heat_car_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_metadata: AsyncMock,
+    config: dict[str, str],
+    created: bool,
+) -> None:
+    """Older Model S and X reject the auto steering wheel heat command."""
+    metadata = deepcopy(METADATA)
+    metadata["vehicles"][VIN]["config"] = config
+    mock_metadata.return_value = metadata
+
+    await setup_platform(hass, [Platform.SWITCH])
+
+    assert (
+        entity_registry.async_get_entity_id(
+            SWITCH_DOMAIN,
+            "teslemetry",
+            f"{VIN}-climate_state_auto_steering_wheel_heat",
+        )
+        is not None
+    ) is created
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -130,8 +167,8 @@ async def test_switch_services(
     ) as call:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -144,8 +181,8 @@ async def test_switch_services(
     ) as call:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         state = hass.states.get(entity_id)
@@ -169,8 +206,8 @@ async def test_switch_command_errors(hass: HomeAssistant, response: dict) -> Non
     ):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.test_charge"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.test_charge"},
             blocking=True,
         )
 
@@ -272,8 +309,8 @@ async def test_switch_command_exception(
     ):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.energy_site_storm_watch"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.energy_site_storm_watch"},
             blocking=True,
         )
 
@@ -402,8 +439,8 @@ async def test_charge_on_solar_switch_services_polling(
     ) as command:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.test_charge_on_solar"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.test_charge_on_solar"},
             blocking=True,
         )
         command.assert_called_once_with(
@@ -438,8 +475,8 @@ async def test_charge_on_solar_switch_services_old_firmware(
     ) as command:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.test_charge_on_solar"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.test_charge_on_solar"},
             blocking=True,
         )
         command.assert_called_once_with(
@@ -470,8 +507,11 @@ async def test_charge_on_solar_switch_uses_lower_limit_number(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_charge_on_solar_lower_limit", ATTR_VALUE: 40},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_charge_on_solar_lower_limit",
+            NumberServiceArgument.VALUE: 40,
+        },
         blocking=True,
     )
 
@@ -481,8 +521,8 @@ async def test_charge_on_solar_switch_uses_lower_limit_number(
     ) as command:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.test_charge_on_solar"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.test_charge_on_solar"},
             blocking=True,
         )
         command.assert_called_once_with(
@@ -515,8 +555,8 @@ async def test_charge_on_solar_switch_turn_on_uses_restored_charge_limit(
         ) as command:
             await hass.services.async_call(
                 SWITCH_DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: "switch.test_charge_on_solar"},
+                SwitchService.TURN_ON,
+                {TargetKey.ENTITY_ID: "switch.test_charge_on_solar"},
                 blocking=True,
             )
             command.assert_called_once_with(
@@ -541,10 +581,10 @@ async def test_charge_on_solar_switch_uses_limit_when_number_disabled(
 
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.test_charge_on_solar_lower_limit",
-                ATTR_VALUE: 35,
+                TargetKey.ENTITY_ID: "number.test_charge_on_solar_lower_limit",
+                NumberServiceArgument.VALUE: 35,
             },
             blocking=True,
         )
@@ -565,8 +605,8 @@ async def test_charge_on_solar_switch_uses_limit_when_number_disabled(
     ) as command:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.test_charge_on_solar"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.test_charge_on_solar"},
             blocking=True,
         )
         command.assert_called_once_with(
@@ -615,8 +655,8 @@ async def test_charge_on_solar_switch_uses_stored_limit_when_number_disabled(
     ) as command:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.test_charge_on_solar"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.test_charge_on_solar"},
             blocking=True,
         )
         command.assert_called_once_with(
@@ -644,8 +684,8 @@ async def test_charge_on_solar_switch_turn_on_omits_unknown_charge_limit(
         ) as command:
             await hass.services.async_call(
                 SWITCH_DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: "switch.test_charge_on_solar"},
+                SwitchService.TURN_ON,
+                {TargetKey.ENTITY_ID: "switch.test_charge_on_solar"},
                 blocking=True,
             )
             command.assert_called_once_with(

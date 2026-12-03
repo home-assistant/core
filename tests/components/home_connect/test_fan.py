@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock
 
 from aiohomeconnect.model import (
+    ApplianceType,
     ArrayOfEvents,
     Event,
     EventKey,
@@ -28,21 +29,20 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
+    FanEntityCapabilityAttribute,
     FanEntityFeature,
+    FanEntityStateAttribute,
+    FanService,
+    FanServiceArgument,
 )
 from homeassistant.components.home_connect.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -81,7 +81,7 @@ def get_available_program_fixture(
     )
 
 
-@pytest.mark.parametrize("appliance", ["AirConditioner"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
 async def test_paired_depaired_devices_flow(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -139,7 +139,7 @@ async def test_paired_depaired_devices_flow(
         assert entity_registry.async_get(entity_entry.entity_id)
 
 
-@pytest.mark.parametrize("appliance", ["AirConditioner"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
 async def test_connected_devices(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -207,7 +207,7 @@ async def test_connected_devices(
     )
 
 
-@pytest.mark.parametrize("appliance", ["AirConditioner"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
 async def test_fan_entity_availability(
     hass: HomeAssistant,
     client: MagicMock,
@@ -258,7 +258,7 @@ async def test_fan_entity_availability(
         assert state.state != STATE_UNAVAILABLE
 
 
-@pytest.mark.parametrize("appliance", ["AirConditioner"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
 @pytest.mark.parametrize(
     (
         "set_active_program_options_side_effect",
@@ -308,10 +308,10 @@ async def test_speed_percentage_functionality(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PERCENTAGE,
+        FanService.SET_PERCENTAGE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_PERCENTAGE: 50,
+            TargetKey.ENTITY_ID: entity_id,
+            FanServiceArgument.PERCENTAGE: 50,
         },
         blocking=True,
     )
@@ -324,7 +324,7 @@ async def test_speed_percentage_functionality(
     )
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_PERCENTAGE] == 50
+    assert entity_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 async def test_set_speed_raises_home_assistant_error_on_api_errors(
@@ -341,16 +341,16 @@ async def test_set_speed_raises_home_assistant_error_on_api_errors(
     with pytest.raises(HomeAssistantError, match="Test error"):
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_PERCENTAGE,
+            FanService.SET_PERCENTAGE,
             {
-                ATTR_ENTITY_ID: "fan.air_conditioner",
-                ATTR_PERCENTAGE: 50,
+                TargetKey.ENTITY_ID: "fan.air_conditioner",
+                FanServiceArgument.PERCENTAGE: 50,
             },
             blocking=True,
         )
 
 
-@pytest.mark.parametrize("appliance", ["AirConditioner"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
 @pytest.mark.parametrize(
     (
         "set_active_program_options_side_effect",
@@ -445,15 +445,21 @@ async def test_preset_mode_functionality(
     assert config_entry.state is ConfigEntryState.LOADED
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_PRESET_MODES] == expected_fan_modes
-    assert entity_state.attributes[ATTR_PRESET_MODE] != expected_fan_modes[0]
+    assert (
+        entity_state.attributes[FanEntityCapabilityAttribute.PRESET_MODES]
+        == expected_fan_modes
+    )
+    assert (
+        entity_state.attributes[FanEntityStateAttribute.PRESET_MODE]
+        != expected_fan_modes[0]
+    )
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
+        FanService.SET_PRESET_MODE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_PRESET_MODE: expected_fan_modes[0],
+            TargetKey.ENTITY_ID: entity_id,
+            FanServiceArgument.PRESET_MODE: expected_fan_modes[0],
         },
         blocking=True,
     )
@@ -471,7 +477,10 @@ async def test_preset_mode_functionality(
     )
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_PRESET_MODE] == expected_fan_modes[0]
+    assert (
+        entity_state.attributes[FanEntityStateAttribute.PRESET_MODE]
+        == expected_fan_modes[0]
+    )
 
 
 async def test_set_preset_mode_raises_home_assistant_error_on_api_errors(
@@ -488,16 +497,16 @@ async def test_set_preset_mode_raises_home_assistant_error_on_api_errors(
     with pytest.raises(HomeAssistantError, match="Test error"):
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
+            FanService.SET_PRESET_MODE,
             {
-                ATTR_ENTITY_ID: "fan.air_conditioner",
-                ATTR_PRESET_MODE: "auto",
+                TargetKey.ENTITY_ID: "fan.air_conditioner",
+                FanServiceArgument.PRESET_MODE: "auto",
             },
             blocking=True,
         )
 
 
-@pytest.mark.parametrize("appliance", ["AirConditioner"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
 @pytest.mark.parametrize(
     ("option_key", "expected_fan_feature"),
     [
@@ -612,7 +621,7 @@ async def test_supported_features(
     assert state.attributes[ATTR_SUPPORTED_FEATURES] & expected_fan_feature
 
 
-@pytest.mark.parametrize("appliance", ["AirConditioner"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
 async def test_added_entity_automatically(
     hass: HomeAssistant,
     client: MagicMock,
