@@ -272,11 +272,13 @@ async def test_if_fires_on_event_legacy(
     ("platform", "camera_type", "event_type", "sub_type"),
     [
         ("climate", "Smart Valve", trigger, subtype)
-        for trigger, subtype in SUBTYPES.items()
+        for trigger, subtypes in SUBTYPES.items()
+        for subtype in subtypes
     ]
     + [
         ("climate", "Smart Thermostat", trigger, subtype)
-        for trigger, subtype in SUBTYPES.items()
+        for trigger, subtypes in SUBTYPES.items()
+        for subtype in subtypes
     ],
 )
 async def test_if_fires_on_event_with_subtype(
