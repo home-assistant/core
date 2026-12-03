@@ -14,6 +14,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    PRESET_SLEEP,
     ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     ClimateService,
@@ -637,3 +638,27 @@ async def test_heating_circuit_devices(
     )
     children = dr.async_entries_for_parent_device(device_registry, device.id)
     assert sorted(child.name for child in children) == circuits
+
+
+async def test_set_preset_mode_schedule_program(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A preset for a schedule program raises instead of doing nothing."""
+    mock_vicare = await _setup_climate(
+        hass, mock_config_entry, Fixture({"type:boiler"}, "vicare/Vitodens300W.json")
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.model0_heating_circuit_0_heating",
+                ClimateServiceArgument.PRESET_MODE: PRESET_SLEEP,
+            },
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "program_not_selectable"
+    mock_vicare.devices[0].service.setProperty.assert_not_called()
