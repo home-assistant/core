@@ -408,18 +408,8 @@ class SonosSpeaker:
         if not subscriptions:
             return
 
-        _LOGGER.debug("Creating subscriptions for %s", self.zone_name)
-        results = await asyncio.gather(*subscriptions, return_exceptions=True)
-        for result in results:
-            self.log_subscription_result(
-                result, "Creating subscription", logging.WARNING
-            )
-
-        if any(isinstance(result, Exception) for result in results):
-            raise SonosSubscriptionsFailed
-
-        # Create a polling task in case subscriptions fail
-        # or callback events do not arrive
+        # Arm the fallback poll before subscribing so events that arrive
+        # while other subscriptions are pending can cancel it
         if not self._poll_timer:
             self._poll_timer = async_track_time_interval(
                 self.hass,
@@ -430,6 +420,16 @@ class SonosSpeaker:
                 ),
                 SCAN_INTERVAL,
             )
+
+        _LOGGER.debug("Creating subscriptions for %s", self.zone_name)
+        results = await asyncio.gather(*subscriptions, return_exceptions=True)
+        for result in results:
+            self.log_subscription_result(
+                result, "Creating subscription", logging.WARNING
+            )
+
+        if any(isinstance(result, Exception) for result in results):
+            raise SonosSubscriptionsFailed
 
     async def _subscribe(
         self, target: SubscriptionBase, sub_callback: Callable

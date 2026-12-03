@@ -212,3 +212,36 @@ async def test_repair_issue_deleted_when_device_disabled(
     )
     await hass.async_block_till_done(wait_background_tasks=True)
     assert not issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+async def test_event_during_subscribe_prevents_fallback(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    soco: SoCo,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an event arriving while subscriptions are pending stops fallback polling."""
+    rendering_subscription: SonosMockSubscribe = (
+        soco.renderingControl.subscribe.return_value
+    )
+    av_transport_subscription = soco.avTransport.subscribe.return_value
+
+    async def subscribe_after_event(*args: Any, **kwargs: Any) -> SonosMockSubscribe:
+        sub_callback = await rendering_subscription.wait_for_callback_to_be_set()
+        sub_callback(
+            SonosMockEvent(soco, soco.renderingControl, {"volume": {"Master": "30"}})
+        )
+        return av_transport_subscription
+
+    soco.avTransport.subscribe.side_effect = subscribe_after_event
+
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    speaker = config_entry.runtime_data.discovered[soco.uid]
+    assert not speaker.subscriptions_failed
+    assert not issue_registry.async_get_issue(DOMAIN, f"{SUB_FAIL_ISSUE_ID}_{soco.uid}")
