@@ -18,6 +18,7 @@ from homeassistant.components.rflink import (
     RflinkCommand,
 )
 from homeassistant.components.rflink.services import RflinkService
+from homeassistant.components.switch import SwitchService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_HOST,
@@ -25,6 +26,7 @@ from homeassistant.const import (
     EVENT_LOGGING_CHANGED,
     SERVICE_STOP_COVER,
     SERVICE_TURN_OFF,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -137,7 +139,7 @@ async def test_send_no_wait(
     _, _, protocol, _ = await mock_rflink(hass, config, domain, monkeypatch)
 
     await hass.services.async_call(
-        domain, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: "switch.test"}
+        domain, SwitchService.TURN_OFF, {TargetKey.ENTITY_ID: "switch.test"}
     )
     await hass.async_block_till_done()
     assert protocol.send_command.call_args_list[0][0][0] == "protocol_0_0"
@@ -364,7 +366,7 @@ async def test_error_when_not_connected(
     disconnect_callback(None)
 
     success = await hass.services.async_call(
-        domain, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: "switch.test"}
+        domain, SwitchService.TURN_OFF, {TargetKey.ENTITY_ID: "switch.test"}
     )
     assert not success, "changing state should not succeed when disconnected"
 
