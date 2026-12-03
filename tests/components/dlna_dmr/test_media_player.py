@@ -695,6 +695,9 @@ async def test_play_media_stopped(
     # play_media performs a few calls to the device for setup and play
     dmr_device_mock.can_stop = True
     dmr_device_mock.transport_state = TransportState.STOPPED
+    dmr_device_mock.async_stop.side_effect = UpnpActionResponseError(
+        status=500, error_code=501, error_desc="Action Failed"
+    )
     await hass.services.async_call(
         mp.DOMAIN,
         mp.SERVICE_PLAY_MEDIA,
@@ -715,7 +718,7 @@ async def test_play_media_stopped(
         override_upnp_class="object.item.audioItem.musicTrack",
         meta_data={},
     )
-    dmr_device_mock.async_stop.assert_awaited_once_with()
+    dmr_device_mock.async_stop.assert_not_awaited()
     dmr_device_mock.async_set_transport_uri.assert_awaited_once_with(
         "http://198.51.100.20:8200/MediaItems/17621.mp3", "Home Assistant", ANY
     )
@@ -757,6 +760,133 @@ async def test_play_media_playing(
     dmr_device_mock.async_play.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "transport_state",
+    [
+        pytest.param(TransportState.NO_MEDIA_PRESENT, id="no_media_present"),
+        pytest.param(None, id="none"),
+    ],
+)
+async def test_play_media_no_stop(
+    hass: HomeAssistant,
+    dmr_device_mock: Mock,
+    mock_entity_id: str,
+    transport_state: TransportState | None,
+) -> None:
+    """Test play_media does not stop when no media is present or state is unknown."""
+    dmr_device_mock.can_stop = True
+    dmr_device_mock.transport_state = transport_state
+    dmr_device_mock.async_stop.side_effect = UpnpActionResponseError(
+        status=500, error_code=501, error_desc="Action Failed"
+    )
+    await hass.services.async_call(
+        mp.DOMAIN,
+        mp.SERVICE_PLAY_MEDIA,
+        {
+            ATTR_ENTITY_ID: mock_entity_id,
+            mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.IMAGE,
+            mp.ATTR_MEDIA_CONTENT_ID: (
+                "http://198.51.100.20:8200/MediaItems/17621.jpg"
+            ),
+            mp.ATTR_MEDIA_ENQUEUE: False,
+        },
+        blocking=True,
+    )
+
+    dmr_device_mock.construct_play_media_metadata.assert_awaited_once_with(
+        media_url="http://198.51.100.20:8200/MediaItems/17621.jpg",
+        media_title="Home Assistant",
+        override_upnp_class="object.item.imageItem",
+        meta_data={},
+    )
+    dmr_device_mock.async_stop.assert_not_awaited()
+    dmr_device_mock.async_set_transport_uri.assert_awaited_once_with(
+        "http://198.51.100.20:8200/MediaItems/17621.jpg", "Home Assistant", ANY
+    )
+    dmr_device_mock.async_wait_for_can_play.assert_awaited_once_with()
+    dmr_device_mock.async_play.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize(
+    "transport_state",
+    [
+        pytest.param(TransportState.PLAYING, id="playing"),
+        pytest.param(TransportState.TRANSITIONING, id="transitioning"),
+        pytest.param(TransportState.PAUSED_PLAYBACK, id="paused_playback"),
+        pytest.param(TransportState.PAUSED_RECORDING, id="paused_recording"),
+    ],
+)
+async def test_play_media_active_stops(
+    hass: HomeAssistant,
+    dmr_device_mock: Mock,
+    mock_entity_id: str,
+    transport_state: TransportState,
+) -> None:
+    """Test play_media stops active playback when the device can stop."""
+    dmr_device_mock.can_stop = True
+    dmr_device_mock.transport_state = transport_state
+
+    async def _stop_side_effect() -> None:
+        dmr_device_mock.transport_state = TransportState.STOPPED
+
+    dmr_device_mock.async_stop.side_effect = _stop_side_effect
+
+    await hass.services.async_call(
+        mp.DOMAIN,
+        mp.SERVICE_PLAY_MEDIA,
+        {
+            ATTR_ENTITY_ID: mock_entity_id,
+            mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            mp.ATTR_MEDIA_CONTENT_ID: (
+                "http://198.51.100.20:8200/MediaItems/17621.mp3"
+            ),
+            mp.ATTR_MEDIA_ENQUEUE: False,
+        },
+        blocking=True,
+    )
+
+    dmr_device_mock.async_stop.assert_awaited_once_with()
+    dmr_device_mock.async_set_transport_uri.assert_awaited_once_with(
+        "http://198.51.100.20:8200/MediaItems/17621.mp3", "Home Assistant", ANY
+    )
+    dmr_device_mock.async_wait_for_can_play.assert_awaited_once_with()
+    dmr_device_mock.async_play.assert_awaited_once_with()
+
+
+async def test_play_media_stop_error(
+    hass: HomeAssistant, dmr_device_mock: Mock, mock_entity_id: str
+) -> None:
+    """Test play_media propagates UPnP errors when stop fails in an active state."""
+    dmr_device_mock.can_stop = True
+    dmr_device_mock.transport_state = TransportState.PLAYING
+    dmr_device_mock.async_stop.side_effect = UpnpActionResponseError(
+        status=500, error_code=501, error_desc="Action Failed"
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="Error when calling device service for action async_media_stop: .*Action Failed",
+    ):
+        await hass.services.async_call(
+            mp.DOMAIN,
+            mp.SERVICE_PLAY_MEDIA,
+            {
+                ATTR_ENTITY_ID: mock_entity_id,
+                mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                mp.ATTR_MEDIA_CONTENT_ID: (
+                    "http://198.51.100.20:8200/MediaItems/17621.mp3"
+                ),
+                mp.ATTR_MEDIA_ENQUEUE: False,
+            },
+            blocking=True,
+        )
+
+    dmr_device_mock.async_stop.assert_awaited_once_with()
+    dmr_device_mock.async_set_transport_uri.assert_not_awaited()
+    dmr_device_mock.async_wait_for_can_play.assert_not_awaited()
+    dmr_device_mock.async_play.assert_not_awaited()
+
+
 async def test_play_media_no_autoplay(
     hass: HomeAssistant, dmr_device_mock: Mock, mock_entity_id: str
 ) -> None:
@@ -785,7 +915,7 @@ async def test_play_media_no_autoplay(
         override_upnp_class="object.item.audioItem.musicTrack",
         meta_data={},
     )
-    dmr_device_mock.async_stop.assert_awaited_once_with()
+    dmr_device_mock.async_stop.assert_not_awaited()
     dmr_device_mock.async_set_transport_uri.assert_awaited_once_with(
         "http://198.51.100.20:8200/MediaItems/17621.mp3", "Home Assistant", ANY
     )
