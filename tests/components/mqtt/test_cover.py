@@ -42,10 +42,9 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 
 from homeassistant.components import cover
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
+    CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.mqtt.const import CONF_STATE_TOPIC, DOMAIN
@@ -65,20 +64,18 @@ from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
     CONF_VALUE_TEMPLATE,
-    SERVICE_CLOSE_COVER,
     SERVICE_CLOSE_COVER_TILT,
     SERVICE_OPEN_COVER,
     SERVICE_OPEN_COVER_TILT,
     SERVICE_RELOAD,
     SERVICE_SET_COVER_POSITION,
     SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
     SERVICE_STOP_COVER_TILT,
-    SERVICE_TOGGLE,
     SERVICE_TOGGLE_COVER_TILT,
     STATE_CLOSED,
     STATE_OPEN,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -222,14 +219,14 @@ async def test_open_closed_state_from_position_optimistic(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_POSITION: position},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: position},
         blocking=True,
     )
 
     state = hass.states.get("cover.test")
     assert state.state == assert_state
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == position
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == position
 
 
 @pytest.mark.parametrize(
@@ -283,14 +280,14 @@ async def test_open_closed_state_from_position_optimistic_alt_positions(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_POSITION: position},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: position},
         blocking=True,
     )
 
     state = hass.states.get("cover.test")
     assert state.state == assert_state
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == position
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == position
 
 
 @pytest.mark.parametrize(
@@ -333,13 +330,19 @@ async def test_tilt_open_closed_toggle_optimistic(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_TILT_POSITION: tilt_position},
+        {
+            ATTR_ENTITY_ID: "cover.test",
+            CoverServiceArgument.TILT_POSITION: tilt_position,
+        },
         blocking=True,
     )
 
     state = hass.states.get("cover.test")
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(ATTR_CURRENT_TILT_POSITION) == tilt_position
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
+        == tilt_position
+    )
 
     # toggle cover tilt
     await hass.services.async_call(
@@ -351,7 +354,10 @@ async def test_tilt_open_closed_toggle_optimistic(
 
     state = hass.states.get("cover.test")
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(ATTR_CURRENT_TILT_POSITION) == tilt_toggled_position
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
+        == tilt_toggled_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -398,13 +404,19 @@ async def test_tilt_open_closed_toggle_optimistic_alt_positions(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_TILT_POSITION: tilt_position},
+        {
+            ATTR_ENTITY_ID: "cover.test",
+            CoverServiceArgument.TILT_POSITION: tilt_position,
+        },
         blocking=True,
     )
 
     state = hass.states.get("cover.test")
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(ATTR_CURRENT_TILT_POSITION) == tilt_position
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
+        == tilt_position
+    )
 
     # toggle cover tilt
     await hass.services.async_call(
@@ -416,7 +428,10 @@ async def test_tilt_open_closed_toggle_optimistic_alt_positions(
 
     state = hass.states.get("cover.test")
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(ATTR_CURRENT_TILT_POSITION) == tilt_toggled_position
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
+        == tilt_toggled_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -623,14 +638,14 @@ async def test_position_via_template_and_entity_id(
     async_fire_mqtt_message(hass, "get-position-topic", "10")
 
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 10
 
     async_fire_mqtt_message(hass, "get-position-topic", "10")
 
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 20
 
@@ -739,7 +754,10 @@ async def test_optimistic_state_change(
     assert state.attributes.get(ATTR_ASSUMED_STATE)
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -750,7 +768,10 @@ async def test_optimistic_state_change(
     assert state.state == CoverState.OPEN
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -761,7 +782,10 @@ async def test_optimistic_state_change(
     assert state.state == CoverState.CLOSED
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_TOGGLE, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.TOGGLE,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -772,7 +796,10 @@ async def test_optimistic_state_change(
     assert state.state == CoverState.OPEN
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_TOGGLE, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.TOGGLE,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -807,10 +834,13 @@ async def test_optimistic_state_change_with_position(
     state = hass.states.get("cover.test")
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get(ATTR_ASSUMED_STATE)
-    assert state.attributes.get(ATTR_CURRENT_POSITION) is None
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) is None
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -819,10 +849,13 @@ async def test_optimistic_state_change_with_position(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("cover.test")
     assert state.state == CoverState.OPEN
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 100
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 100
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -831,10 +864,13 @@ async def test_optimistic_state_change_with_position(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("cover.test")
     assert state.state == CoverState.CLOSED
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 0
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 0
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_TOGGLE, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.TOGGLE,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -843,10 +879,13 @@ async def test_optimistic_state_change_with_position(
     mqtt_mock.async_publish.reset_mock()
     state = hass.states.get("cover.test")
     assert state.state == CoverState.OPEN
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 100
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 100
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_TOGGLE, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.TOGGLE,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -854,7 +893,7 @@ async def test_optimistic_state_change_with_position(
     )
     state = hass.states.get("cover.test")
     assert state.state == CoverState.CLOSED
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 0
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 0
 
 
 @pytest.mark.parametrize(
@@ -882,7 +921,10 @@ async def test_send_open_cover_command(
     assert state.state == STATE_UNKNOWN
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_OPEN_COVER, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -917,7 +959,10 @@ async def test_send_close_cover_command(
     assert state.state == STATE_UNKNOWN
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_CLOSE_COVER, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -952,7 +997,10 @@ async def test_send_stop_cover_command(
     assert state.state == STATE_UNKNOWN
 
     await hass.services.async_call(
-        cover.DOMAIN, SERVICE_STOP_COVER, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN,
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: "cover.test"},
+        blocking=True,
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1045,31 +1093,31 @@ async def test_current_cover_position(
     await mqtt_mock_entry()
 
     state_attributes_dict = hass.states.get("cover.test").attributes
-    assert ATTR_CURRENT_POSITION not in state_attributes_dict
-    assert ATTR_CURRENT_TILT_POSITION not in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state_attributes_dict
     assert 4 & hass.states.get("cover.test").attributes["supported_features"] != 4
 
     async_fire_mqtt_message(hass, "get-position-topic", "0")
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 0
 
     async_fire_mqtt_message(hass, "get-position-topic", "50")
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 50
 
     async_fire_mqtt_message(hass, "get-position-topic", "non-numeric")
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 50
 
     async_fire_mqtt_message(hass, "get-position-topic", "101")
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 100
 
@@ -1100,41 +1148,41 @@ async def test_current_cover_position_inverted(
     await mqtt_mock_entry()
 
     state_attributes_dict = hass.states.get("cover.test").attributes
-    assert ATTR_CURRENT_POSITION not in state_attributes_dict
-    assert ATTR_CURRENT_TILT_POSITION not in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state_attributes_dict
     assert 4 & hass.states.get("cover.test").attributes["supported_features"] != 4
 
     async_fire_mqtt_message(hass, "get-position-topic", "100")
     current_percentage_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_percentage_cover_position == 0
     assert hass.states.get("cover.test").state == CoverState.CLOSED
 
     async_fire_mqtt_message(hass, "get-position-topic", "0")
     current_percentage_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_percentage_cover_position == 100
     assert hass.states.get("cover.test").state == CoverState.OPEN
 
     async_fire_mqtt_message(hass, "get-position-topic", "50")
     current_percentage_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_percentage_cover_position == 50
     assert hass.states.get("cover.test").state == CoverState.OPEN
 
     async_fire_mqtt_message(hass, "get-position-topic", "non-numeric")
     current_percentage_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_percentage_cover_position == 50
     assert hass.states.get("cover.test").state == CoverState.OPEN
 
     async_fire_mqtt_message(hass, "get-position-topic", "101")
     current_percentage_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_percentage_cover_position == 0
     assert hass.states.get("cover.test").state == CoverState.CLOSED
@@ -1192,16 +1240,16 @@ async def test_position_update(
     await mqtt_mock_entry()
 
     state_attributes_dict = hass.states.get("cover.test").attributes
-    assert ATTR_CURRENT_POSITION not in state_attributes_dict
-    assert ATTR_CURRENT_TILT_POSITION not in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state_attributes_dict
     assert 4 & hass.states.get("cover.test").attributes["supported_features"] == 4
 
     async_fire_mqtt_message(hass, "get-position-topic", "22")
     state_attributes_dict = hass.states.get("cover.test").attributes
-    assert ATTR_CURRENT_POSITION in state_attributes_dict
-    assert ATTR_CURRENT_TILT_POSITION not in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_POSITION in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state_attributes_dict
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 22
 
@@ -1263,7 +1311,7 @@ async def test_set_position_templated(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_POSITION: pos_call},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: pos_call},
         blocking=True,
     )
 
@@ -1311,7 +1359,7 @@ async def test_set_position_templated_and_attributes(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_POSITION: 100},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 100},
         blocking=True,
     )
 
@@ -1352,7 +1400,7 @@ async def test_set_tilt_templated(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_TILT_POSITION: 41},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 41},
         blocking=True,
     )
 
@@ -1397,7 +1445,7 @@ async def test_set_tilt_templated_and_attributes(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_TILT_POSITION: 45},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 45},
         blocking=True,
     )
 
@@ -1482,7 +1530,7 @@ async def test_set_position_untemplated(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_POSITION: 62},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 62},
         blocking=True,
     )
 
@@ -1520,7 +1568,7 @@ async def test_set_position_untemplated_custom_percentage_range(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_POSITION: 38},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 38},
         blocking=True,
     )
 
@@ -1690,7 +1738,7 @@ async def test_tilt_defaults(
 
     state_attributes_dict = hass.states.get("cover.test").attributes
     # Tilt position is not yet known
-    assert ATTR_CURRENT_TILT_POSITION not in state_attributes_dict
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state_attributes_dict
 
 
 @pytest.mark.parametrize(
@@ -1747,7 +1795,7 @@ async def test_tilt_via_invocation_defaults(
     async_fire_mqtt_message(hass, "tilt-status-topic", "0")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 0
 
@@ -1767,7 +1815,7 @@ async def test_tilt_via_invocation_defaults(
     async_fire_mqtt_message(hass, "tilt-status-topic", "100")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 100
 
@@ -1839,7 +1887,7 @@ async def test_tilt_given_value(
     async_fire_mqtt_message(hass, "tilt-status-topic", "25")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 25
 
@@ -1859,7 +1907,7 @@ async def test_tilt_given_value(
     async_fire_mqtt_message(hass, "tilt-status-topic", "80")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 80
 
@@ -1912,7 +1960,7 @@ async def test_tilt_given_value_optimistic(
     )
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 80
 
@@ -1924,12 +1972,12 @@ async def test_tilt_given_value_optimistic(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_TILT_POSITION: 50},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
         blocking=True,
     )
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -1946,7 +1994,7 @@ async def test_tilt_given_value_optimistic(
     )
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 25
 
@@ -1994,7 +2042,7 @@ async def test_tilt_given_value_altered_range(
     )
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -2011,7 +2059,7 @@ async def test_tilt_given_value_altered_range(
     )
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 0
 
@@ -2028,7 +2076,7 @@ async def test_tilt_given_value_altered_range(
     )
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -2066,14 +2114,14 @@ async def test_tilt_via_topic(
     async_fire_mqtt_message(hass, "tilt-status-topic", "0")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 0
 
     async_fire_mqtt_message(hass, "tilt-status-topic", "50")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -2110,14 +2158,14 @@ async def test_tilt_via_topic_template(
     async_fire_mqtt_message(hass, "tilt-status-topic", "99")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 0
 
     async_fire_mqtt_message(hass, "tilt-status-topic", "5000")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -2156,14 +2204,14 @@ async def test_tilt_via_topic_template_json_value(
     async_fire_mqtt_message(hass, "tilt-status-topic", '{"Var1": 9, "Var2": 30}')
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 9
 
     async_fire_mqtt_message(hass, "tilt-status-topic", '{"Var1": 50, "Var2": 10}')
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -2206,21 +2254,21 @@ async def test_tilt_via_topic_altered_range(
     async_fire_mqtt_message(hass, "tilt-status-topic", "0")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 0
 
     async_fire_mqtt_message(hass, "tilt-status-topic", "50")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 100
 
     async_fire_mqtt_message(hass, "tilt-status-topic", "25")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -2328,21 +2376,21 @@ async def test_tilt_via_topic_altered_range_inverted(
     async_fire_mqtt_message(hass, "tilt-status-topic", "0")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 100
 
     async_fire_mqtt_message(hass, "tilt-status-topic", "50")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 0
 
     async_fire_mqtt_message(hass, "tilt-status-topic", "25")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -2381,21 +2429,21 @@ async def test_tilt_via_topic_template_altered_range(
     async_fire_mqtt_message(hass, "tilt-status-topic", "99")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 0
 
     async_fire_mqtt_message(hass, "tilt-status-topic", "5000")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 100
 
     async_fire_mqtt_message(hass, "tilt-status-topic", "2500")
 
     current_cover_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_tilt_position == 50
 
@@ -2429,7 +2477,7 @@ async def test_tilt_position(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_TILT_POSITION: 50},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
         blocking=True,
     )
 
@@ -2468,7 +2516,7 @@ async def test_tilt_position_templated(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_TILT_POSITION: 100},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 100},
         blocking=True,
     )
 
@@ -2510,7 +2558,7 @@ async def test_tilt_position_altered_range(
     await hass.services.async_call(
         cover.DOMAIN,
         SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", ATTR_TILT_POSITION: 50},
+        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
         blocking=True,
     )
 
@@ -2949,14 +2997,14 @@ async def test_position_via_position_topic_template(
     async_fire_mqtt_message(hass, "get-position-topic", "99")
 
     current_cover_position_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position_position == 0
 
     async_fire_mqtt_message(hass, "get-position-topic", "5000")
 
     current_cover_position_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position_position == 50
 
@@ -2989,14 +3037,14 @@ async def test_position_via_position_topic_template_json_value(
     async_fire_mqtt_message(hass, "get-position-topic", '{"Var1": 9, "Var2": 60}')
 
     current_cover_position_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position_position == 9
 
     async_fire_mqtt_message(hass, "get-position-topic", '{"Var1": 50, "Var2": 10}')
 
     current_cover_position_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position_position == 50
 
@@ -3039,14 +3087,14 @@ async def test_position_template_with_entity_id(
     async_fire_mqtt_message(hass, "get-position-topic", "10")
 
     current_cover_position_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position_position == 10
 
     async_fire_mqtt_message(hass, "get-position-topic", "10")
 
     current_cover_position_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position_position == 20
 
@@ -3077,7 +3125,7 @@ async def test_position_via_position_topic_template_return_json(
     async_fire_mqtt_message(hass, "get-position-topic", "55")
 
     current_cover_position_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position_position == 55
 
@@ -3146,19 +3194,19 @@ async def test_position_and_tilt_via_position_topic_template_return_json(
     async_fire_mqtt_message(hass, "get-position-topic", "0")
 
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     current_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_position == 0 and current_tilt_position == 0
 
     async_fire_mqtt_message(hass, "get-position-topic", "99")
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     current_tilt_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_TILT_POSITION
+        CoverEntityStateAttribute.CURRENT_TILT_POSITION
     ]
     assert current_cover_position == 99 and current_tilt_position == 49
 
@@ -3200,13 +3248,13 @@ async def test_position_via_position_topic_template_all_variables(
     async_fire_mqtt_message(hass, "get-position-topic", "0")
 
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 10
 
     async_fire_mqtt_message(hass, "get-position-topic", "55")
     current_cover_position = hass.states.get("cover.test").attributes[
-        ATTR_CURRENT_POSITION
+        CoverEntityStateAttribute.CURRENT_POSITION
     ]
     assert current_cover_position == 100
 
@@ -3470,14 +3518,14 @@ async def test_tilt_status_template_without_tilt_status_topic_topic(
         (
             SERVICE_SET_COVER_POSITION,
             "set_position_topic",
-            {ATTR_POSITION: "50"},
+            {CoverServiceArgument.POSITION: "50"},
             50,
             "set_position_template",
         ),
         (
             SERVICE_SET_COVER_TILT_POSITION,
             "tilt_command_topic",
-            {ATTR_TILT_POSITION: "45"},
+            {CoverServiceArgument.TILT_POSITION: "45"},
             45,
             "tilt_command_template",
         ),
