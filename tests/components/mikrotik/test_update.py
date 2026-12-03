@@ -105,7 +105,7 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
     hass: HomeAssistant, mock_api: MagicMock
 ) -> None:
     """Test a disconnected reboot command is not sent twice."""
-    await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
+    entry = await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
     mock_api.reset_mock()
     mock_api.side_effect = [[], ConnectionClosed()]
 
@@ -126,6 +126,23 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
     ]
     mock_api.close.assert_called_once()
     reconnect.assert_not_called()
+
+    routerboard_data = deepcopy(ROUTERBOARD_DATA[0])
+    routerboard_data["current-firmware"] = routerboard_data["upgrade-firmware"]
+    new_api = MagicMock(
+        side_effect=lambda cmd, **params: (
+            [routerboard_data] if cmd == "/system/routerboard/getall" else []
+        )
+    )
+    with patch("librouteros.connect", return_value=new_api) as reconnect:
+        await entry.runtime_data.async_refresh()
+
+    reconnect.assert_called_once()
+    assert call("/system/reboot") not in new_api.call_args_list
+    assert (state := hass.states.get(ROUTERBOARD_UPDATE_ENTITY_ID))
+    assert state.attributes["installed_version"] == routerboard_data["upgrade-firmware"]
+    assert state.attributes["latest_version"] == routerboard_data["upgrade-firmware"]
+    assert state.state == STATE_OFF
 
 
 async def test_firmware_update_install_with_backup(
