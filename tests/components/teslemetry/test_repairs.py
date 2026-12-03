@@ -1749,6 +1749,56 @@ async def test_energy_site_repair_issue_cleared_when_paired(
     assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is None
 
 
+def _products_without_site() -> dict[str, Any]:
+    """Return a copy of the products without the energy site."""
+    products = deepcopy(PRODUCTS)
+    products["response"] = [
+        product
+        for product in products["response"]
+        if product.get("energy_site_id") != SITE_ID
+    ]
+    return products
+
+
+@pytest.mark.parametrize(
+    ("paired", "products", "kept"),
+    [
+        pytest.param(False, PRODUCTS, True, id="still_unpaired"),
+        pytest.param(True, PRODUCTS, False, id="paired"),
+        pytest.param(False, _products_without_site(), False, id="site_removed"),
+    ],
+)
+async def test_energy_site_repair_issue_refreshed_on_setup(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    paired: bool,
+    products: dict[str, Any],
+    kept: bool,
+) -> None:
+    """Test setup keeps the repair only while its battery site is still unpaired."""
+    with patch(
+        "tesla_fleet_api.teslemetry.Teslemetry.metadata",
+        return_value=_metadata_with_paired(False),
+    ):
+        entry = await setup_platform(hass, [])
+        await _resume_battery_operation(hass, entry)
+    assert issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is not None
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.Teslemetry.metadata",
+            return_value=_metadata_with_paired(paired),
+        ),
+        patch("tesla_fleet_api.teslemetry.Teslemetry.products", return_value=products),
+    ):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert (
+        issue_registry.async_get_issue(DOMAIN, _energy_issue_id(entry)) is not None
+    ) is kept
+
+
 async def test_energy_site_repair_fix_flow(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,

@@ -89,6 +89,7 @@ from .const import (
     CONF_LEGACY_GATEWAY,
     CONF_VIN,
     DOMAIN,
+    ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_LOCAL_CONTROL_FAILED,
     ISSUE_STREAMING_ALLOWANCE,
@@ -365,19 +366,28 @@ def _setup_energy_site_repairs(
     metadata_coordinator: TeslemetryMetadataCoordinator,
     energysites: list[TeslemetryEnergyData],
 ) -> None:
-    """Clear the pairing repair issue of each site signed commands can now reach."""
+    """Clear pairing repair issues once signed commands can reach their site."""
 
     @callback
     def _handle_metadata_update() -> None:
-        """Delete pairing repair issues once metadata reports the site paired."""
-        for energysite in energysites:
-            if energysite.signed_commands_available(metadata_coordinator.data):
-                ir.async_delete_issue(
-                    hass,
-                    DOMAIN,
-                    energy_site_not_paired_issue_id(entry.entry_id, energysite.id),
-                )
+        """Keep the pairing repair only for battery sites that are still unpaired."""
+        with ir.async_refresh_issues(
+            hass,
+            DOMAIN,
+            issue_id_pattern=f"{ISSUE_ENERGY_SITE_NOT_PAIRED}_",
+            config_entry_id=entry.entry_id,
+        ):
+            for energysite in energysites:
+                if energysite.can_local_control and not (
+                    energysite.signed_commands_available(metadata_coordinator.data)
+                ):
+                    ir.async_keep_issue(
+                        hass,
+                        DOMAIN,
+                        energy_site_not_paired_issue_id(entry.entry_id, energysite.id),
+                    )
 
+    _handle_metadata_update()
     entry.async_on_unload(
         metadata_coordinator.async_add_listener(_handle_metadata_update)
     )
