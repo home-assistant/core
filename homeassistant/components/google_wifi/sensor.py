@@ -23,7 +23,6 @@ from homeassistant.const import (
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -51,16 +50,15 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
     """Describes GoogleWifi sensor entity."""
 
     value_fn: Callable[[GoogleWifiStatus], bool | datetime | float | str | None]
-    supported_fn: Callable[[GoogleWifiStatus], bool] = lambda _: True
 
 
-SENSOR_TYPES: dict[str, GoogleWifiSensorEntityDescription] = {
-    ATTR_CURRENT_VERSION: GoogleWifiSensorEntityDescription(
+SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
+    GoogleWifiSensorEntityDescription(
         key=ATTR_CURRENT_VERSION,
         icon="mdi:checkbox-marked-circle-outline",
         value_fn=lambda status: status.software.software_version,
     ),
-    ATTR_NEW_VERSION: GoogleWifiSensorEntityDescription(
+    GoogleWifiSensorEntityDescription(
         key=ATTR_NEW_VERSION,
         icon="mdi:update",
         value_fn=lambda status: (
@@ -70,33 +68,32 @@ SENSOR_TYPES: dict[str, GoogleWifiSensorEntityDescription] = {
         ),
     ),
     # deprecated: The uptime sensor is deprecated and will be removed in 2027.4.0. Use last_restart instead.
-    ATTR_UPTIME: GoogleWifiSensorEntityDescription(
+    GoogleWifiSensorEntityDescription(
         key=ATTR_UPTIME,
         native_unit_of_measurement=UnitOfTime.DAYS,
         icon="mdi:timelapse",
         value_fn=lambda status: round(status.system.uptime / (3600 * 24), 2),
     ),
-    ATTR_LAST_RESTART: GoogleWifiSensorEntityDescription(
+    GoogleWifiSensorEntityDescription(
         key=ATTR_LAST_RESTART,
         icon="mdi:restart",
         value_fn=lambda status: status.system.last_restart,
     ),
-    ATTR_LOCAL_IP: GoogleWifiSensorEntityDescription(
+    GoogleWifiSensorEntityDescription(
         key=ATTR_LOCAL_IP,
         icon="mdi:access-point-network",
         value_fn=lambda status: (
             str(status.wan.local_ip_address) if status.wan.online else None
         ),
-        supported_fn=lambda status: status.wan.ip_address,
     ),
-    ATTR_STATUS: GoogleWifiSensorEntityDescription(
+    GoogleWifiSensorEntityDescription(
         key=ATTR_STATUS,
         icon="mdi:google",
         value_fn=lambda status: "Online" if status.wan.online else "Offline",
     ),
-}
+)
 
-SENSOR_KEYS: list[str] = [desc.key for desc in SENSOR_TYPES.values()]
+SENSOR_KEYS: list[str] = [desc.key for desc in SENSOR_TYPES]
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
@@ -117,11 +114,11 @@ async def async_setup_entry(
     """Set up the Google Wifi sensors."""
     coordinator = entry.runtime_data
 
+    monitored_conditions = entry.data.get(CONF_MONITORED_CONDITIONS, SENSOR_KEYS)
     async_add_entities(
         GoogleWifiSensor(coordinator, description)
-        for key, description in SENSOR_TYPES.items()
-        if key in entry.data.get(CONF_MONITORED_CONDITIONS, SENSOR_KEYS)
-        and description.supported_fn(coordinator.data)
+        for description in SENSOR_TYPES
+        if description.key in monitored_conditions
     )
 
 
@@ -168,21 +165,11 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         """Initialize a Google Wifi sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        data = self.coordinator.data
-        if data is None:
-            raise RuntimeError("Coordinator data is None, cannot initialize sensor")
         self._attr_name = (
             f"{coordinator.config_entry.title} "
             f"{description.key.replace('_', ' ').title()}"
         )
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
-            name=self.coordinator.config_entry.title,
-            manufacturer="Google",
-            model_id=data.system.model_id,
-            sw_version=data.software.software_version,
-        )
 
     @property
     @override

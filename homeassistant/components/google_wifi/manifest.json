@@ -6,7 +6,7 @@
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/google_wifi",
-  "integration_type": "device",
+  "integration_type": "hub",
   "iot_class": "local_polling",
   "quality_scale": "legacy",
   "requirements": ["googlewifiapi==0.1.3"]

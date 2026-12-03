@@ -15,11 +15,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from homeassistant.components.google_wifi import const
 from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
-from homeassistant.helpers import (
-    device_registry as dr,
-    entity_registry as er,
-    issue_registry as ir,
-)
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -91,13 +87,12 @@ async def test_setup_default_monitored_conditions(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_success")
-async def test_config_entry_setup_links_entities_to_device(
+async def test_config_entry_setup(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test config-entry setup creates and links entities to the router device."""
+    """Test config-entry setup creates registry entities for the router."""
     mock_config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -106,19 +101,16 @@ async def test_config_entry_setup_links_entities_to_device(
     entity_entry = entity_registry.async_get("sensor.google_wifi_uptime")
     assert entity_entry is not None
     assert entity_entry.config_entry_id == mock_config_entry.entry_id
-    assert entity_entry.device_id is not None
-
-    device_entry = device_registry.async_get(entity_entry.device_id)
-    assert device_entry is not None
-    assert (const.DOMAIN, mock_config_entry.entry_id) in device_entry.identifiers
+    assert entity_entry.unique_id == f"{mock_config_entry.entry_id}_{const.ATTR_UPTIME}"
+    assert entity_entry.device_id is None
 
 
-async def test_config_entry_setup_creates_separate_devices_for_same_hardware_id(
+async def test_config_entries_keep_separate_unique_ids(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test units with a shared hardware ID retain separate device identities."""
+    """Test each config entry gets its own entity unique IDs."""
     second_host = "192.168.86.2"
     aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
     aioclient_mock.get(f"http://{second_host}/api/v1/status", json=DEFAULT_RESPONSE)
@@ -141,7 +133,8 @@ async def test_config_entry_setup_creates_separate_devices_for_same_hardware_id(
         for entry in entries
     ]
     assert entity_entries[0].unique_id != entity_entries[1].unique_id
-    assert entity_entries[0].device_id != entity_entries[1].device_id
+    assert entity_entries[0].device_id is None
+    assert entity_entries[1].device_id is None
 
 
 @pytest.mark.usefixtures("mock_success")
@@ -194,7 +187,7 @@ async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> Non
     ("device_response", "expected_status", "expected_local_ip"),
     [
         pytest.param(LEAF_RESPONSE, "Online", "192.168.86.21", id="mesh-point"),
-        pytest.param(SPEAKER_RESPONSE, "Offline", None, id="speaker"),
+        pytest.param(SPEAKER_RESPONSE, "Offline", STATE_UNKNOWN, id="speaker"),
     ],
     indirect=["device_response"],
 )
@@ -202,7 +195,7 @@ async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> Non
 async def test_sensor_states_for_limited_device_data(
     hass: HomeAssistant,
     expected_status: str,
-    expected_local_ip: str | None,
+    expected_local_ip: str,
 ) -> None:
     """Test sensor states with leaf and speaker responses."""
     await setup_sensor_platform(hass, name="Test Wifi")
@@ -211,10 +204,8 @@ async def test_sensor_states_for_limited_device_data(
     local_ip = hass.states.get("sensor.test_wifi_local_ip")
     assert status is not None
     assert status.state == expected_status
-    assert (local_ip is not None) is (expected_local_ip is not None)
-    if expected_local_ip:
-        assert local_ip is not None
-        assert local_ip.state == expected_local_ip
+    assert local_ip is not None
+    assert local_ip.state == expected_local_ip
 
 
 @pytest.mark.parametrize(
