@@ -10,24 +10,19 @@ from pydaikin.exceptions import DaikinException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, TIMEOUT_SEC
+from .const import CONF_TARGET_TEMPERATURE_STEP_STATUS, DOMAIN, TIMEOUT_SEC
 
 _LOGGER = logging.getLogger(__name__)
 
 type DaikinConfigEntry = ConfigEntry[DaikinCoordinator]
 
 
-def temperature_step_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, str]]:
-    """Return the store with the target temperature step of a config entry."""
-    return Store(hass, 1, f"{DOMAIN}.{entry_id}.temperature_step")
-
-
 class DaikinCoordinator(DataUpdateCoordinator[None]):
     """Class to manage fetching Daikin data."""
+
+    config_entry: DaikinConfigEntry
 
     def __init__(
         self, hass: HomeAssistant, entry: DaikinConfigEntry, device: Appliance
@@ -41,7 +36,6 @@ class DaikinCoordinator(DataUpdateCoordinator[None]):
             update_interval=timedelta(seconds=TIMEOUT_SEC),
         )
         self.device = device
-        self._step_store = temperature_step_store(hass, entry.entry_id)
         self._step_status: str | None = None
 
     @override
@@ -49,17 +43,11 @@ class DaikinCoordinator(DataUpdateCoordinator[None]):
         """Restore the target temperature step pydaikin learned before."""
         if not isinstance(self.device, DaikinBRP069):
             return
-        try:
-            if stored := await self._step_store.async_load():
-                self.device.target_temperature_step_status = stored["status"]
-        except (
-            HomeAssistantError,
-            KeyError,
-            NotImplementedError,
-            TypeError,
-            ValueError,
-        ) as err:
-            _LOGGER.warning("Ignoring stored target temperature step: %r", err)
+        if stored := self.config_entry.data.get(CONF_TARGET_TEMPERATURE_STEP_STATUS):
+            try:
+                self.device.target_temperature_step_status = stored
+            except ValueError:
+                _LOGGER.warning("Ignoring stored target temperature step: %r", stored)
         self._step_status = self.device.target_temperature_step_status
 
     @override
@@ -69,7 +57,13 @@ class DaikinCoordinator(DataUpdateCoordinator[None]):
             and self.device.target_temperature_step_status != self._step_status
         ):
             self._step_status = self.device.target_temperature_step_status
-            await self._step_store.async_save({"status": self._step_status})
+            self.hass.config_entries.async_update_entry(
+                self.config_entry,
+                data={
+                    **self.config_entry.data,
+                    CONF_TARGET_TEMPERATURE_STEP_STATUS: self._step_status,
+                },
+            )
         try:
             await self.device.update_status()
         except DaikinException as err:
