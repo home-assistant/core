@@ -1,6 +1,7 @@
 """Support for update entities."""
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, cast, override
 
 from homeassistant.components.update import (
@@ -144,6 +145,9 @@ class MikrotikUpdateEntity(MikrotikEntity, UpdateEntity):
             )
             if self.entity_description.key == ROUTERBOARD_UPDATE:
                 await self.hass.async_add_executor_job(
-                    self.coordinator.api.command,
-                    MIKROTIK_SERVICES[REBOOT],
+                    partial(
+                        self.coordinator.api.command,
+                        MIKROTIK_SERVICES[REBOOT],
+                        retry_on_disconnect=False,
+                    ),
                 )
