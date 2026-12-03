@@ -2157,20 +2157,29 @@ async def test_reconfigure_other_known_controller(
 
 @pytest.mark.usefixtures("mock_entry_setup")
 @pytest.mark.parametrize(
-    ("state", "host_name_calls", "reloaded"),
+    ("other_data", "state", "host_name_calls", "reloaded"),
     [
         pytest.param(
+            {CONF_HOST: "192.0.2.88"},
             ConfigEntryState.LOADED,
             [call("000000002", "izone2.example")],
             False,
             id="loaded",
         ),
-        pytest.param(ConfigEntryState.SETUP_RETRY, [], True, id="setup-retry"),
+        pytest.param(
+            {CONF_HOST: "192.0.2.88"},
+            ConfigEntryState.SETUP_RETRY,
+            [],
+            True,
+            id="setup-retry",
+        ),
+        pytest.param({}, ConfigEntryState.SETUP_RETRY, [], True, id="no-host"),
     ],
 )
 async def test_reconfigure_other_configured_new_host_updates_it(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    other_data: dict[str, str],
     state: ConfigEntryState,
     host_name_calls: list[_Call],
     reloaded: bool,
@@ -2181,7 +2190,7 @@ async def test_reconfigure_other_configured_new_host_updates_it(
         domain=DOMAIN,
         title="iZone 000000002",
         unique_id="000000002",
-        data={CONF_HOST: "192.0.2.88"},
+        data=other_data,
         version=2,
     )
     other.add_to_hass(hass)

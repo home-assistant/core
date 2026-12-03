@@ -319,7 +319,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                         DOMAIN, endpoint.uid
                     )
                     assert other is not None
-                    if other.data[CONF_HOST] != host:
+                    if other.data.get(CONF_HOST) != host:
                         return await self._async_update_entry_host(other, host)
                 errors = {"base": f"wrong_controller_{found}"}
                 placeholders |= {"host": host, "found_uid": endpoint.uid}
