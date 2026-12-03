@@ -6,12 +6,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.components.homeassistant import (
-    DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -101,8 +99,12 @@ async def test_manual_update_entity(
     call_count = aioclient_mock.call_count
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["sensor.smart_water_shutoff_current_system_mode"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {
+            CommonServiceArgument.ENTITY_ID: [
+                "sensor.smart_water_shutoff_current_system_mode"
+            ]
+        },
         blocking=True,
     )
     assert aioclient_mock.call_count == call_count + 3

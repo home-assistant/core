@@ -21,10 +21,8 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import WebSocketGenerator
 from universal_silabs_flasher.flasher import DeviceSpecificFlasher
 
-from homeassistant.components.homeassistant import (
-    DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.homeassistant_hardware import DOMAIN
 from homeassistant.components.homeassistant_hardware.coordinator import (
     FirmwareUpdateCoordinator,
@@ -396,7 +394,7 @@ async def test_update_entity_installation_failure(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {"entity_id": TEST_UPDATE_ENTITY_ID},
         blocking=True,
     )
@@ -440,7 +438,7 @@ async def test_update_entity_installation_probe_failure(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {"entity_id": TEST_UPDATE_ENTITY_ID},
         blocking=True,
     )

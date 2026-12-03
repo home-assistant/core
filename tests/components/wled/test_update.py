@@ -14,10 +14,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 from wled import Releases, WLEDError, WLEDUpgradeError
 
-from homeassistant.components.homeassistant import (
-    DOMAIN as HOME_ASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HOME_ASSISTANT_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.update import (
     ATTR_INSTALLED_VERSION,
     ATTR_LATEST_VERSION,
@@ -33,11 +31,11 @@ from homeassistant.components.wled.const import (
 )
 from homeassistant.components.wled.coordinator import WLEDReleasesDataUpdateCoordinator
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
@@ -230,8 +228,8 @@ async def test_update_entities(
 
     await hass.services.async_call(
         HOME_ASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: state.entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: state.entity_id},
         blocking=True,
     )
 

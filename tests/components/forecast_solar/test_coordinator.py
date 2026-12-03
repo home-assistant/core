@@ -17,17 +17,15 @@ from homeassistant.components.forecast_solar.const import (
     DOMAIN,
     SUBENTRY_TYPE_PLANE,
 )
-from homeassistant.components.homeassistant import (
-    DOMAIN as HOME_ASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HOME_ASSISTANT_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_API_KEY,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -336,9 +334,9 @@ async def test_coordinator_skips_queued_refresh_after_periodic_update(
     await async_setup_component(hass, HOME_ASSISTANT_DOMAIN, {})
     await hass.services.async_call(
         HOME_ASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
-            ATTR_ENTITY_ID: "sensor.solar_production_forecast_estimated_energy_production_today"
+            CommonServiceArgument.ENTITY_ID: "sensor.solar_production_forecast_estimated_energy_production_today"
         },
         blocking=True,
     )

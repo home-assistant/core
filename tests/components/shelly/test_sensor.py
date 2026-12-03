@@ -15,10 +15,8 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.homeassistant import (
-    DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.sensor import (
     ATTR_OPTIONS,
     ATTR_STATE_CLASS,
@@ -29,12 +27,12 @@ from homeassistant.components.sensor import (
 from homeassistant.components.shelly.const import DOMAIN, UPDATE_PERIOD_MULTIPLIER
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     ATTR_FRIENDLY_NAME,
     ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     EntityCategory,
     Platform,
     UnitOfElectricCurrent,
@@ -1020,8 +1018,8 @@ async def test_rpc_sleeping_update_entity_service(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        service_data={ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -1068,8 +1066,8 @@ async def test_block_sleeping_update_entity_service(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        service_data={ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 

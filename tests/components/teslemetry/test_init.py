@@ -55,10 +55,8 @@ from teslemetry_stream import TeslemetryStreamAuthenticationError
 
 from homeassistant.components.bluetooth import BluetoothReachabilityIntent
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
-from homeassistant.components.homeassistant import (
-    DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.lock import LockState
 from homeassistant.components.number import (
@@ -119,6 +117,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
@@ -166,8 +165,8 @@ async def _async_update_live_status(hass: HomeAssistant) -> None:
     await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: LIVE_STATUS_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: LIVE_STATUS_ENTITY_ID},
         blocking=True,
     )
 
@@ -4512,8 +4511,8 @@ async def _refresh_site_info(
     """Deliver the cloud site_info by a manual entity refresh."""
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -4707,8 +4706,8 @@ async def test_paired_site_manual_refresh_merges_and_keeps_cloud_read(
     mock_live_status.side_effect = lambda: deepcopy(refreshed)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.energy_site_grid_services_power"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.energy_site_grid_services_power"},
         blocking=True,
     )
 
@@ -4737,8 +4736,8 @@ async def test_unpaired_site_manual_refresh_publishes_cloud_read(
     mock_live_status.side_effect = lambda: deepcopy(refreshed)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "sensor.energy_site_solar_power"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.energy_site_solar_power"},
         blocking=True,
     )
 

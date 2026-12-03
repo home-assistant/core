@@ -19,11 +19,9 @@ from homeassistant.components.cover import (
     CoverService,
     CoverState,
 )
-from homeassistant.components.homeassistant import (
-    DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
+from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -345,8 +343,8 @@ async def test_updating_manually(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["cover.test"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["cover.test"]},
         blocking=True,
     )
     await hass.async_block_till_done()

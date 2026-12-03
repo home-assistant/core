@@ -21,10 +21,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.arcam_fmj.media_player import ArcamFmj
-from homeassistant.components.homeassistant import (
-    DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.media_player import (
     ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -34,7 +32,12 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
     MediaType,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant, State as CoreState
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -191,8 +194,8 @@ async def test_update(hass: HomeAssistant, state_1: State) -> None:
     """Test update."""
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
     state_1.update.assert_called_with()
@@ -217,8 +220,8 @@ async def test_update_unreachable(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        service_data={ATTR_ENTITY_ID: MOCK_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
 

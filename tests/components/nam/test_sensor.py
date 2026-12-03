@@ -14,17 +14,15 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 from tenacity import RetryError
 
-from homeassistant.components.homeassistant import (
-    DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.nam.const import DEFAULT_UPDATE_INTERVAL, DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
     Platform,
     UnitOfTemperature,
 )
@@ -162,8 +160,12 @@ async def test_manual_update_entity(
     mock_nam_client.async_update.reset_mock()
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["sensor.nettigo_air_monitor_bme280_temperature"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {
+            CommonServiceArgument.ENTITY_ID: [
+                "sensor.nettigo_air_monitor_bme280_temperature"
+            ]
+        },
         blocking=True,
     )
 

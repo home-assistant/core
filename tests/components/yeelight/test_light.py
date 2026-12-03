@@ -24,10 +24,8 @@ from yeelight import (
 from yeelight.flow import Action, Flow
 from yeelight.main import _MODEL_SPECS
 
-from homeassistant.components.homeassistant import (
-    DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
-)
+from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
+from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
@@ -506,8 +504,8 @@ async def test_services(hass: HomeAssistant, caplog: pytest.LogCaptureFixture) -
     mocked_bulb.available = True
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_LIGHT},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_LIGHT},
         blocking=True,
     )
     assert hass.states.get(ENTITY_LIGHT).state == STATE_OFF
@@ -1424,8 +1422,8 @@ async def test_ambilight_without_color_mode(
     mocked_bulb.last_properties["bg_lmode"] = "2"
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ambilight_entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ambilight_entity_id},
         blocking=True,
     )
     state = hass.states.get(ambilight_entity_id)
