@@ -53,7 +53,6 @@ class BizkaibusSensorEntityDescription(SensorEntityDescription):
     """Describes bizkaibus transport sensor entity."""
 
     value_fn: Callable[[ArrivalData], StateType]
-    icon: str | None = None
 
 
 async def async_setup_platform(
@@ -122,7 +121,6 @@ async def async_setup_entry(
                 translation_key="nearest_arrival",
                 native_unit_of_measurement=UnitOfTime.MINUTES,
                 value_fn=lambda x: x.nearest_arrival,
-                icon="mdi:bus",
             ),
             line_id=line,
             line_name=lines[line],
@@ -160,7 +158,6 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
         self._attr_name = f"{self.line_id} {self.line_name}"
         self.entity_description = entity_description
         self._attr_unique_id = f"{coordinator.config_entry.data[CONF_STOP_ID]}_{line_id}_{entity_description.key}"
-        self._attr_icon = entity_description.icon
         unique_id = f"{coordinator.config_entry.data[CONF_STOP_ID]}"
 
         self._attr_device_info = DeviceInfo(
