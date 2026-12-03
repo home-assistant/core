@@ -249,8 +249,31 @@ async def test_remaining_rate_limit_during_reset_window(
 
 
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("now", "expected_interval"),
+    [
+        pytest.param(
+            datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+            timedelta(hours=5),
+            id="before-reset",
+        ),
+        pytest.param(
+            datetime(2026, 3, 28, 14, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+            timedelta(hours=21),
+            id="spring-forward",
+        ),
+        pytest.param(
+            datetime(2026, 10, 24, 14, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+            timedelta(hours=23),
+            id="fall-back",
+        ),
+    ],
+)
 async def test_depleted_rate_limit_waits_for_reset(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    now: datetime,
+    expected_interval: timedelta,
 ) -> None:
     """Test that a depleted rate limit backs off until the limit resets."""
     coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
@@ -262,15 +285,14 @@ async def test_depleted_rate_limit_waits_for_reset(
         ),
         patch(
             "homeassistant.components.tado.coordinator.dt_util.now",
-            return_value=datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+            return_value=now,
         ),
     ):
         freezer.tick(coordinator.update_interval + timedelta(seconds=1))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    # Tado resets the budget at 12:00 Berlin time, which is five hours away.
-    assert coordinator.update_interval == timedelta(hours=5)
+    assert coordinator.update_interval == expected_interval
     assert coordinator.update_interval > SCAN_INTERVAL
 
 

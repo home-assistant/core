@@ -1,6 +1,6 @@
 """Coordinator for the Tado integration."""
 
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 import logging
 from typing import Any, override
 from zoneinfo import ZoneInfo
@@ -192,7 +192,9 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if reset_time >= today_reset:
             next_reset = today_reset + timedelta(days=1)
 
-        self._time_until_reset = (next_reset - reset_time).total_seconds()
+        self._time_until_reset = (
+            next_reset.astimezone(UTC) - reset_time.astimezone(UTC)
+        ).total_seconds()
 
         # When any zone is actively heating, we use a shorter minimum
         # To prevent overshooting in temperature,
