@@ -3,16 +3,18 @@
 import logging
 from typing import Any, override
 
+from PyTado.const import CONST_HVAC_HEAT
+
 from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
-    CONST_HVAC_HEAT,
     CONST_MODE_AUTO,
     CONST_MODE_HEAT,
     CONST_MODE_OFF,
@@ -59,7 +61,8 @@ async def async_setup_entry(
 
     manage_water_heater_fallback_issue(
         hass=hass,
-        water_heater_names=[e.zone_name for e in entities],
+        entry=entry,
+        has_water_heaters=bool(entities),
         integration_overlay_fallback=coordinator.fallback,
     )
 
@@ -209,7 +212,7 @@ class TadoWaterHeater(TadoZoneEntity, WaterHeaterEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = kwargs.get(ATTR_TEMPERATURE)
+        temperature = kwargs.get(WaterHeaterServiceArgument.TEMPERATURE)
         if not self._supports_temperature_control or temperature is None:
             return
 

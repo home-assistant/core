@@ -8,6 +8,7 @@ from aiohttp.web import Request, WebSocketResponse
 from aioshelly.ble import get_device_from_model_id
 from aioshelly.ble.manufacturer_data import parse_shelly_manufacturer_data
 from aioshelly.block_device import COAP, Block, BlockDevice
+from aioshelly.common import use_ssl
 from aioshelly.const import (
     BLOCK_GENERATIONS,
     BLU_TRV_IDENTIFIER,
@@ -25,14 +26,16 @@ from aioshelly.const import (
     RPC_GENERATIONS,
     ShellyDevice,
 )
+from aioshelly.exceptions import NotInitialized
 from aioshelly.rpc_device import RpcDevice, WsServer
 from aioshelly.rpc_device.models import ShellyLedStripEffect
+from awesomeversion import AwesomeVersion
 from yarl import URL
 
 from homeassistant.components import network
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.network import async_get_source_ip
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_HOST,
     CONF_MODEL,
@@ -49,6 +52,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.device_registry import (
     CONNECTION_BLUETOOTH,
     CONNECTION_NETWORK_MAC,
+    ChildDeviceInfo,
     DeviceInfo,
 )
 from homeassistant.helpers.network import NoURLAvailableError, get_url
@@ -64,7 +68,6 @@ from .const import (
     DEVICES_WITHOUT_FIRMWARE_CHANGELOG,
     DOMAIN,
     DYNAMIC_COMPONENTS_MAP,
-    FIRMWARE_UNSUPPORTED_ISSUE_ID,
     FW_ID_VERSION_PATTERN,
     GEN1_RELEASE_URL,
     GEN2_BETA_RELEASE_URL,
@@ -82,8 +85,12 @@ from .const import (
     SHIX3_1_INPUTS_EVENTS_TYPES,
     VIRTUAL_COMPONENTS,
     WALL_DISPLAY_RELEASE_URL,
+    WALL_DISPLAY_UI_MIN_FIRMWARE,
     All_LIGHT_TYPES,
 )
+
+if TYPE_CHECKING:
+    from .coordinator import ShellyConfigEntry, ShellyRpcCoordinator
 
 
 @callback
@@ -147,9 +154,9 @@ def get_block_sub_device_name(device: BlockDevice, block: Block) -> str:
         return custom_name
 
     if device.settings["device"]["type"] == MODEL_EM3:
-        return f"{device.name} Phase {get_block_channel(block, 'A')}"
+        return f"Phase {get_block_channel(block, 'A')}"
 
-    return f"{device.name} Channel {get_block_channel(block)}"
+    return f"Channel {get_block_channel(block)}"
 
 
 def is_block_momentary_input(
@@ -322,6 +329,8 @@ def get_info_gen(info: dict[str, Any]) -> int:
 def get_model_name(info: dict[str, Any]) -> str:
     """Return the device model name."""
     if get_info_gen(info) in RPC_GENERATIONS:
+        if xmod_name := (info.get("jwt") or {}).get("n"):
+            return cast(str, xmod_name)
         return cast(str, MODEL_NAMES.get(info[CONF_MODEL], info[CONF_MODEL]))
 
     return cast(str, MODEL_NAMES.get(info["type"], info["type"]))
@@ -372,6 +381,21 @@ def get_shelly_model_name(
     return cast(str, MODEL_NAMES.get(model))
 
 
+def get_shelly_manufacturer(device: BlockDevice | RpcDevice) -> str:
+    """Get Shelly device manufacturer.
+
+    Sleeping devices are not initialized during setup and are all made by Shelly.
+    """
+    if (
+        isinstance(device, RpcDevice)
+        and device.initialized
+        and (manufacturer := device.xmod_info.get("m"))
+    ):
+        return cast(str, manufacturer)
+
+    return "Shelly"
+
+
 def get_rpc_key(value: str) -> tuple[bool, str, str]:
     """Get split device key."""
     parts = value.split(":")
@@ -408,7 +432,13 @@ def get_rpc_channel_name(device: RpcDevice, key: str) -> str | None:
     _, component, component_id = get_rpc_key(key)
 
     if custom_name := get_rpc_custom_name(device, key):
-        if component in (*VIRTUAL_COMPONENTS, "input", "presencezone", "script"):
+        if component in (
+            *VIRTUAL_COMPONENTS,
+            "camerazone",
+            "input",
+            "presencezone",
+            "script",
+        ):
             return custom_name
 
         return (
@@ -446,18 +476,18 @@ def get_rpc_sub_device_name(
     _, component, component_id = get_rpc_key(get_rpc_key_normalized(key))
 
     if component in ("cct", "rgb", "rgbw"):
-        return f"{device.name} {component.upper()} light {component_id}"
+        return f"{component.upper()} light {component_id}"
     if component == "em1":
-        return f"{device.name} Energy Meter {component_id}"
+        return f"Energy Meter {component_id}"
     if component == "em" and emeter_phase is not None:
-        return f"{device.name} Phase {emeter_phase}"
+        return f"Phase {emeter_phase}"
     if component == "switch":
-        return f"{device.name} Output {component_id}"
+        return f"Output {component_id}"
 
-    return f"{device.name} {component.title()} {component_id}"
+    return f"{component.title()} {component_id}"
 
 
-def get_device_entry_gen(entry: ConfigEntry) -> int:
+def get_device_entry_gen(entry: ShellyConfigEntry) -> int:
     """Return the device generation from config entry."""
     return entry.data.get(CONF_GEN, 1)  # type: ignore[no-any-return]
 
@@ -468,9 +498,6 @@ def get_rpc_key_instances(
     """Return list of key instances for RPC device from a dict."""
     if key in keys_dict:
         return [key]
-
-    if key == "switch" and "cover:0" in keys_dict:
-        key = "cover"
 
     if key in All_LIGHT_TYPES and all_lights:
         return [k for k in keys_dict if k.startswith(All_LIGHT_TYPES)]
@@ -545,7 +572,7 @@ def get_rpc_input_triggers(device: RpcDevice) -> list[tuple[str, str]]:
 
 @callback
 def update_device_fw_info(
-    hass: HomeAssistant, shellydevice: BlockDevice | RpcDevice, entry: ConfigEntry
+    hass: HomeAssistant, shellydevice: BlockDevice | RpcDevice, entry: ShellyConfigEntry
 ) -> None:
     """Update the firmware version information in the device registry."""
     assert entry.unique_id
@@ -567,6 +594,19 @@ def update_device_fw_info(
 def brightness_to_percentage(brightness: int) -> int:
     """Convert brightness level to percentage."""
     return int(100 * (brightness + 1) / 255)
+
+
+def is_rpc_wall_display_brightness_supported(
+    coordinator: ShellyRpcCoordinator,
+) -> bool:
+    """Return true if the device has a supported Wall Display brightness config."""
+    device = coordinator.device
+    return (
+        coordinator.model.startswith(SHELLY_WALL_DISPLAY_MODEL_PREFIX)
+        and "brightness" in device.config.get("ui", {})
+        and AwesomeVersion(device.shelly["ver"])
+        >= AwesomeVersion(WALL_DISPLAY_UI_MIN_FIRMWARE)
+    )
 
 
 def percentage_to_brightness(percentage: int) -> int:
@@ -611,26 +651,6 @@ def get_release_url(gen: int, model: str, beta: bool) -> str | None:
     return GEN1_RELEASE_URL if gen in BLOCK_GENERATIONS else GEN2_RELEASE_URL
 
 
-@callback
-def async_create_issue_unsupported_firmware(
-    hass: HomeAssistant, entry: ConfigEntry
-) -> None:
-    """Create a repair issue if the device runs an unsupported firmware."""
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        FIRMWARE_UNSUPPORTED_ISSUE_ID.format(unique=entry.unique_id),
-        is_fixable=False,
-        is_persistent=False,
-        severity=ir.IssueSeverity.ERROR,
-        translation_key="unsupported_firmware",
-        translation_placeholders={
-            "device_name": entry.title,
-            "ip_address": entry.data[CONF_HOST],
-        },
-    )
-
-
 def is_rpc_wifi_stations_disabled(
     config: dict[str, Any], _status: dict[str, Any], key: str
 ) -> bool:
@@ -660,6 +680,18 @@ def get_host(host: str) -> str:
     return host
 
 
+def get_device_url(data: Mapping[str, Any]) -> str:
+    """Get the base URL of the device from config entry data."""
+    port = get_http_port(data)
+    return str(
+        URL.build(
+            scheme="https" if use_ssl(port) else "http",
+            host=data[CONF_HOST],
+            port=port,
+        )
+    )
+
+
 @callback
 def async_remove_shelly_rpc_entities(
     hass: HomeAssistant, domain: str, mac: str, keys: list[str]
@@ -670,6 +702,15 @@ def async_remove_shelly_rpc_entities(
         if entity_id := entity_reg.async_get_entity_id(domain, DOMAIN, f"{mac}-{key}"):
             LOGGER.debug("Removing entity: %s", entity_id)
             entity_reg.async_remove(entity_id)
+
+
+def get_virtual_component_view(component_config: dict[str, Any]) -> str:
+    """Return the view of a virtual component, the platform follows from it."""
+    # The Wall Display sends no meta and firmware 2.2.0 can leave out the view;
+    # without one only a button component gets an entity
+    ui = (component_config.get("meta") or {}).get("ui") or {}
+    view: str = ui.get("view", "button")
+    return view
 
 
 def get_virtual_component_ids(config: dict[str, Any], platform: str) -> list[str]:
@@ -683,9 +724,7 @@ def get_virtual_component_ids(config: dict[str, Any], platform: str) -> list[str
             k
             for k, v in config.items()
             if k.startswith(comp_type)
-            # default to button view if not set, workaround for Wall Display
-            and v.get("meta", {"ui": {"view": "button"}})["ui"]["view"]
-            in component["modes"]
+            and get_virtual_component_view(v) in component["modes"]
         )
 
     return ids
@@ -694,8 +733,7 @@ def get_virtual_component_ids(config: dict[str, Any], platform: str) -> list[str
 def is_view_for_platform(config: dict[str, Any], key: str, platform: str) -> bool:
     """Return true if the virtual component view match the platform."""
     component = DYNAMIC_COMPONENTS_MAP[platform]
-    view = config[key]["meta"]["ui"]["view"]
-    return view in component["modes"]
+    return get_virtual_component_view(config[key]) in component["modes"]
 
 
 def get_virtual_component_unit(config: dict[str, Any]) -> str | None:
@@ -751,14 +789,6 @@ def _get_homeassistant_url(hass: HomeAssistant) -> URL | None:
         LOGGER.debug("URL not available, skipping setup")
         return None
     return URL(raw_url)
-
-
-async def get_coiot_address(hass: HomeAssistant) -> str | None:
-    """Return the CoIoT ip address."""
-    url = _get_homeassistant_url(hass)
-    if url is None or url.host is None:
-        return None
-    return await async_get_source_ip(hass, url.host)
 
 
 def get_rpc_ws_url(hass: HomeAssistant) -> str | None:
@@ -826,11 +856,11 @@ def is_rpc_ledstrip_control_available(
 
 def get_irrigation_zone_id(device: RpcDevice, key: str) -> int | None:
     """Return the zone id if the component is an irrigation zone."""
-    if (
-        device.initialized
-        and key in device.config
-        and (zone := get_rpc_role_by_key(device.config, key)).startswith("zone")
-    ):
+    try:
+        config = device.config
+    except NotInitialized:
+        return None
+    if key in config and (zone := get_rpc_role_by_key(config, key)).startswith("zone"):
         return int(zone[4:])
     return None
 
@@ -840,13 +870,9 @@ def get_rpc_device_info(
     config_entry_id: str,
     device: RpcDevice,
     mac: str,
-    configuration_url: str,
-    model: str,
-    model_name: str | None = None,
     key: str | None = None,
     emeter_phase: str | None = None,
-    suggested_area: str | None = None,
-) -> DeviceInfo:
+) -> DeviceInfo | ChildDeviceInfo:
     """Return device info for RPC device."""
     if key is None:
         return DeviceInfo(connections={(CONNECTION_NETWORK_MAC, mac)})
@@ -855,17 +881,12 @@ def get_rpc_device_info(
     has_id, component, _ = get_rpc_key(key)
 
     if emeter_phase is not None:
-        return DeviceInfo(
+        return ChildDeviceInfo(
             identifiers={(DOMAIN, f"{mac}-{key}-{emeter_phase.lower()}")},
             name=get_rpc_sub_device_name(device, key, emeter_phase),
-            manufacturer="Shelly",
-            model=model_name,
-            model_id=model,
-            suggested_area=suggested_area,
-            via_device_id=dr.async_get_device_id_by_identifier(
+            parent_device_id=dr.async_get_device_id_by_identifier(
                 hass, (DOMAIN, mac), config_entry_id=config_entry_id
             ),
-            configuration_url=configuration_url,
         )
 
     if (
@@ -878,17 +899,12 @@ def get_rpc_device_info(
     ):
         return DeviceInfo(connections={(CONNECTION_NETWORK_MAC, mac)})
 
-    return DeviceInfo(
+    return ChildDeviceInfo(
         identifiers={(DOMAIN, f"{mac}-{key}")},
         name=get_rpc_sub_device_name(device, key),
-        manufacturer="Shelly",
-        model=model_name,
-        model_id=model,
-        suggested_area=suggested_area,
-        via_device_id=dr.async_get_device_id_by_identifier(
+        parent_device_id=dr.async_get_device_id_by_identifier(
             hass, (DOMAIN, mac), config_entry_id=config_entry_id
         ),
-        configuration_url=configuration_url,
     )
 
 
@@ -922,16 +938,16 @@ def get_ir_device_info(
     device: RpcDevice,
     mac: str,
     key: str,
-) -> DeviceInfo:
+) -> ChildDeviceInfo:
     """Return device info for IR code sub-device."""
     device_id = device.config[key]["device_id"]
     ir_device_key = f"irdevice:{device_id}"
     name = device.config[ir_device_key].get("name") or f"IR Device {device_id}"
 
-    return DeviceInfo(
+    return ChildDeviceInfo(
         identifiers={(DOMAIN, f"{mac}-{ir_device_key}")},
         name=name,
-        via_device_id=dr.async_get_device_id_by_identifier(
+        parent_device_id=dr.async_get_device_id_by_identifier(
             hass, (DOMAIN, mac), config_entry_id=config_entry_id
         ),
     )
@@ -951,12 +967,8 @@ def get_block_device_info(
     config_entry_id: str,
     device: BlockDevice,
     mac: str,
-    configuration_url: str,
-    model: str,
-    model_name: str | None = None,
     block: Block | None = None,
-    suggested_area: str | None = None,
-) -> DeviceInfo:
+) -> DeviceInfo | ChildDeviceInfo:
     """Return device info for Block device."""
     if is_block_single_device(device, block) or (
         block is not None and get_block_number_of_channels(device, block) < 2
@@ -966,23 +978,18 @@ def get_block_device_info(
     if TYPE_CHECKING:
         assert block
 
-    return DeviceInfo(
+    return ChildDeviceInfo(
         identifiers={(DOMAIN, f"{mac}-{block.description}")},
         name=get_block_sub_device_name(device, block),
-        manufacturer="Shelly",
-        model=model_name,
-        model_id=model,
-        suggested_area=suggested_area,
-        via_device_id=dr.async_get_device_id_by_identifier(
+        parent_device_id=dr.async_get_device_id_by_identifier(
             hass, (DOMAIN, mac), config_entry_id=config_entry_id
         ),
-        configuration_url=configuration_url,
     )
 
 
 @callback
 def remove_stale_blu_trv_devices(
-    hass: HomeAssistant, rpc_device: RpcDevice, entry: ConfigEntry
+    hass: HomeAssistant, rpc_device: RpcDevice, entry: ShellyConfigEntry
 ) -> None:
     """Remove stale BLU TRV devices."""
     dev_reg = dr.async_get(hass)
@@ -1013,18 +1020,19 @@ def remove_stale_blu_trv_devices(
 
 
 @callback
-def remove_empty_sub_devices(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def remove_empty_sub_devices(hass: HomeAssistant, entry: ShellyConfigEntry) -> None:
     """Remove sub devices without entities."""
     dev_reg = dr.async_get(hass)
     entity_reg = er.async_get(hass)
 
-    devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+    devices: list[dr.AnyDeviceEntry] = [
+        device
+        for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+        if device.via_device_id
+    ]
+    devices.extend(dr.async_child_entries_for_config_entry(dev_reg, entry.entry_id))
 
     for device in devices:
-        if not device.via_device_id:
-            # Device is not a sub-device, skip
-            continue
-
         if er.async_entries_for_device(entity_reg, device.id, True):
             # Device has entities, skip
             continue
@@ -1095,9 +1103,56 @@ def async_migrate_rpc_virtual_components_unique_ids(
     return None
 
 
-def is_rpc_ble_scanner_supported(entry: ConfigEntry) -> bool:
+@callback
+def async_migrate_rpc_ircode_unique_ids(
+    status: dict[str, Any], entity_entry: er.RegistryEntry
+) -> dict[str, Any] | None:
+    """Migrate RPC IR code button unique_ids to include the uid.
+
+    The old unique_id format is: {mac}-{key}-ircode
+    The new unique_id format is: {mac}-{key}-ircode-{uid}
+    """
+    if (
+        entity_entry.domain == BUTTON_DOMAIN
+        and entity_entry.unique_id.endswith("-ircode")
+        and (key := entity_entry.unique_id.split("-")[-2]) in status
+        and (uid := status[key]["uid"]) is not None
+    ):
+        new_unique_id = f"{entity_entry.unique_id}-{uid}"
+        LOGGER.debug(
+            "Migrating unique_id for %s entity from [%s] to [%s]",
+            entity_entry.entity_id,
+            entity_entry.unique_id,
+            new_unique_id,
+        )
+        return {"new_unique_id": new_unique_id}
+
+    return None
+
+
+@callback
+def async_get_stale_rpc_ircode_entries(
+    hass: HomeAssistant, entry_id: str, mac: str, status: dict[str, Any]
+) -> list[er.RegistryEntry]:
+    """Return IR code button entries whose unique_id is not on the device."""
+    current_unique_ids = {
+        f"{mac}-{key}-ircode-{status[key]['uid']}"
+        if status[key]["uid"] is not None
+        else f"{mac}-{key}-ircode"
+        for key in get_rpc_key_instances(status, "ircode")
+    }
+    return [
+        entry
+        for entry in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+        if entry.domain == BUTTON_DOMAIN
+        and entry.unique_id.startswith(f"{mac}-ircode:")
+        and entry.unique_id not in current_unique_ids
+    ]
+
+
+def is_rpc_ble_scanner_supported(entry: ShellyConfigEntry) -> bool:
     """Return true if BLE scanner is supported."""
-    return (
+    return bool(
         entry.runtime_data.rpc_supports_scripts
         and not entry.runtime_data.rpc_zigbee_firmware
     )
@@ -1115,14 +1170,7 @@ async def check_coiot_config(device: BlockDevice, hass: HomeAssistant) -> bool:
     if not coiot_config.get("enabled"):
         return False
 
-    coiot_address = await get_coiot_address(hass)
-    if coiot_address is None:
-        LOGGER.debug(
-            "Skipping CoIoT peer check for device %s as no local address is available",
-            device.name,
-        )
-        return True
-
+    coiot_address = await async_get_source_ip(hass, device.ip_address)
     coiot_peer = f"{coiot_address}:{get_coiot_port(hass)}"
     # Check if CoIoT address is not correctly set
     if (peer_config := coiot_config.get("peer")) and peer_config != coiot_peer:
@@ -1138,7 +1186,7 @@ async def check_coiot_config(device: BlockDevice, hass: HomeAssistant) -> bool:
 
 
 async def async_manage_coiot_issues_task(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: ShellyConfigEntry
 ) -> None:
     """CoIoT configuration or push updates issues task."""
     config_issue_id = COIOT_UNCONFIGURED_ISSUE_ID.format(unique=entry.unique_id)
@@ -1165,6 +1213,7 @@ async def async_manage_coiot_issues_task(
                 "device_name": device.name,
                 "ip_address": device.ip_address,
             },
+            config_entry_id=entry.entry_id,
         )
         return
 
@@ -1183,6 +1232,7 @@ async def async_manage_coiot_issues_task(
             "ip_address": device.ip_address,
         },
         data={"entry_id": entry.entry_id},
+        config_entry_id=entry.entry_id,
     )
 
 

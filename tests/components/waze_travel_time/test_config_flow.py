@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.waze_travel_time.config_flow import WazeConfigFlow
@@ -30,8 +31,6 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from . import get_default_options
 from .const import CONFIG_FLOW_USER_INPUT, MOCK_CONFIG
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.usefixtures("validate_config_entry")
@@ -238,7 +237,7 @@ async def test_invalid_config_entry(
 
 @pytest.mark.usefixtures("mock_update")
 async def test_reset_filters(hass: HomeAssistant) -> None:
-    """Test resetting inclusive and exclusive filters to empty string."""
+    """Test resetting inclusive and exclusive filters to an empty list."""
     options = {**DEFAULT_OPTIONS}
     options[CONF_INCL_FILTER] = ["test"]
     options[CONF_EXCL_FILTER] = ["test"]
@@ -274,8 +273,8 @@ async def test_reset_filters(hass: HomeAssistant) -> None:
         CONF_AVOID_FERRIES: True,
         CONF_AVOID_SUBSCRIPTION_ROADS: True,
         CONF_AVOID_TOLL_ROADS: True,
-        CONF_EXCL_FILTER: [""],
-        CONF_INCL_FILTER: [""],
+        CONF_EXCL_FILTER: [],
+        CONF_INCL_FILTER: [],
         CONF_REALTIME: False,
         CONF_TIME_DELTA: {"minutes": 0},
         CONF_UNITS: IMPERIAL_UNITS,

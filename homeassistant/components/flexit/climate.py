@@ -11,18 +11,18 @@ from homeassistant.components.climate import (
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.components.modbus import ModbusHub, get_hub
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     CONF_NAME,
     CONF_SLAVE,
     DEVICE_DEFAULT_NAME,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.entity_platform import (
@@ -31,9 +31,8 @@ from homeassistant.helpers.entity_platform import (
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import FlexitConfigEntry
 from .const import DOMAIN
-from .coordinator import FlexitDataCoordinator
+from .coordinator import FlexitConfigEntry, FlexitDataCoordinator
 from .entity import FlexitEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -203,7 +202,9 @@ class Flexit(ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (target_temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (
+            target_temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)
+        ) is None:
             _LOGGER.error("Received invalid temperature")
             return
 
@@ -273,6 +274,7 @@ class FlexitClimate(FlexitEntity, ClimateEntity):
         self._attr_unique_id = coordinator.config_entry.entry_id
         self._set_attr()
 
+    @callback
     @override
     def _handle_coordinator_update(self) -> None:
         """Handle entity update."""
@@ -298,7 +300,7 @@ class FlexitClimate(FlexitEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_temperature = kwargs[ATTR_TEMPERATURE]
+        target_temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
         try:
             await self.coordinator.device.async_set_target_temperature(
                 target_temperature

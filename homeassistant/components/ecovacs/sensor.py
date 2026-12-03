@@ -26,7 +26,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     CONF_DESCRIPTION,
     PERCENTAGE,
     EntityCategory,
@@ -36,10 +35,10 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.icon import icon_for_battery_level
-from homeassistant.helpers.typing import UNDEFINED, StateType, UndefinedType
+from homeassistant.helpers.typing import StateType, Undefined
 
-from . import EcovacsConfigEntry
 from .const import LEGACY_SUPPORTED_LIFESPANS, SUPPORTED_LIFESPANS
+from .controller import EcovacsConfigEntry
 from .entity import (
     EcovacsCapabilityEntityDescription,
     EcovacsDescriptionEntity,
@@ -53,8 +52,8 @@ from .util import get_name_key, get_options, get_supported_entities
 class EcovacsSensorDeviceTypeOverride:
     """Description values, which differ for a specific device type."""
 
-    native_unit_of_measurement: str | UndefinedType | None = UNDEFINED
-    translation_key: str | UndefinedType | None = UNDEFINED
+    native_unit_of_measurement: str | Undefined | None = Undefined
+    translation_key: str | Undefined | None = Undefined
 
 
 @dataclass(kw_only=True, frozen=True)
@@ -79,7 +78,7 @@ class EcovacsSensorEntityDescription[EventT: Event](
             **{
                 f.name: value
                 for f in fields(overrides)
-                if (value := getattr(overrides, f.name)) is not UNDEFINED
+                if (value := getattr(overrides, f.name)) is not Undefined
             },
         )
 
@@ -160,7 +159,7 @@ ENTITY_DESCRIPTIONS: tuple[EcovacsSensorEntityDescription, ...] = (
     EcovacsSensorEntityDescription[BatteryEvent](
         capability_fn=lambda caps: caps.battery,
         value_fn=lambda e: e.value,
-        key=ATTR_BATTERY_LEVEL,
+        key="battery_level",
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -249,9 +248,9 @@ async def async_setup_entry(
     """Add entities for passed config_entry in HA."""
     controller = config_entry.runtime_data
 
-    entities: list[EcovacsEntity] = get_supported_entities(
-        controller, EcovacsSensor, ENTITY_DESCRIPTIONS
-    )
+    entities: list[EcovacsEntity | EcovacsLegacyEntity] = [
+        *get_supported_entities(controller, EcovacsSensor, ENTITY_DESCRIPTIONS)
+    ]
     entities.extend(
         EcovacsLifespanSensor(device, device.capabilities.life_span, description)
         for device in controller.devices
@@ -259,12 +258,9 @@ async def async_setup_entry(
         if description.component in device.capabilities.life_span.types
     )
     entities.extend(
-        EcovacsErrorSensor(device, capability)
+        EcovacsErrorSensor(device, device.capabilities.error)
         for device in controller.devices
-        if (capability := device.capabilities.error)
     )
-
-    async_add_entities(entities)
 
     async def _add_legacy_lifespan_entities() -> None:
         entities = []
@@ -285,7 +281,6 @@ async def async_setup_entry(
     def _fire_ecovacs_legacy_lifespan_event(_: Any) -> None:
         hass.create_task(_add_legacy_lifespan_entities())
 
-    legacy_entities = []
     for device in controller.legacy_devices:
         config_entry.async_on_unload(
             device.lifespanEvents.subscribe(
@@ -294,10 +289,9 @@ async def async_setup_entry(
         )
         if not controller.legacy_entity_is_added(device, "battery_status"):
             controller.add_legacy_entity(device, "battery_status")
-            legacy_entities.append(EcovacsLegacyBatterySensor(device))
+            entities.append(EcovacsLegacyBatterySensor(device))
 
-    if legacy_entities:
-        async_add_entities(legacy_entities)
+    async_add_entities(entities)
 
 
 class EcovacsSensor(

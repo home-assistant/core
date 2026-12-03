@@ -24,6 +24,7 @@ from anthropic.types import (
 from anthropic.types.message_create_params import MessageCreateParamsStreaming
 from anthropic.types.raw_message_delta_event import Delta
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.anthropic.const import (
     DEFAULT_AI_TASK_NAME,
@@ -37,8 +38,6 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import model_list
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
@@ -114,7 +113,7 @@ async def mock_init_component(
     mock_model_list: AsyncMock,
 ) -> None:
     """Initialize integration."""
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
 
@@ -135,7 +134,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setup entry."""
     with patch(
         "homeassistant.components.anthropic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup:
         yield mock_setup
 

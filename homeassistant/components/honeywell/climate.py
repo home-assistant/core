@@ -1,7 +1,7 @@
 """Support for Honeywell (US) Total Connect Comfort climate systems."""
 
 import datetime as dt
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientConnectionError
 from aiosomecomfort import (
@@ -15,8 +15,6 @@ from aiosomecomfort import (
 from aiosomecomfort.device import Device as SomeComfortDevice
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     FAN_AUTO,
@@ -26,15 +24,17 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.temperature import display_temp
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from . import HoneywellConfigEntry, HoneywellData
@@ -359,7 +359,7 @@ class HoneywellUSThermostat(ClimateEntity):
 
     async def _set_temperature(self, **kwargs) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         try:
             # Get current mode
@@ -409,9 +409,9 @@ class HoneywellUSThermostat(ClimateEntity):
         if {HVACMode.COOL, HVACMode.HEAT} & set(self._hvac_mode_map):
             await self._set_temperature(**kwargs)
             try:
-                if temperature := kwargs.get(ATTR_TARGET_TEMP_HIGH):
+                if temperature := kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH):
                     await self._device.set_setpoint_cool(temperature)
-                if temperature := kwargs.get(ATTR_TARGET_TEMP_LOW):
+                if temperature := kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW):
                     await self._device.set_setpoint_heat(temperature)
 
             except (AscConnectionError, UnexpectedResponse) as err:
@@ -524,6 +524,69 @@ class HoneywellUSThermostat(ClimateEntity):
                 translation_domain=DOMAIN,
                 translation_key="stop_hold_failed",
             ) from err
+
+    async def async_set_hold_until(
+        self, until: dt.time, temperature: float | None = None
+    ) -> None:
+        """Set a temporary hold that ends at the given time."""
+        if until.minute % 15 or until.second:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="hold_until_invalid_time",
+            )
+        mode = self._device.system_mode
+        if mode not in HEATING_MODES | COOLING_MODES:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="hold_until_invalid_mode",
+                translation_placeholders={"mode": mode},
+            )
+        if temperature is not None:
+            if mode in HEATING_MODES & COOLING_MODES:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="hold_until_temperature_mode",
+                    translation_placeholders={"mode": mode},
+                )
+            unit = self.native_temperature_unit
+            min_temp = self.min_temp
+            max_temp = self.max_temp
+            native_temperature = TemperatureConverter.convert(
+                temperature, self.hass.config.units.temperature_unit, unit
+            )
+            # The limits are shown rounded in the configured unit. Accept the
+            # shown limits and clamp to the range of the thermostat.
+            shown_min_temp = display_temp(self.hass, min_temp, unit, self.precision)
+            shown_max_temp = display_temp(self.hass, max_temp, unit, self.precision)
+            if TYPE_CHECKING:
+                assert shown_min_temp is not None
+                assert shown_max_temp is not None
+            if not (
+                min_temp <= native_temperature <= max_temp
+                or shown_min_temp <= temperature <= shown_max_temp
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="hold_until_invalid_temperature",
+                    translation_placeholders={
+                        "temperature": str(temperature),
+                        "min_temp": str(shown_min_temp),
+                        "max_temp": str(shown_max_temp),
+                    },
+                )
+            temperature = min(max(native_temperature, min_temp), max_temp)
+        try:
+            if mode in COOLING_MODES:
+                await self._device.set_hold_cool(until, temperature)
+            if mode in HEATING_MODES:
+                await self._device.set_hold_heat(until, temperature)
+
+        except SomeComfortError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="set_hold_until_failed",
+            ) from err
+        self._away = False
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:

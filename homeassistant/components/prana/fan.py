@@ -124,10 +124,13 @@ class PranaFan(PranaBaseEntity, FanEntity):
     @override
     def percentage(self) -> int | None:
         """Return the current fan speed percentage."""
-        current_speed = self.entity_description.value_fn(self.coordinator).speed
-        return ranged_value_to_percentage(
-            self.entity_description.speed_range(self.coordinator), current_speed
+        speed_range = self.entity_description.speed_range(self.coordinator)
+        # Some modes drive a motor one step above its max speed (e.g. Prana Neo
+        # Fresh air), so clamp to keep the percentage within 0-100.
+        current_speed = min(
+            self.entity_description.value_fn(self.coordinator).speed, speed_range[1]
         )
+        return ranged_value_to_percentage(speed_range, current_speed)
 
     @override
     async def async_set_percentage(self, percentage: int) -> None:

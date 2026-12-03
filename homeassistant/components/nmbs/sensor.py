@@ -4,11 +4,10 @@ from datetime import datetime
 import logging
 from typing import Any, override
 
-from pyrail import iRail
+from pyrail import IRail, PyRailError
 from pyrail.models import ConnectionDetails, LiveboardDeparture, StationDetails
 
 from homeassistant.components.sensor import SensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_NAME,
     CONF_SHOW_ON_MAP,
@@ -20,6 +19,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from . import NMBSConfigEntry
 from .const import (  # noqa: F401
     CONF_EXCLUDE_VIAS,
     CONF_STATION_FROM,
@@ -27,8 +27,6 @@ from .const import (  # noqa: F401
     CONF_STATION_TO,
     DOMAIN,
     PLATFORMS,
-    find_station,
-    find_station_by_name,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,18 +58,18 @@ def get_ride_duration(departure_time: datetime, arrival_time: datetime, delay=0)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: NMBSConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up NMBS sensor entities based on a config entry."""
-    api_client = iRail(session=async_get_clientsession(hass))
+    api_client = IRail(session=async_get_clientsession(hass))
 
     name = config_entry.data.get(CONF_NAME, None)
     show_on_map = config_entry.data.get(CONF_SHOW_ON_MAP, False)
     excl_vias = config_entry.data.get(CONF_EXCLUDE_VIAS, False)
 
-    station_from = find_station(hass, config_entry.data[CONF_STATION_FROM])
-    station_to = find_station(hass, config_entry.data[CONF_STATION_TO])
+    station_from = config_entry.runtime_data.station_from
+    station_to = config_entry.runtime_data.station_to
 
     # setup the connection from station to station
     # setup a disabled liveboard for both from and to station
@@ -95,7 +93,7 @@ class NMBSLiveBoard(SensorEntity):
 
     def __init__(
         self,
-        api_client: iRail,
+        api_client: IRail,
         live_station: StationDetails,
         station_from: StationDetails,
         station_to: StationDetails,
@@ -171,10 +169,15 @@ class NMBSLiveBoard(SensorEntity):
 
     async def async_update(self, **kwargs: Any) -> None:
         """Set the state equal to the next departure."""
-        liveboard = await self._api_client.get_liveboard(self._station.id)
+        try:
+            liveboard = await self._api_client.get_liveboard(
+                station_id=self._station.id
+            )
+        except PyRailError:
+            _LOGGER.warning("API failed in NMBSLiveBoard")
+            return
 
         if liveboard is None:
-            _LOGGER.warning("API failed in NMBSLiveBoard")
             return
 
         if not (departures := liveboard.departures):
@@ -199,7 +202,7 @@ class NMBSSensor(SensorEntity):
 
     def __init__(
         self,
-        api_client: iRail,
+        api_client: IRail,
         name: str,
         show_on_map: bool,
         station_from: StationDetails,
@@ -320,12 +323,15 @@ class NMBSSensor(SensorEntity):
 
     async def async_update(self, **kwargs: Any) -> None:
         """Set the state to the duration of a connection."""
-        connections = await self._api_client.get_connections(
-            self._station_from.id, self._station_to.id
-        )
+        try:
+            connections = await self._api_client.get_connections(
+                self._station_from.id, self._station_to.id
+            )
+        except PyRailError:
+            _LOGGER.warning("API failed in NMBSSensor")
+            return
 
         if connections is None:
-            _LOGGER.warning("API failed in NMBSSensor")
             return
 
         if not (connection := connections.connections):

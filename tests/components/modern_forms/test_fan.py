@@ -6,36 +6,31 @@ from unittest.mock import patch
 
 from aiomodernforms import ModernFormsConnectionError
 import pytest
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_DIRECTION,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
     FanEntityFeature,
+    FanEntityStateAttribute,
+    FanService,
+    FanServiceArgument,
 )
-from homeassistant.components.modern_forms.const import (
-    ATTR_SLEEP_TIME,
-    DOMAIN,
-    SERVICE_CLEAR_FAN_SLEEP_TIMER,
-    SERVICE_SET_FAN_SLEEP_TIMER,
-)
+from homeassistant.components.modern_forms.const import DOMAIN
 from homeassistant.components.modern_forms.fan import (
     PRESET_MODE_BREEZE,
     PRESET_MODE_NORMAL,
 )
+from homeassistant.components.modern_forms.services import (
+    ModernFormsService,
+    ModernFormsServiceArgument,
+)
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -48,8 +43,6 @@ from . import (
     modern_forms_breeze_call_mock,
 )
 
-from tests.test_util.aiohttp import AiohttpClientMocker
-
 
 async def test_fan_state(
     hass: HomeAssistant,
@@ -61,8 +54,8 @@ async def test_fan_state(
 
     state = hass.states.get("fan.modernformsfan_fan")
     assert state
-    assert state.attributes.get(ATTR_PERCENTAGE) == 50
-    assert state.attributes.get(ATTR_DIRECTION) == DIRECTION_FORWARD
+    assert state.attributes.get(FanEntityStateAttribute.PERCENTAGE) == 50
+    assert state.attributes.get(FanEntityStateAttribute.DIRECTION) == DIRECTION_FORWARD
     assert state.state == STATE_ON
 
     entry = entity_registry.async_get("fan.modernformsfan_fan")
@@ -81,8 +74,8 @@ async def test_change_state(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "fan.modernformsfan_fan"},
+            FanService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "fan.modernformsfan_fan"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -93,10 +86,10 @@ async def test_change_state(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_ON,
+            FanService.TURN_ON,
             {
-                ATTR_ENTITY_ID: "fan.modernformsfan_fan",
-                ATTR_PERCENTAGE: 100,
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                FanServiceArgument.PERCENTAGE: 100,
             },
             blocking=True,
         )
@@ -115,8 +108,11 @@ async def test_sleep_timer_services(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_FAN_SLEEP_TIMER,
-            {ATTR_ENTITY_ID: "fan.modernformsfan_fan", ATTR_SLEEP_TIME: 1},
+            ModernFormsService.SET_FAN_SLEEP_TIMER,
+            {
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                ModernFormsServiceArgument.SLEEP_TIME: 1,
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -125,8 +121,8 @@ async def test_sleep_timer_services(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_CLEAR_FAN_SLEEP_TIMER,
-            {ATTR_ENTITY_ID: "fan.modernformsfan_fan"},
+            ModernFormsService.CLEAR_FAN_SLEEP_TIMER,
+            {TargetKey.ENTITY_ID: "fan.modernformsfan_fan"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -144,10 +140,10 @@ async def test_change_direction(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_DIRECTION,
+            FanService.SET_DIRECTION,
             {
-                ATTR_ENTITY_ID: "fan.modernformsfan_fan",
-                ATTR_DIRECTION: DIRECTION_REVERSE,
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                FanServiceArgument.DIRECTION: DIRECTION_REVERSE,
             },
             blocking=True,
         )
@@ -167,10 +163,10 @@ async def test_set_percentage(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_PERCENTAGE,
+            FanService.SET_PERCENTAGE,
             {
-                ATTR_ENTITY_ID: "fan.modernformsfan_fan",
-                ATTR_PERCENTAGE: 100,
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                FanServiceArgument.PERCENTAGE: 100,
             },
             blocking=True,
         )
@@ -180,14 +176,13 @@ async def test_set_percentage(
             speed=6,
         )
 
-    await init_integration(hass, aioclient_mock)
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_PERCENTAGE,
+            FanService.SET_PERCENTAGE,
             {
-                ATTR_ENTITY_ID: "fan.modernformsfan_fan",
-                ATTR_PERCENTAGE: 0,
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                FanServiceArgument.PERCENTAGE: 0,
             },
             blocking=True,
         )
@@ -214,8 +209,8 @@ async def test_fan_error(
     ):
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "fan.modernformsfan_fan"},
+            FanService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "fan.modernformsfan_fan"},
             blocking=True,
         )
 
@@ -241,8 +236,8 @@ async def test_fan_connection_error(
     ):
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "fan.modernformsfan_fan"},
+            FanService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "fan.modernformsfan_fan"},
             blocking=True,
         )
 
@@ -265,7 +260,7 @@ async def test_breeze_preset_mode_unsupported(
     assert not (
         state.attributes[ATTR_SUPPORTED_FEATURES] & FanEntityFeature.PRESET_MODE
     )
-    assert state.attributes.get(ATTR_PRESET_MODE) is None
+    assert state.attributes.get(FanEntityStateAttribute.PRESET_MODE) is None
 
 
 @pytest.mark.parametrize(
@@ -292,7 +287,10 @@ async def test_breeze_preset_mode_state(
     state = hass.states.get("fan.modernformsfan_fan")
     assert state
     assert state.attributes[ATTR_SUPPORTED_FEATURES] & FanEntityFeature.PRESET_MODE
-    assert state.attributes.get(ATTR_PRESET_MODE) == expected_preset_mode
+    assert (
+        state.attributes.get(FanEntityStateAttribute.PRESET_MODE)
+        == expected_preset_mode
+    )
 
 
 async def test_set_breeze_preset_mode(
@@ -307,10 +305,10 @@ async def test_set_breeze_preset_mode(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
+            FanService.SET_PRESET_MODE,
             {
-                ATTR_ENTITY_ID: "fan.modernformsfan_fan",
-                ATTR_PRESET_MODE: PRESET_MODE_BREEZE,
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                FanServiceArgument.PRESET_MODE: PRESET_MODE_BREEZE,
             },
             blocking=True,
         )
@@ -320,10 +318,10 @@ async def test_set_breeze_preset_mode(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
+            FanService.SET_PRESET_MODE,
             {
-                ATTR_ENTITY_ID: "fan.modernformsfan_fan",
-                ATTR_PRESET_MODE: PRESET_MODE_NORMAL,
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                FanServiceArgument.PRESET_MODE: PRESET_MODE_NORMAL,
             },
             blocking=True,
         )
@@ -343,10 +341,10 @@ async def test_turn_on_with_breeze_preset_mode(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_ON,
+            FanService.TURN_ON,
             {
-                ATTR_ENTITY_ID: "fan.modernformsfan_fan",
-                ATTR_PRESET_MODE: PRESET_MODE_BREEZE,
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                FanServiceArgument.PRESET_MODE: PRESET_MODE_BREEZE,
             },
             blocking=True,
         )
@@ -366,11 +364,11 @@ async def test_turn_on_with_percentage_and_preset_mode(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_ON,
+            FanService.TURN_ON,
             {
-                ATTR_ENTITY_ID: "fan.modernformsfan_fan",
-                ATTR_PERCENTAGE: 100,
-                ATTR_PRESET_MODE: PRESET_MODE_BREEZE,
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                FanServiceArgument.PERCENTAGE: 100,
+                FanServiceArgument.PRESET_MODE: PRESET_MODE_BREEZE,
             },
             blocking=True,
         )
@@ -390,8 +388,8 @@ async def test_turn_off_does_not_touch_wind(
     with patch("aiomodernforms.ModernFormsDevice.fan") as fan_mock:
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "fan.modernformsfan_fan"},
+            FanService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "fan.modernformsfan_fan"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -408,8 +406,11 @@ async def test_fan_sleep_timer_not_supported_gen4(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_FAN_SLEEP_TIMER,
-            {ATTR_ENTITY_ID: "fan.modernformsfan_fan", ATTR_SLEEP_TIME: 1},
+            ModernFormsService.SET_FAN_SLEEP_TIMER,
+            {
+                TargetKey.ENTITY_ID: "fan.modernformsfan_fan",
+                ModernFormsServiceArgument.SLEEP_TIME: 1,
+            },
             blocking=True,
         )
 
@@ -427,8 +428,8 @@ async def test_clear_fan_sleep_timer_not_supported_gen4(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_CLEAR_FAN_SLEEP_TIMER,
-            {ATTR_ENTITY_ID: "fan.modernformsfan_fan"},
+            ModernFormsService.CLEAR_FAN_SLEEP_TIMER,
+            {TargetKey.ENTITY_ID: "fan.modernformsfan_fan"},
             blocking=True,
         )
 

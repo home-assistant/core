@@ -6,7 +6,9 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import load_fixture
 from pytradfri.command import Command
+from pytradfri.const import ATTR_ID, ROOT_AIR_PURIFIER
 from pytradfri.device import Device
 from pytradfri.gateway import Gateway
 
@@ -15,14 +17,11 @@ from homeassistant.components.tradfri.const import DOMAIN
 from . import TRADFRI_PATH
 from .common import CommandStore
 
-from tests.common import load_fixture
-
 
 @pytest.fixture
 def mock_entry_setup() -> Generator[AsyncMock]:
     """Mock entry setup."""
-    with patch(f"{TRADFRI_PATH}.async_setup_entry") as mock_setup:
-        mock_setup.return_value = True
+    with patch(f"{TRADFRI_PATH}.async_setup_entry", return_value=None) as mock_setup:
         yield mock_setup
 
 
@@ -103,6 +102,14 @@ def gateway_response() -> str:
 def air_purifier() -> str:
     """Return an air purifier response."""
     return load_fixture("air_purifier.json", DOMAIN)
+
+
+@pytest.fixture(scope="package")
+def air_purifier_without_values(air_purifier: str) -> str:
+    """Return an air purifier response whose control reports no values."""
+    response = json.loads(air_purifier)
+    response[ROOT_AIR_PURIFIER] = [{ATTR_ID: 0}]
+    return json.dumps(response)
 
 
 @pytest.fixture(scope="package")

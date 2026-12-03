@@ -2,18 +2,19 @@
 
 from unittest.mock import patch
 
+from pytest_homeassistant.common import MockConfigEntry
 from subarulink import InvalidCredentials, SubaruException
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
     SERVICE_UPDATE_ENTITY,
 )
-from homeassistant.components.subaru.const import DOMAIN, SERVICE_UNLOCK_SPECIFIC_DOOR
+from homeassistant.components.subaru.const import DOMAIN
+from homeassistant.components.subaru.services import SubaruService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from .api_responses import (
     TEST_VIN_1_G1,
@@ -31,14 +32,14 @@ from .conftest import (
     setup_subaru_config_entry,
 )
 
-from tests.common import MockConfigEntry
 
-
-async def test_setup_with_no_config(hass: HomeAssistant) -> None:
-    """Test the action is registered at integration setup, before any entry loads."""
-    assert await async_setup_component(hass, DOMAIN, {})
+async def test_action_registered_after_unload(
+    hass: HomeAssistant, ev_entry: MockConfigEntry
+) -> None:
+    """Test the action is registered at integration setup, not per entry."""
+    assert await hass.config_entries.async_unload(ev_entry.entry_id)
     await hass.async_block_till_done()
-    assert hass.services.has_service(DOMAIN, SERVICE_UNLOCK_SPECIFIC_DOOR)
+    assert hass.services.has_service(DOMAIN, SubaruService.UNLOCK_SPECIFIC_DOOR)
 
 
 async def test_setup_ev(hass: HomeAssistant, ev_entry) -> None:
