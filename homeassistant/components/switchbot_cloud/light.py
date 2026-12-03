@@ -35,11 +35,11 @@ from switchbot_api.light import (
 )
 
 from homeassistant.components.light import (
-    ATTR_EFFECT,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -162,7 +162,7 @@ class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
         rgb_color: tuple[int, int, int] | None = kwargs.get("rgb_color")
         color_temp_kelvin: int | None = kwargs.get("color_temp_kelvin")
 
-        effect: str | None = kwargs.get(ATTR_EFFECT)
+        effect: str | None = kwargs.get(LightServiceArgument.EFFECT)
         effect_command = self._get_effect_command()
         preset = None
         if effect is not None and effect != EFFECT_OFF and effect_command is not None:

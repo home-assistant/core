@@ -28,6 +28,7 @@ from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightService,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
@@ -378,7 +379,7 @@ async def test_light_set_effect(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_EFFECT: effect},
+            {TargetKey.ENTITY_ID: ENTITY_ID, LightServiceArgument.EFFECT: effect},
             blocking=True,
         )
 
@@ -415,7 +416,7 @@ async def test_light_rejects_unknown_effect(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_EFFECT: "Unknown"},
+            {TargetKey.ENTITY_ID: ENTITY_ID, LightServiceArgument.EFFECT: "Unknown"},
             blocking=True,
         )
 
