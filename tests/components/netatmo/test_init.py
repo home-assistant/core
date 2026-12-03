@@ -2934,6 +2934,42 @@ async def test_a_foreign_webhook_is_not_dropped_on_unload(
     auth.async_dropwebhook.assert_not_called()
 
 
+async def test_a_failed_retry_does_not_forget_a_foreign_webhook(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that an error after a foreign conflict keeps teardown from dropping it."""
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_WEBHOOK_ID: TEST_WEBHOOK_ID}
+    )
+
+    with (
+        _patched_retry_delays(),
+        _webhook_mocks(hass) as auth,
+        patch(
+            "homeassistant.components.netatmo.webhook.webhook_generate_url",
+            return_value=LOCAL_WEBHOOK_URL,
+        ),
+    ):
+        auth.async_addwebhook.side_effect = pyatmo.ApiError(
+            "Conflict", status=409, code="WH009"
+        )
+        auth.async_list_webhooks.side_effect = [
+            [FOREIGN_WEBHOOK_URL],
+            pyatmo.ApiError("Webhook listing timed out"),
+        ]
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await _advance(hass, freezer, TEST_RETRY_DELAY + 1)
+        assert auth.async_list_webhooks.call_count == 2
+
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    auth.async_dropwebhook.assert_not_called()
+
+
 async def _drive_scheduled_updates(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: int
 ) -> None:

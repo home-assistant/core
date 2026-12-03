@@ -366,7 +366,10 @@ class NetatmoWebhookManager:
                 self.hass
             ) or cloud.async_is_connected(self.hass):
                 attempt = await async_register_webhook(self.hass, self.entry)
-                self._foreign = attempt.foreign
+                if attempt.foreign:
+                    self._foreign = True
+                elif attempt.registration is not None:
+                    self._foreign = False
 
             if attempt.settled:
                 self._registered = True
