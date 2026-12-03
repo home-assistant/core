@@ -1962,7 +1962,7 @@ DISCOVERY_SCHEMAS = [
         platform=Platform.SENSOR,
         entity_description=MatterSensorEntityDescription(
             key="MeterIdentificationProtocolVersion",
-            translation_key="protocol_version",
+            translation_key="meter_protocol_version",
             entity_category=EntityCategory.DIAGNOSTIC,
         ),
         entity_class=MatterSensor,

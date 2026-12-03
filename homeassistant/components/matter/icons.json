@@ -139,6 +139,9 @@
       "hepa_filter_condition": {
         "default": "mdi:filter-check"
       },
+      "meter_protocol_version": {
+        "default": "mdi:numeric"
+      },
       "meter_serial_number": {
         "default": "mdi:information-outline"
       },
@@ -153,9 +156,6 @@
       },
       "point_of_delivery": {
         "default": "mdi:transmission-tower"
-      },
-      "protocol_version": {
-        "default": "mdi:numeric"
       },
       "pump_control_mode": {
         "default": "mdi:pipe-wrench"

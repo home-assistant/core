@@ -601,6 +601,9 @@
       "hepa_filter_condition": {
         "name": "HEPA filter condition"
       },
+      "meter_protocol_version": {
+        "name": "Meter protocol version"
+      },
       "meter_serial_number": {
         "name": "Meter serial number"
       },
@@ -659,9 +662,6 @@
       },
       "point_of_delivery": {
         "name": "Point of delivery"
-      },
-      "protocol_version": {
-        "name": "Protocol version"
       },
       "pump_control_mode": {
         "name": "Control mode",

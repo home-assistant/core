@@ -7,7 +7,11 @@ from matter_server.client.models.node import MatterNode
 from matter_server.common.helpers.util import dataclass_from_dict
 from matter_server.common.models import ServerDiagnostics
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_load_json_object_fixture,
+    load_json_object_fixture,
+)
 from pytest_homeassistant.components.diagnostics import (
     get_diagnostics_for_config_entry,
     get_diagnostics_for_device,
@@ -54,6 +58,27 @@ async def test_matter_attribute_redact(device_diagnostics: dict[str, Any]) -> No
     # Check that the other attribute values are not redacted.
     redacted_device_diagnostics["attributes"]["0/40/6"] = "XX"
     assert redacted_device_diagnostics == device_diagnostics
+
+
+async def test_meter_identification_attribute_redact(hass: HomeAssistant) -> None:
+    """Test that Meter Identification attributes are redacted."""
+    node_data = await async_load_json_object_fixture(
+        hass, "nodes/mock_meter_identification.json", DOMAIN
+    )
+    assert node_data["attributes"]["1/2822/1"] == "12345678901234"
+    assert node_data["attributes"]["1/2822/2"] == "METER_001"
+
+    redacted_node_data = redact_matter_attributes(node_data)
+
+    # PointOfDelivery and MeterSerialNumber identify the premises and are redacted.
+    assert redacted_node_data["attributes"]["1/2822/1"] == "**REDACTED**"
+    assert redacted_node_data["attributes"]["1/2822/2"] == "**REDACTED**"
+
+    # Check that the other attribute values are not redacted.
+    redacted_node_data["attributes"]["1/2822/1"] = "12345678901234"
+    redacted_node_data["attributes"]["1/2822/2"] = "METER_001"
+    redacted_node_data["attributes"]["0/40/6"] = node_data["attributes"]["0/40/6"]
+    assert redacted_node_data == node_data
 
 
 async def test_config_entry_diagnostics(

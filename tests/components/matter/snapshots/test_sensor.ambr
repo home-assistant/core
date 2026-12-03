@@ -30975,6 +30975,56 @@
     'state': '2025-01-01T13:59:41+00:00',
   })
 # ---
+# name: test_sensors[mock_meter_identification][sensor.mock_meter_identification_meter_protocol_version-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000B5-MatterNodeDevice'), ('matter', 'serial_serial_181')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.mock_meter_identification_meter_protocol_version',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Meter protocol version',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Meter protocol version',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'meter_protocol_version',
+    'unique_id': '00000000000004D2-00000000000000B5-MatterNodeDevice-1-MeterIdentificationProtocolVersion-2822-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[mock_meter_identification][sensor.mock_meter_identification_meter_protocol_version-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Meter Identification Meter protocol version',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mock_meter_identification_meter_protocol_version',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'IEC 62056-21',
+  })
+# ---
 # name: test_sensors[mock_meter_identification][sensor.mock_meter_identification_meter_serial_number-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -31135,56 +31185,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '12345678901234',
-  })
-# ---
-# name: test_sensors[mock_meter_identification][sensor.mock_meter_identification_protocol_version-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000B5-MatterNodeDevice'), ('matter', 'serial_serial_181')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.mock_meter_identification_protocol_version',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Protocol version',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Protocol version',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'protocol_version',
-    'unique_id': '00000000000004D2-00000000000000B5-MatterNodeDevice-1-MeterIdentificationProtocolVersion-2822-3',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[mock_meter_identification][sensor.mock_meter_identification_protocol_version-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Meter Identification Protocol version',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.mock_meter_identification_protocol_version',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'IEC 62056-21',
   })
 # ---
 # name: test_sensors[mock_microwave_oven][sensor.mock_microwave_oven_boot_reason-entry]

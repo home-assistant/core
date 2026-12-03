@@ -1388,12 +1388,12 @@ async def test_general_diagnostics_sensors_disabled_by_default(
             id="point_of_delivery",
         ),
         pytest.param(
-            "sensor.mock_meter_identification_protocol_version",
+            "sensor.mock_meter_identification_meter_protocol_version",
             clusters.MeterIdentification.Attributes.ProtocolVersion,
             "IEC 62056-21",
             "1",
             "1",
-            id="protocol_version",
+            id="meter_protocol_version",
         ),
         pytest.param(
             "sensor.mock_meter_identification_meter_type",
@@ -1448,3 +1448,41 @@ async def test_meter_identification_attributes(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_meter_identification"])
+@pytest.mark.parametrize("attributes", [{"1/2822/1": None, "1/2822/0": None}])
+async def test_meter_identification_discovered_with_null_value_at_startup(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test meter identification sensors are still discovered when null at startup.
+
+    MeterType and PointOfDelivery are nullable per the Matter spec. This test
+    helps prevent regressions if allow_none_value=True is removed from their
+    discovery schemas.
+    """
+    point_of_delivery_state = hass.states.get(
+        "sensor.mock_meter_identification_point_of_delivery"
+    )
+    assert point_of_delivery_state
+    assert point_of_delivery_state.state == "unknown"
+
+    meter_type_state = hass.states.get("sensor.mock_meter_identification_meter_type")
+    assert meter_type_state
+    assert meter_type_state.state == "unknown"
+
+    set_node_attribute(matter_node, 1, 2822, 1, "12345678901234")
+    set_node_attribute(matter_node, 1, 2822, 0, 0)
+    await trigger_subscription_callback(hass, matter_client)
+
+    point_of_delivery_state = hass.states.get(
+        "sensor.mock_meter_identification_point_of_delivery"
+    )
+    assert point_of_delivery_state
+    assert point_of_delivery_state.state == "12345678901234"
+
+    meter_type_state = hass.states.get("sensor.mock_meter_identification_meter_type")
+    assert meter_type_state
+    assert meter_type_state.state == "utility"
