@@ -141,6 +141,9 @@ async def test_browse_media_root(
     assert response["success"]
     result = response["result"]
     assert result["title"] == "Library"
+    assert {child["thumbnail"] for child in result["children"]} == {
+        "/api/brands/integration/yamaha_musiccast/logo.png"
+    }
     assert result["can_expand"]
     # Bluetooth is an input of the zone, but it can't be browsed.
     assert _children(result) == [

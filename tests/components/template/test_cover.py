@@ -1795,6 +1795,17 @@ async def test_flow_preview(
     assert state["state"] == CoverState.OPEN
 
 
+TILT_CAPABILITIES_FROM_POSITION = {
+    option: f"{{{{ state_attr('sensor.test_position', '{option}') }}}}"
+    for option in (
+        "open_tilt_position",
+        "closed_tilt_positions",
+        "tilt_start_angle",
+        "tilt_end_angle",
+    )
+}
+
+
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
@@ -1811,20 +1822,27 @@ async def test_flow_preview(
 )
 @pytest.mark.parametrize(
     (
+        "tilt_config",
         "saved_state",
         "saved_extra_data",
         "initial_state",
         "initial_attributes",
         "final_state",
+        "final_attributes",
     ),
     [
         (
+            {},
             CoverState.OPEN,
             {
                 "current_cover_position": 10,
                 "current_cover_tilt_position": 10,
                 "is_opening": False,
                 "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             CoverState.OPEN,
             {
@@ -1832,14 +1850,20 @@ async def test_flow_preview(
                 "current_tilt_position": 10,
             },
             CoverState.OPEN,
+            {},
         ),
         (
+            {},
             CoverState.OPEN,
             {
                 "current_cover_position": 10,
                 "current_cover_tilt_position": 10,
                 "is_opening": True,
                 "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             CoverState.OPENING,
             {
@@ -1847,14 +1871,20 @@ async def test_flow_preview(
                 "current_tilt_position": 10,
             },
             CoverState.OPENING,
+            {},
         ),
         (
+            {},
             CoverState.OPEN,
             {
                 "current_cover_position": 10,
                 "current_cover_tilt_position": 10,
                 "is_opening": False,
                 "is_closing": True,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             CoverState.CLOSING,
             {
@@ -1862,8 +1892,53 @@ async def test_flow_preview(
                 "current_tilt_position": 10,
             },
             CoverState.CLOSING,
+            {},
         ),
         (
+            {},
+            CoverState.OPEN,
+            {
+                "current_cover_position": 0,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            CoverState.CLOSED,
+            {
+                "current_position": 0,
+                "current_tilt_position": 10,
+            },
+            CoverState.OPEN,
+            {},
+        ),
+        (
+            # Missing Key
+            {},
+            CoverState.OPEN,
+            {
+                "current_cover_position": 0,
+                "current_cover_tilt_position": 10,
+                "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            STATE_UNKNOWN,
+            {
+                "current_position": None,
+                "current_tilt_position": None,
+            },
+            CoverState.OPEN,
+            {},
+        ),
+        (
+            # Missing tilt capability keys
+            {},
             CoverState.OPEN,
             {
                 "current_cover_position": 0,
@@ -1877,29 +1952,20 @@ async def test_flow_preview(
                 "current_tilt_position": 10,
             },
             CoverState.OPEN,
+            {},
         ),
         (
-            # Missing Key
-            CoverState.OPEN,
-            {
-                "current_cover_position": 0,
-                "current_cover_tilt_position": 10,
-                "is_closing": False,
-            },
-            STATE_UNKNOWN,
-            {
-                "current_position": None,
-                "current_tilt_position": None,
-            },
-            CoverState.OPEN,
-        ),
-        (
+            {},
             STATE_UNAVAILABLE,
             {
                 "current_cover_position": 0,
                 "current_cover_tilt_position": 10,
                 "is_opening": False,
                 "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             STATE_UNKNOWN,
             {
@@ -1907,14 +1973,20 @@ async def test_flow_preview(
                 "current_tilt_position": None,
             },
             CoverState.OPEN,
+            {},
         ),
         (
+            {},
             STATE_UNKNOWN,
             {
                 "current_cover_position": 0,
                 "current_cover_tilt_position": 10,
                 "is_opening": False,
                 "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             STATE_UNKNOWN,
             {
@@ -1922,6 +1994,124 @@ async def test_flow_preview(
                 "current_tilt_position": None,
             },
             CoverState.OPEN,
+            {},
+        ),
+        pytest.param(
+            TILT_CAPABILITIES_FROM_POSITION,
+            CoverState.OPEN,
+            {
+                "current_cover_position": 10,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            },
+            CoverState.OPEN,
+            {
+                "current_position": 10,
+                "current_tilt_position": 10,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            },
+            CoverState.OPEN,
+            {
+                "open_tilt_position": 40,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -60,
+                "tilt_end_angle": 90,
+            },
+            id="tilt_capability_templates",
+        ),
+        pytest.param(
+            {
+                "open_tilt_position": "50",
+                "closed_tilt_positions": "{{ [0, 100] }}",
+            },
+            CoverState.OPEN,
+            {
+                "current_cover_position": 10,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            },
+            CoverState.OPEN,
+            {
+                "current_position": 10,
+                "current_tilt_position": 10,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            CoverState.OPEN,
+            {
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+            },
+            id="tilt_capability_static_value",
+        ),
+        pytest.param(
+            {},
+            CoverState.OPEN,
+            {
+                "current_cover_position": 10,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            },
+            CoverState.OPEN,
+            {
+                "current_position": 10,
+                "current_tilt_position": 10,
+                "open_tilt_position": 100,
+                "closed_tilt_positions": [0],
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            CoverState.OPEN,
+            DEFAULT_TILT_CAPABILITIES,
+            id="tilt_capability_options_removed",
+        ),
+        pytest.param(
+            {
+                "closed_tilt_positions": TILT_CAPABILITIES_FROM_POSITION[
+                    "closed_tilt_positions"
+                ]
+            },
+            CoverState.OPEN,
+            {
+                "current_cover_position": 10,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            CoverState.OPEN,
+            {
+                "current_position": 10,
+                "current_tilt_position": 10,
+                "open_tilt_position": 100,
+                "closed_tilt_positions": [0],
+            },
+            CoverState.OPEN,
+            DEFAULT_TILT_CAPABILITIES,
+            id="tilt_capability_conflict",
         ),
     ],
 )
@@ -1929,11 +2119,13 @@ async def test_restore_state(
     hass: HomeAssistant,
     config: ConfigType,
     style: ConfigurationStyle,
+    tilt_config: ConfigType,
     saved_state: CoverState | str,
     saved_extra_data: dict | None,
     initial_state: CoverState | str,
     initial_attributes: ConfigType,
     final_state: CoverState | str,
+    final_attributes: ConfigType,
 ) -> None:
     """Test restoring trigger template weather."""
 
@@ -1954,24 +2146,36 @@ async def test_restore_state(
         hass,
         TEST_COVER,
         style,
-        config,
+        {**config, **tilt_config},
         "states('sensor.test_position') | float(0) > 50",
     )
 
-    state = assert_state_and_attributes(
+    assert_state_and_attributes(
         hass,
         TEST_COVER,
         initial_state,
         initial_attributes,
     )
 
-    await async_trigger(hass, "sensor.test_position", "75")
+    await async_trigger(
+        hass,
+        "sensor.test_position",
+        "75",
+        {
+            "open_tilt_position": 40,
+            "closed_tilt_positions": [0, 100],
+            "tilt_start_angle": -60,
+            "tilt_end_angle": 90,
+        },
+    )
     await async_trigger(hass, "sensor.test_tilt_position", "75")
 
-    state = hass.states.get(TEST_COVER.entity_id)
-    assert state.state == final_state
-    assert state.attributes["current_position"] == 75
-    assert state.attributes["current_tilt_position"] == 75
+    assert_state_and_attributes(
+        hass,
+        TEST_COVER,
+        final_state,
+        {"current_position": 75, "current_tilt_position": 75, **final_attributes},
+    )
 
 
 @pytest.mark.parametrize(

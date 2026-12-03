@@ -341,18 +341,22 @@ async def test_browse_media_root_lists_cards_and_groups(
     assert [c["title"] for c in children] == ["Outer Space", "Bedtime"]
     assert children[0]["media_content_id"] == "yoto://card/card-test"
     assert children[0]["can_play"] is True
+    assert children[0]["thumbnail"] == "https://example.test/cover.jpg"
     assert children[1]["media_content_id"] == "yoto://group/group-test"
+    assert children[1]["thumbnail"] == "https://example.test/group.jpg"
     assert children[1]["can_play"] is False
     assert children[1]["can_expand"] is True
 
 
-@pytest.mark.usefixtures("mock_yoto_client")
 async def test_browse_group_lists_cards(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_yoto_client: MagicMock,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
     """Browsing a group lists its member cards."""
+    mock_yoto_client.groups["group-test"].image_url = None
+    mock_yoto_client.library["card-test"].cover_image_large = None
     await setup_integration(hass, mock_config_entry)
     client = await hass_ws_client()
 
@@ -370,9 +374,11 @@ async def test_browse_group_lists_cards(
     assert response["success"]
     result = response["result"]
     assert result["children_media_class"] == "album"
+    assert result["thumbnail"] == "/api/brands/integration/yoto/logo.png"
     children = result["children"]
     assert [c["title"] for c in children] == ["Outer Space"]
     assert children[0]["media_content_id"] == "yoto://card/card-test"
+    assert children[0]["thumbnail"] == "/api/brands/integration/yoto/logo.png"
 
 
 async def test_browse_group_skips_cards_missing_from_library(
