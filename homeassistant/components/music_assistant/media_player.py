@@ -1212,6 +1212,7 @@ class MusicAssistantDashboardPlayer(MusicAssistantDashboardEntity, MediaPlayerEn
                     media_content_id=DashboardType.NOW_PLAYING.value,
                     media_content_type=MEDIA_CONTENT_TYPE_DASHBOARD,
                     title="Now playing",
+                    thumbnail="/api/brands/integration/music_assistant/logo.png",
                     can_play=False,
                     can_expand=True,
                     children_media_class=MediaClass.APP,
