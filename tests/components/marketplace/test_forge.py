@@ -461,3 +461,35 @@ async def test_unreachable_forge_keeps_what_was_known(
     get_releases.assert_not_awaited()
     assert mock_repository.data.releases is True
     assert mock_repository.data.last_version == "v1.2.0"
+
+    # the forge answers for the repository, but not for its releases: still kept
+    mock_repository.repository_object = None
+    with patch.object(
+        mock_repository, "get_releases", AsyncMock(side_effect=MarketplaceError)
+    ):
+        await mock_repository._async_update_releases()
+    assert mock_repository.data.releases is True
+
+
+def test_forge_raw_file_by_commit() -> None:
+    """A file at a shortened commit is fetched by the route that knows commits.
+
+    Codeberg, 3 Dec 2026: /raw/<7 characters>/README.md answers 404, the same
+    commit under /raw/commit/ answers 200; branches and tags work on /raw/.
+    """
+    base = "https://codeberg.org"
+    by_commit = github_raw_file(
+        repository="codeberg.org/owner/repo", ref="5426875", path="README.md"
+    )
+    assert (by_commit.path, by_commit.base) == (
+        "owner/repo/raw/commit/5426875/README.md",
+        base,
+    )
+    by_branch = github_raw_file(
+        repository="codeberg.org/owner/repo", ref="main", path="README.md"
+    )
+    assert by_branch.path == "owner/repo/raw/main/README.md"
+    by_tag = github_raw_file(
+        repository="codeberg.org/owner/repo", ref="v1.0.0", path="README.md"
+    )
+    assert by_tag.path == "owner/repo/raw/v1.0.0/README.md"

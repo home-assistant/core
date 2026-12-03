@@ -1882,7 +1882,10 @@ class Repository:
             self.logger.debug("%s Rate limited, keeping the releases", self.string)
             return
         except MarketplaceError:
-            self.data.releases = False
+            # A forge that fails to answer says nothing about its releases (one
+            # without releases answers an empty list): what was known is kept
+            if self.forge_host is None:
+                self.data.releases = False
             return
 
         if not releases:
