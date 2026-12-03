@@ -10,7 +10,6 @@ from probatio import Optional, Required, Schema, Secret
 from theben_conexa_smgw import ConexaSMGW, checkNetworkConnection
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -25,6 +24,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import CONF_QUERY_OFFSET, DATA_QUERY_LOCKS, DEFAULT_QUERY_OFFSET, DOMAIN
+from .coordinator import ThebenConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ class ThebenConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: ThebenConfigEntry,
     ) -> OptionsFlowWithReload:
         """Create the options flow."""
         return ThebenOptionsFlow()

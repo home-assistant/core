@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock
+from unittest.mock import ANY, AsyncMock, patch
 
 import aiohttp
 import pytest
@@ -451,10 +451,12 @@ async def test_options_flow(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
 
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={CONF_QUERY_OFFSET: 30},
-    )
-    await hass.async_block_till_done()
+    with patch("homeassistant.components.theben_conexa.asyncio.sleep"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={CONF_QUERY_OFFSET: 30},
+        )
+        await hass.async_block_till_done()
+
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_config_entry.options == {CONF_QUERY_OFFSET: 30}
