@@ -25,6 +25,7 @@ from .const import (
     RESOURCE_URL,
     SPEAKER_RESPONSE,
     UPDATED_RESPONSE,
+    build_response,
 )
 
 SENSOR_COUNT = 6
@@ -224,6 +225,30 @@ async def test_local_ip_sensor_is_created_when_router_is_offline(
 ) -> None:
     """Test the local IP sensor appears after connectivity returns."""
     aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
+    await setup_sensor_platform(hass)
+
+    local_ip = hass.states.get("sensor.google_wifi_local_ip")
+    assert local_ip is not None
+    assert local_ip.state == STATE_UNKNOWN
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
+    await fire_polling_update(hass, 31)
+
+    local_ip = hass.states.get("sensor.google_wifi_local_ip")
+    assert local_ip is not None
+    assert local_ip.state == "10.0.0.10"
+
+
+async def test_local_ip_sensor_stays_when_wan_address_is_missing(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a router keeps its local IP sensor while the WAN address is missing."""
+    response = build_response(online=False)
+    response["wan"]["ipAddress"] = False
+    response["wan"].pop("localIpAddress")
+    aioclient_mock.get(RESOURCE_URL, json=response)
     await setup_sensor_platform(hass)
 
     local_ip = hass.states.get("sensor.google_wifi_local_ip")
