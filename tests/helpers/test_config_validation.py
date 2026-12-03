@@ -3497,6 +3497,35 @@ def test_empty_schema(caplog: pytest.LogCaptureFixture) -> None:
     assert expected_message in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("config_domain", "expected_keys"),
+    [
+        ({"password": "secret-value", "host": "example"}, "got host, password."),
+        (
+            [
+                {"platform": "test", "api_key": "secret-value"},
+                {"platform": "other", "token": "secret-value"},
+            ],
+            "got api_key, platform, token.",
+        ),
+        ("secret-value", "got a value of type str."),
+        (["secret-value"], "got a value of type list."),
+    ],
+)
+def test_empty_schema_does_not_log_values(
+    caplog: pytest.LogCaptureFixture, config_domain: Any, expected_keys: str
+) -> None:
+    """Test empty_config_schema logs key names but never configuration values."""
+    cv.empty_config_schema("test_domain")({"test_domain": config_domain})
+
+    assert (
+        "The test_domain integration does not support any configuration parameters"
+        in caplog.text
+    )
+    assert expected_keys in caplog.text
+    assert "secret-value" not in caplog.text
+
+
 def test_empty_schema_cant_find_module() -> None:
     """Test if the current module cannot be inspected."""
     cv.empty_config_schema("test_domain")({"test_domain": {"foo": "bar"}})
@@ -3800,6 +3829,9 @@ async def test_nested_trigger_list_extra() -> None:
 
 _VALID_TRIGGER = {"trigger": "event", "event_type": "x"}
 _VALIDATED_TRIGGER = {"platform": "event", "event_type": "x"}
+_TRIGGER_AND_PLATFORM_ERROR = (
+    "Cannot specify both 'platform' and 'trigger'. Please use 'trigger' only."
+)
 
 
 @pytest.mark.parametrize(
@@ -3919,20 +3951,41 @@ def test_trigger_schema_valid(config: Any, expected: list[dict[str, Any]]) -> No
         ),
         pytest.param(
             [{"trigger": 5}],
-            [([0, "platform"], "expected str", "type")],
+            [([0, "trigger"], "expected str", "type")],
             id="trigger_not_string",
         ),
         pytest.param(
-            [{"trigger": "event", "platform": "event"}],
+            [{"triggers": [_VALID_TRIGGER, {"trigger": 5}]}],
+            [([0, "triggers", 1, "trigger"], "expected str", "type")],
+            id="trigger_not_string_in_sublist",
+        ),
+        pytest.param(
+            [{"trigger": 5, "alias": 5}],
             [
-                (
-                    [0],
-                    "Cannot specify both 'platform' and 'trigger'."
-                    " Please use 'trigger' only.",
-                    None,
-                )
+                ([0, "trigger"], "expected str", "type"),
+                ([0, "alias"], "expected str", "type"),
             ],
+            id="trigger_not_string_and_other_error",
+        ),
+        pytest.param(
+            [{"platform": 5}],
+            [([0, "platform"], "expected str", "type")],
+            id="platform_not_string",
+        ),
+        pytest.param(
+            [{"trigger": "event", "platform": "event"}],
+            [([0], _TRIGGER_AND_PLATFORM_ERROR, None)],
             id="trigger_and_platform",
+        ),
+        pytest.param(
+            [{"trigger": 5, "platform": "event"}],
+            [([0], _TRIGGER_AND_PLATFORM_ERROR, None)],
+            id="trigger_not_string_and_platform",
+        ),
+        pytest.param(
+            [{"trigger": "event", "platform": 5}],
+            [([0], _TRIGGER_AND_PLATFORM_ERROR, None)],
+            id="trigger_and_platform_not_string",
         ),
         pytest.param(
             [
@@ -3964,6 +4017,38 @@ def test_trigger_schema_invalid(
     assert [
         (err.path, err.error_message, err.code) for err in exc_info.value.errors
     ] == expected_errors
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_path"),
+    [
+        pytest.param(
+            {"wait_for_trigger": {"trigger": 5}},
+            [0, "wait_for_trigger", "trigger"],
+            id="single",
+        ),
+        pytest.param(
+            {"wait_for_trigger": [_VALID_TRIGGER, {"trigger": 5}]},
+            [0, "wait_for_trigger", 1, "trigger"],
+            id="list",
+        ),
+        pytest.param(
+            {"wait_for_trigger": [{"triggers": [{"trigger": 5}]}]},
+            [0, "wait_for_trigger", 0, "triggers", 0, "trigger"],
+            id="sublist",
+        ),
+    ],
+)
+def test_wait_for_trigger_trigger_not_string(
+    config: dict[str, Any], expected_path: list[str | int]
+) -> None:
+    """Test a non-string trigger of wait_for_trigger is reported at the key written."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        cv.SCRIPT_SCHEMA([config])
+
+    assert [
+        (err.path, err.error_message, err.code) for err in exc_info.value.errors
+    ] == [(expected_path, "expected str", "type")]
 
 
 async def test_trigger_backwards_compatibility() -> None:

@@ -40,12 +40,9 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.sun import DOMAIN as SUN_DOMAIN
 from homeassistant.components.system_health import DOMAIN as SYSTEM_HEALTH_DOMAIN
 from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_LABEL_ID,
     CONF_CONDITION,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
-    CONF_ENTITY_ID,
     CONF_EXCLUDE,
     CONF_FOR,
     CONF_OPTIONS,
@@ -57,6 +54,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     EntityCategory,
     EntityStateAttribute,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
@@ -75,6 +73,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.automation import (
     DomainSpec,
     move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.condition import (
     ATTR_BEHAVIOR,
@@ -312,7 +311,7 @@ _INVALID_CONDITION_ERROR = (
             [_VALID_CONDITION, {"condition": "sun"}],
             probatio.MultipleInvalid,
             "at least one of ['before', 'after'] is required",
-            [1, "options"],
+            [1],
             id="platform_path",
         ),
     ],
@@ -2421,6 +2420,10 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
                             "entity_id": "sensor.temperature_4",
                             "below": 110,
                         },
+                        {
+                            "condition": "test.modern",
+                            "options": {"entity_id": "sensor.options_not"},
+                        },
                     ],
                 },
                 {
@@ -2476,6 +2479,18 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
                     "condition": "time",
                     "after": "08:00:00",
                 },
+                {
+                    "condition": "test.modern",
+                    "options": {"entity_id": ["sensor.options_1", "sensor.options_2"]},
+                },
+                {
+                    "condition": "test.modern",
+                    "options": {"entity_id": "sensor.options_single"},
+                },
+                {
+                    "condition": "test.modern",
+                    "options": {},
+                },
                 Template("{{ is_state('light.example', 'on') }}", hass),
             ],
         }
@@ -2485,6 +2500,10 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
         "input_datetime.start",
         "person.paulus",
         "sensor.end",
+        "sensor.options_1",
+        "sensor.options_2",
+        "sensor.options_not",
+        "sensor.options_single",
         "sensor.temperature",
         "sensor.temperature_2",
         "sensor.temperature_3",
@@ -2535,6 +2554,10 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                     "state": "100",
                 },
                 {
+                    "condition": "test.modern",
+                    "options": {"device_id": ["abcd_options", "qwer_options"]},
+                },
+                {
                     "condition": "not",
                     "conditions": [
                         {
@@ -2546,6 +2569,10 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                             "condition": "device",
                             "device_id": "qwer_not",
                             "domain": "switch",
+                        },
+                        {
+                            "condition": "test.modern",
+                            "options": {"device_id": "abcd_not_options"},
                         },
                     ],
                 },
@@ -2567,7 +2594,17 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                 Template("{{ is_state('light.example', 'on') }}", hass),
             ],
         }
-    ) == {"abcd", "qwer", "abcd_not", "qwer_not", "abcd_or", "qwer_or"}
+    ) == {
+        "abcd",
+        "qwer",
+        "abcd_not",
+        "qwer_not",
+        "abcd_or",
+        "qwer_or",
+        "abcd_options",
+        "qwer_options",
+        "abcd_not_options",
+    }
 
 
 async def test_condition_template_error(hass: HomeAssistant) -> None:
@@ -2843,6 +2880,92 @@ async def test_platform_migrate_condition(hass: HomeAssistant) -> None:
         await async_validate_condition_config(hass, config_2_migrated)
         == config_2_migrated
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "test", "option_1": "value_1", "option_2": "x"},
+            [(["option_2"], "expected int at 'option_2'")],
+            id="field_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "test", "option_1": 1, "option_2": "x"},
+            [
+                (["option_1"], "expected str at 'option_1'"),
+                (["option_2"], "expected int at 'option_2'"),
+            ],
+            id="multiple_fields_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "test", "option_2": 2},
+            [(["option_1"], "required key not provided at 'option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_2": 2}},
+            [
+                (
+                    ["options", "option_1"],
+                    "required key not provided at 'options.option_1'",
+                )
+            ],
+            id="missing_field_in_options",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [(["options", "option_2"], "expected int at 'options.option_2'")],
+            id="field_in_options",
+        ),
+    ],
+)
+async def test_platform_migrate_condition_error_paths(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of migrated conditions are reported where the fields were set."""
+
+    OPTIONS_SCHEMA_DICT = {
+        probatio.Required("option_1"): str,
+        probatio.Optional("option_2"): int,
+    }
+
+    class MockCondition(Condition):
+        """Mock condition."""
+
+        @classmethod
+        async def async_validate_complete_config(
+            cls, hass: HomeAssistant, complete_config: ConfigType
+        ) -> ConfigType:
+            """Validate complete config."""
+            with validate_top_level_schema_fields_in_options(
+                complete_config, OPTIONS_SCHEMA_DICT
+            ) as moved_config:
+                return await super().async_validate_complete_config(hass, moved_config)
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return probatio.Schema({"options": OPTIONS_SCHEMA_DICT})(config)
+
+    async def async_get_conditions(hass: HomeAssistant) -> dict[str, type[Condition]]:
+        return {
+            "_": MockCondition,
+        }
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass, "test.condition", Mock(async_get_conditions=async_get_conditions)
+    )
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_condition_config(hass, config)
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
 
 
 async def test_platform_backwards_compatibility_for_new_style_configs(
@@ -3731,7 +3854,7 @@ async def test_numerical_condition_thresholds(
     test = await _setup_numerical_condition(
         hass,
         condition_options=condition_options,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
     )
 
     hass.states.async_set("test.entity_1", state_value)
@@ -3749,7 +3872,7 @@ async def test_numerical_condition_invalid_state(
     test = await _setup_numerical_condition(
         hass,
         condition_options={"threshold": {"type": "above", "value": {"number": 50}}},
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
     )
 
     hass.states.async_set("test.entity_1", state_value)
@@ -3764,7 +3887,7 @@ async def test_numerical_condition_attribute_value_source(
         hass,
         domain_specs={"test": DomainSpec(value_source="brightness")},
         condition_options={"threshold": {"type": "above", "value": {"number": 100}}},
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
     )
 
     # Attribute above threshold -> True
@@ -3793,7 +3916,7 @@ async def test_numerical_condition_attribute_value_source_skips_unit_check(
         hass,
         domain_specs={"test": DomainSpec(value_source="humidity")},
         condition_options={"threshold": {"type": "above", "value": {"number": 50}}},
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         valid_unit="%",
     )
 
@@ -3832,7 +3955,7 @@ async def test_numerical_condition_valid_unit(
     test = await _setup_numerical_condition(
         hass,
         condition_options={"threshold": {"type": "above", "value": {"number": 50}}},
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         valid_unit=valid_unit,
     )
 
@@ -3862,7 +3985,7 @@ async def test_numerical_condition_behavior(
             "threshold": {"type": "above", "value": {"number": 50}},
             ATTR_BEHAVIOR: behavior,
         },
-        target_config={CONF_ENTITY_ID: ["test.entity_1", "test.entity_2"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2"]},
     )
 
     # Both above -> True for any and all
@@ -3897,7 +4020,7 @@ async def test_numerical_condition_schema_requires_above_or_below(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {},
     }
     with pytest.raises(probatio.Invalid):
@@ -3932,7 +4055,7 @@ async def test_numerical_condition_schema_above_must_be_less_than_below(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "between",
@@ -3973,7 +4096,7 @@ async def _setup_numerical_condition_with_unit(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_ids},
         CONF_OPTIONS: condition_options,
     }
 
@@ -4276,7 +4399,7 @@ async def test_numerical_condition_with_unit_get_entity_unit_override(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: ["test.entity_1"]},
+        CONF_TARGET: {TargetKey.ENTITY_ID: ["test.entity_1"]},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4319,7 +4442,7 @@ async def test_numerical_condition_with_unit_schema_accepts_valid_units(
     # Valid unit
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4352,7 +4475,7 @@ async def test_numerical_condition_with_unit_schema_rejects_invalid_units(
     # Invalid unit
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4506,7 +4629,7 @@ async def _setup_state_condition(
 async def test_state_condition_single_entity(hass: HomeAssistant) -> None:
     """Test state condition with a single entity."""
     test = await _setup_state_condition(
-        hass, target_config={CONF_ENTITY_ID: ["test.entity_1"]}, states=STATE_ON
+        hass, target_config={TargetKey.ENTITY_ID: ["test.entity_1"]}, states=STATE_ON
     )
 
     hass.states.async_set("test.entity_1", STATE_ON)
@@ -4519,7 +4642,9 @@ async def test_state_condition_single_entity(hass: HomeAssistant) -> None:
 async def test_state_condition_multiple_target_states(hass: HomeAssistant) -> None:
     """Test state condition matching any of multiple target states."""
     test = await _setup_state_condition(
-        hass, target_config={CONF_ENTITY_ID: ["test.entity_1"]}, states={"on", "heat"}
+        hass,
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
+        states={"on", "heat"},
     )
 
     hass.states.async_set("test.entity_1", "on")
@@ -4549,7 +4674,7 @@ async def test_state_condition_unavailable_unknown(
     """
     # Single entity: unavailable/unknown → False
     test_single = await _setup_state_condition(
-        hass, target_config={CONF_ENTITY_ID: ["test.entity_1"]}, states=STATE_ON
+        hass, target_config={TargetKey.ENTITY_ID: ["test.entity_1"]}, states=STATE_ON
     )
     hass.states.async_set("test.entity_1", state_value)
     assert test_single.async_check() is False
@@ -4559,7 +4684,7 @@ async def test_state_condition_unavailable_unknown(
     test_any = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
+            TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ANY},
@@ -4579,7 +4704,7 @@ async def test_state_condition_unavailable_unknown(
     test_all = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
+            TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL},
@@ -4598,7 +4723,7 @@ async def test_state_condition_unavailable_unknown(
 async def test_state_condition_entity_not_found(hass: HomeAssistant) -> None:
     """Test state condition when entity does not exist."""
     test = await _setup_state_condition(
-        hass, target_config={CONF_ENTITY_ID: ["test.nonexistent"]}, states=STATE_ON
+        hass, target_config={TargetKey.ENTITY_ID: ["test.nonexistent"]}, states=STATE_ON
     )
 
     # Entity doesn't exist — condition should be false
@@ -4609,7 +4734,7 @@ async def test_state_condition_attribute_value_source(hass: HomeAssistant) -> No
     """Test state condition reads from attribute when value_source is set."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states="heat",
         domain_specs={"test": DomainSpec(value_source="hvac_action")},
     )
@@ -4635,7 +4760,7 @@ async def test_state_condition_behavior(
     """Test state condition with behavior any/all."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1", "test.entity_2"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2"]},
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: behavior},
     )
@@ -4660,7 +4785,7 @@ async def test_state_condition_duration_not_met(
     """Test state condition with duration: entity hasn't been in state long enough."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 10}},
     )
@@ -4682,7 +4807,7 @@ async def test_state_condition_duration_met(
     """Test state condition with duration: entity has been in state long enough."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 10}},
     )
@@ -4706,7 +4831,7 @@ async def test_state_condition_duration_zero_behaves_like_no_duration(
     """
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 0}},
     )
@@ -4724,7 +4849,7 @@ async def test_state_condition_duration_wrong_state(
     """Test state condition with duration: entity in wrong state even after duration."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 10}},
     )
@@ -4742,7 +4867,7 @@ async def test_state_condition_duration_reset_on_state_change(
     """Test state condition with duration: timer resets when state changes."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 10}},
     )
@@ -4779,7 +4904,7 @@ async def test_state_condition_duration_behavior(
     """Test state condition with duration and behavior any/all."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1", "test.entity_2"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2"]},
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: behavior, CONF_FOR: {"seconds": 10}},
     )
@@ -4822,7 +4947,7 @@ async def test_state_condition_duration_unavailable_unknown(
     test_any = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
+            TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ANY, CONF_FOR: {"seconds": 10}},
@@ -4840,7 +4965,7 @@ async def test_state_condition_duration_unavailable_unknown(
     test_all = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
+            TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL, CONF_FOR: {"seconds": 10}},
@@ -5112,7 +5237,7 @@ async def _setup_attr_state_condition(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_ids},
         CONF_OPTIONS: condition_options or {},
     }
 
@@ -5408,7 +5533,7 @@ async def test_state_condition_attr_duration_entity_added_to_target(
     # Create condition targeting the label
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={CONF_FOR: {"seconds": 5}},
     )
@@ -5455,7 +5580,7 @@ async def test_state_condition_attr_duration_entity_removed_from_target(
 
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={
             ATTR_BEHAVIOR: BEHAVIOR_ALL,
@@ -5511,7 +5636,7 @@ async def test_state_condition_attr_duration_entity_added_then_state_changes(
     # Create condition targeting the label
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={CONF_FOR: {"seconds": 5}},
     )
@@ -5872,7 +5997,7 @@ async def test_state_condition_attr_duration_history_loaded_for_added_entity(
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -5926,7 +6051,7 @@ async def test_state_condition_attr_duration_not_counted_while_history_loads(
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -5978,7 +6103,7 @@ async def test_state_condition_attr_duration_benign_change_during_load_keeps_his
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -6038,7 +6163,7 @@ async def test_state_condition_attr_duration_invalidation_during_load_discards_h
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -6108,7 +6233,7 @@ async def test_state_condition_attr_duration_overlapping_loads_latest_wins(
         freezer.move_to(start + timedelta(seconds=10))
         test = await _setup_attr_state_condition_with_target(
             hass,
-            target={ATTR_LABEL_ID: label.label_id},
+            target={TargetKey.LABEL_ID: label.label_id},
             states={True},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
@@ -6665,7 +6790,7 @@ async def test_state_condition_multi_state_duration_uses_history(
         test = await _setup_state_condition(
             hass,
             states={STATE_ON, STATE_OFF},
-            target_config={CONF_ENTITY_ID: [entity_id]},
+            target_config={TargetKey.ENTITY_ID: [entity_id]},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
 
@@ -6694,7 +6819,7 @@ async def test_state_condition_single_state_duration_skips_history(
         test = await _setup_state_condition(
             hass,
             states=STATE_ON,
-            target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+            target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
             condition_options={CONF_FOR: {"seconds": 5}},
         )
 
@@ -6776,7 +6901,7 @@ async def test_state_condition_state_valid_since_anchors_duration(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {CONF_FOR: {"seconds": 5}},
     }
     config = await async_validate_condition_config(hass, config)
@@ -6806,7 +6931,7 @@ async def test_state_condition_primary_entities_only(
 
     test = await _setup_state_condition(
         hass,
-        target_config={ATTR_AREA_ID: area_id},
+        target_config={TargetKey.AREA_ID: area_id},
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL},
         primary_entities_only=primary_entities_only,
@@ -6841,7 +6966,7 @@ async def test_numerical_condition_primary_entities_only(
 
     test = await _setup_numerical_condition(
         hass,
-        target_config={ATTR_AREA_ID: area_id},
+        target_config={TargetKey.AREA_ID: area_id},
         condition_options={
             "threshold": {"type": "above", "value": {"number": 50}},
             ATTR_BEHAVIOR: BEHAVIOR_ALL,
@@ -6885,7 +7010,7 @@ async def test_state_condition_primary_entities_only_with_duration(
 
     test = await _setup_state_condition(
         hass,
-        target_config={ATTR_AREA_ID: area_id},
+        target_config={TargetKey.AREA_ID: area_id},
         states={True},
         domain_specs={"test": DomainSpec(value_source="test_attr")},
         condition_options={
@@ -6946,7 +7071,7 @@ async def test_condition_target_exclude_only_invalid(hass: HomeAssistant) -> Non
             hass,
             {
                 CONF_CONDITION: "test",
-                CONF_TARGET: {CONF_EXCLUDE: {CONF_ENTITY_ID: "test.excluded"}},
+                CONF_TARGET: {CONF_EXCLUDE: {TargetKey.ENTITY_ID: "test.excluded"}},
             },
         )
 
@@ -6958,8 +7083,8 @@ _EXCLUDED_ENTITY_ID = "test.excluded"
 @pytest.mark.parametrize(
     "exclude",
     [
-        pytest.param({CONF_ENTITY_ID: _EXCLUDED_ENTITY_ID}, id="exclude_entity"),
-        pytest.param({ATTR_LABEL_ID: "excluded"}, id="exclude_label"),
+        pytest.param({TargetKey.ENTITY_ID: _EXCLUDED_ENTITY_ID}, id="exclude_entity"),
+        pytest.param({TargetKey.LABEL_ID: "excluded"}, id="exclude_label"),
     ],
 )
 @pytest.mark.parametrize(
@@ -6993,7 +7118,7 @@ async def test_state_condition_target_exclude(
 
     test = await _setup_state_condition(
         hass,
-        target_config={ATTR_LABEL_ID: label.label_id, CONF_EXCLUDE: exclude},
+        target_config={TargetKey.LABEL_ID: label.label_id, CONF_EXCLUDE: exclude},
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: behavior},
     )
@@ -7019,8 +7144,8 @@ async def test_state_condition_target_exclude_registry_update(
     test = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: [_INCLUDED_ENTITY_ID, _EXCLUDED_ENTITY_ID],
-            CONF_EXCLUDE: {ATTR_LABEL_ID: excluded_label.label_id},
+            TargetKey.ENTITY_ID: [_INCLUDED_ENTITY_ID, _EXCLUDED_ENTITY_ID],
+            CONF_EXCLUDE: {TargetKey.LABEL_ID: excluded_label.label_id},
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL},
@@ -7177,7 +7302,7 @@ def _make_condition(
             return True
 
     config = ConditionConfig(
-        target={CONF_ENTITY_ID: []}, options={ATTR_BEHAVIOR: BEHAVIOR_ANY}
+        target={TargetKey.ENTITY_ID: []}, options={ATTR_BEHAVIOR: BEHAVIOR_ANY}
     )
     return _SimpleCondition(hass, config)
 

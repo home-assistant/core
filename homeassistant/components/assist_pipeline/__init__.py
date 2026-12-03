@@ -21,6 +21,7 @@ from .const import (
     SAMPLE_RATE,
     SAMPLE_WIDTH,
     SAMPLES_PER_CHUNK,
+    SATELLITE_ABORT,
 )
 from .error import PipelineNotFound
 from .models import (
@@ -53,6 +54,7 @@ __all__ = (
     "SAMPLE_CHANNELS",
     "SAMPLE_RATE",
     "SAMPLE_WIDTH",
+    "SATELLITE_ABORT",
     "AssistPipelineSelect",
     "AudioSettings",
     "Pipeline",
