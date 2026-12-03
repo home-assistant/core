@@ -117,8 +117,6 @@ from .const import (
     ENTITY_DESC_KEY_MEASUREMENT,
     ENTITY_DESC_KEY_SIGNAL_STRENGTH,
     ENTITY_DESC_KEY_TOTAL_INCREASING,
-    ENTITY_DESC_KEY_UV_INDEX,
-    ENTITY_DESC_KEY_VOLTAGE,
     EVENT_METADATA_UPDATED,
     LOGGER,
 )
@@ -867,20 +865,6 @@ class ZWaveListSensor(ZwaveSensor):
     def on_value_update(self) -> None:
         """Raise the unmapped value repair."""
         self._async_update_unmapped_issue()
-
-    @property
-    @override
-    def native_value(self) -> StateType:
-        """Return state of the sensor."""
-        value: StateType = self.info.primary_value.value
-        if value is None:
-            return None
-        states = self.info.primary_value.metadata.states
-        if states and (key := str(value)) in states:
-            return str(states[key])
-        if self.device_class is SensorDeviceClass.ENUM:
-            return None
-        return value
 
     @property
     def _node_device(self) -> dr.DeviceEntry | None:
