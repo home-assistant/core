@@ -47,6 +47,7 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
     AlarmControlPanelEntityStateAttribute,
     AlarmControlPanelService,
+    AlarmControlPanelServiceArgument,
     AlarmControlPanelState,
 )
 from homeassistant.components.mqtt import MqttService
@@ -55,7 +56,7 @@ from homeassistant.components.mqtt.alarm_control_panel import (
 )
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.models import PublishPayloadType
-from homeassistant.const import ATTR_CODE, ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
@@ -443,7 +444,10 @@ async def test_publish_mqtt_with_code(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "abcd"},
+        {
+            ATTR_ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "abcd",
+        },
         blocking=True,
     )
     assert mqtt_mock.async_publish.call_count == call_count
@@ -452,7 +456,10 @@ async def test_publish_mqtt_with_code(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "0123"},
+        {
+            ATTR_ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "0123",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -532,7 +539,10 @@ async def test_publish_mqtt_with_remote_code(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "1234"},
+        {
+            ATTR_ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "1234",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -612,7 +622,10 @@ async def test_publish_mqtt_with_remote_code_text(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "any_code"},
+        {
+            ATTR_ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "any_code",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -717,7 +730,10 @@ async def test_publish_mqtt_with_code_required_false(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "abcd"},
+        {
+            ATTR_ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "abcd",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -729,7 +745,10 @@ async def test_publish_mqtt_with_code_required_false(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "0123"},
+        {
+            ATTR_ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "0123",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
