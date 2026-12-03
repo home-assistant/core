@@ -21,12 +21,12 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.type_fans import Fan
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -84,7 +84,7 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     )
     await hass.async_block_till_done()
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -105,7 +105,7 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     )
     await hass.async_block_till_done()
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -164,7 +164,7 @@ async def test_fan_direction(
     )
     await hass.async_block_till_done()
     assert call_set_direction[0]
-    assert call_set_direction[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_direction[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_direction[0].data[FanServiceArgument.DIRECTION] == DIRECTION_FORWARD
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == DIRECTION_FORWARD
@@ -184,7 +184,7 @@ async def test_fan_direction(
     acc.char_direction.client_update_value(1)
     await hass.async_block_till_done()
     assert call_set_direction[1]
-    assert call_set_direction[1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_direction[1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_direction[1].data[FanServiceArgument.DIRECTION] == DIRECTION_REVERSE
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == DIRECTION_REVERSE
@@ -245,7 +245,7 @@ async def test_fan_oscillate(
     acc.char_swing.client_update_value(0)
     await hass.async_block_till_done()
     assert call_oscillate[0]
-    assert call_oscillate[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_oscillate[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_oscillate[0].data[FanServiceArgument.OSCILLATING] is False
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is False
@@ -265,7 +265,7 @@ async def test_fan_oscillate(
     acc.char_swing.client_update_value(1)
     await hass.async_block_till_done()
     assert call_oscillate[1]
-    assert call_oscillate[1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_oscillate[1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_oscillate[1].data[FanServiceArgument.OSCILLATING] is True
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is True
@@ -332,7 +332,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     assert acc.char_active.value == 1
 
     assert call_set_percentage[0]
-    assert call_set_percentage[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_percentage[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_percentage[0].data[FanServiceArgument.PERCENTAGE] == 42
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == 42
@@ -370,7 +370,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     assert acc.char_active.value == 1
 
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
 
 
 async def test_fan_set_all_one_shot(
@@ -458,13 +458,13 @@ async def test_fan_set_all_one_shot(
     await hass.async_block_till_done()
     assert not call_turn_on
     assert call_set_percentage[0]
-    assert call_set_percentage[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_percentage[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_percentage[0].data[FanServiceArgument.PERCENTAGE] == 42
     assert call_oscillate[0]
-    assert call_oscillate[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_oscillate[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_oscillate[0].data[FanServiceArgument.OSCILLATING] is True
     assert call_set_direction[0]
-    assert call_set_direction[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_direction[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_direction[0].data[FanServiceArgument.DIRECTION] == DIRECTION_REVERSE
     assert len(events) == 3
 
@@ -518,13 +518,13 @@ async def test_fan_set_all_one_shot(
     await hass.async_block_till_done()
     assert len(events) == 6
     assert call_set_percentage[1]
-    assert call_set_percentage[1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_percentage[1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_percentage[1].data[FanServiceArgument.PERCENTAGE] == 42
     assert call_oscillate[1]
-    assert call_oscillate[1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_oscillate[1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_oscillate[1].data[FanServiceArgument.OSCILLATING] is True
     assert call_set_direction[1]
-    assert call_set_direction[1].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_direction[1].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_direction[1].data[FanServiceArgument.DIRECTION] == DIRECTION_REVERSE
 
     assert events[-3].data[ATTR_VALUE] is True
@@ -562,7 +562,7 @@ async def test_fan_set_all_one_shot(
 
     assert len(events) == 7
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(call_set_percentage) == 2
     assert len(call_oscillate) == 2
     assert len(call_set_direction) == 2
@@ -671,7 +671,7 @@ async def test_fan_multiple_preset_modes(
     )
     await hass.async_block_till_done()
     assert call_set_preset_mode[0]
-    assert call_set_preset_mode[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_preset_mode[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_preset_mode[0].data[FanServiceArgument.PRESET_MODE] == "auto"
     assert len(events) == 1
     assert events[-1].data["service"] == "set_preset_mode"
@@ -690,7 +690,7 @@ async def test_fan_multiple_preset_modes(
     )
     await hass.async_block_till_done()
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert events[-1].data["service"] == "turn_on"
     assert len(events) == 2
 
@@ -741,7 +741,7 @@ async def test_fan_single_preset_mode(
     )
     await hass.async_block_till_done()
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_turn_on[0].data[FanServiceArgument.PERCENTAGE] == 42
     assert len(events) == 1
     assert events[-1].data["service"] == "turn_on"
@@ -760,7 +760,7 @@ async def test_fan_single_preset_mode(
     )
     await hass.async_block_till_done()
     assert call_set_preset_mode[0]
-    assert call_set_preset_mode[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_preset_mode[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_preset_mode[0].data[FanServiceArgument.PRESET_MODE] == "smart"
     assert events[-1].data["service"] == "set_preset_mode"
     assert len(events) == 2

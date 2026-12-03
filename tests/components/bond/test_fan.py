@@ -55,7 +55,7 @@ async def turn_fan_on(
     preset_mode: str | None = None,
 ) -> None:
     """Turn the fan on at the specified speed."""
-    service_data = {ATTR_ENTITY_ID: fan_id}
+    service_data = {TargetKey.ENTITY_ID: fan_id}
     if preset_mode:
         service_data[fan.FanServiceArgument.PRESET_MODE] = preset_mode
     if percentage is not None:

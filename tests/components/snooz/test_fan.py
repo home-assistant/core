@@ -21,7 +21,6 @@ from homeassistant.components.snooz.const import DOMAIN
 from homeassistant.components.snooz.services import SnoozService, SnoozServiceArgument
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -89,7 +88,10 @@ async def test_transition(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_ENTITY_ID: [snooz_fan_entity_id], SnoozServiceArgument.DURATION: 1},
+            {
+                TargetKey.ENTITY_ID: [snooz_fan_entity_id],
+                SnoozServiceArgument.DURATION: 1,
+            },
             blocking=True,
         )
 
