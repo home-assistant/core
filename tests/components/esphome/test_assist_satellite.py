@@ -1167,10 +1167,19 @@ async def test_tts_partial_format_from_media_player(
         assert kwargs.get("tts_audio_output") == tts_audio_output
 
 
+@pytest.mark.parametrize(
+    ("flags", "is_vad_enabled"),
+    [
+        pytest.param(VoiceAssistantCommandFlag.USE_VAD, True, id="use_vad"),
+        pytest.param(VoiceAssistantCommandFlag(0), False, id="no_vad"),
+    ],
+)
 async def test_pipeline_audio_settings(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
+    flags: VoiceAssistantCommandFlag,
+    is_vad_enabled: bool,
 ) -> None:
     """Test audio settings from the device are passed to the pipeline."""
     mock_device = await mock_esphome_device(
@@ -1189,7 +1198,7 @@ async def test_pipeline_audio_settings(
     ) as mock_pipeline_from_audio_stream:
         await satellite.handle_pipeline_start(
             conversation_id="",
-            flags=0,
+            flags=flags,
             audio_settings=VoiceAssistantAudioSettings(
                 noise_suppression_level=3, auto_gain=20, volume_multiplier=2.0
             ),
@@ -1204,6 +1213,7 @@ async def test_pipeline_audio_settings(
         noise_suppression_level=3,
         auto_gain_dbfs=20,
         volume_multiplier=2.0,
+        is_vad_enabled=is_vad_enabled,
         silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
     )
 
