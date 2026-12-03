@@ -9,6 +9,7 @@ from googlewifiapi import GoogleWifiStatus
 import probatio
 
 from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
     SensorEntity,
     SensorEntityDescription,
@@ -31,6 +32,7 @@ from homeassistant.helpers.entity_platform import (
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
 from . import GoogleWifiConfigEntry
 from .const import (
@@ -176,17 +178,13 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
             model_id=data.system.model_id,
             sw_version=data.software.software_version,
         )
-
-    @property
-    @override
-    def suggested_object_id(self) -> str | None:
-        """Return the entity id, including a legacy YAML namespace."""
-        if namespace := self.coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
-            return (
-                f"{namespace} {self.coordinator.config_entry.title}_"
-                f"{self.entity_description.key}"
+        # A device prefixes object_id_base with its name. Set the entity id so a
+        # legacy YAML namespace stays the full id, for example sensor.lab_google_wifi_uptime.
+        if namespace := coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
+            self.entity_id = (
+                f"{SENSOR_DOMAIN}."
+                f"{slugify(f'{namespace} {coordinator.config_entry.title}_{description.key}')}"
             )
-        return super().suggested_object_id
 
     @property
     @override

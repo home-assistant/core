@@ -104,6 +104,9 @@ async def test_config_entry_setup(
     device_entry = device_registry.async_get(entity_entry.device_id)
     assert device_entry is not None
     assert (const.DOMAIN, mock_config_entry.entry_id) in device_entry.identifiers
+    assert device_entry.manufacturer == "Google"
+    assert device_entry.model_id == "modelId"
+    assert device_entry.sw_version == "softwareVersion"
 
 
 async def test_config_entry_setup_creates_separate_devices_for_same_hardware_id(
@@ -248,13 +251,22 @@ async def test_local_ip_sensor_is_created_when_router_is_offline(
 
 @pytest.mark.usefixtures("mock_success")
 async def test_sensor_updates_after_failure_and_recovery(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test the sensors become unavailable on failure and recover on the next poll."""
+    """Test sensors recover after a failed poll and the device firmware stays current."""
     await setup_sensor_platform(
         hass,
         name="Test Wifi",
     )
+
+    entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+    device = device_registry.async_get_device_by_identifier(
+        (const.DOMAIN, entry.entry_id), entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == "softwareVersion"
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(
@@ -264,11 +276,17 @@ async def test_sensor_updates_after_failure_and_recovery(
     await fire_polling_update(hass, 31)
     assert hass.states.get("sensor.test_wifi_uptime").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.test_wifi_status").state == STATE_UNAVAILABLE
+    device = device_registry.async_get(device.id)
+    assert device is not None
+    assert device.sw_version == "softwareVersion"
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
     await fire_polling_update(hass, 62)
 
+    device = device_registry.async_get(device.id)
+    assert device is not None
+    assert device.sw_version == "newVersion"
     assert hass.states.get("sensor.test_wifi_current_version").state == "newVersion"
     assert hass.states.get("sensor.test_wifi_new_version").state == "1.2.3.4"
     assert hass.states.get("sensor.test_wifi_uptime").state == "2.0"
