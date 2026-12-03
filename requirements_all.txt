@@ -329,7 +329,7 @@ aiohpprinter==3.7.1
 aiohttp_sse==2.2.0
 
 # homeassistant.components.hue
-aiohue==4.9.2
+aiohue==4.9.3
 
 # homeassistant.components.imap
 aioimaplib==2.0.3
