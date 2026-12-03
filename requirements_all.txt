@@ -416,7 +416,7 @@ aiopjlink2==2.0.0
 aiopnsense==1.0.10
 
 # homeassistant.components.proxmoxve
-aioproxmox==0.2.0
+aioproxmox==0.2.1
 
 # homeassistant.components.ptdevices
 aioptdevices==2026.11.1
