@@ -235,7 +235,10 @@ def is_valid_notification_binary_sensor(
     """Return if the notification CC Value is valid as binary sensor."""
     if not info.primary_value.metadata.states:
         return False
-    # Stateless values are handled by the event platform
+    # Defensive: Z-Wave JS doesn't define stateless Notification CC values.
+    # If one shows up, don't create binary sensors for it. Not every
+    # notification schema sets allow_multi, so the event platform may not get
+    # the value either.
     if info.primary_value.metadata.stateful is False:
         return False
     # Opening state is handled by dedicated discovery schemas
