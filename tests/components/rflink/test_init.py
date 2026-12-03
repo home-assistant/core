@@ -21,7 +21,6 @@ from homeassistant.components.rflink import (
 from homeassistant.components.rflink.services import RflinkService
 from homeassistant.components.switch import SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_PORT,
     EVENT_LOGGING_CHANGED,
