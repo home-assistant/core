@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import probatio
 import pytest
 from pytest_homeassistant.common import async_capture_events, mock_restore_cache
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
@@ -12,7 +13,7 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
     CoverState,
 )
-from homeassistant.components.knx.const import CONF_SYNC_STATE
+from homeassistant.components.knx.const import CONF_SYNC_STATE, CoverConf
 from homeassistant.components.knx.schema import CoverSchema
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.const import (
@@ -158,6 +159,152 @@ async def test_cover_tilt_absolute(hass: HomeAssistant, knx: KNXTestKit) -> None
         "cover", "open_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
     )
     await knx.assert_write("1/0/5", (0x00,))
+
+
+@pytest.mark.parametrize(
+    (
+        "tilt_config",
+        "angle_state",
+        "open_tilt_position",
+        "closed_tilt_positions",
+        "close_payload",
+        "open_payload",
+    ),
+    [
+        pytest.param({}, (0x30,), 100, [0], (0xFF,), (0x00,), id="default"),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 0, CoverConf.CLOSED_TILT_POSITIONS: 100},
+            (0x30,),
+            0,
+            [100],
+            (0x00,),
+            (0xFF,),
+            id="open_at_0",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 50},
+            (0x30,),
+            50,
+            [0],
+            (0xFF,),
+            (0x80,),
+            id="open_at_50_closed_at_0",
+        ),
+        pytest.param(
+            {
+                CoverConf.OPEN_TILT_POSITION: 50,
+                CoverConf.CLOSED_TILT_POSITIONS: [100, 0],
+            },
+            (0x30,),
+            50,
+            [0, 100],
+            (0x00,),
+            (0x80,),
+            id="venetian_tilt_above_50",
+        ),
+        pytest.param(
+            {
+                CoverConf.OPEN_TILT_POSITION: 50,
+                CoverConf.CLOSED_TILT_POSITIONS: [0, 100],
+            },
+            (0xCF,),
+            50,
+            [0, 100],
+            (0xFF,),
+            (0x80,),
+            id="venetian_tilt_below_50",
+        ),
+    ],
+)
+async def test_cover_tilt_positions(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    tilt_config: dict[str, Any],
+    angle_state: tuple[int],
+    open_tilt_position: int,
+    closed_tilt_positions: list[int],
+    close_payload: tuple[int],
+    open_payload: tuple[int],
+) -> None:
+    """Test open and closed tilt positions of a KNX cover."""
+    await knx.setup_integration(
+        {
+            CoverSchema.PLATFORM: {
+                CONF_NAME: "test",
+                CoverSchema.CONF_MOVE_LONG_ADDRESS: "1/0/0",
+                CoverSchema.CONF_MOVE_SHORT_ADDRESS: "1/0/1",
+                CoverSchema.CONF_ANGLE_STATE_ADDRESS: "1/0/4",
+                CoverSchema.CONF_ANGLE_ADDRESS: "1/0/5",
+            }
+            | tilt_config
+        }
+    )
+    await knx.assert_read("1/0/4", response=angle_state)
+    knx.assert_state(
+        "cover.test",
+        STATE_UNKNOWN,
+        open_tilt_position=open_tilt_position,
+        closed_tilt_positions=closed_tilt_positions,
+    )
+
+    await hass.services.async_call(
+        "cover", "close_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", close_payload)
+
+    # the tilt is closed, so toggling opens it
+    await hass.services.async_call(
+        "cover", "toggle_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", open_payload)
+
+    await hass.services.async_call(
+        "cover", "open_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", open_payload)
+
+
+@pytest.mark.parametrize(
+    ("tilt_config", "error"),
+    [
+        pytest.param(
+            {CoverConf.CLOSED_TILT_POSITIONS: [0, 100]},
+            "Open tilt position 100 can not be a closed tilt position",
+            id="default_open_position_closed",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 0, CoverConf.CLOSED_TILT_POSITIONS: 0},
+            "Open tilt position 0 can not be a closed tilt position",
+            id="open_position_closed",
+        ),
+        pytest.param(
+            {CoverConf.OPEN_TILT_POSITION: 101},
+            "value must be at most 100",
+            id="open_position_out_of_range",
+        ),
+        pytest.param(
+            {CoverConf.CLOSED_TILT_POSITIONS: [50]},
+            "value must be one of",
+            id="closed_position_not_at_end",
+        ),
+        pytest.param(
+            {CoverConf.CLOSED_TILT_POSITIONS: []},
+            "length of value must be at least 1",
+            id="no_closed_position",
+        ),
+    ],
+)
+def test_cover_tilt_positions_invalid(tilt_config: dict[str, Any], error: str) -> None:
+    """Test invalid open and closed tilt positions of a KNX cover."""
+    with pytest.raises(probatio.Invalid, match=error):
+        CoverSchema.ENTITY_SCHEMA(
+            {
+                CONF_NAME: "test",
+                CoverSchema.CONF_MOVE_LONG_ADDRESS: "1/0/0",
+                CoverSchema.CONF_ANGLE_ADDRESS: "1/0/5",
+            }
+            | tilt_config
+        )
 
 
 async def test_cover_tilt_move_short(hass: HomeAssistant, knx: KNXTestKit) -> None:
