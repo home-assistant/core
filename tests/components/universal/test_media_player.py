@@ -1122,6 +1122,10 @@ async def test_state_template(hass: HomeAssistant) -> None:
     [
         ({"state_template": "{{ states.sensor.test_sensor.state }}"}, STATE_ON),
         ({"children": ["media_player.mock1"]}, STATE_PLAYING),
+        (
+            {"children": ["media_player.mock1"], "active_child_template": "{{ 1 }}"},
+            STATE_PLAYING,
+        ),
     ],
 )
 async def test_state_after_start(

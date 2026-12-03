@@ -1,20 +1,24 @@
 """The tests for the Script component."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import gc
 import logging
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    MockModule,
     MockUser,
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
+    mock_integration,
+    mock_platform,
     mock_restore_cache,
 )
 from pytest_homeassistant.components.repairs import get_repairs
@@ -491,6 +495,192 @@ async def test_bad_config_validation(
         )
     issues = await get_repairs(hass, hass_ws_client)
     assert len(issues) == 0
+
+
+@pytest.fixture
+def broken_items(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> dict[str, dict[str, str]]:
+    """Mock an integration with validators raising an exception they must not raise.
+
+    Return a trigger, condition or action for each validator.
+    """
+    validate = AsyncMock(side_effect=KeyError("subtype"))
+    item_class = Mock(async_validate_complete_config=validate)
+    mock_integration(hass, MockModule("test"))
+    hass.config.components.add("test")
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=[
+                "async_attach_trigger",
+                "async_get_triggers",
+                "async_validate_trigger_config",
+            ],
+            async_attach_trigger=AsyncMock(),
+            async_get_triggers=AsyncMock(return_value={"new_style": item_class}),
+            async_validate_trigger_config=validate,
+        ),
+    )
+    mock_platform(
+        hass,
+        "test.condition",
+        Mock(async_get_conditions=AsyncMock(return_value={"_": item_class})),
+    )
+    for platform, validator in (
+        ("device_trigger", "async_validate_trigger_config"),
+        ("device_condition", "async_validate_condition_config"),
+        ("device_action", "async_validate_action_config"),
+    ):
+        mock_platform(
+            hass, f"test.{platform}", Mock(spec=[validator], **{validator: validate})
+        )
+
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "device")}
+    )
+    device_item = {"domain": "test", "device_id": device.id}
+    return {
+        "device_trigger": {"trigger": "device", **device_item},
+        "device_condition": {"condition": "device", **device_item},
+        "device_action": device_item,
+        "legacy_trigger": {"trigger": "test"},
+        "trigger": {"trigger": "test.new_style"},
+        "condition": {"condition": "test"},
+    }
+
+
+_GOOD_SCRIPT = {"sequence": [{"action": "test.script"}]}
+
+
+def _wait_for_trigger(trigger: dict[str, str]) -> dict[str, Any]:
+    """Return an action which waits for a trigger."""
+    return {"wait_for_trigger": [trigger]}
+
+
+async def _assert_only_bad_script_is_disabled(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    error: str,
+) -> None:
+    """Assert the bad script is disabled with the error, and the good one works."""
+    assert (
+        "Script with object id 'bad_script' failed to setup sequence and has been"
+        f" disabled: {error}"
+    ) in _error_messages(caplog)
+    assert hass.states.get("script.bad_script").state == STATE_UNAVAILABLE
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, "script.bad_script_validation_failed_sequence"
+    )
+    assert issue.translation_placeholders["error"] == error
+
+    await hass.services.async_call(DOMAIN, "good_script", blocking=True)
+    assert len(calls) == 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " fails the setup of the script integration"
+    ),
+)
+@pytest.mark.parametrize(
+    ("item_name", "as_action", "path"),
+    [
+        pytest.param("device_action", dict, "sequence[0]", id="device_action"),
+        pytest.param("device_condition", dict, "sequence[0]", id="device_condition"),
+        pytest.param("condition", dict, "sequence[0]", id="condition"),
+        pytest.param(
+            "device_trigger",
+            _wait_for_trigger,
+            "sequence[0].wait_for_trigger[0]",
+            id="device_trigger",
+        ),
+        pytest.param(
+            "legacy_trigger",
+            _wait_for_trigger,
+            "sequence[0].wait_for_trigger[0]",
+            id="legacy_trigger",
+        ),
+        pytest.param(
+            "trigger",
+            _wait_for_trigger,
+            "sequence[0].wait_for_trigger[0]",
+            id="trigger",
+        ),
+    ],
+)
+async def test_script_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    broken_items: dict[str, dict[str, str]],
+    item_name: str,
+    as_action: Callable[[dict[str, str]], dict[str, Any]],
+    path: str,
+) -> None:
+    """Test a validator raising an unexpected exception only fails its script."""
+    item = broken_items[item_name]
+
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "bad_script": {"sequence": [as_action(item)]},
+                "good_script": _GOOD_SCRIPT,
+            }
+        },
+    )
+
+    await _assert_only_bad_script_is_disabled(
+        hass,
+        caplog,
+        calls,
+        f"Unexpected error during validation: KeyError('subtype') at '{path}'."
+        f" Got {item}",
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " fails the reload of all scripts"
+    ),
+)
+async def test_reload_script_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    broken_items: dict[str, dict[str, str]],
+) -> None:
+    """Test a validator raising an unexpected exception does not fail the reload."""
+    item = broken_items["device_action"]
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={
+            DOMAIN: {"bad_script": {"sequence": [item]}, "good_script": _GOOD_SCRIPT}
+        },
+    ):
+        await hass.services.async_call(DOMAIN, ScriptService.RELOAD, blocking=True)
+
+    await _assert_only_bad_script_is_disabled(
+        hass,
+        caplog,
+        calls,
+        "Unexpected error during validation: KeyError('subtype') at 'sequence[0]'."
+        f" Got {item}",
+    )
 
 
 @pytest.mark.parametrize("running", ["no", "same", "different"])

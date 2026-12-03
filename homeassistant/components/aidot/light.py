@@ -3,13 +3,10 @@
 from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGBW_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
@@ -102,15 +99,15 @@ class AidotLight(CoordinatorEntity[AidotDeviceUpdateCoordinator], LightEntity):
         # Brightness is independent of color: a scene sends both at once, and
         # the color must not be dropped just because brightness came with it.
         handled_command = False
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs.get(ATTR_BRIGHTNESS, 255)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, 255)
             await self.coordinator.device_client.async_set_brightness(brightness)
             self.coordinator.data.dimming = brightness
             self._attr_brightness = brightness
             handled_command = True
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
             await self.coordinator.device_client.async_set_cct(color_temp_kelvin)
             self.coordinator.data.cct = color_temp_kelvin
             self._attr_color_temp_kelvin = color_temp_kelvin
@@ -119,8 +116,8 @@ class AidotLight(CoordinatorEntity[AidotDeviceUpdateCoordinator], LightEntity):
             self._attr_effect = None
             handled_command = True
 
-        if ATTR_RGBW_COLOR in kwargs:
-            rgbw_color = kwargs.get(ATTR_RGBW_COLOR)
+        if LightServiceArgument.RGBW_COLOR in kwargs:
+            rgbw_color = kwargs.get(LightServiceArgument.RGBW_COLOR)
             await self.coordinator.device_client.async_set_rgbw(rgbw_color)
             self.coordinator.data.rgbw = rgbw_color
             self._attr_rgbw_color = rgbw_color
@@ -129,8 +126,8 @@ class AidotLight(CoordinatorEntity[AidotDeviceUpdateCoordinator], LightEntity):
             self._attr_effect = None
             handled_command = True
 
-        if ATTR_EFFECT in kwargs:
-            effect = kwargs.get(ATTR_EFFECT)
+        if LightServiceArgument.EFFECT in kwargs:
+            effect = kwargs.get(LightServiceArgument.EFFECT)
             await self.coordinator.device_client.async_set_effect(effect)
             self.coordinator.data.effect = effect
             self._attr_effect = effect
