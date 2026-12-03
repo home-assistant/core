@@ -17,19 +17,14 @@ from homeassistant.components.cover import (
 )
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import DOMAIN
+from homeassistant.components.light import LightService
 from homeassistant.components.lock import LockService
 from homeassistant.components.valve import (
     DOMAIN as VALVE_DOMAIN,
     ValveService,
     ValveState,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er, intent
 from homeassistant.setup import async_setup_component
@@ -269,7 +264,7 @@ async def test_turn_on_intent(hass: HomeAssistant) -> None:
     assert result
 
     hass.states.async_set("light.test_light", "off")
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     await intent.async_handle(
         hass, "test", "HassTurnOn", {"name": {"value": "test light"}}
@@ -417,7 +412,7 @@ async def test_turn_off_intent(hass: HomeAssistant) -> None:
     assert result
 
     hass.states.async_set("light.test_light", "on")
-    calls = async_mock_service(hass, "light", SERVICE_TURN_OFF)
+    calls = async_mock_service(hass, "light", LightService.TURN_OFF)
 
     await intent.async_handle(
         hass, "test", "HassTurnOff", {"name": {"value": "test light"}}
@@ -438,7 +433,7 @@ async def test_toggle_intent(hass: HomeAssistant) -> None:
     assert result
 
     hass.states.async_set("light.test_light", "off")
-    calls = async_mock_service(hass, "light", SERVICE_TOGGLE)
+    calls = async_mock_service(hass, "light", LightService.TOGGLE)
 
     await intent.async_handle(
         hass, "test", "HassToggle", {"name": {"value": "test light"}}
@@ -464,7 +459,7 @@ async def test_turn_on_multiple_intent(hass: HomeAssistant) -> None:
     hass.states.async_set("light.test_light", "off")
     hass.states.async_set("light.test_lights_2", "off")
     hass.states.async_set("light.test_lighter", "off")
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     await intent.async_handle(
         hass, "test", "HassTurnOn", {"name": {"value": "test lights 2"}}
@@ -486,7 +481,7 @@ async def test_turn_on_all(hass: HomeAssistant) -> None:
 
     hass.states.async_set("light.test_light", "off")
     hass.states.async_set("light.test_light_2", "off")
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     await intent.async_handle(
         hass,
