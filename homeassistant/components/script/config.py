@@ -271,8 +271,8 @@ async def _async_validate_config_item(  # noqa: C901
             raise
         fail_fast_error = err
     except Exception as err:
-        # A bug in the validator of an integration
-        LOGGER.exception("%s: Unexpected error validating sequence", script_name)
+        # A bug in the validator of an integration, logged when the errors are
+        # collected
         fail_fast_error = unexpected_validation_error(err)
         if raise_on_errors:
             raise fail_fast_error from err

@@ -2446,36 +2446,63 @@ async def test_reload_automation_validator_unexpected_error(
 
 
 @pytest.mark.parametrize(
-    ("key", "item_name"),
+    ("items", "logged_items"),
     [
-        pytest.param("triggers", "device_trigger", id="trigger"),
-        pytest.param("conditions", "condition", id="condition"),
-        pytest.param("actions", "device_action", id="action"),
+        pytest.param(
+            {"triggers": ["device_trigger", "device_trigger"]},
+            [("trigger", "device_trigger"), ("trigger", "device_trigger")],
+            id="trigger",
+        ),
+        pytest.param(
+            {"conditions": ["condition", "condition"]},
+            [("condition", "condition"), ("condition", "condition")],
+            id="condition",
+        ),
+        pytest.param(
+            {"actions": ["device_action", "device_action"]},
+            [("action", "device_action"), ("action", "device_action")],
+            id="action",
+        ),
+        pytest.param(
+            {"triggers": ["missing_event_type", "legacy_trigger"]},
+            [("trigger", "legacy_trigger")],
+            id="after_schema_error",
+        ),
+        pytest.param(
+            {"triggers": ["missing_event_type"], "conditions": ["condition"]},
+            [("condition", "condition")],
+            id="after_error_in_other_block",
+        ),
     ],
 )
 async def test_automation_validator_unexpected_error_logged_once(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
     broken_items: dict[str, dict[str, str]],
-    key: str,
-    item_name: str,
+    items: dict[str, list[str]],
+    logged_items: list[tuple[str, str]],
 ) -> None:
-    """Test an unexpected exception is logged once each time the config is loaded."""
+    """Test each unexpected exception is logged once each time the config is loaded."""
+    known_items = {**broken_items, "missing_event_type": {"trigger": "event"}}
     config = {
         automation.DOMAIN: [
             {
                 **_GOOD_AUTOMATION,
                 "alias": "bad_automation",
-                key: [broken_items[item_name], broken_items[item_name]],
+                **{
+                    key: [known_items[name] for name in names]
+                    for key, names in items.items()
+                },
             }
         ]
     }
     expected = [
         (
-            automation.LOGGER.name,
-            f"Automation with alias 'bad_automation': Unexpected error validating {key}",
+            "homeassistant.helpers.script",
+            f"Unexpected error validating {item_kind}: {broken_items[name]}",
             KeyError,
         )
+        for item_kind, name in logged_items
     ]
 
     assert await async_setup_component(hass, automation.DOMAIN, config)

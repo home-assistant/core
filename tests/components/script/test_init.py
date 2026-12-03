@@ -681,29 +681,51 @@ def _logged_exceptions(
 
 
 @pytest.mark.parametrize(
-    ("item_name", "as_action"),
+    ("actions", "logged_items"),
     [
-        pytest.param("device_action", dict, id="action"),
-        pytest.param("condition", dict, id="condition"),
-        pytest.param("device_trigger", _wait_for_trigger, id="trigger"),
+        pytest.param(
+            [("device_action", dict), ("device_action", dict)],
+            [("action", "device_action"), ("action", "device_action")],
+            id="action",
+        ),
+        pytest.param(
+            [("condition", dict), ("condition", dict)],
+            [("action", "condition"), ("action", "condition")],
+            id="condition",
+        ),
+        pytest.param(
+            [
+                ("device_trigger", _wait_for_trigger),
+                ("device_trigger", _wait_for_trigger),
+            ],
+            [("trigger", "device_trigger"), ("trigger", "device_trigger")],
+            id="trigger",
+        ),
+        pytest.param(
+            [("invalid_delay", dict), ("device_action", dict)],
+            [("action", "device_action")],
+            id="after_schema_error",
+        ),
     ],
 )
 async def test_script_validator_unexpected_error_logged_once(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
     broken_items: dict[str, dict[str, str]],
-    item_name: str,
-    as_action: Callable[[dict[str, str]], dict[str, Any]],
+    actions: list[tuple[str, Callable[[dict[str, str]], dict[str, Any]]]],
+    logged_items: list[tuple[str, str]],
 ) -> None:
-    """Test an unexpected exception is logged once each time the config is loaded."""
-    action = as_action(broken_items[item_name])
-    config = {DOMAIN: {"bad_script": {"sequence": [action, action]}}}
+    """Test each unexpected exception is logged once each time the config is loaded."""
+    known_items = {**broken_items, "invalid_delay": {"delay": "not a delay"}}
+    sequence = [as_action(known_items[name]) for name, as_action in actions]
+    config = {DOMAIN: {"bad_script": {"sequence": sequence}}}
     expected = [
         (
-            script.LOGGER.name,
-            "Script with object id 'bad_script': Unexpected error validating sequence",
+            "homeassistant.helpers.script",
+            f"Unexpected error validating {item_kind}: {broken_items[name]}",
             KeyError,
         )
+        for item_kind, name in logged_items
     ]
 
     assert await async_setup_component(hass, DOMAIN, config)

@@ -1320,7 +1320,7 @@ async def test_unexpected_exceptions_are_collected(
     submitted: list[dict[str, Any]],
     expected_paths: list[Path],
 ) -> None:
-    """Test an exception which is not a validation error is collected, not logged."""
+    """Test an exception which is not a validation error is collected and logged."""
     err = await _async_collect(hass, kind, submitted)
 
     assert _records(err) == [
@@ -1331,8 +1331,18 @@ async def test_unexpected_exceptions_are_collected(
         )
         for path in expected_paths
     ]
-    assert not [
-        record for record in caplog.records if record.levelno >= logging.WARNING
+    assert [
+        (record.name, record.getMessage(), record.exc_info and record.exc_info[0])
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+    ] == [
+        (
+            "homeassistant.helpers.script",
+            "Unexpected error validating trigger:"
+            " {'trigger': 'test', 'error': 'other'}",
+            ValueError,
+        )
+        for _ in expected_paths
     ]
 
 

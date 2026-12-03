@@ -391,8 +391,8 @@ async def test_update_script_config_validator_unexpected_error(
         if record.exc_info
     ] == [
         (
-            "homeassistant.components.script",
-            "Script with object id 'moon': Unexpected error validating sequence",
+            "homeassistant.helpers.script",
+            "Unexpected error validating trigger: {'trigger': 'test'}",
             KeyError,
         )
     ]

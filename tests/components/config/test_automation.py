@@ -441,8 +441,8 @@ async def test_update_automation_config_validator_unexpected_error(
         if record.exc_info
     ] == [
         (
-            "homeassistant.components.automation",
-            "Unnamed automation: Unexpected error validating triggers",
+            "homeassistant.helpers.script",
+            "Unexpected error validating trigger: {'trigger': 'test'}",
             KeyError,
         )
     ]
