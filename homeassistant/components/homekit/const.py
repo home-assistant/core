@@ -1,6 +1,6 @@
 """Constants used be the HomeKit component."""
 
-from homeassistant.const import CONF_DEVICES
+from homeassistant.const import CONF_DEVICES, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.util.signal_type import SignalTypeFormat
 
 # #### Misc ####
@@ -52,16 +52,20 @@ CONF_FILTER = "filter"
 CONF_EXCLUDE_ACCESSORY_MODE = "exclude_accessory_mode"
 CONF_LINKED_BATTERY_SENSOR = "linked_battery_sensor"
 CONF_LINKED_BATTERY_CHARGING_SENSOR = "linked_battery_charging_sensor"
+CONF_LINKED_CHILD_LOCK_SWITCH = "linked_child_lock_switch"
 CONF_LINKED_DOORBELL_SENSOR = "linked_doorbell_sensor"
 CONF_LINKED_FILTER_CHANGE_INDICATION = "linked_filter_change_indication_binary_sensor"
+CONF_LINKED_FAN_SPEED_NUMBER = "linked_fan_speed_number"
 CONF_LINKED_FILTER_LIFE_LEVEL = "linked_filter_life_level_sensor"
 CONF_LINKED_MOTION_SENSOR = "linked_motion_sensor"
 CONF_LINKED_HUMIDITY_SENSOR = "linked_humidity_sensor"
 CONF_LINKED_OBSTRUCTION_SENSOR = "linked_obstruction_sensor"
 CONF_LINKED_PM25_SENSOR = "linked_pm25_sensor"
+CONF_LINKED_SWING_MODE_SWITCH = "linked_swing_mode_switch"
 CONF_LINKED_TEMPERATURE_SENSOR = "linked_temperature_sensor"
 CONF_LINKED_VALVE_DURATION = "linked_valve_duration"
 CONF_LINKED_VALVE_END_TIME = "linked_valve_end_time"
+CONF_LINKED_WATER_LEVEL_SENSOR = "linked_water_level_sensor"
 CONF_LOW_BATTERY_THRESHOLD = "low_battery_threshold"
 CONF_MAX_FPS = "max_fps"
 CONF_MAX_HEIGHT = "max_height"
@@ -234,6 +238,7 @@ CHAR_INPUT_SOURCE_TYPE = "InputSourceType"
 CHAR_IS_CONFIGURED = "IsConfigured"
 CHAR_LEAK_DETECTED = "LeakDetected"
 CHAR_LOCK_CURRENT_STATE = "LockCurrentState"
+CHAR_LOCK_PHYSICAL_CONTROLS = "LockPhysicalControls"
 CHAR_LOCK_TARGET_STATE = "LockTargetState"
 CHAR_LINK_QUALITY = "LinkQuality"
 CHAR_MANUFACTURER = "Manufacturer"
@@ -282,6 +287,7 @@ CHAR_VOC_DENSITY = "VOCDensity"
 CHAR_VOLUME = "Volume"
 CHAR_VOLUME_SELECTOR = "VolumeSelector"
 CHAR_VOLUME_CONTROL_TYPE = "VolumeControlType"
+CHAR_WATER_LEVEL = "WaterLevel"
 
 
 # #### Properties ####
@@ -351,3 +357,5 @@ STATUS_READY = 0
 STATUS_RUNNING = 1
 STATUS_STOPPED = 2
 STATUS_WAIT = 3
+
+IGNORED_STATES = {STATE_UNAVAILABLE, STATE_UNKNOWN}
