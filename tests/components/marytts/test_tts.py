@@ -7,6 +7,8 @@ from unittest.mock import patch
 import wave
 
 import pytest
+from pytest_homeassistant.common import assert_setup_component, async_mock_service
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import tts
 from homeassistant.components.media_player import (
@@ -14,12 +16,11 @@ from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     SERVICE_PLAY_MEDIA,
 )
+from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from tests.common import assert_setup_component, async_mock_service
 from tests.components.tts.common import retrieve_media
-from tests.typing import ClientSessionGenerator
 
 
 def get_empty_wav() -> bytes:
@@ -68,7 +69,7 @@ async def test_service_say(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
             blocking=True,
         )
@@ -108,7 +109,7 @@ async def test_service_say_with_effect(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
             blocking=True,
         )
@@ -148,7 +149,7 @@ async def test_service_say_http_error(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
         )
         await hass.async_block_till_done()

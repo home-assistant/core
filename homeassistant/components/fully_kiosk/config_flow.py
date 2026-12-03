@@ -116,7 +116,7 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=probatio.Schema(
                 {
                     probatio.Required(CONF_HOST): str,
-                    probatio.Required(CONF_PASSWORD): str,
+                    probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
                     probatio.Optional(CONF_SSL, default=False): bool,
                     probatio.Optional(CONF_VERIFY_SSL, default=False): bool,
                 }
@@ -131,7 +131,7 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle dhcp discovery."""
         mac = format_mac(discovery_info.macaddress)
 
-        for entry in self._async_current_entries():
+        for entry in self._async_current_entries(include_ignore=False):
             if entry.data[CONF_MAC] == mac:
                 self.hass.config_entries.async_update_entry(
                     entry,
@@ -156,14 +156,14 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
 
         placeholders = {
             "name": self._discovered_device_info["deviceName"],
-            CONF_HOST: self.host,
+            "host": self.host,
         }
         self.context["title_placeholders"] = placeholders
         return self.async_show_form(
             step_id="discovery_confirm",
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(CONF_PASSWORD): str,
+                    probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
                     probatio.Optional(CONF_SSL, default=False): bool,
                     probatio.Optional(CONF_VERIFY_SSL, default=False): bool,
                 }
@@ -231,7 +231,7 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
                 data_schema=probatio.Schema(
                     {
                         probatio.Required(CONF_HOST): str,
-                        probatio.Required(CONF_PASSWORD): str,
+                        probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
                         probatio.Optional(CONF_SSL, default=False): bool,
                         probatio.Optional(CONF_VERIFY_SSL, default=False): bool,
                     }

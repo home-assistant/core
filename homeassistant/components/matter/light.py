@@ -8,17 +8,13 @@ from chip.clusters.Objects import NullValue
 from matter_server.client.models import device_types
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.const import Platform
@@ -26,7 +22,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
-from .const import LOGGER
+from .const import LOGGER, MATTER_MAX_MIREDS
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
@@ -45,15 +41,6 @@ COLOR_MODE_MAP = {
     _CC_COLOR_MODE.kCurrentXAndCurrentY: ColorMode.XY,
     _CC_COLOR_MODE.kColorTemperatureMireds: ColorMode.COLOR_TEMP,
 }
-
-# Maximum Mireds value per the Matter spec is 65279
-# Conversion between Kelvin and Mireds is 1,000,000 / Kelvin,
-# so this corresponds to a minimum color temperature of ~15.3K
-# Which is shown in UI as 15 Kelvin due to rounding.
-# But converting 15 Kelvin back to Mireds gives 66666 which is above the maximum,
-# and causes Invoke error, so cap values over maximum when sending
-MATTER_MAX_MIREDS = 65279
-
 
 # there's a bug in (at least) Espressif's implementation of light transitions
 # on devices based on Matter 1.0. Mark potential devices with this issue.
@@ -82,6 +69,19 @@ TRANSITION_BLOCKLIST = (
     (5127, 4232, "ver_0.1", "v1.00.51"),
     (5245, 1412, "1.0", "1.0.21"),
 )
+
+
+def _level_range(level_control: clusters.LevelControl) -> tuple[int, int]:
+    """Return the level range of the device.
+
+    Brightness scaling divides by the width of the range, so a device that
+    reports a range without width gets the default range instead.
+    """
+    min_level = level_control.minLevel or 1
+    max_level = level_control.maxLevel or 254
+    if max_level <= min_level:
+        return (1, 254)
+    return (min_level, max_level)
 
 
 async def async_setup_entry(
@@ -177,13 +177,7 @@ class MatterLight(MatterEntity, LightEntity):
 
         assert level_control is not None
 
-        level = round(
-            renormalize(
-                brightness,
-                (0, 255),
-                (level_control.minLevel or 1, level_control.maxLevel or 254),
-            )
-        )
+        level = round(renormalize(brightness, (0, 255), _level_range(level_control)))
 
         await self.send_device_command(
             clusters.LevelControl.Commands.MoveToLevelWithOnOff(
@@ -193,7 +187,7 @@ class MatterLight(MatterEntity, LightEntity):
             )
         )
 
-    def _get_xy_color(self) -> tuple[float, float]:
+    def _get_xy_color(self) -> tuple[float, float] | None:
         """Get xy color from matter."""
 
         x_color = self.get_matter_attribute_value(
@@ -203,8 +197,8 @@ class MatterLight(MatterEntity, LightEntity):
             clusters.ColorControl.Attributes.CurrentY
         )
 
-        assert x_color is not None
-        assert y_color is not None
+        if x_color is None or y_color is None:
+            return None
 
         xy_color = convert_to_hass_xy((x_color, y_color))
         LOGGER.debug(
@@ -215,7 +209,7 @@ class MatterLight(MatterEntity, LightEntity):
 
         return xy_color
 
-    def _get_hs_color(self) -> tuple[float, float]:
+    def _get_hs_color(self) -> tuple[float, float] | None:
         """Get hs color from matter."""
 
         hue = self.get_matter_attribute_value(
@@ -226,8 +220,8 @@ class MatterLight(MatterEntity, LightEntity):
             clusters.ColorControl.Attributes.CurrentSaturation
         )
 
-        assert hue is not None
-        assert saturation is not None
+        if hue is None or saturation is None:
+            return None
 
         hs_color = convert_to_hass_hs((hue, saturation))
 
@@ -280,9 +274,7 @@ class MatterLight(MatterEntity, LightEntity):
 
         return round(
             renormalize(
-                level_control.currentLevel,
-                (level_control.minLevel or 1, level_control.maxLevel or 254),
-                (0, 255),
+                level_control.currentLevel, _level_range(level_control), (0, 255)
             )
         )
 
@@ -315,11 +307,11 @@ class MatterLight(MatterEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn light on."""
 
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        xy_color = kwargs.get(ATTR_XY_COLOR)
-        color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        transition = kwargs.get(ATTR_TRANSITION, 0)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        xy_color = kwargs.get(LightServiceArgument.XY_COLOR)
+        color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        transition = kwargs.get(LightServiceArgument.TRANSITION, 0)
         if self._transitions_disabled:
             transition = 0
 
@@ -461,7 +453,9 @@ class MatterLight(MatterEntity, LightEntity):
     def _check_transition_blocklist(self) -> None:
         """Check if this device is reported to have non working transitions."""
         device_info = self._endpoint.device_info
-        if isinstance(device_info, clusters.BridgedDeviceBasicInformation):
+        if device_info is None or isinstance(
+            device_info, clusters.BridgedDeviceBasicInformation
+        ):
             return
         if (
             device_info.vendorID,

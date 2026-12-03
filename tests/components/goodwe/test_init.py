@@ -3,16 +3,14 @@
 from unittest.mock import MagicMock, patch
 
 from goodwe import InverterError
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.goodwe import CONF_MODEL_FAMILY, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from .conftest import TEST_HOST, TEST_PORT
-
-from tests.common import MockConfigEntry
 
 
 async def test_migration(
@@ -31,7 +29,7 @@ async def test_migration(
         entry_id="3bd2acb0e4f0476d40865546d0d91921",
     )
     config_entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
 
     assert config_entry.version == 2
     assert config_entry.data[CONF_HOST] == TEST_HOST

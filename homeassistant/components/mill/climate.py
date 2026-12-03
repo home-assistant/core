@@ -6,13 +6,13 @@ import mill
 from mill_local import OperationMode
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -56,7 +56,7 @@ class MillHeater(MillBaseEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_ON
     )
     _attr_target_temperature_step = PRECISION_TENTHS
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(
         self, coordinator: MillDataUpdateCoordinator, device: mill.Heater
@@ -68,12 +68,12 @@ class MillHeater(MillBaseEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature and optionally HVAC mode."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         await self.coordinator.mill_data_connection.set_heater_temp(
             self._id, float(temperature)
         )
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             await self.async_handle_set_hvac_mode_service(hvac_mode)
         else:
             await self.coordinator.async_request_refresh()
@@ -104,8 +104,8 @@ class MillHeater(MillBaseEntity, ClimateEntity):
             self._attr_extra_state_attributes["avg_room_temp"] = device.room_avg_temp
         else:
             self._attr_extra_state_attributes["room"] = "Independent device"
-        self._attr_target_temperature = device.set_temp
-        self._attr_current_temperature = device.current_temp
+        self._attr_native_target_temperature = device.set_temp
+        self._attr_native_current_temperature = device.current_temp
         if device.is_heating:
             self._attr_hvac_action = HVACAction.HEATING
         else:
@@ -130,7 +130,7 @@ class LocalMillHeater(CoordinatorEntity[MillDataUpdateCoordinator], ClimateEntit
         | ClimateEntityFeature.TURN_ON
     )
     _attr_target_temperature_step = PRECISION_TENTHS
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(self, coordinator: MillDataUpdateCoordinator) -> None:
         """Initialize the thermostat."""
@@ -151,12 +151,12 @@ class LocalMillHeater(CoordinatorEntity[MillDataUpdateCoordinator], ClimateEntit
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature and optionally HVAC mode."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         await self.coordinator.mill_data_connection.set_target_temperature(
             float(temperature)
         )
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             await self.async_handle_set_hvac_mode_service(hvac_mode)
         else:
             await self.coordinator.async_request_refresh()
@@ -183,8 +183,8 @@ class LocalMillHeater(CoordinatorEntity[MillDataUpdateCoordinator], ClimateEntit
     @callback
     def _update_attr(self) -> None:
         data = self.coordinator.data
-        self._attr_target_temperature = data["set_temperature"]
-        self._attr_current_temperature = data["ambient_temperature"]
+        self._attr_native_target_temperature = data["set_temperature"]
+        self._attr_native_current_temperature = data["ambient_temperature"]
 
         operation_mode = data["operation_mode"]
         is_heating = data["current_power"] > 0

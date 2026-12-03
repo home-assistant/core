@@ -1,28 +1,32 @@
 """Test Snooz fan entity."""
 
+from collections.abc import Callable
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from typing import Any
+from unittest.mock import Mock, PropertyMock, patch
 
-from pysnooz.api import SnoozDeviceState, UnknownSnoozState
-from pysnooz.commands import SnoozCommandResult, SnoozCommandResultStatus
+from pysnooz import SnoozDeviceState, UnknownSnoozState
+from pysnooz.commands import (
+    SnoozCommandData,
+    SnoozCommandResult,
+    SnoozCommandResultStatus,
+    turn_off,
+    turn_on,
+)
 from pysnooz.testing import MockSnoozDevice
 import pytest
 
 from homeassistant.components import fan
-from homeassistant.components.snooz.const import (
-    ATTR_DURATION,
-    DOMAIN,
-    SERVICE_TRANSITION_OFF,
-    SERVICE_TRANSITION_ON,
-)
+from homeassistant.components.snooz.const import DOMAIN
+from homeassistant.components.snooz.services import SnoozService, SnoozServiceArgument
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -30,15 +34,13 @@ from homeassistant.helpers import entity_registry as er
 
 from . import SnoozFixture, create_mock_snooz, create_mock_snooz_config_entry
 
-from tests.components.bluetooth import generate_ble_device
-
 
 async def test_turn_on(hass: HomeAssistant, snooz_fan_entity_id: str) -> None:
     """Test turning on the device."""
     await hass.services.async_call(
         fan.DOMAIN,
-        fan.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id]},
+        fan.FanService.TURN_ON,
+        {TargetKey.ENTITY_ID: [snooz_fan_entity_id]},
         blocking=True,
     )
 
@@ -47,17 +49,56 @@ async def test_turn_on(hass: HomeAssistant, snooz_fan_entity_id: str) -> None:
     assert ATTR_ASSUMED_STATE not in state.attributes
 
 
-async def test_transition_on(hass: HomeAssistant, snooz_fan_entity_id: str) -> None:
-    """Test transitioning on the device."""
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_TRANSITION_ON,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id], ATTR_DURATION: 1},
-        blocking=True,
-    )
+@pytest.mark.parametrize(
+    ("service", "command_name", "command", "expected_call", "expected_state"),
+    [
+        pytest.param(
+            SnoozService.TRANSITION_ON,
+            "turn_on",
+            turn_on,
+            {"volume": None, "duration": timedelta(seconds=1)},
+            STATE_ON,
+            id="on",
+        ),
+        pytest.param(
+            SnoozService.TRANSITION_OFF,
+            "turn_off",
+            turn_off,
+            {"duration": timedelta(seconds=1)},
+            STATE_OFF,
+            id="off",
+        ),
+    ],
+)
+async def test_transition(
+    hass: HomeAssistant,
+    snooz_fan_entity_id: str,
+    service: str,
+    command_name: str,
+    command: Callable[..., SnoozCommandData],
+    expected_call: dict[str, Any],
+    expected_state: str,
+) -> None:
+    """Test transitioning the device on and off."""
+    # Zero duration makes pysnooz send a plain state write instead of a real-time transition
+    with patch(
+        f"homeassistant.components.snooz.fan.{command_name}",
+        side_effect=lambda **kwargs: command(**kwargs | {"duration": None}),
+    ) as mock_command:
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {
+                TargetKey.ENTITY_ID: [snooz_fan_entity_id],
+                SnoozServiceArgument.DURATION: 1,
+            },
+            blocking=True,
+        )
+
+    mock_command.assert_called_once_with(**expected_call)
 
     state = hass.states.get(snooz_fan_entity_id)
-    assert state.state == STATE_ON
+    assert state.state == expected_state
     assert ATTR_ASSUMED_STATE not in state.attributes
 
 
@@ -68,14 +109,17 @@ async def test_turn_on_with_percentage(
     """Test turning on the device with a percentage."""
     await hass.services.async_call(
         fan.DOMAIN,
-        fan.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id], fan.ATTR_PERCENTAGE: percentage},
+        fan.FanService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: [snooz_fan_entity_id],
+            fan.FanServiceArgument.PERCENTAGE: percentage,
+        },
         blocking=True,
     )
 
     state = hass.states.get(snooz_fan_entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[fan.ATTR_PERCENTAGE] == percentage
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == percentage
     assert ATTR_ASSUMED_STATE not in state.attributes
 
 
@@ -86,13 +130,16 @@ async def test_set_percentage(
     """Test setting the fan percentage."""
     await hass.services.async_call(
         fan.DOMAIN,
-        fan.SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id], fan.ATTR_PERCENTAGE: percentage},
+        fan.FanService.SET_PERCENTAGE,
+        {
+            TargetKey.ENTITY_ID: [snooz_fan_entity_id],
+            fan.FanServiceArgument.PERCENTAGE: percentage,
+        },
         blocking=True,
     )
 
     state = hass.states.get(snooz_fan_entity_id)
-    assert state.attributes[fan.ATTR_PERCENTAGE] == percentage
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == percentage
     assert ATTR_ASSUMED_STATE not in state.attributes
 
 
@@ -102,22 +149,28 @@ async def test_set_0_percentage_turns_off(
     """Test turning off the device by setting the percentage/volume to 0."""
     await hass.services.async_call(
         fan.DOMAIN,
-        fan.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id], fan.ATTR_PERCENTAGE: 66},
+        fan.FanService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: [snooz_fan_entity_id],
+            fan.FanServiceArgument.PERCENTAGE: 66,
+        },
         blocking=True,
     )
 
     await hass.services.async_call(
         fan.DOMAIN,
-        fan.SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id], fan.ATTR_PERCENTAGE: 0},
+        fan.FanService.SET_PERCENTAGE,
+        {
+            TargetKey.ENTITY_ID: [snooz_fan_entity_id],
+            fan.FanServiceArgument.PERCENTAGE: 0,
+        },
         blocking=True,
     )
 
     state = hass.states.get(snooz_fan_entity_id)
     assert state.state == STATE_OFF
     # doesn't overwrite percentage when turning off
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 66
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 66
     assert ATTR_ASSUMED_STATE not in state.attributes
 
 
@@ -125,22 +178,8 @@ async def test_turn_off(hass: HomeAssistant, snooz_fan_entity_id: str) -> None:
     """Test turning off the device."""
     await hass.services.async_call(
         fan.DOMAIN,
-        fan.SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id]},
-        blocking=True,
-    )
-
-    state = hass.states.get(snooz_fan_entity_id)
-    assert state.state == STATE_OFF
-    assert ATTR_ASSUMED_STATE not in state.attributes
-
-
-async def test_transition_off(hass: HomeAssistant, snooz_fan_entity_id: str) -> None:
-    """Test transitioning off the device."""
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_TRANSITION_OFF,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id], ATTR_DURATION: 1},
+        fan.FanService.TURN_OFF,
+        {TargetKey.ENTITY_ID: [snooz_fan_entity_id]},
         blocking=True,
     )
 
@@ -158,14 +197,14 @@ async def test_push_events(
     state = hass.states.get(snooz_fan_entity_id)
     assert ATTR_ASSUMED_STATE not in state.attributes
     assert state.state == STATE_OFF
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 64
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 64
 
     mock_connected_snooz.device.trigger_state(SnoozDeviceState(True, 12))
 
     state = hass.states.get(snooz_fan_entity_id)
     assert ATTR_ASSUMED_STATE not in state.attributes
     assert state.state == STATE_ON
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 12
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 12
 
     mock_connected_snooz.device.trigger_disconnect()
 
@@ -188,8 +227,8 @@ async def test_restore_state(
     # call service to store state
     await hass.services.async_call(
         fan.DOMAIN,
-        fan.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [entity_id], fan.ATTR_PERCENTAGE: 33},
+        fan.FanService.TURN_ON,
+        {TargetKey.ENTITY_ID: [entity_id], fan.FanServiceArgument.PERCENTAGE: 33},
         blocking=True,
     )
 
@@ -200,19 +239,13 @@ async def test_restore_state(
     assert state.state == STATE_UNAVAILABLE
 
     # reload entry
-    with (
-        patch("homeassistant.components.snooz.SnoozDevice", return_value=device),
-        patch(
-            "homeassistant.components.snooz.async_ble_device_from_address",
-            return_value=generate_ble_device(device.address, device.name),
-        ),
-    ):
+    with patch("homeassistant.components.snooz.SnoozDevice", return_value=device):
         await hass.config_entries.async_setup(entry.entry_id)
 
     # should match last known state
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 33
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 33
     assert state.attributes[ATTR_ASSUMED_STATE] is True
 
 
@@ -232,13 +265,7 @@ async def test_restore_unknown_state(
     assert state.state == STATE_UNAVAILABLE
 
     # reload entry
-    with (
-        patch("homeassistant.components.snooz.SnoozDevice", return_value=device),
-        patch(
-            "homeassistant.components.snooz.async_ble_device_from_address",
-            return_value=generate_ble_device(device.address, device.name),
-        ),
-    ):
+    with patch("homeassistant.components.snooz.SnoozDevice", return_value=device):
         await hass.config_entries.async_setup(entry.entry_id)
 
     # should match last known state
@@ -257,35 +284,45 @@ async def test_command_results(
     mock_execute.return_value = SnoozCommandResult(
         SnoozCommandResultStatus.SUCCESSFUL, timedelta()
     )
-    mock_connected_snooz.device.state = SnoozDeviceState(on=True, volume=56)
 
-    await hass.services.async_call(
-        fan.DOMAIN,
-        fan.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id]},
-        blocking=True,
-    )
+    with patch.object(
+        MockSnoozDevice,
+        "state",
+        new_callable=PropertyMock,
+        return_value=SnoozDeviceState(on=True, volume=56),
+    ):
+        await hass.services.async_call(
+            fan.DOMAIN,
+            fan.FanService.TURN_ON,
+            {TargetKey.ENTITY_ID: [snooz_fan_entity_id]},
+            blocking=True,
+        )
 
     state = hass.states.get(snooz_fan_entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 56
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 56
 
     mock_execute.return_value = SnoozCommandResult(
         SnoozCommandResultStatus.CANCELLED, timedelta()
     )
-    mock_connected_snooz.device.state = SnoozDeviceState(on=False, volume=15)
 
-    await hass.services.async_call(
-        fan.DOMAIN,
-        fan.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [snooz_fan_entity_id]},
-        blocking=True,
-    )
+    with patch.object(
+        MockSnoozDevice,
+        "state",
+        new_callable=PropertyMock,
+        return_value=SnoozDeviceState(on=False, volume=15),
+    ):
+        await hass.services.async_call(
+            fan.DOMAIN,
+            fan.FanService.TURN_ON,
+            {TargetKey.ENTITY_ID: [snooz_fan_entity_id]},
+            blocking=True,
+        )
 
     # the device state shouldn't be written when cancelled
     state = hass.states.get(snooz_fan_entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 56
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 56
 
     mock_execute.return_value = SnoozCommandResult(
         SnoozCommandResultStatus.UNEXPECTED_ERROR, timedelta()
@@ -294,8 +331,8 @@ async def test_command_results(
     with pytest.raises(HomeAssistantError) as failure:
         await hass.services.async_call(
             fan.DOMAIN,
-            fan.SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: [snooz_fan_entity_id]},
+            fan.FanService.TURN_ON,
+            {TargetKey.ENTITY_ID: [snooz_fan_entity_id]},
             blocking=True,
         )
 

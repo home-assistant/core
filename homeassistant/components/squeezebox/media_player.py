@@ -11,13 +11,12 @@ from pysqueezebox import Server, async_discover
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_EXTRA,
     BrowseError,
     BrowseMedia,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -554,7 +553,9 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
         if media_type:
             media_type = media_type.lower()
 
-        enqueue: MediaPlayerEnqueue | None = kwargs.get(ATTR_MEDIA_ENQUEUE)
+        enqueue: MediaPlayerEnqueue | None = kwargs.get(
+            MediaPlayerServiceArgument.ENQUEUE
+        )
 
         if enqueue == MediaPlayerEnqueue.ADD:
             cmd = "add"
@@ -580,7 +581,7 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
                     translation_placeholders={"media_type": str(media_type)},
                 )
 
-            extra = kwargs.get(ATTR_MEDIA_EXTRA, {})
+            extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
             cmd = "announce"
             try:
                 announce_volume = get_announce_volume(extra)
@@ -665,7 +666,8 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
         _valid_type_list = [
             key
             for key in self._browse_data.content_type_media_class
-            if key not in ["apps", "app", "radios", "radio"]
+            if key
+            not in ["apps", "app", "radios", "radio", "artist tracks", "genre tracks"]
         ]
 
         _media_content_type_list = (
@@ -686,6 +688,14 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
                     "media_content_type": ", ".join(_valid_type_list)
                 },
             )
+
+        if query.media_content_id:
+            # Without full text search, LMS matches only album titles inside an
+            # artist and only artist names inside a genre
+            if MediaType.ARTIST in _media_content_type_list:
+                _media_content_type_list.append("artist tracks")
+            if MediaType.GENRE in _media_content_type_list:
+                _media_content_type_list.append("genre tracks")
 
         search_response_list: list[BrowseMedia] = []
 

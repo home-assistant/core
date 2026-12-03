@@ -12,9 +12,10 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.const import PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -168,17 +169,11 @@ class MieleClimate(MieleEntity, ClimateEntity):
 
     entity_description: MieleClimateDescription
     _attr_precision = PRECISION_WHOLE
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 1.0
     _attr_hvac_modes = [HVACMode.COOL]
     _attr_hvac_mode = HVACMode.COOL
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
-
-    @property
-    @override
-    def current_temperature(self) -> float | None:
-        """Return the current temperature."""
-        return cast(float, self.entity_description.value_fn(self.device))
 
     def __init__(
         self,
@@ -217,7 +212,13 @@ class MieleClimate(MieleEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
+        """Return the current temperature."""
+        return cast(float, self.entity_description.value_fn(self.device))
+
+    @property
+    @override
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
 
         return cast(float | None, self.entity_description.target_fn(self.device))
@@ -250,7 +251,7 @@ class MieleClimate(MieleEntity, ClimateEntity):
         try:
             await self.api.set_target_temperature(
                 self._device_id,
-                cast(float, kwargs.get(ATTR_TEMPERATURE)),
+                cast(float, kwargs.get(ClimateServiceArgument.TEMPERATURE)),
                 self.entity_description.zone,
             )
         except ClientResponseError as err:

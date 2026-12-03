@@ -7,40 +7,8 @@ from unittest.mock import call, patch
 
 import probatio
 import pytest
-
-from homeassistant.components import water_heater
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.mqtt.water_heater import (
-    MQTT_WATER_HEATER_ATTRIBUTES_BLOCKED,
-)
-from homeassistant.components.water_heater import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_OPERATION_MODE,
-    DEFAULT_MAX_TEMP,
-    DEFAULT_MIN_TEMP,
-    STATE_ECO,
-    STATE_ELECTRIC,
-    STATE_GAS,
-    STATE_HEAT_PUMP,
-    STATE_HIGH_DEMAND,
-    STATE_PERFORMANCE,
-    WaterHeaterEntityFeature,
-)
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    STATE_OFF,
-    STATE_UNKNOWN,
-    UnitOfTemperature,
-)
-from homeassistant.core import HomeAssistant
-from homeassistant.util.unit_conversion import TemperatureConverter
-from homeassistant.util.unit_system import (
-    METRIC_SYSTEM,
-    US_CUSTOMARY_SYSTEM,
-    UnitSystem,
-)
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -70,10 +38,36 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message
+from homeassistant.components import water_heater
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.mqtt.water_heater import (
+    MQTT_WATER_HEATER_ATTRIBUTES_BLOCKED,
+)
+from homeassistant.components.water_heater import (
+    DEFAULT_MAX_TEMP,
+    DEFAULT_MIN_TEMP,
+    STATE_ECO,
+    STATE_ELECTRIC,
+    STATE_GAS,
+    STATE_HEAT_PUMP,
+    STATE_HIGH_DEMAND,
+    STATE_PERFORMANCE,
+    WaterHeaterEntityFeature,
+    WaterHeaterService,
+    WaterHeaterStateAttribute,
+)
+from homeassistant.const import STATE_OFF, STATE_UNKNOWN, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.util.unit_conversion import TemperatureConverter
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
+
 from tests.components.water_heater import common
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 ENTITY_WATER_HEATER = "water_heater.test"
 
@@ -504,8 +498,7 @@ async def test_receive_mqtt_temperature(
     async_fire_mqtt_message(hass, "current_temperature", "")
     state = hass.states.get(ENTITY_WATER_HEATER)
     assert (
-        "Invalid empty payload for attribute _attr_current_temperature, ignoring update"
-        in caplog.text
+        "Invalid empty payload for current temperature, ignoring update" in caplog.text
     )
     assert state.attributes.get("current_temperature") == 53
 
@@ -895,9 +888,19 @@ async def test_unique_id(
 @pytest.mark.parametrize(
     ("topic", "value", "attribute", "attribute_value"),
     [
-        ("current_temperature_topic", "22.1", ATTR_CURRENT_TEMPERATURE, 22.1),
-        ("mode_state_topic", "eco", ATTR_OPERATION_MODE, None),
-        ("temperature_state_topic", "19.9", ATTR_TEMPERATURE, 19.9),
+        (
+            "current_temperature_topic",
+            "22.1",
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
+            22.1,
+        ),
+        ("mode_state_topic", "eco", WaterHeaterStateAttribute.OPERATION_MODE, None),
+        (
+            "temperature_state_topic",
+            "19.9",
+            WaterHeaterStateAttribute.TARGET_TEMPERATURE,
+            19.9,
+        ),
     ],
 )
 async def test_encoding_subscribable_topics(
@@ -1047,7 +1050,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         water_heater.DOMAIN,
         config,
-        water_heater.SERVICE_SET_OPERATION_MODE,
+        WaterHeaterService.SET_OPERATION_MODE,
         command_topic="command-topic",
         command_payload="eco",
         state_topic="test-topic",
@@ -1110,28 +1113,28 @@ async def test_precision_whole(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            water_heater.SERVICE_SET_OPERATION_MODE,
+            WaterHeaterService.SET_OPERATION_MODE,
             "mode_command_topic",
             {"operation_mode": "electric"},
             "electric",
             "mode_command_template",
         ),
         (
-            water_heater.SERVICE_SET_TEMPERATURE,
+            WaterHeaterService.SET_TEMPERATURE,
             "temperature_command_topic",
             {"temperature": "20.1"},
             20.1,
             "temperature_command_template",
         ),
         (
-            water_heater.SERVICE_TURN_ON,
+            WaterHeaterService.TURN_ON,
             "power_command_topic",
             {},
             "ON",
             "power_command_template",
         ),
         (
-            water_heater.SERVICE_TURN_OFF,
+            WaterHeaterService.TURN_OFF,
             "power_command_topic",
             {},
             "OFF",

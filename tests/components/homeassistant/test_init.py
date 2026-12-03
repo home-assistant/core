@@ -1,43 +1,11 @@
 """The tests for Core components."""
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import probatio
 import pytest
-import yaml
-
-from homeassistant import config, core as ha
-from homeassistant.components.homeassistant import (
-    ATTR_ENTRY_ID,
-    ATTR_SAFE_MODE,
-    DOMAIN,
-    SERVICE_CHECK_CONFIG,
-    SERVICE_HOMEASSISTANT_RESTART,
-    SERVICE_HOMEASSISTANT_STOP,
-    SERVICE_RELOAD_ALL,
-    SERVICE_RELOAD_CORE_CONFIG,
-    SERVICE_RELOAD_CUSTOM_TEMPLATES,
-    SERVICE_SET_LOCATION,
-)
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ENTITY_MATCH_ALL,
-    ENTITY_MATCH_NONE,
-    EVENT_CORE_CONFIG_UPDATE,
-    EVENT_HOMEASSISTANT_STARTED,
-    SERVICE_SAVE_PERSISTENT_STATES,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
-from homeassistant.helpers import entity, entity_registry as er, issue_registry as ir
-from homeassistant.setup import async_setup_component
-
-from tests.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     MockEntityPlatform,
     MockUser,
@@ -45,22 +13,51 @@ from tests.common import (
     async_mock_service,
     patch_yaml_files,
 )
+import yaml
+
+from homeassistant import config, core as ha
+from homeassistant.components.homeassistant import (
+    DOMAIN,
+    HomeAssistantService,
+    HomeAssistantServiceArgument,
+)
+from homeassistant.components.light import LightService
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONF_EXCLUDE,
+    ENTITY_MATCH_ALL,
+    ENTITY_MATCH_NONE,
+    EVENT_CORE_CONFIG_UPDATE,
+    EVENT_HOMEASSISTANT_STARTED,
+    STATE_OFF,
+    STATE_ON,
+    TargetKey,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import entity, entity_registry as er, issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 
 async def test_turn_on_without_entities(hass: HomeAssistant) -> None:
     """Test turn_on method without entities."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
-    await hass.services.async_call(ha.DOMAIN, SERVICE_TURN_ON, blocking=True)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
+    await hass.services.async_call(
+        ha.DOMAIN, HomeAssistantService.TURN_ON, blocking=True
+    )
     assert len(calls) == 0
 
 
 async def test_turn_on(hass: HomeAssistant) -> None:
     """Test turn_on method."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
     await hass.services.async_call(
-        ha.DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: "light.Ceiling"}, blocking=True
+        ha.DOMAIN,
+        HomeAssistantService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.Ceiling"},
+        blocking=True,
     )
     assert len(calls) == 1
 
@@ -68,9 +65,12 @@ async def test_turn_on(hass: HomeAssistant) -> None:
 async def test_turn_off(hass: HomeAssistant) -> None:
     """Test turn_off method."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TURN_OFF)
+    calls = async_mock_service(hass, "light", LightService.TURN_OFF)
     await hass.services.async_call(
-        ha.DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: "light.Bowl"}, blocking=True
+        ha.DOMAIN,
+        HomeAssistantService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.Bowl"},
+        blocking=True,
     )
     assert len(calls) == 1
 
@@ -78,9 +78,12 @@ async def test_turn_off(hass: HomeAssistant) -> None:
 async def test_toggle(hass: HomeAssistant) -> None:
     """Test toggle method."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TOGGLE)
+    calls = async_mock_service(hass, "light", LightService.TOGGLE)
     await hass.services.async_call(
-        ha.DOMAIN, SERVICE_TOGGLE, {ATTR_ENTITY_ID: "light.Bowl"}, blocking=True
+        ha.DOMAIN,
+        HomeAssistantService.TOGGLE,
+        {TargetKey.ENTITY_ID: "light.Bowl"},
+        blocking=True,
     )
     assert len(calls) == 1
 
@@ -115,7 +118,7 @@ async def test_reload_core_conf(hass: HomeAssistant) -> None:
     }
     with patch_yaml_files(files, True):
         await hass.services.async_call(
-            ha.DOMAIN, SERVICE_RELOAD_CORE_CONFIG, blocking=True
+            ha.DOMAIN, HomeAssistantService.RELOAD_CORE_CONFIG, blocking=True
         )
 
     assert hass.config.latitude == 10
@@ -130,7 +133,7 @@ async def test_reload_core_conf(hass: HomeAssistant) -> None:
 
 
 @patch("homeassistant.config.os.path.isfile", Mock(return_value=True))
-@patch("homeassistant.components.homeassistant._LOGGER.error")
+@patch("homeassistant.components.homeassistant.services._LOGGER.error")
 @patch("homeassistant.core_config.async_process_ha_core_config")
 @pytest.mark.parametrize(
     ("files_patch", "expected_error"),
@@ -162,7 +165,7 @@ async def test_reload_core_with_wrong_conf(
         ),
     ):
         await hass.services.async_call(
-            ha.DOMAIN, SERVICE_RELOAD_CORE_CONFIG, blocking=True
+            ha.DOMAIN, HomeAssistantService.RELOAD_CORE_CONFIG, blocking=True
         )
 
     assert mock_error.called is False
@@ -181,7 +184,7 @@ async def test_restart_homeassistant_wrong_conf(
     await async_setup_component(hass, ha.DOMAIN, {})
     with pytest.raises(HomeAssistantError, match="Test error"):
         await hass.services.async_call(
-            ha.DOMAIN, SERVICE_HOMEASSISTANT_RESTART, blocking=True
+            ha.DOMAIN, HomeAssistantService.RESTART, blocking=True
         )
     assert mock_check.called
     assert not mock_restart.called
@@ -192,7 +195,9 @@ async def test_restart_homeassistant_wrong_conf(
 async def test_check_config(mock_check, mock_stop, hass: HomeAssistant) -> None:
     """Test stop service."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    await hass.services.async_call(ha.DOMAIN, SERVICE_CHECK_CONFIG, blocking=True)
+    await hass.services.async_call(
+        ha.DOMAIN, HomeAssistantService.CHECK_CONFIG, blocking=True
+    )
     assert mock_check.called
     assert not mock_stop.called
 
@@ -202,7 +207,7 @@ async def test_turn_on_skips_domains_without_service(
 ) -> None:
     """Test if turn_on is blocking domain with no service."""
     await async_setup_component(hass, DOMAIN, {})
-    async_mock_service(hass, "light", SERVICE_TURN_ON)
+    async_mock_service(hass, "light", LightService.TURN_ON)
     hass.states.async_set("light.Bowl", STATE_ON)
     hass.states.async_set("light.Ceiling", STATE_OFF)
 
@@ -244,7 +249,7 @@ async def test_entity_update(hass: HomeAssistant) -> None:
     await async_setup_component(hass, DOMAIN, {})
 
     with patch(
-        "homeassistant.components.homeassistant.async_update_entity",
+        "homeassistant.components.homeassistant.services.async_update_entity",
         return_value=None,
     ) as mock_update:
         await hass.services.async_call(
@@ -269,8 +274,11 @@ async def test_setting_location(hass: HomeAssistant) -> None:
     assert elevation != 50
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_LOCATION,
-        {"latitude": 30, "longitude": 40},
+        HomeAssistantService.SET_LOCATION,
+        {
+            HomeAssistantServiceArgument.LATITUDE: 30,
+            HomeAssistantServiceArgument.LONGITUDE: 40,
+        },
         blocking=True,
     )
     assert len(events) == 1
@@ -280,8 +288,12 @@ async def test_setting_location(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_LOCATION,
-        {"latitude": 30, "longitude": 40, "elevation": 50},
+        HomeAssistantService.SET_LOCATION,
+        {
+            HomeAssistantServiceArgument.LATITUDE: 30,
+            HomeAssistantServiceArgument.LONGITUDE: 40,
+            HomeAssistantServiceArgument.ELEVATION: 50,
+        },
         blocking=True,
     )
     assert hass.config.latitude == 30
@@ -290,8 +302,12 @@ async def test_setting_location(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_LOCATION,
-        {"latitude": 30, "longitude": 40, "elevation": 0.6},
+        HomeAssistantService.SET_LOCATION,
+        {
+            HomeAssistantServiceArgument.LATITUDE: 30,
+            HomeAssistantServiceArgument.LONGITUDE: 40,
+            HomeAssistantServiceArgument.ELEVATION: 0.6,
+        },
         blocking=True,
     )
     assert hass.config.latitude == 30
@@ -306,10 +322,10 @@ async def test_require_admin(
     await async_setup_component(hass, DOMAIN, {})
 
     for service in (
-        SERVICE_HOMEASSISTANT_RESTART,
-        SERVICE_HOMEASSISTANT_STOP,
-        SERVICE_CHECK_CONFIG,
-        SERVICE_RELOAD_CORE_CONFIG,
+        HomeAssistantService.RESTART,
+        HomeAssistantService.STOP,
+        HomeAssistantService.CHECK_CONFIG,
+        HomeAssistantService.RELOAD_CORE_CONFIG,
     ):
         with pytest.raises(Unauthorized):
             await hass.services.async_call(
@@ -323,8 +339,11 @@ async def test_require_admin(
     with pytest.raises(Unauthorized):
         await hass.services.async_call(
             ha.DOMAIN,
-            SERVICE_SET_LOCATION,
-            {"latitude": 0, "longitude": 0},
+            HomeAssistantService.SET_LOCATION,
+            {
+                HomeAssistantServiceArgument.LATITUDE: 0,
+                HomeAssistantServiceArgument.LONGITUDE: 0,
+            },
             context=ha.Context(user_id=hass_read_only_user.id),
             blocking=True,
         )
@@ -336,7 +355,11 @@ async def test_turn_on_off_toggle_schema(
     """Test the schemas for the turn on/off/toggle services."""
     await async_setup_component(hass, DOMAIN, {})
 
-    for service in SERVICE_TURN_ON, SERVICE_TURN_OFF, SERVICE_TOGGLE:
+    for service in (
+        HomeAssistantService.TURN_ON,
+        HomeAssistantService.TURN_OFF,
+        HomeAssistantService.TOGGLE,
+    ):
         for invalid in None, "nothing", ENTITY_MATCH_ALL, ENTITY_MATCH_NONE:
             with pytest.raises(probatio.Invalid):
                 await hass.services.async_call(
@@ -348,13 +371,72 @@ async def test_turn_on_off_toggle_schema(
                 )
 
 
+async def test_turn_on_exclude(hass: HomeAssistant) -> None:
+    """Test turn_on skips entities matched by the exclude block."""
+    await async_setup_component(hass, DOMAIN, {})
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
+
+    await hass.services.async_call(
+        ha.DOMAIN,
+        HomeAssistantService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: ["light.ceiling", "light.kitchen"],
+            CONF_EXCLUDE: {TargetKey.ENTITY_ID: "light.kitchen"},
+        },
+        blocking=True,
+    )
+    assert len(calls) == 1
+    assert calls[0].data[ATTR_ENTITY_ID] == ["light.ceiling"]
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        HomeAssistantService.TURN_ON,
+        HomeAssistantService.TURN_OFF,
+        HomeAssistantService.TOGGLE,
+    ],
+)
+@pytest.mark.parametrize(
+    "exclude",
+    [
+        pytest.param("light.kitchen", id="string"),
+        pytest.param(["light.kitchen"], id="list"),
+        pytest.param({ATTR_ENTITY_ID: ENTITY_MATCH_ALL}, id="entity_id_all"),
+        pytest.param({CONF_EXCLUDE: {}}, id="nested_exclude"),
+    ],
+)
+async def test_turn_on_off_toggle_invalid_exclude(
+    hass: HomeAssistant, service: str, exclude: object
+) -> None:
+    """Test an invalid exclude is rejected before any entity is acted on."""
+    await async_setup_component(hass, DOMAIN, {})
+    calls = async_mock_service(hass, "light", service)
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            ha.DOMAIN,
+            service,
+            {
+                TargetKey.ENTITY_ID: ["light.ceiling", "light.kitchen"],
+                CONF_EXCLUDE: exclude,
+            },
+            blocking=True,
+        )
+    assert not calls
+
+
 async def test_not_allowing_recursion(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test we do not allow recursion."""
     await async_setup_component(hass, DOMAIN, {})
 
-    for service in SERVICE_TURN_ON, SERVICE_TURN_OFF, SERVICE_TOGGLE:
+    for service in (
+        HomeAssistantService.TURN_ON,
+        HomeAssistantService.TURN_OFF,
+        HomeAssistantService.TOGGLE,
+    ):
         await hass.services.async_call(
             ha.DOMAIN,
             service,
@@ -403,7 +485,9 @@ async def test_reload_config_entry_by_entity_id(
     assert (
         "Reloading a config entry by target is deprecated and will stop working in "
         "Home Assistant 2027.4, please specify the config entry to reload in the "
-        "'entry_id' parameter instead"
+        "'entry_id' parameter instead. Called from an action outside of automations "
+        "and scripts with target {'entity_id': "
+        f"['{reg_entity1.entity_id}', '{reg_entity2.entity_id}']}}"
     ) in caplog.text
 
     with pytest.raises(ValueError):
@@ -413,6 +497,137 @@ async def test_reload_config_entry_by_entity_id(
             {"entity_id": "unknown.entity_id"},
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("domain", "config", "entity_id", "service", "caller"),
+    [
+        pytest.param(
+            "automation",
+            {
+                "automation": {
+                    "id": "kitchen_reload_id",
+                    "alias": "Kitchen reload",
+                    "triggers": {"trigger": "event", "event_type": "test_event"},
+                    "actions": {
+                        "action": "homeassistant.reload_config_entry",
+                        "target": {"entity_id": "binary_sensor.kitchen"},
+                    },
+                }
+            },
+            "automation.kitchen_reload",
+            "trigger",
+            "from automation.kitchen_reload",
+            id="automation",
+        ),
+        pytest.param(
+            "automation",
+            {
+                "automation": {
+                    "alias": "Kitchen reload",
+                    "triggers": {"trigger": "event", "event_type": "test_event"},
+                    "actions": {
+                        "action": "homeassistant.reload_config_entry",
+                        "target": {"entity_id": "binary_sensor.kitchen"},
+                    },
+                }
+            },
+            "automation.kitchen_reload",
+            "trigger",
+            "from an automation or script without an ID",
+            id="automation_without_id",
+        ),
+        pytest.param(
+            "script",
+            {
+                "script": {
+                    "reload_kitchen": {
+                        "sequence": {
+                            "action": "homeassistant.reload_config_entry",
+                            "target": {"entity_id": "binary_sensor.kitchen"},
+                        }
+                    }
+                }
+            },
+            "script.reload_kitchen",
+            "turn_on",
+            "from script.reload_kitchen",
+            id="script",
+        ),
+    ],
+)
+async def test_reload_config_entry_by_target_logs_caller(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    domain: str,
+    config: dict[str, Any],
+    entity_id: str,
+    service: str,
+    caller: str,
+) -> None:
+    """Test the deprecation warning names the automation or script."""
+    await async_setup_component(hass, DOMAIN, {})
+    entry = MockConfigEntry(domain="mockdomain")
+    entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "binary_sensor",
+        "mockdomain",
+        "kitchen",
+        suggested_object_id="kitchen",
+        config_entry=entry,
+    )
+    assert await async_setup_component(hass, domain, config)
+
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_reload",
+        return_value=None,
+    ) as mock_reload:
+        await hass.services.async_call(
+            domain, service, {"entity_id": entity_id}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+    mock_reload.assert_called_once_with(entry.entry_id)
+    assert (
+        f"Called {caller} with target {{'entity_id': ['binary_sensor.kitchen']}}"
+    ) in caplog.text
+
+
+async def test_reload_config_entry_by_target_logs_user(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_admin_user: MockUser,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the deprecation warning names the user of a direct action call."""
+    await async_setup_component(hass, DOMAIN, {})
+    entry = MockConfigEntry(domain="mockdomain")
+    entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "binary_sensor",
+        "mockdomain",
+        "kitchen",
+        suggested_object_id="kitchen",
+        config_entry=entry,
+    )
+
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_reload",
+        return_value=None,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            "reload_config_entry",
+            {"entity_id": "binary_sensor.kitchen"},
+            blocking=True,
+            context=ha.Context(user_id=hass_admin_user.id),
+        )
+
+    assert (
+        "Called by user Mock User outside of automations and scripts with target "
+        "{'entity_id': ['binary_sensor.kitchen']}"
+    ) in caplog.text
 
 
 async def test_reload_config_entry_by_entry_id(
@@ -428,7 +643,7 @@ async def test_reload_config_entry_by_entry_id(
         await hass.services.async_call(
             DOMAIN,
             "reload_config_entry",
-            {ATTR_ENTRY_ID: "8955375327824e14ba89e4b29cc3ec9a"},
+            {HomeAssistantServiceArgument.ENTRY_ID: "8955375327824e14ba89e4b29cc3ec9a"},
             blocking=True,
         )
 
@@ -438,16 +653,19 @@ async def test_reload_config_entry_by_entry_id(
 
 
 @pytest.mark.parametrize(
-    "service", [SERVICE_HOMEASSISTANT_RESTART, SERVICE_HOMEASSISTANT_STOP]
+    "service", [HomeAssistantService.RESTART, HomeAssistantService.STOP]
 )
 async def test_raises_when_db_upgrade_in_progress(
-    hass: HomeAssistant, service, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, service: str
 ) -> None:
     """Test an exception is raised when the database migration is in progress."""
     await async_setup_component(hass, DOMAIN, {})
 
     with (
-        pytest.raises(HomeAssistantError),
+        pytest.raises(
+            HomeAssistantError,
+            match=f"The system cannot {service} while a database upgrade is in progress",
+        ),
         patch(
             "homeassistant.helpers.recorder.async_migration_in_progress",
             return_value=True,
@@ -458,11 +676,7 @@ async def test_raises_when_db_upgrade_in_progress(
             service,
             blocking=True,
         )
-    assert "The system cannot" in caplog.text
-    assert "while a database upgrade is in progress" in caplog.text
-
     assert mock_async_migration_in_progress.called
-    caplog.clear()
 
     with (
         patch(
@@ -476,8 +690,6 @@ async def test_raises_when_db_upgrade_in_progress(
             service,
             blocking=True,
         )
-        assert "The system cannot" not in caplog.text
-        assert "while a database upgrade in progress" not in caplog.text
 
     assert mock_async_migration_in_progress.called
 
@@ -500,7 +712,7 @@ async def test_raises_when_config_is_invalid(
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEASSISTANT_RESTART,
+            HomeAssistantService.RESTART,
             blocking=True,
         )
     assert "The system cannot" in caplog.text
@@ -521,7 +733,7 @@ async def test_raises_when_config_is_invalid(
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEASSISTANT_RESTART,
+            HomeAssistantService.RESTART,
             blocking=True,
         )
 
@@ -530,7 +742,11 @@ async def test_raises_when_config_is_invalid(
 
 @pytest.mark.parametrize(
     ("service_data", "safe_mode_enabled"),
-    [({}, False), ({ATTR_SAFE_MODE: False}, False), ({ATTR_SAFE_MODE: True}, True)],
+    [
+        ({}, False),
+        ({HomeAssistantServiceArgument.SAFE_MODE: False}, False),
+        ({HomeAssistantServiceArgument.SAFE_MODE: True}, True),
+    ],
 )
 async def test_restart_homeassistant(
     hass: HomeAssistant, service_data: dict, safe_mode_enabled: bool
@@ -548,7 +764,7 @@ async def test_restart_homeassistant(
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEASSISTANT_RESTART,
+            HomeAssistantService.RESTART,
             service_data,
             blocking=True,
         )
@@ -571,7 +787,7 @@ async def test_stop_homeassistant(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEASSISTANT_STOP,
+            HomeAssistantService.STOP,
             blocking=True,
         )
         assert not mock_check.called
@@ -588,7 +804,7 @@ async def test_save_persistent_states(hass: HomeAssistant) -> None:
     ) as mock_save:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SAVE_PERSISTENT_STATES,
+            HomeAssistantService.SAVE_PERSISTENT_STATES,
             blocking=True,
         )
         assert mock_save.called
@@ -598,20 +814,18 @@ async def test_reload_custom_templates(hass: HomeAssistant) -> None:
     """Test we can call reload_custom_templates."""
     await async_setup_component(hass, DOMAIN, {})
     with patch(
-        "homeassistant.components.homeassistant.async_load_custom_templates",
+        "homeassistant.components.homeassistant.services.async_load_custom_templates",
         return_value=None,
     ) as mock_load_custom_templates:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD_CUSTOM_TEMPLATES,
+            HomeAssistantService.RELOAD_CUSTOM_TEMPLATES,
             blocking=True,
         )
         assert mock_load_custom_templates.called
 
 
-async def test_reload_all(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_reload_all(hass: HomeAssistant) -> None:
     """Test reload_all service."""
     await async_setup_component(hass, DOMAIN, {})
     test1 = async_mock_service(hass, "test1", "reload")
@@ -628,7 +842,7 @@ async def test_reload_all(
     ) as mock_async_check_ha_config_file:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD_ALL,
+            HomeAssistantService.RELOAD_ALL,
             blocking=True,
         )
 
@@ -656,15 +870,11 @@ async def test_reload_all(
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD_ALL,
+            HomeAssistantService.RELOAD_ALL,
             blocking=True,
         )
 
     assert mock_async_check_ha_config_file.called
-    assert (
-        "The system cannot reload because the configuration is not valid: Oh no, drama!"
-        in caplog.text
-    )
 
     # None have been called again
     assert len(test1) == 1
@@ -815,3 +1025,56 @@ async def test_deprecated_installation_issue_container_32bit(
     assert issue.domain == DOMAIN
     assert issue.severity == ir.IssueSeverity.WARNING
     assert issue.translation_placeholders == {"arch": arch}
+
+
+async def test_remove_legacy_almond_user(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test the system user of the removed almond integration is removed."""
+    almond_user = await hass.auth.async_create_system_user("Almond")
+    other_user = await hass.auth.async_create_system_user("Other")
+    hass_storage["almond"] = {
+        "version": 1,
+        "key": "almond",
+        "data": {"almond_user": almond_user.id},
+    }
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert await hass.auth.async_get_user(almond_user.id) is None
+    assert await hass.auth.async_get_user(other_user.id) is not None
+    assert "almond" not in hass_storage
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param({"almond_user": "unknown"}, id="unknown_user"),
+        pytest.param({}, id="no_user"),
+    ],
+)
+async def test_remove_legacy_almond_store_without_user(
+    hass: HomeAssistant, hass_storage: dict[str, Any], data: dict[str, Any]
+) -> None:
+    """Test the almond store is removed if it does not reference an existing user."""
+    other_user = await hass.auth.async_create_system_user("Other")
+    hass_storage["almond"] = {"version": 1, "key": "almond", "data": data}
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert await hass.auth.async_get_user(other_user.id) is not None
+    assert "almond" not in hass_storage
+
+
+async def test_no_legacy_almond_store(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test no user is removed without an almond store."""
+    other_user = await hass.auth.async_create_system_user("Other")
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert await hass.auth.async_get_user(other_user.id) is not None

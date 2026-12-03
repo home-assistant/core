@@ -9,9 +9,10 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -60,7 +61,7 @@ class HMThermostat(HMDevice, ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = 4.5
     _attr_max_temp = 30.5
     _attr_target_temperature_step = 0.5
@@ -74,7 +75,7 @@ class HMThermostat(HMDevice, ClimateEntity):
 
         Need to be one of HVAC_MODE_*.
         """
-        if self.target_temperature <= self._hmdevice.OFF_VALUE + 0.5:
+        if self.native_target_temperature <= self._hmdevice.OFF_VALUE + 0.5:
             return HVACMode.OFF
         if "MANU_MODE" in self._hmdevice.ACTIONNODE:
             if self._hm_control_mode == self._hmdevice.MANU_MODE:
@@ -136,7 +137,7 @@ class HMThermostat(HMDevice, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         for node in HM_TEMP_MAP:
             if node in self._data:
@@ -145,14 +146,14 @@ class HMThermostat(HMDevice, ClimateEntity):
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
         return self._data.get(self._state)
 
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
 
         self._hmdevice.writeNodeData(self._state, float(temperature))

@@ -43,6 +43,7 @@ from .core import (
     HassJobType,
     HomeAssistant,
     callback,
+    verify_event_loop_thread,
 )
 from .data_entry_flow import FLOW_NOT_COMPLETE_STEPS, FlowContext, FlowResult
 from .exceptions import (
@@ -55,9 +56,16 @@ from .helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
+    restore_state,
     storage,
 )
 from .helpers.debounce import Debouncer
+from .helpers.deprecation import (
+    DeprecatedConstant,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from .helpers.discovery_flow import DiscoveryKey
 from .helpers.dispatcher import SignalType, async_dispatcher_send_internal
 from .helpers.event import (
@@ -70,14 +78,10 @@ from .helpers.json import (
     cached_json_fragment,
     cached_json_fragment_sorted,
     json_fragment,
+    save_json,
 )
-from .helpers.typing import (
-    UNDEFINED,
-    ConfigType,
-    DiscoveryInfoType,
-    NoEventData,
-    UndefinedType,
-)
+from .helpers.start import async_at_started
+from .helpers.typing import ConfigType, DiscoveryInfoType, NoEventData, Undefined
 from .loader import async_suggest_report_issue
 from .setup import (
     SetupPhases,
@@ -143,8 +147,10 @@ SAVE_DELAY = 1
 DISCOVERY_COOLDOWN = 1
 
 SETUP_RETRY_MAX_WAIT = 600  # 10 minutes
+SETUP_RETRY_AFTER_MAX_WAIT = 86400  # 1 day
 
 ISSUE_UNIQUE_ID_COLLISION = "config_entry_unique_id_collision"
+ISSUE_UNIQUE_ID_COLLISIONS_REMOVED = "config_entry_unique_id_collisions_removed"
 UNIQUE_ID_COLLISION_TITLE_LIMIT = 5
 
 
@@ -174,7 +180,7 @@ class ConfigEntryState(Enum):
         """Create new ConfigEntryState."""
         obj = object.__new__(cls)
         obj._value_ = value
-        obj._recoverable = recoverable  # noqa: SLF001
+        obj._recoverable = recoverable
         return obj
 
     @property
@@ -239,20 +245,15 @@ class ConfigEntryDisabler(StrEnum):
     USER = "user"
 
 
-# DISABLED_* is deprecated, to be removed in 2022.3
-DISABLED_USER = ConfigEntryDisabler.USER.value
-
 RELOAD_AFTER_UPDATE_DELAY = 30
 
-# Deprecated: Connection classes
-# These aren't used anymore since 2021.6.0
-# Mainly here not to break custom integrations.
-CONN_CLASS_CLOUD_PUSH = "cloud_push"
-CONN_CLASS_CLOUD_POLL = "cloud_poll"
-CONN_CLASS_LOCAL_PUSH = "local_push"
-CONN_CLASS_LOCAL_POLL = "local_poll"
-CONN_CLASS_ASSUMED = "assumed"
-CONN_CLASS_UNKNOWN = "unknown"
+# Connection classes aren't used anymore since 2021.6.0
+_DEPRECATED_CONN_CLASS_CLOUD_PUSH = DeprecatedConstant("cloud_push", None, "2027.5.0")
+_DEPRECATED_CONN_CLASS_CLOUD_POLL = DeprecatedConstant("cloud_poll", None, "2027.5.0")
+_DEPRECATED_CONN_CLASS_LOCAL_PUSH = DeprecatedConstant("local_push", None, "2027.5.0")
+_DEPRECATED_CONN_CLASS_LOCAL_POLL = DeprecatedConstant("local_poll", None, "2027.5.0")
+_DEPRECATED_CONN_CLASS_ASSUMED = DeprecatedConstant("assumed", None, "2027.5.0")
+_DEPRECATED_CONN_CLASS_UNKNOWN = DeprecatedConstant("unknown", None, "2027.5.0")
 
 
 class ConfigError(HomeAssistantError):
@@ -314,7 +315,6 @@ class ConfigFlowContext(FlowContext, total=False):
 
     alternative_domain: str
     configuration_url: str
-    confirm_only: bool
     discovery_key: DiscoveryKey
     dismiss_protected: bool
     entry_id: str
@@ -345,11 +345,40 @@ class FlowType(StrEnum):
 def _validate_item(*, disabled_by: ConfigEntryDisabler | Any | None = None) -> None:
     """Validate config entry item."""
 
-    # Deprecated in 2022.1, stopped working in 2024.10
     if disabled_by is not None and not isinstance(disabled_by, ConfigEntryDisabler):
         raise TypeError(
             f"disabled_by must be a ConfigEntryDisabler value, got {disabled_by}"
         )
+
+
+def _async_process_entry_method_result(
+    domain: str, method: str, result: bool | None
+) -> None:
+    """Raise if the return value of a config entry method means it failed.
+
+    Only custom integrations may still return a boolean. False and any other
+    value than a boolean or None are converted to a `ConfigEntryError`.
+    See https://github.com/home-assistant/architecture/discussions/1463
+    """
+    if result is None:
+        return
+    if isinstance(result, bool):
+        report_usage(
+            f"returns a boolean from {method}, which should return None",
+            core_integration_behavior=ReportBehavior.ERROR,
+            custom_integration_behavior=ReportBehavior.IGNORE,
+            integration_domain=domain,
+        )
+        if result:
+            return
+    else:
+        _LOGGER.error(  # type: ignore[unreachable]
+            "%s.%s returned %r, which is not supported", domain, method, result
+        )
+    raise ConfigEntryError(
+        translation_domain=HOMEASSISTANT_DOMAIN,
+        translation_key=f"{method}_failed",
+    )
 
 
 class ConfigSubentryData(TypedDict):
@@ -444,6 +473,7 @@ class ConfigEntry[_DataT = Any]:
     _background_tasks: set[asyncio.Future[Any]]
     _integration_for_domain: loader.Integration | None
     _tries: int
+    _migration_pending: bool
     created_at: datetime
     modified_at: datetime
     discovery_keys: MappingProxyType[str, tuple[DiscoveryKey, ...]]
@@ -576,6 +606,7 @@ class ConfigEntry[_DataT = Any]:
 
         _setter(self, "_integration_for_domain", None)
         _setter(self, "_tries", 0)
+        _setter(self, "_migration_pending", False)
         _setter(self, "created_at", created_at or utcnow())
         _setter(self, "modified_at", modified_at or utcnow())
         _setter(self, "discovery_keys", discovery_keys)
@@ -733,8 +764,6 @@ class ConfigEntry[_DataT = Any]:
         hass: HomeAssistant,
         integration: loader.Integration,
         exc: BaseException,
-        *,
-        migration: bool = False,
     ) -> tuple[_SetupErrorReason, bool]:
         """Log a config entry setup or migration error and extract its reason.
 
@@ -760,7 +789,7 @@ class ConfigEntry[_DataT = Any]:
             )
             logger.exception(
                 "Error migrating entry %s for %s: %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s: %s",
                 self.title,
                 self.domain,
@@ -786,9 +815,7 @@ class ConfigEntry[_DataT = Any]:
                 auth_message,
             )
             logger.debug("Full exception", exc_info=True)  # noqa: LOG014
-            if not migration:
-                # Reauth flows assume post-migration config entry state
-                self.async_start_reauth_if_available(hass)
+            self.async_start_reauth_if_available(hass)
 
         elif isinstance(exc, ConfigEntryNotReady):
             reason = _SetupErrorReason(
@@ -806,7 +833,14 @@ class ConfigEntry[_DataT = Any]:
                 reason.translation_placeholders,
                 reason.translation_domain,
             )
-            wait_time = min(2**self._tries * 5, SETUP_RETRY_MAX_WAIT) + (
+            wait_time = min(2**self._tries * 5, SETUP_RETRY_MAX_WAIT)
+            if exc.retry_after is not None:
+                # The backoff stays the floor, so a delay that has already
+                # passed does not retry immediately.
+                wait_time = max(
+                    wait_time, min(exc.retry_after, SETUP_RETRY_AFTER_MAX_WAIT)
+                )
+            wait_time += (
                 randint(RANDOM_MICROSECOND_MIN, RANDOM_MICROSECOND_MAX) / 1000000
             )
             self._tries += 1
@@ -815,7 +849,7 @@ class ConfigEntry[_DataT = Any]:
             )
             logger.info(
                 "Config entry migration '%s' for %s integration not %s; Retrying in %d seconds"
-                if migration
+                if self._migration_pending
                 else "Config entry '%s' for %s integration not %s; Retrying in %d seconds",
                 self.title,
                 self.domain,
@@ -845,7 +879,7 @@ class ConfigEntry[_DataT = Any]:
             if (task := asyncio.current_task()) and task.cancelling() > 0:
                 logger.exception(
                     "Migration of config entry '%s' for %s integration cancelled"
-                    if migration
+                    if self._migration_pending
                     else "Setup of config entry '%s' for %s integration cancelled",
                     self.title,
                     self.domain,
@@ -863,7 +897,7 @@ class ConfigEntry[_DataT = Any]:
             # This was not a "real" cancellation, log it and treat as a normal error.
             logger.exception(
                 "Error migrating entry %s for %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s",
                 self.title,
                 integration.domain,
@@ -872,7 +906,7 @@ class ConfigEntry[_DataT = Any]:
         else:
             logger.exception(
                 "Error migrating entry %s for %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s",
                 self.title,
                 integration.domain,
@@ -964,7 +998,7 @@ class ConfigEntry[_DataT = Any]:
                 Exception,  # noqa: BLE001
             ) as exc:
                 reason, retry_later = self.__async_handle_config_entry_setup_error(
-                    hass, integration, exc, migration=True
+                    hass, integration, exc
                 )
                 if retry_later:
                     return
@@ -982,13 +1016,15 @@ class ConfigEntry[_DataT = Any]:
             with async_start_setup(
                 hass, integration=self.domain, group=self.entry_id, phase=setup_phase
             ):
-                result = await component.async_setup_entry(hass, self)
+                setup_result: bool | None = await component.async_setup_entry(
+                    hass, self
+                )  # type: ignore[func-returns-value]
 
-            if not isinstance(result, bool):
-                logger.error(  # type: ignore[unreachable]
-                    "%s.async_setup_entry did not return boolean", integration.domain
-                )
-                result = False
+            _async_process_entry_method_result(
+                integration.domain, "async_setup_entry", setup_result
+            )
+            result = True
+
         except (
             asyncio.CancelledError,
             SystemExit,
@@ -1126,34 +1162,45 @@ class ConfigEntry[_DataT = Any]:
 
         if domain_is_integration:
             self._async_set_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS, None)
-        try:
-            result = await component.async_unload_entry(hass, self)
 
-            assert isinstance(result, bool)
+        try:
+            unload_result: bool | None = await component.async_unload_entry(hass, self)  # type: ignore[func-returns-value]
+
+            _async_process_entry_method_result(
+                integration.domain, "async_unload_entry", unload_result
+            )
 
             # Only do side effects if we unloaded the integration
             if domain_is_integration:
-                if result:
-                    await self._async_process_on_unload(hass)
-                    if hasattr(self, "runtime_data"):
-                        object.__delattr__(self, "runtime_data")
+                await self._async_process_on_unload(hass)
+                if hasattr(self, "runtime_data"):
+                    object.__delattr__(self, "runtime_data")
 
-                    self._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)
-                else:
-                    self._async_set_state(
-                        hass, ConfigEntryState.FAILED_UNLOAD, "Unload failed"
-                    )
+                self._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)
 
         except Exception as exc:
             self.logger.exception(
                 "Error unloading entry %s for %s", self.title, integration.domain
             )
             if domain_is_integration:
+                translation = (
+                    (
+                        exc.translation_key,
+                        exc.translation_placeholders,
+                        exc.translation_domain,
+                    )
+                    if isinstance(exc, HomeAssistantError)
+                    else (None, None, None)
+                )
                 self._async_set_state(
-                    hass, ConfigEntryState.FAILED_UNLOAD, str(exc) or "Unknown error"
+                    hass,
+                    ConfigEntryState.FAILED_UNLOAD,
+                    str(exc) or "Unknown error",
+                    *translation,
                 )
             return False
-        return result
+
+        return True
 
     async def async_remove(self, hass: HomeAssistant) -> None:
         """Invoke remove callback on component."""
@@ -1241,6 +1288,14 @@ class ConfigEntry[_DataT = Any]:
         Raises:
             Exception: Driven by the integration being migrated.
         """
+        self._migration_pending = True
+        if not await self._async_migrate(hass):
+            return False
+        self._migration_pending = False
+        return True
+
+    async def _async_migrate(self, hass: HomeAssistant) -> bool:
+        """Migrate an entry, see async_migrate."""
         if (handler := HANDLERS.get(self.domain)) is None:
             self.logger.error(
                 "Flow handler not found for entry %s for %s", self.title, self.domain
@@ -1281,16 +1336,12 @@ class ConfigEntry[_DataT = Any]:
             )
             return False
 
-        result = await component.async_migrate_entry(hass, self)
-        if not isinstance(result, bool):
-            self.logger.error(  # type: ignore[unreachable]
-                "%s.async_migrate_entry did not return boolean", self.domain
-            )
-            return False
-        if result:
-            hass.config_entries._async_schedule_save()  # noqa: SLF001
-
-        return result
+        migration_result: bool | None = await component.async_migrate_entry(hass, self)  # type: ignore[func-returns-value]
+        _async_process_entry_method_result(
+            integration.domain, "async_migrate_entry", migration_result
+        )
+        hass.config_entries._async_schedule_save()  # noqa: SLF001
+        return True
 
     def add_update_listener(self, listener: UpdateListenerType) -> CALLBACK_TYPE:
         """Listen for when entry is updated.
@@ -1392,7 +1443,18 @@ class ConfigEntry[_DataT = Any]:
         context: ConfigFlowContext | None = None,
         data: dict[str, Any] | None = None,
     ) -> None:
-        """Start a reauth flow."""
+        """Start a reauth flow.
+
+        Does nothing while a migration of the entry is in progress or has failed.
+        """
+        if self._migration_pending:
+            # Reauth flows assume post-migration config entry state
+            self.logger.debug(
+                "Not starting reauth flow for %s (%s), the entry is not migrated",
+                self.title,
+                self.domain,
+            )
+            return
         # We will check this again in the task when we hold the lock,
         # but we also check it now to try to avoid creating the task.
         if any(self.async_get_active_flows(hass, {SOURCE_RECONFIGURE, SOURCE_REAUTH})):
@@ -1450,12 +1512,29 @@ class ConfigEntry[_DataT = Any]:
             hass,
             HOMEASSISTANT_DOMAIN,
             issue_id,
+            config_entry_id=self.entry_id,
             data={"flow_id": result["flow_id"]},
             is_fixable=False,
             issue_domain=self.domain,
             severity=ir.IssueSeverity.ERROR,
             translation_key="config_entry_reauth",
             translation_placeholders={"name": self.title},
+        )
+
+    @callback
+    def _async_delete_stale_reauth_issue(self, hass: HomeAssistant) -> None:
+        """Delete the reauth issue unless a reauth flow is active or starting."""
+        if (
+            # The issue is hidden, keep it for when the entry is enabled again
+            self.disabled_by
+            or self._reauth_lock.locked()
+            or any(self.async_get_active_flows(hass, {SOURCE_REAUTH}))
+        ):
+            return
+        ir.async_delete_issue(
+            hass,
+            HOMEASSISTANT_DOMAIN,
+            f"config_entry_reauth_{self.domain}_{self.entry_id}",
         )
 
     @callback
@@ -1534,18 +1613,6 @@ class FlowCancelledError(Exception):
     """Error to indicate that a flow has been cancelled."""
 
 
-def _report_non_awaited_platform_forwards(entry: ConfigEntry, what: str) -> None:
-    """Report non awaited platform forwards."""
-    report_usage(
-        f"calls {what} for integration {entry.domain} with "
-        f"title: {entry.title} and entry_id: {entry.entry_id}, "
-        f"during setup without awaiting {what}, which can cause "
-        "the setup lock to be released before the setup is done",
-        core_behavior=ReportBehavior.LOG,
-        breaks_in_ha_version="2025.1",
-    )
-
-
 class ConfigEntriesFlowManager(
     data_entry_flow.FlowManager[ConfigFlowContext, ConfigFlowResult]
 ):
@@ -1578,6 +1645,8 @@ class ConfigEntriesFlowManager(
             background=True,
         )
         self._flow_subscriptions: list[Callable[[str, str], None]] = []
+        # Reauth flows aborted by core, whose issue must outlive the flow
+        self._reauth_issue_kept_flow_ids: set[str] = set()
 
     async def async_wait_import_flow_initialized(self, handler: str) -> None:
         """Wait till all import flows in progress are initialized."""
@@ -1607,7 +1676,7 @@ class ConfigEntriesFlowManager(
                 f"Cannot initialize a {source} flow without a link to the config entry"
             )
 
-        flow_id = ulid_util.ulid_now()
+        flow_id = ulid_util.secure_ulid_now()
 
         # Avoid starting a config flow on an integration that only supports
         # a single config entry, but which already has an entry
@@ -1699,8 +1768,6 @@ class ConfigEntriesFlowManager(
     ) -> tuple[ConfigFlow, ConfigFlowResult]:
         """Run the init in a task to allow it to be canceled at shutdown."""
         flow = await self.async_create_flow(handler, context=context, data=data)
-        if not flow:
-            raise data_entry_flow.UnknownFlow("Flow was not created")
         flow.hass = self.hass
         flow.handler = handler
         flow.flow_id = flow_id
@@ -1709,6 +1776,11 @@ class ConfigEntriesFlowManager(
         self._async_add_flow_progress(flow)
         try:
             result = await self._async_handle_step(flow, flow.init_step, data)
+        except BaseException:
+            # The caller never gets the flow id of a flow that fails to start.
+            if flow.flow_id in self._progress:
+                self._async_remove_flow_progress(flow.flow_id)
+            raise
         finally:
             self._set_pending_import_done(flow)
         return flow, result
@@ -1741,6 +1813,9 @@ class ConfigEntriesFlowManager(
 
         # Clean up issue if this is a reauth flow
         if flow.context["source"] == SOURCE_REAUTH:
+            if flow.flow_id in self._reauth_issue_kept_flow_ids:
+                self._reauth_issue_kept_flow_ids.discard(flow.flow_id)
+                return
             if (entry_id := flow.context.get("entry_id")) is not None:
                 # The config entry's domain is flow.handler
                 issue_id = f"config_entry_reauth_{flow.handler}_{entry_id}"
@@ -1874,18 +1949,14 @@ class ConfigEntriesFlowManager(
                 result["handler"], flow.unique_id
             )
 
-        if (
-            existing_entry is not None
-            and flow.handler != "mobile_app"
-            and existing_entry.source != SOURCE_IGNORE
-        ):
+        if existing_entry is not None and existing_entry.source != SOURCE_IGNORE:
             # This causes the old entry to be removed and replaced, when the flow
             # should instead be aborted.
             # In case of manual flows, integrations should implement options, reauth,
             # reconfigure to allow the user to change settings.
             # In case of non user visible flows, the integration should optionally
             # update the existing entry before aborting.
-            # see https://developers.home-assistant.io/blog/2025/03/01/config-flow-unique-id/
+            # see https://contributors.home-assistant.io/blog/2025/03/01/config-flow-unique-id/
             report_usage(
                 "creates a config entry when another entry with the same unique ID "
                 "exists",
@@ -1984,6 +2055,21 @@ class ConfigEntriesFlowManager(
             if match_items <= progress.context.items() and progress.init_data == data:
                 return True
         return False
+
+    @callback
+    def async_dismiss_discovery_flows(
+        self, init_data_type: type, matcher: Callable[[Any], bool]
+    ) -> None:
+        """Abort discovery flows for a thing that is no longer reachable.
+
+        Flows the user has started interacting with are left alone, because a
+        device often stops answering discovery precisely because it is being
+        paired.
+        """
+        for flow in self.async_progress_by_init_data_type(init_data_type, matcher):
+            if flow["context"].get("dismiss_protected"):
+                continue
+            self.async_abort(flow["flow_id"])
 
     @callback
     def async_has_matching_flow(self, flow: ConfigFlow) -> bool:
@@ -2232,6 +2318,9 @@ class ConfigEntries:
         self._hass_config = hass_config
         self._entries = ConfigEntryItems(hass)
         self._store = ConfigEntryStore(hass)
+        # Colliding entries which were not loaded, kept in the store until they
+        # are backed up and cleaned up after
+        self._unloaded_colliding_entries: list[dict[str, Any]] = []
         self._initialized = asyncio.Event()
         EntityRegistryDisabledHandler(hass).async_setup()
 
@@ -2334,7 +2423,9 @@ class ConfigEntries:
         self._entries[entry.entry_id] = entry
         self.async_update_issues()
         self._async_dispatch(ConfigEntryChange.ADDED, entry)
-        await self.async_setup(entry.entry_id)
+        # Ignored entries are never set up, so don't load the integration for them
+        if entry.source != SOURCE_IGNORE:
+            await self.async_setup(entry.entry_id)
         self._async_schedule_save()
 
     async def async_remove(self, entry_id: str) -> dict[str, Any]:
@@ -2370,19 +2461,22 @@ class ConfigEntries:
         return (unload_success, entry)
 
     @callback
+    def _async_clear_registries(self, entry_id: str, domain: str) -> None:
+        """Remove devices, entities, issues and restore data of a removed config entry."""
+        dr.async_get(self.hass).async_clear_config_entry(entry_id, domain)
+        er.async_get(self.hass).async_clear_config_entry(entry_id)
+        ir.async_get(self.hass).async_clear_config_entry(entry_id)
+        restore_state.async_clear_config_entry(self.hass, entry_id)
+
+    @callback
     def _async_clean_up(self, entry: ConfigEntry) -> None:
         """Clean up after an entry."""
         entry_id = entry.entry_id
 
-        dev_reg = dr.async_get(self.hass)
-        ent_reg = er.async_get(self.hass)
-
-        dev_reg.async_clear_config_entry(entry_id, entry.domain)
-        ent_reg.async_clear_config_entry(entry_id)
+        self._async_clear_registries(entry_id, entry.domain)
 
         # If the configuration entry is removed during reauth, it should
-        # abort any reauth flow that is active for the removed entry and
-        # linked issues.
+        # abort any reauth flow that is active for the removed entry.
         _abort_reauth_flows(self.hass, entry.domain, entry_id)
 
         self._async_dispatch(ConfigEntryChange.REMOVED, entry)
@@ -2406,35 +2500,85 @@ class ConfigEntries:
             return
 
         entries: ConfigEntryItems = ConfigEntryItems(self.hass)
+        migrated_domains: set[str] = set()
+        remove_collisions = (
+            not self.hass.config.recovery_mode and not self.hass.config.safe_mode
+        )
+        stored_entries: dict[str, dict[str, Any]] = {}
+        # Removed entry, and its domain after migrating taken over integrations
+        removed: list[tuple[dict[str, Any], str]] = []
         for entry in config["entries"]:
             entry_id = entry["entry_id"]
+            entry_domain = entry["domain"]
+            stored_entries[entry_id] = entry
 
-            config_entry = ConfigEntry(
-                created_at=datetime.fromisoformat(entry["created_at"]),
-                data=entry["data"],
-                disabled_by=try_parse_enum(ConfigEntryDisabler, entry["disabled_by"]),
-                discovery_keys=MappingProxyType(
-                    {
-                        domain: tuple(DiscoveryKey.from_json_dict(key) for key in keys)
-                        for domain, keys in entry["discovery_keys"].items()
-                    }
-                ),
-                domain=entry["domain"],
-                entry_id=entry_id,
-                minor_version=entry["minor_version"],
-                modified_at=datetime.fromisoformat(entry["modified_at"]),
-                options=entry["options"],
-                pref_disable_new_entities=entry["pref_disable_new_entities"],
-                pref_disable_polling=entry["pref_disable_polling"],
-                source=entry["source"],
-                subentries_data=entry["subentries"],
-                title=entry["title"],
-                unique_id=entry["unique_id"],
-                version=entry["version"],
-            )
-            entries[entry_id] = config_entry
+            # A custom integration that a built-in integration took over keeps its
+            # entries, they belong to the built-in domain from now on. Recovery
+            # and safe mode change nothing, they are often the way back to an
+            # older version that still knows the custom integration.
+            if (
+                (replacement := loader.MIGRATED_CUSTOM_INTEGRATIONS.get(entry_domain))
+                and not self.hass.config.recovery_mode
+                and not self.hass.config.safe_mode
+            ):
+                migrated_domains.add(entry_domain)
+                entry_domain = replacement
+
+            if (
+                remove_collisions
+                and (unique_id := entry["unique_id"]) is not None
+                and (
+                    existing_entry := entries.get_entry_by_domain_and_unique_id(
+                        entry_domain, unique_id
+                    )
+                )
+                is not None
+            ):
+                if _colliding_entry_rank(entry) < _colliding_entry_rank(
+                    stored_entries[existing_entry.entry_id]
+                ):
+                    removed.append((entry, entry_domain))
+                    continue
+                del entries[existing_entry.entry_id]
+                removed.append((stored_entries[existing_entry.entry_id], entry_domain))
+
+            entries[entry_id] = _config_entry_from_storage(entry, entry_domain)
 
         self._entries = entries
+
+        if removed:
+            removed_entries = [
+                (
+                    entry,
+                    cast(
+                        ConfigEntry,
+                        entries.get_entry_by_domain_and_unique_id(
+                            domain, entry["unique_id"]
+                        ),
+                    ),
+                )
+                for entry, domain in removed
+            ]
+            self._unloaded_colliding_entries = [entry for entry, _ in removed_entries]
+
+            # Remove once started, when the registries have loaded and save
+            # without the long startup delay; scripts such as check_config load
+            # config entries but never start
+            async def _async_remove_collisions(hass: HomeAssistant) -> None:
+                await self._async_remove_unique_id_collisions(removed_entries)
+
+            async_at_started(self.hass, _async_remove_collisions)
+
+        if migrated_domains:
+            _LOGGER.info(
+                "Migrated config entries of %s",
+                ", ".join(
+                    f"'{domain}' to '{loader.MIGRATED_CUSTOM_INTEGRATIONS[domain]}'"
+                    for domain in sorted(migrated_domains)
+                ),
+            )
+            self._async_schedule_save()
+
         self.async_update_issues()
 
         if not self.hass.config.recovery_mode and not self.hass.config.safe_mode:
@@ -2481,6 +2625,7 @@ class ConfigEntries:
                     self.hass,
                     HOMEASSISTANT_DOMAIN,
                     issue_id=f"orphaned_ignored_entry.{entry.entry_id}",
+                    config_entry_id=entry.entry_id,
                     is_fixable=True,
                     is_persistent=True,
                     severity=ir.IssueSeverity.WARNING,
@@ -2596,24 +2741,28 @@ class ConfigEntries:
         # attempts.
         entry.async_cancel_retry_setup()
 
-        # Abort any in-progress reauth flow and linked issues
+        # Abort any in-progress reauth flow, but keep its issue so a reauth
+        # started by the setup below updates it instead of losing its ignore.
         _abort_reauth_flows(self.hass, entry.domain, entry_id)
 
-        if entry.domain not in self.hass.config.components:
-            # If the component is not loaded, just load it as
-            # the config entry will be loaded as well. We need
-            # to do this before holding the lock to avoid a
-            # deadlock.
-            await async_setup_component(self.hass, entry.domain, self._hass_config)
-            return entry.state is ConfigEntryState.LOADED
+        try:
+            if entry.domain not in self.hass.config.components:
+                # If the component is not loaded, just load it as
+                # the config entry will be loaded as well. We need
+                # to do this before holding the lock to avoid a
+                # deadlock.
+                await async_setup_component(self.hass, entry.domain, self._hass_config)
+                return entry.state is ConfigEntryState.LOADED
 
-        async with entry.setup_lock:
-            unload_result = await self.async_unload(entry_id, _lock=False)
+            async with entry.setup_lock:
+                unload_result = await self.async_unload(entry_id, _lock=False)
 
-            if not unload_result or entry.disabled_by:
-                return unload_result
+                if not unload_result or entry.disabled_by:
+                    return unload_result
 
-            return await self.async_setup(entry_id, _lock=False)
+                return await self.async_setup(entry_id, _lock=False)
+        finally:
+            entry._async_delete_stale_reauth_issue(self.hass)  # noqa: SLF001
 
     async def async_set_disabled_by(
         self, entry_id: str, disabled_by: ConfigEntryDisabler | None
@@ -2630,6 +2779,9 @@ class ConfigEntries:
 
         entry.disabled_by = disabled_by
         self._async_schedule_save()
+        self._async_dispatch(ConfigEntryChange.UPDATED, entry)
+
+        ir.async_get(self.hass).async_config_entry_disabled_by_changed(entry_id)
 
         dev_reg = dr.async_get(self.hass)
         ent_reg = er.async_get(self.hass)
@@ -2654,17 +2806,17 @@ class ConfigEntries:
         self,
         entry: ConfigEntry,
         *,
-        data: Mapping[str, Any] | UndefinedType = UNDEFINED,
+        data: Mapping[str, Any] | Undefined = Undefined,
         discovery_keys: (
-            MappingProxyType[str, tuple[DiscoveryKey, ...]] | UndefinedType
-        ) = UNDEFINED,
-        minor_version: int | UndefinedType = UNDEFINED,
-        options: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        pref_disable_new_entities: bool | UndefinedType = UNDEFINED,
-        pref_disable_polling: bool | UndefinedType = UNDEFINED,
-        title: str | UndefinedType = UNDEFINED,
-        unique_id: str | UndefinedType | None = UNDEFINED,
-        version: int | UndefinedType = UNDEFINED,
+            MappingProxyType[str, tuple[DiscoveryKey, ...]] | Undefined
+        ) = Undefined,
+        minor_version: int | Undefined = Undefined,
+        options: Mapping[str, Any] | Undefined = Undefined,
+        pref_disable_new_entities: bool | Undefined = Undefined,
+        pref_disable_polling: bool | Undefined = Undefined,
+        title: str | Undefined = Undefined,
+        unique_id: str | Undefined | None = Undefined,
+        version: int | Undefined = Undefined,
     ) -> bool:
         """Update a config entry.
 
@@ -2688,22 +2840,23 @@ class ConfigEntries:
         )
 
     @callback
+    @verify_event_loop_thread("hass.config_entries.async_update_entry")
     def _async_update_entry(
         self,
         entry: ConfigEntry,
         *,
-        data: Mapping[str, Any] | UndefinedType = UNDEFINED,
+        data: Mapping[str, Any] | Undefined = Undefined,
         discovery_keys: (
-            MappingProxyType[str, tuple[DiscoveryKey, ...]] | UndefinedType
-        ) = UNDEFINED,
-        minor_version: int | UndefinedType = UNDEFINED,
-        options: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        pref_disable_new_entities: bool | UndefinedType = UNDEFINED,
-        pref_disable_polling: bool | UndefinedType = UNDEFINED,
-        subentries: dict[str, ConfigSubentry] | UndefinedType = UNDEFINED,
-        title: str | UndefinedType = UNDEFINED,
-        unique_id: str | UndefinedType | None = UNDEFINED,
-        version: int | UndefinedType = UNDEFINED,
+            MappingProxyType[str, tuple[DiscoveryKey, ...]] | Undefined
+        ) = Undefined,
+        minor_version: int | Undefined = Undefined,
+        options: Mapping[str, Any] | Undefined = Undefined,
+        pref_disable_new_entities: bool | Undefined = Undefined,
+        pref_disable_polling: bool | Undefined = Undefined,
+        subentries: dict[str, ConfigSubentry] | Undefined = Undefined,
+        title: str | Undefined = Undefined,
+        unique_id: str | Undefined | None = Undefined,
+        version: int | Undefined = Undefined,
     ) -> bool:
         """Update a config entry.
 
@@ -2716,11 +2869,11 @@ class ConfigEntries:
         if entry.entry_id not in self._entries:
             raise UnknownEntry(entry.entry_id)
 
-        self.hass.verify_event_loop_thread("hass.config_entries.async_update_entry")
         changed = False
+        removed_subentry_ids: set[str] = set()
         _setter = object.__setattr__
 
-        if unique_id is not UNDEFINED and entry.unique_id != unique_id:
+        if unique_id is not Undefined and entry.unique_id != unique_id:
             # Deprecated in 2024.11, should fail in 2025.11
             if (
                 unique_id is not None
@@ -2753,22 +2906,23 @@ class ConfigEntries:
             ("title", title),
             ("version", version),
         ):
-            if value is UNDEFINED or getattr(entry, attr) == value:
+            if value is Undefined or getattr(entry, attr) == value:
                 continue
 
             _setter(entry, attr, value)
             changed = True
 
-        if data is not UNDEFINED and entry.data != data:
+        if data is not Undefined and entry.data != data:
             changed = True
             _setter(entry, "data", MappingProxyType(data))
 
-        if options is not UNDEFINED and entry.options != options:
+        if options is not Undefined and entry.options != options:
             changed = True
             _setter(entry, "options", MappingProxyType(options))
 
-        if subentries is not UNDEFINED:
+        if subentries is not Undefined:
             if entry.subentries != subentries:
+                removed_subentry_ids = entry.subentries.keys() - subentries.keys()
                 changed = True
                 _setter(entry, "subentries", MappingProxyType(subentries))
 
@@ -2776,6 +2930,17 @@ class ConfigEntries:
             return False
 
         _setter(entry, "modified_at", utcnow())
+
+        if removed_subentry_ids:
+            dev_reg = dr.async_get(self.hass)
+            ent_reg = er.async_get(self.hass)
+            issue_reg = ir.async_get(self.hass)
+            for subentry_id in removed_subentry_ids:
+                dev_reg.async_clear_config_subentry(
+                    entry.entry_id, subentry_id, entry.domain
+                )
+                ent_reg.async_clear_config_subentry(entry.entry_id, subentry_id)
+                issue_reg.async_clear_config_subentry(entry.entry_id, subentry_id)
 
         self._async_save_and_notify(entry)
         return True
@@ -2813,23 +2978,18 @@ class ConfigEntries:
         except KeyError as err:
             raise UnknownSubEntry from err
 
-        result = self._async_update_entry(entry, subentries=subentries)
-        dev_reg = dr.async_get(self.hass)
-        ent_reg = er.async_get(self.hass)
-
-        dev_reg.async_clear_config_subentry(entry.entry_id, subentry_id, entry.domain)
-        ent_reg.async_clear_config_subentry(entry.entry_id, subentry_id)
-        return result
+        return self._async_update_entry(entry, subentries=subentries)
 
     @callback
+    @verify_event_loop_thread("hass.config_entries.async_update_subentry")
     def async_update_subentry(
         self,
         entry: ConfigEntry,
         subentry: ConfigSubentry,
         *,
-        data: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        title: str | UndefinedType = UNDEFINED,
-        unique_id: str | UndefinedType | None = UNDEFINED,
+        data: Mapping[str, Any] | Undefined = Undefined,
+        title: str | Undefined = Undefined,
+        unique_id: str | Undefined | None = Undefined,
     ) -> bool:
         """Update a config subentry.
 
@@ -2844,20 +3004,19 @@ class ConfigEntries:
         if subentry.subentry_id not in entry.subentries:
             raise UnknownSubEntry(subentry.subentry_id)
 
-        self.hass.verify_event_loop_thread("hass.config_entries.async_update_subentry")
         changed = False
         _setter = object.__setattr__
 
-        if unique_id is not UNDEFINED and subentry.unique_id != unique_id:
+        if unique_id is not Undefined and subentry.unique_id != unique_id:
             self._raise_if_subentry_unique_id_exists(entry, unique_id)
             changed = True
             _setter(subentry, "unique_id", unique_id)
 
-        if title is not UNDEFINED and subentry.title != title:
+        if title is not Undefined and subentry.title != title:
             changed = True
             _setter(subentry, "title", title)
 
-        if data is not UNDEFINED and subentry.data != data:
+        if data is not Undefined and subentry.data != data:
             changed = True
             _setter(subentry, "data", MappingProxyType(data))
 
@@ -2897,17 +3056,14 @@ class ConfigEntries:
         in each integration. This is to ensure that all platforms are loaded
         before the entry is set up. This ensures that the config entry cannot
         be unloaded before all platforms are loaded.
-
-        This method is more efficient than async_forward_entry_setup as
-        it can load multiple platforms at once and does not require a separate
-        import executor job for each platform.
         """
         integration = await loader.async_get_integration(self.hass, entry.domain)
         if not integration.platforms_are_loaded(platforms):
             with async_pause_setup(self.hass, SetupPhases.WAIT_IMPORT_PLATFORMS):
                 await integration.async_get_platforms(platforms)
 
-        if not entry.setup_lock.locked():
+        # A loaded entry's lock is held by another forward, so wait for it
+        if not entry.setup_lock.locked() or entry.state is ConfigEntryState.LOADED:
             async with entry.setup_lock:
                 if entry.state is not ConfigEntryState.LOADED:
                     raise OperationNotAllowed(
@@ -2919,11 +3075,15 @@ class ConfigEntries:
                 await self._async_forward_entry_setups_locked(entry, platforms)
         else:
             await self._async_forward_entry_setups_locked(entry, platforms)
-            # If the lock was held when we stated, and it was released during
-            # the platform setup, it means they did not await the setup call.
+            # If the lock was held when the forward started, and it was released
+            # during the platform setup, it means they did not await the setup call.
             if not entry.setup_lock.locked():
-                _report_non_awaited_platform_forwards(
-                    entry, "async_forward_entry_setups"
+                raise HomeAssistantError(
+                    "Detected code that calls async_forward_entry_setups during setup "
+                    f"for integration {entry.domain} with title: {entry.title} and "
+                    f"entry_id: {entry.entry_id}, without awaiting "
+                    "async_forward_entry_setups, which can cause the setup lock to be "
+                    "released before the setup is done"
                 )
 
     async def _async_forward_entry_setups_locked(
@@ -2993,6 +3153,16 @@ class ConfigEntries:
             )
         )
 
+    async def async_unload_platforms_or_raise(
+        self, entry: ConfigEntry, platforms: Iterable[Platform | str]
+    ) -> None:
+        """Forward the unloading of an entry to platforms, raising on failure."""
+        if not await self.async_unload_platforms(entry, platforms):
+            raise ConfigEntryError(
+                translation_domain=HOMEASSISTANT_DOMAIN,
+                translation_key="unload_platforms_failed",
+            )
+
     async def async_forward_entry_unload(
         self, entry: ConfigEntry, domain: Platform | str
     ) -> bool:
@@ -3009,6 +3179,99 @@ class ConfigEntries:
 
         return await entry.async_unload(self.hass, integration=integration)
 
+    async def _async_remove_unique_id_collisions(
+        self, removed_entries: list[tuple[dict[str, Any], ConfigEntry]]
+    ) -> None:
+        """Back up and remove stored entries which were not loaded.
+
+        The entries have the same domain and unique id as an entry which was
+        loaded. They stay in the store until they are backed up and their
+        devices, entities and issues are removed.
+        """
+        timestamp = f"{utcnow():%Y%m%d%H%M%S}"
+        path = self.hass.config.path(
+            storage.STORAGE_DIR,
+            f"{STORAGE_KEY}.unique_id_collisions.{timestamp}.json",
+        )
+        try:
+            await self.hass.async_add_executor_job(
+                functools.partial(
+                    save_json,
+                    path,
+                    {"entries": [entry for entry, _ in removed_entries]},
+                    private=True,
+                    atomic_writes=True,
+                )
+            )
+        except HomeAssistantError as err:
+            # The backup is retried on next start
+            for entry, kept_entry in removed_entries:
+                _LOGGER.error(
+                    (
+                        "Config entry '%s' (%s) of integration %s was not loaded"
+                        " because config entry '%s' (%s) has the same unique id"
+                        " '%s'. It could not be backed up to %s and is kept in"
+                        " storage: %s"
+                    ),
+                    entry["title"],
+                    entry["entry_id"],
+                    kept_entry.domain,
+                    kept_entry.title,
+                    kept_entry.entry_id,
+                    kept_entry.unique_id,
+                    path,
+                    err,
+                )
+            return
+
+        for entry, kept_entry in removed_entries:
+            removed_entry = _config_entry_from_storage(entry, kept_entry.domain)
+            async with removed_entry.setup_lock:
+                try:
+                    await removed_entry.async_remove(self.hass)
+                except Exception:
+                    _LOGGER.exception(
+                        "Error removing config entry '%s' (%s) of integration %s",
+                        entry["title"],
+                        entry["entry_id"],
+                        kept_entry.domain,
+                    )
+        for entry, kept_entry in removed_entries:
+            self._async_clear_registries(entry["entry_id"], kept_entry.domain)
+        ir.async_create_issue(
+            self.hass,
+            HOMEASSISTANT_DOMAIN,
+            f"{ISSUE_UNIQUE_ID_COLLISIONS_REMOVED}_{timestamp}",
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_UNIQUE_ID_COLLISIONS_REMOVED,
+            translation_placeholders={
+                "backup_path": path,
+                "entries": "\n".join(
+                    f"- '{entry['title']}' ({kept_entry.domain})"
+                    for entry, kept_entry in removed_entries
+                ),
+            },
+        )
+        for entry, kept_entry in removed_entries:
+            _LOGGER.warning(
+                (
+                    "Config entry '%s' (%s) of integration %s was removed because"
+                    " config entry '%s' (%s) has the same unique id '%s'. It was"
+                    " backed up to %s"
+                ),
+                entry["title"],
+                entry["entry_id"],
+                kept_entry.domain,
+                kept_entry.title,
+                kept_entry.entry_id,
+                kept_entry.unique_id,
+                path,
+            )
+        self._unloaded_colliding_entries = []
+        self._async_schedule_save()
+
     @callback
     def _async_schedule_save(self) -> None:
         """Save the entity registry to a file."""
@@ -3019,7 +3282,10 @@ class ConfigEntries:
         """Return data to save."""
         # typing does not know that the storage fragment will serialize to a dict
         return {
-            "entries": [entry.as_storage_fragment for entry in self._entries.values()]  # type: ignore[misc]
+            "entries": [
+                *self._unloaded_colliding_entries,
+                *(entry.as_storage_fragment for entry in self._entries.values()),  # type: ignore[list-item]
+            ]
         }
 
     async def async_wait_component(self, entry: ConfigEntry) -> bool:
@@ -3038,77 +3304,104 @@ class ConfigEntries:
     @callback
     def async_update_issues(self) -> None:
         """Update unique id collision issues."""
-        issue_registry = ir.async_get(self.hass)
-        issues: set[str] = set()
+        with ir.async_refresh_issues(
+            self.hass,
+            HOMEASSISTANT_DOMAIN,
+            issue_id_pattern=f"{ISSUE_UNIQUE_ID_COLLISION}_",
+        ):
+            for (
+                domain,
+                unique_ids,
+            ) in self._entries._domain_unique_id_index.items():  # noqa: SLF001
+                for unique_id, entries in unique_ids.items():
+                    # We might mutate the list of entries, so we need a copy to not mess up
+                    # the index
+                    entries = list(entries)
 
-        for issue in issue_registry.issues.values():
-            if (
-                issue.domain != HOMEASSISTANT_DOMAIN
-                or not (issue_data := issue.data)
-                or issue_data.get("issue_type") != ISSUE_UNIQUE_ID_COLLISION
-            ):
-                continue
-            issues.add(issue.issue_id)
+                    # There's no need to raise an issue for ignored entries, we can
+                    # safely remove them once we no longer allow unique id collisions.
+                    # Iterate over a copy of the copy to allow mutating while iterating
+                    for entry in list(entries):
+                        if entry.source == SOURCE_IGNORE:
+                            entries.remove(entry)
 
-        for (
-            domain,
-            unique_ids,
-        ) in self._entries._domain_unique_id_index.items():  # noqa: SLF001
-            for unique_id, entries in unique_ids.items():
-                # We might mutate the list of entries, so we need a copy to not mess up
-                # the index
-                entries = list(entries)
+                    if len(entries) < 2:
+                        continue
+                    issue_id = f"{ISSUE_UNIQUE_ID_COLLISION}_{domain}_{unique_id}"
+                    titles = [f"'{entry.title}'" for entry in entries]
+                    translation_placeholders = {
+                        "domain": domain,
+                        "configure_url": f"/config/integrations/integration/{domain}",
+                        "unique_id": str(unique_id),
+                    }
+                    if len(titles) <= UNIQUE_ID_COLLISION_TITLE_LIMIT:
+                        translation_key = "config_entry_unique_id_collision"
+                        translation_placeholders["titles"] = ", ".join(titles)
+                    else:
+                        translation_key = "config_entry_unique_id_collision_many"
+                        translation_placeholders["number_of_entries"] = str(len(titles))
+                        translation_placeholders["titles"] = ", ".join(
+                            titles[:UNIQUE_ID_COLLISION_TITLE_LIMIT]
+                        )
+                        translation_placeholders["title_limit"] = str(
+                            UNIQUE_ID_COLLISION_TITLE_LIMIT
+                        )
 
-                # There's no need to raise an issue for ignored entries, we can
-                # safely remove them once we no longer allow unique id collisions.
-                # Iterate over a copy of the copy to allow mutating while iterating
-                for entry in list(entries):
-                    if entry.source == SOURCE_IGNORE:
-                        entries.remove(entry)
-
-                if len(entries) < 2:
-                    continue
-                issue_id = f"{ISSUE_UNIQUE_ID_COLLISION}_{domain}_{unique_id}"
-                issues.discard(issue_id)
-                titles = [f"'{entry.title}'" for entry in entries]
-                translation_placeholders = {
-                    "domain": domain,
-                    "configure_url": f"/config/integrations/integration/{domain}",
-                    "unique_id": str(unique_id),
-                }
-                if len(titles) <= UNIQUE_ID_COLLISION_TITLE_LIMIT:
-                    translation_key = "config_entry_unique_id_collision"
-                    translation_placeholders["titles"] = ", ".join(titles)
-                else:
-                    translation_key = "config_entry_unique_id_collision_many"
-                    translation_placeholders["number_of_entries"] = str(len(titles))
-                    translation_placeholders["titles"] = ", ".join(
-                        titles[:UNIQUE_ID_COLLISION_TITLE_LIMIT]
+                    ir.async_create_issue(
+                        self.hass,
+                        HOMEASSISTANT_DOMAIN,
+                        issue_id,
+                        breaks_in_ha_version="2025.11.0",
+                        data={
+                            "issue_type": ISSUE_UNIQUE_ID_COLLISION,
+                            "unique_id": unique_id,
+                        },
+                        is_fixable=False,
+                        issue_domain=domain,
+                        severity=ir.IssueSeverity.ERROR,
+                        translation_key=translation_key,
+                        translation_placeholders=translation_placeholders,
                     )
-                    translation_placeholders["title_limit"] = str(
-                        UNIQUE_ID_COLLISION_TITLE_LIMIT
-                    )
 
-                ir.async_create_issue(
-                    self.hass,
-                    HOMEASSISTANT_DOMAIN,
-                    issue_id,
-                    breaks_in_ha_version="2025.11.0",
-                    data={
-                        "issue_type": ISSUE_UNIQUE_ID_COLLISION,
-                        "unique_id": unique_id,
-                    },
-                    is_fixable=False,
-                    issue_domain=domain,
-                    severity=ir.IssueSeverity.ERROR,
-                    translation_key=translation_key,
-                    translation_placeholders=translation_placeholders,
+                    break  # Only create one issue per domain
+
+
+def _config_entry_from_storage(entry: dict[str, Any], domain: str) -> ConfigEntry:
+    """Create a config entry from a stored entry."""
+    return ConfigEntry(
+        created_at=datetime.fromisoformat(entry["created_at"]),
+        data=entry["data"],
+        disabled_by=try_parse_enum(ConfigEntryDisabler, entry["disabled_by"]),
+        discovery_keys=MappingProxyType(
+            {
+                discovery_domain: tuple(
+                    DiscoveryKey.from_json_dict(key) for key in keys
                 )
+                for discovery_domain, keys in entry["discovery_keys"].items()
+            }
+        ),
+        domain=domain,
+        entry_id=entry["entry_id"],
+        minor_version=entry["minor_version"],
+        modified_at=datetime.fromisoformat(entry["modified_at"]),
+        options=entry["options"],
+        pref_disable_new_entities=entry["pref_disable_new_entities"],
+        pref_disable_polling=entry["pref_disable_polling"],
+        source=entry["source"],
+        subentries_data=entry["subentries"],
+        title=entry["title"],
+        unique_id=entry["unique_id"],
+        version=entry["version"],
+    )
 
-                break  # Only create one issue per domain
 
-        for issue_id in issues:
-            ir.async_delete_issue(self.hass, HOMEASSISTANT_DOMAIN, issue_id)
+def _colliding_entry_rank(entry: dict[str, Any]) -> tuple[bool, bool, datetime]:
+    """Rank a stored entry, the highest ranked of entries with a colliding unique id is kept."""
+    return (
+        entry["source"] != SOURCE_IGNORE,
+        entry["disabled_by"] is None,
+        datetime.fromisoformat(entry["modified_at"]),
+    )
 
 
 @callback
@@ -3282,8 +3575,8 @@ class ConfigFlow(ConfigEntryBaseFlow):
             if entry.update_listeners:
                 report_usage(
                     "has an update listener and should use it for scheduling a reload",
-                    core_behavior=ReportBehavior.LOG,
-                    breaks_in_ha_version="2026.12.0",
+                    core_integration_behavior=ReportBehavior.ERROR,
+                    custom_integration_behavior=ReportBehavior.LOG,
                     integration_domain=self.handler,
                 )
         elif (
@@ -3340,8 +3633,13 @@ class ConfigFlow(ConfigEntryBaseFlow):
     def _set_confirm_only(
         self,
     ) -> None:
-        """Mark the config flow as only needing user confirmation to finish flow."""
-        self.context["confirm_only"] = True
+        """Deprecated no-op; the confirm only flag it used to set was never read."""
+        report_usage(
+            "calls _set_confirm_only, which is deprecated and has no effect",
+            core_integration_behavior=ReportBehavior.ERROR,
+            custom_integration_behavior=ReportBehavior.IGNORE,
+            integration_domain=self.handler,
+        )
 
     @callback
     def _async_current_entries(
@@ -3588,11 +3886,11 @@ class ConfigFlow(ConfigEntryBaseFlow):
         self,
         entry: ConfigEntry,
         *,
-        unique_id: str | UndefinedType | None,
-        title: str | UndefinedType,
-        data: Mapping[str, Any] | UndefinedType,
-        data_updates: Mapping[str, Any] | UndefinedType,
-        options: Mapping[str, Any] | UndefinedType,
+        unique_id: str | Undefined | None,
+        title: str | Undefined,
+        data: Mapping[str, Any] | Undefined,
+        data_updates: Mapping[str, Any] | Undefined,
+        options: Mapping[str, Any] | Undefined,
     ) -> bool:
         """Update config entry and return result.
 
@@ -3600,8 +3898,8 @@ class ConfigFlow(ConfigEntryBaseFlow):
         update_reload_and_abort methods only.
         """
 
-        if data_updates is not UNDEFINED:
-            if data is not UNDEFINED:
+        if data_updates is not Undefined:
+            if data is not Undefined:
                 raise ValueError("Cannot set both data and data_updates")
             data = entry.data | data_updates
         return self.hass.config_entries.async_update_entry(
@@ -3617,12 +3915,12 @@ class ConfigFlow(ConfigEntryBaseFlow):
         self,
         entry: ConfigEntry,
         *,
-        unique_id: str | UndefinedType | None = UNDEFINED,
-        title: str | UndefinedType = UNDEFINED,
-        data: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        data_updates: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        options: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        reason: str | UndefinedType = UNDEFINED,
+        unique_id: str | Undefined | None = Undefined,
+        title: str | Undefined = Undefined,
+        data: Mapping[str, Any] | Undefined = Undefined,
+        data_updates: Mapping[str, Any] | Undefined = Undefined,
+        options: Mapping[str, Any] | Undefined = Undefined,
+        reason: str | Undefined = Undefined,
     ) -> ConfigFlowResult:
         """Update config entry and finish config flow.
 
@@ -3650,7 +3948,7 @@ class ConfigFlow(ConfigEntryBaseFlow):
             options=options,
         )
         translation_domain: str | None = None
-        if reason is UNDEFINED:
+        if reason is Undefined:
             if self.source == SOURCE_RECONFIGURE:
                 reason = "reconfigure_successful"
             else:
@@ -3663,12 +3961,12 @@ class ConfigFlow(ConfigEntryBaseFlow):
         self,
         entry: ConfigEntry,
         *,
-        unique_id: str | UndefinedType | None = UNDEFINED,
-        title: str | UndefinedType = UNDEFINED,
-        data: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        data_updates: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        options: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        reason: str | UndefinedType = UNDEFINED,
+        unique_id: str | Undefined | None = Undefined,
+        title: str | Undefined = Undefined,
+        data: Mapping[str, Any] | Undefined = Undefined,
+        data_updates: Mapping[str, Any] | Undefined = Undefined,
+        options: Mapping[str, Any] | Undefined = Undefined,
+        reason: str | Undefined = Undefined,
         reload_even_if_entry_is_unchanged: bool = True,
     ) -> ConfigFlowResult:
         """Update config entry, reload config entry and finish config flow.
@@ -3702,13 +4000,13 @@ class ConfigFlow(ConfigEntryBaseFlow):
             if entry.update_listeners:
                 report_usage(
                     "has an update listener and should use it for scheduling a reload",
-                    core_behavior=ReportBehavior.LOG,
-                    breaks_in_ha_version="2026.12.0",
+                    core_integration_behavior=ReportBehavior.ERROR,
+                    custom_integration_behavior=ReportBehavior.LOG,
                     integration_domain=self.handler,
                 )
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
         translation_domain: str | None = None
-        if reason is UNDEFINED:
+        if reason is Undefined:
             if self.source == SOURCE_RECONFIGURE:
                 reason = "reconfigure_successful"
             else:
@@ -3906,10 +4204,10 @@ class ConfigSubentryFlow(
         entry: ConfigEntry,
         subentry: ConfigSubentry,
         *,
-        unique_id: str | UndefinedType | None = UNDEFINED,
-        title: str | UndefinedType = UNDEFINED,
-        data: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        data_updates: Mapping[str, Any] | UndefinedType = UNDEFINED,
+        unique_id: str | Undefined | None = Undefined,
+        title: str | Undefined = Undefined,
+        data: Mapping[str, Any] | Undefined = Undefined,
+        data_updates: Mapping[str, Any] | Undefined = Undefined,
     ) -> bool:
         """Update config subentry and return result.
 
@@ -3917,8 +4215,8 @@ class ConfigSubentryFlow(
         update_reload_and_abort methods only.
         """
 
-        if data_updates is not UNDEFINED:
-            if data is not UNDEFINED:
+        if data_updates is not Undefined:
+            if data is not Undefined:
                 raise ValueError("Cannot set both data and data_updates")
             data = subentry.data | data_updates
         return self.hass.config_entries.async_update_subentry(
@@ -3935,11 +4233,11 @@ class ConfigSubentryFlow(
         entry: ConfigEntry,
         subentry: ConfigSubentry,
         *,
-        unique_id: str | UndefinedType | None = UNDEFINED,
-        title: str | UndefinedType = UNDEFINED,
-        data: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        data_updates: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        reason: str | UndefinedType = UNDEFINED,
+        unique_id: str | Undefined | None = Undefined,
+        title: str | Undefined = Undefined,
+        data: Mapping[str, Any] | Undefined = Undefined,
+        data_updates: Mapping[str, Any] | Undefined = Undefined,
+        reason: str | Undefined = Undefined,
     ) -> SubentryFlowResult:
         """Update config subentry and finish subentry flow.
 
@@ -3960,7 +4258,7 @@ class ConfigSubentryFlow(
             data_updates=data_updates,
         )
         translation_domain: str | None = None
-        if reason is UNDEFINED:
+        if reason is Undefined:
             reason = "reconfigure_successful"
             translation_domain = HOMEASSISTANT_DOMAIN
         return self.async_abort(reason=reason, translation_domain=translation_domain)
@@ -3971,11 +4269,11 @@ class ConfigSubentryFlow(
         entry: ConfigEntry,
         subentry: ConfigSubentry,
         *,
-        unique_id: str | UndefinedType | None = UNDEFINED,
-        title: str | UndefinedType = UNDEFINED,
-        data: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        data_updates: Mapping[str, Any] | UndefinedType = UNDEFINED,
-        reason: str | UndefinedType = UNDEFINED,
+        unique_id: str | Undefined | None = Undefined,
+        title: str | Undefined = Undefined,
+        data: Mapping[str, Any] | Undefined = Undefined,
+        data_updates: Mapping[str, Any] | Undefined = Undefined,
+        reason: str | Undefined = Undefined,
         reload_even_if_entry_is_unchanged: bool = True,
     ) -> SubentryFlowResult:
         """Update config subentry, reload config entry and finish subentry flow.
@@ -4003,7 +4301,7 @@ class ConfigSubentryFlow(
                 raise ValueError("Cannot update and reload entry with update listeners")
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
         translation_domain: str | None = None
-        if reason is UNDEFINED:
+        if reason is Undefined:
             reason = "reconfigure_successful"
             translation_domain = HOMEASSISTANT_DOMAIN
         return self.async_abort(reason=reason, translation_domain=translation_domain)
@@ -4373,8 +4671,20 @@ async def _async_get_flow_handler(
 @callback
 def _abort_reauth_flows(hass: HomeAssistant, domain: str, entry_id: str) -> None:
     """Abort reauth flows for an entry."""
-    for progress_flow in hass.config_entries.flow.async_progress_by_handler(
+    flow_manager = hass.config_entries.flow
+    for progress_flow in flow_manager.async_progress_by_handler(
         domain, match_context={"entry_id": entry_id, "source": SOURCE_REAUTH}
     ):
         if "flow_id" in progress_flow:
-            hass.config_entries.flow.async_abort(progress_flow["flow_id"])
+            # The issue is updated or deleted after a reload, and deleted
+            # with the config entry on removal
+            flow_manager._reauth_issue_kept_flow_ids.add(progress_flow["flow_id"])  # noqa: SLF001
+            flow_manager.async_abort(progress_flow["flow_id"])
+
+
+# These can be removed if no deprecated constants are in this module anymore
+__getattr__ = functools.partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = functools.partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

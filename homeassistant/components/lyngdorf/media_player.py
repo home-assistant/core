@@ -1,11 +1,14 @@
 """Media player platform for Lyngdorf integration."""
 
+from collections.abc import Awaitable
 from datetime import datetime
 from typing import TYPE_CHECKING, override
 
 from lyngdorf import (
     Control,
+    LyngdorfInvalidValueError,
     LyngdorfReceiver,
+    LyngdorfUnsupportedError,
     NowPlaying,
     NumericRange,
     PlaybackState,
@@ -23,9 +26,11 @@ from homeassistant.components.media_player import (
     RepeatMode,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .entity import LyngdorfEntity
 from .models import LyngdorfConfigEntry
 
@@ -46,7 +51,6 @@ FEATURES_MAIN = (
     | MediaPlayerEntityFeature.VOLUME_MUTE
     | MediaPlayerEntityFeature.TURN_ON
     | MediaPlayerEntityFeature.TURN_OFF
-    | MediaPlayerEntityFeature.SELECT_SOUND_MODE
     | MediaPlayerEntityFeature.SELECT_SOURCE
 )
 
@@ -112,6 +116,32 @@ def _to_lyngdorf_volume(volume: float, volume_range: NumericRange) -> float:
     return max(volume_range.min, min(volume_db, volume_range.max))
 
 
+def _invalid_option(option: str, options: list[str]) -> ServiceValidationError:
+    """Return the error for an option the device does not offer."""
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="invalid_option",
+        translation_placeholders={"option": option, "options": ", ".join(options)},
+    )
+
+
+async def _async_transport(command: Awaitable[bool]) -> None:
+    """Await a streaming command, raising if the device did not take it."""
+    try:
+        accepted = await command
+    except LyngdorfUnsupportedError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="unsupported_command",
+        ) from err
+    # False covers both a rejected request and one that never arrived.
+    if not accepted:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_failed",
+        )
+
+
 class LyngdorfDevice(LyngdorfEntity, MediaPlayerEntity):
     """Base Lyngdorf media player entity."""
 
@@ -165,7 +195,7 @@ class LyngdorfZoneBDevice(LyngdorfDevice):
     @property
     def state(self) -> MediaPlayerState | None:
         """Return the state of the device."""
-        if self._zone_b.power_on:
+        if self._zone_b.power.value:
             return MediaPlayerState.ON
         return MediaPlayerState.OFF
 
@@ -173,7 +203,7 @@ class LyngdorfZoneBDevice(LyngdorfDevice):
     @property
     def is_volume_muted(self) -> bool | None:
         """Return boolean if volume is currently muted."""
-        return self._zone_b.muted
+        return self._zone_b.mute.value
 
     @override
     @property
@@ -187,12 +217,12 @@ class LyngdorfZoneBDevice(LyngdorfDevice):
     @override
     async def async_turn_on(self) -> None:
         """Turn on media player."""
-        await self._zone_b.set_power(True)
+        await self._zone_b.power.set(True)
 
     @override
     async def async_turn_off(self) -> None:
         """Turn off media player."""
-        await self._zone_b.set_power(False)
+        await self._zone_b.power.set(False)
 
     @override
     async def async_volume_up(self) -> None:
@@ -213,24 +243,27 @@ class LyngdorfZoneBDevice(LyngdorfDevice):
     @override
     async def async_mute_volume(self, mute: bool) -> None:
         """Send mute command."""
-        await self._zone_b.set_muted(mute)
+        await self._zone_b.mute.set(mute)
 
     @override
     @property
     def source(self) -> str | None:
         """Return the current input source."""
-        return self._zone_b.source
+        return self._zone_b.source_selector.value
 
     @override
     @property
     def source_list(self) -> list[str] | None:
         """Return the list of available sources."""
-        return self._zone_b.sources
+        return self._zone_b.source_selector.options
 
     @override
     async def async_select_source(self, source: str) -> None:
         """Select input source."""
-        await self._zone_b.set_source(source)
+        try:
+            await self._zone_b.source_selector.select(source)
+        except LyngdorfInvalidValueError as err:
+            raise _invalid_option(source, self._zone_b.source_selector.options) from err
 
 
 class LyngdorfMainDevice(LyngdorfDevice):
@@ -286,6 +319,8 @@ class LyngdorfMainDevice(LyngdorfDevice):
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Return the features the device currently offers."""
         features = FEATURES_MAIN
+        if self._receiver.sound_mode_selector is not None:
+            features |= MediaPlayerEntityFeature.SELECT_SOUND_MODE
         player = self._receiver.player
         if player is None or (now_playing := player.now_playing) is None:
             return features
@@ -303,7 +338,7 @@ class LyngdorfMainDevice(LyngdorfDevice):
     @property
     def state(self) -> MediaPlayerState | None:
         """Return the state of the device."""
-        if not self._receiver.power_on:
+        if not self._receiver.power.value:
             return MediaPlayerState.OFF
         if (now_playing := self._now_playing) is None or now_playing.state is None:
             return MediaPlayerState.ON
@@ -402,50 +437,52 @@ class LyngdorfMainDevice(LyngdorfDevice):
         # On a controller-driven source such as AirPlay the device ends the
         # session rather than pausing, and only the controlling app can
         # start it again.
-        await self._player.pause()
+        await _async_transport(self._player.pause())
 
     @override
     async def async_media_next_track(self) -> None:
         """Skip to the next track."""
-        await self._player.next_track()
+        await _async_transport(self._player.next_track())
 
     @override
     async def async_media_previous_track(self) -> None:
         """Skip to the previous track."""
-        await self._player.previous_track()
+        await _async_transport(self._player.previous_track())
 
     @override
     async def async_media_seek(self, position: float) -> None:
         """Seek to a position, given in seconds."""
-        await self._player.seek(round(position * 1000))
+        await _async_transport(self._player.seek(round(position * 1000)))
 
     @override
     async def async_set_shuffle(self, shuffle: bool) -> None:
         """Enable or disable shuffle, leaving the repeat mode alone."""
-        await self._player.set_shuffle(shuffle)
+        await _async_transport(self._player.set_shuffle(shuffle))
 
     @override
     async def async_set_repeat(self, repeat: RepeatMode) -> None:
         """Set the repeat mode, leaving shuffle alone."""
-        await self._player.set_repeat(LYNGDORF_REPEATS[repeat])
+        await _async_transport(self._player.set_repeat(LYNGDORF_REPEATS[repeat]))
 
     @override
     @property
     def source_list(self) -> list[str] | None:
         """Return a list of available input sources."""
-        return self._receiver.sources
+        return self._receiver.source_selector.options
 
     @override
     @property
     def sound_mode_list(self) -> list[str] | None:
         """Return a list of available sound modes."""
-        return self._receiver.sound_modes
+        if (selector := self._receiver.sound_mode_selector) is None:
+            return None
+        return selector.options
 
     @override
     @property
     def is_volume_muted(self) -> bool | None:
         """Return boolean if volume is currently muted."""
-        return self._receiver.muted
+        return self._receiver.mute.value
 
     @override
     @property
@@ -460,23 +497,25 @@ class LyngdorfMainDevice(LyngdorfDevice):
     @property
     def source(self) -> str | None:
         """Return the current input source."""
-        return self._receiver.source
+        return self._receiver.source_selector.value
 
     @override
     @property
     def sound_mode(self) -> str | None:
         """Return the current sound mode."""
-        return self._receiver.sound_mode
+        if (selector := self._receiver.sound_mode_selector) is None:
+            return None
+        return selector.value
 
     @override
     async def async_turn_on(self) -> None:
         """Turn on media player."""
-        await self._receiver.set_power(True)
+        await self._receiver.power.set(True)
 
     @override
     async def async_turn_off(self) -> None:
         """Turn off media player."""
-        await self._receiver.set_power(False)
+        await self._receiver.power.set(False)
 
     @override
     async def async_volume_up(self) -> None:
@@ -497,14 +536,25 @@ class LyngdorfMainDevice(LyngdorfDevice):
     @override
     async def async_mute_volume(self, mute: bool) -> None:
         """Send mute command."""
-        await self._receiver.set_muted(mute)
+        await self._receiver.mute.set(mute)
 
     @override
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         """Select sound mode."""
-        await self._receiver.set_sound_mode(sound_mode)
+        selector = self._receiver.sound_mode_selector
+        if TYPE_CHECKING:
+            assert selector is not None
+        try:
+            await selector.select(sound_mode)
+        except LyngdorfInvalidValueError as err:
+            raise _invalid_option(sound_mode, selector.options) from err
 
     @override
     async def async_select_source(self, source: str) -> None:
         """Select input source."""
-        await self._receiver.set_source(source)
+        try:
+            await self._receiver.source_selector.select(source)
+        except LyngdorfInvalidValueError as err:
+            raise _invalid_option(
+                source, self._receiver.source_selector.options
+            ) from err

@@ -9,13 +9,6 @@ import probatio
 
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_CLEAN_SPOT,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
-    SERVICE_STOP,
     Segment,
     StateVacuumEntity,
     VacuumActivity,
@@ -24,9 +17,9 @@ from homeassistant.components.vacuum import (
     VacuumEntityStateAttribute,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_NAME, CONF_STATE, CONF_UNIQUE_ID
+from homeassistant.const import CONF_NAME, CONF_STATE, CONF_UNIQUE_ID, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -34,14 +27,16 @@ from homeassistant.helpers.entity_platform import (
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import TriggerUpdateCoordinator, validators as tcv
-from .const import DOMAIN
+from . import validators as tcv
+from .const import DEFAULT_NAMES, DOMAIN, VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS
+from .coordinator import TriggerUpdateCoordinator
 from .entity import AbstractTemplateEntity
 from .helpers import (
     async_setup_template_entry,
     async_setup_template_platform,
     async_setup_template_preview,
 )
+from .repairs import format_deprecated_options
 from .schemas import (
     TEMPLATE_ENTITY_COMMON_CONFIG_ENTRY_SCHEMA,
     TEMPLATE_ENTITY_OPTIMISTIC_SCHEMA,
@@ -58,26 +53,38 @@ CONF_FAN_SPEED_LIST = "fan_speeds"
 CONF_SEGMENTS = "segments"
 CONF_VACUUMS = "vacuums"
 
-DEFAULT_NAME = "Template Vacuum"
+CONF_CLEAN_SPOT_ACTION = "clean_spot"
+CONF_LOCATE_ACTION = "locate"
+CONF_PAUSE_ACTION = "pause"
+CONF_RETURN_TO_BASE_ACTION = "return_to_base"
+CONF_SET_FAN_SPEED_ACTION = "set_fan_speed"
+CONF_START_ACTION = "start"
+CONF_STOP_ACTION = "stop"
+
+DEFAULT_NAME = DEFAULT_NAMES[Platform.VACUUM]
 
 ENTITY_ID_FORMAT = VACUUM_DOMAIN + ".{}"
 
 SCRIPT_FIELDS = (
     CONF_CLEAN_SEGMENTS,
-    SERVICE_CLEAN_SPOT,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
-    SERVICE_STOP,
+    CONF_CLEAN_SPOT_ACTION,
+    CONF_LOCATE_ACTION,
+    CONF_PAUSE_ACTION,
+    CONF_RETURN_TO_BASE_ACTION,
+    CONF_SET_FAN_SPEED_ACTION,
+    CONF_START_ACTION,
+    CONF_STOP_ACTION,
 )
 
 CLEAN_AREA_GROUP = "clean_area_group"
 
+DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID = (
+    "deprecated_vacuum_helper_incomplete_fan_speed_options"
+)
+
 VACUUM_COMMON_SCHEMA = probatio.Schema(
     {
-        probatio.Optional(CONF_FAN_SPEED_LIST, default=[]): cv.ensure_list,
+        probatio.Optional(CONF_FAN_SPEED_LIST): probatio.EnsureList(),
         probatio.Optional(CONF_FAN_SPEED): cv.template,
         probatio.Optional(CONF_STATE): cv.template,
         probatio.Inclusive(
@@ -85,13 +92,13 @@ VACUUM_COMMON_SCHEMA = probatio.Schema(
             CLEAN_AREA_GROUP,
             f"Options `{CONF_SEGMENTS}` and `{CONF_CLEAN_SEGMENTS}` must both exist",
         ): cv.template,
-        probatio.Optional(SERVICE_CLEAN_SPOT): cv.SCRIPT_SCHEMA,
-        probatio.Optional(SERVICE_LOCATE): cv.SCRIPT_SCHEMA,
-        probatio.Optional(SERVICE_PAUSE): cv.SCRIPT_SCHEMA,
-        probatio.Optional(SERVICE_RETURN_TO_BASE): cv.SCRIPT_SCHEMA,
-        probatio.Optional(SERVICE_SET_FAN_SPEED): cv.SCRIPT_SCHEMA,
-        probatio.Required(SERVICE_START): cv.SCRIPT_SCHEMA,
-        probatio.Optional(SERVICE_STOP): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_CLEAN_SPOT_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_LOCATE_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_PAUSE_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_RETURN_TO_BASE_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_SET_FAN_SPEED_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Required(CONF_START_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(CONF_STOP_ACTION): cv.SCRIPT_SCHEMA,
         probatio.Inclusive(
             CONF_CLEAN_SEGMENTS,
             CLEAN_AREA_GROUP,
@@ -142,6 +149,34 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Initialize config entry."""
+    issue_id = (
+        f"{DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID}_{config_entry.entry_id}"
+    )
+    if incomplete := VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS.deprecated_options(
+        config_entry.options
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            breaks_in_ha_version=VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS.breaks_in_ha_version,
+            config_entry_id=config_entry.entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
+            translation_placeholders={
+                "name": config_entry.title,
+                "breaks_in_ha_version": (
+                    VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS.breaks_in_ha_version
+                ),
+                "options": format_deprecated_options(
+                    hass, VACUUM_INCOMPLETE_FAN_SPEED_OPTIONS, incomplete, {}
+                ),
+            },
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
     await async_setup_template_entry(
         hass,
         config_entry,
@@ -269,7 +304,7 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
         """Initialize the features."""
 
         # List of valid fan speeds
-        self._attr_fan_speed_list = config[CONF_FAN_SPEED_LIST]
+        self._attr_fan_speed_list = config.get(CONF_FAN_SPEED_LIST, [])
         self._segments: list[Segment] = []
         self.setup_state_template(
             "_attr_activity",
@@ -279,6 +314,9 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
             CONF_FAN_SPEED,
             "_attr_fan_speed",
             tcv.item_in_list(self, CONF_FAN_SPEED, self._attr_fan_speed_list),
+        )
+        self.add_assumed_attribute(
+            "_attr_fan_speed", CONF_FAN_SPEED, CONF_SET_FAN_SPEED_ACTION
         )
 
         self.setup_template(
@@ -293,13 +331,13 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
         )
 
         for action_id, supported_feature in (
-            (SERVICE_START, 0),
-            (SERVICE_PAUSE, VacuumEntityFeature.PAUSE),
-            (SERVICE_STOP, VacuumEntityFeature.STOP),
-            (SERVICE_RETURN_TO_BASE, VacuumEntityFeature.RETURN_HOME),
-            (SERVICE_CLEAN_SPOT, VacuumEntityFeature.CLEAN_SPOT),
-            (SERVICE_LOCATE, VacuumEntityFeature.LOCATE),
-            (SERVICE_SET_FAN_SPEED, VacuumEntityFeature.FAN_SPEED),
+            (CONF_START_ACTION, 0),
+            (CONF_PAUSE_ACTION, VacuumEntityFeature.PAUSE),
+            (CONF_STOP_ACTION, VacuumEntityFeature.STOP),
+            (CONF_RETURN_TO_BASE_ACTION, VacuumEntityFeature.RETURN_HOME),
+            (CONF_CLEAN_SPOT_ACTION, VacuumEntityFeature.CLEAN_SPOT),
+            (CONF_LOCATE_ACTION, VacuumEntityFeature.LOCATE),
+            (CONF_SET_FAN_SPEED_ACTION, VacuumEntityFeature.FAN_SPEED),
             (CONF_CLEAN_SEGMENTS, VacuumEntityFeature.CLEAN_AREA),
         ):
             if (action_config := config.get(action_id)) is not None:
@@ -344,7 +382,7 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
             self._attr_activity = VacuumActivity.CLEANING
             self.async_write_ha_state()
         await self.async_run_script(
-            self._action_scripts[SERVICE_START], context=self._context
+            self._action_scripts[CONF_START_ACTION], context=self._context
         )
 
     @override
@@ -353,7 +391,7 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
         if self._attr_assumed_state:
             self._attr_activity = VacuumActivity.PAUSED
             self.async_write_ha_state()
-        if script := self._action_scripts.get(SERVICE_PAUSE):
+        if script := self._action_scripts.get(CONF_PAUSE_ACTION):
             await self.async_run_script(script, context=self._context)
 
     @override
@@ -362,7 +400,7 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
         if self._attr_assumed_state:
             self._attr_activity = VacuumActivity.IDLE
             self.async_write_ha_state()
-        if script := self._action_scripts.get(SERVICE_STOP):
+        if script := self._action_scripts.get(CONF_STOP_ACTION):
             await self.async_run_script(script, context=self._context)
 
     @override
@@ -371,7 +409,7 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
         if self._attr_assumed_state:
             self._attr_activity = VacuumActivity.RETURNING
             self.async_write_ha_state()
-        if script := self._action_scripts.get(SERVICE_RETURN_TO_BASE):
+        if script := self._action_scripts.get(CONF_RETURN_TO_BASE_ACTION):
             await self.async_run_script(script, context=self._context)
 
     @override
@@ -380,13 +418,13 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
         if self._attr_assumed_state:
             self._attr_activity = VacuumActivity.CLEANING
             self.async_write_ha_state()
-        if script := self._action_scripts.get(SERVICE_CLEAN_SPOT):
+        if script := self._action_scripts.get(CONF_CLEAN_SPOT_ACTION):
             await self.async_run_script(script, context=self._context)
 
     @override
     async def async_locate(self, **kwargs: Any) -> None:
         """Locate the vacuum cleaner."""
-        if script := self._action_scripts.get(SERVICE_LOCATE):
+        if script := self._action_scripts.get(CONF_LOCATE_ACTION):
             await self.async_run_script(script, context=self._context)
 
     @override
@@ -401,10 +439,12 @@ class AbstractTemplateVacuum(AbstractTemplateEntity, StateVacuumEntity, RestoreE
             )
             return
 
-        if script := self._action_scripts.get(SERVICE_SET_FAN_SPEED):
+        if script := self._action_scripts.get(CONF_SET_FAN_SPEED_ACTION):
             await self.async_run_script(
                 script, run_variables={"fan_speed": fan_speed}, context=self._context
             )
+
+        self.write_assumed_attribute(CONF_FAN_SPEED, fan_speed)
 
     @property
     @override

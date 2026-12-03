@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from PySrDaliGateway.helper import gen_device_unique_id, gen_group_unique_id
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.sunricher_dali.const import CONF_SERIAL_NUMBER, DOMAIN
 from homeassistant.const import (
@@ -17,8 +18,6 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry
 
 GATEWAY_SERIAL = "6A242121110E"
 GATEWAY_HOST = "192.168.1.100"
@@ -86,6 +85,16 @@ MOTION_SENSOR_DATA: dict[str, Any] = {
     "channel": 0,
 }
 
+PANEL_DEVICE_DATA: dict[str, Any] = {
+    "dev_id": "03020000306A242121110E",
+    "dev_type": "0302",
+    "name": "2-Key Panel 0000-30",
+    "model": "DALI-2 2-Key Push Button Panel",
+    "color_mode": None,
+    "address": 30,
+    "channel": 0,
+}
+
 
 @pytest.fixture
 async def init_integration(
@@ -139,8 +148,8 @@ def _create_mock_device(device_data: dict[str, Any]) -> MagicMock:
     device.dev_sn = device_data.get("dev_sn", f"DEVSN-{device_data['address']:04d}")
     device.area_name = device_data.get("area_name", "Test Area")
     device.area_id = device_data.get("area_id", "test_area")
-    device.turn_on = MagicMock()
-    device.turn_off = MagicMock()
+    device.async_turn_on = AsyncMock()
+    device.async_turn_off = AsyncMock()
     device.read_status = MagicMock()
     device.register_listener = MagicMock(return_value=lambda: None)
     return device
@@ -170,6 +179,12 @@ def mock_light_device() -> MagicMock:
 def mock_motion_sensor_device() -> MagicMock:
     """Return a mocked motion sensor device."""
     return _create_mock_device(MOTION_SENSOR_DATA)
+
+
+@pytest.fixture
+def mock_panel_device() -> MagicMock:
+    """Return a mocked panel device."""
+    return _create_mock_device(PANEL_DEVICE_DATA)
 
 
 def _create_scene_device_property(
@@ -326,6 +341,6 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
         "homeassistant.components.sunricher_dali.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry

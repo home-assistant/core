@@ -14,8 +14,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.const import PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -176,7 +177,7 @@ class CompitWaterHeater(
     """Representation of a Compit Water Heater."""
 
     _attr_target_temperature_step = PRECISION_WHOLE
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_has_entity_name = True
     _attr_name = None
     entity_description: CompitWaterHeaterEntityDescription
@@ -239,7 +240,7 @@ class CompitWaterHeater(
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the set target temperature."""
         value = self.coordinator.connector.get_current_value(
             self.device_id, CompitParameter.DHW_TARGET_TEMPERATURE
@@ -252,7 +253,7 @@ class CompitWaterHeater(
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         if self.entity_description.supports_current_temperature is False:
             return None
@@ -269,12 +270,12 @@ class CompitWaterHeater(
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = kwargs.get(ATTR_TEMPERATURE)
+        temperature = kwargs.get(WaterHeaterServiceArgument.TEMPERATURE)
 
         if temperature is None:
             return
 
-        self._attr_target_temperature = temperature
+        self._attr_native_target_temperature = temperature
 
         await self.coordinator.connector.set_device_parameter(
             self.device_id,

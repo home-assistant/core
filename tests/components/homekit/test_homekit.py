@@ -1,18 +1,26 @@
 """Tests for the HomeKit component."""
 
 import asyncio
-from typing import Any
+import logging
+from typing import Any, cast
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
 from uuid import uuid1
 
+import probatio
 from pyhap.accessory import Accessory
 from pyhap.const import CATEGORY_CAMERA, CATEGORY_TELEVISION
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, get_fixture_path, mock_platform
 
 from homeassistant import config as hass_config
 from homeassistant.components import homekit as homekit_base, zeroconf
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.device_automation import (
+    DEVICE_TRIGGER_BASE_SCHEMA,
+    InvalidDeviceAutomationConfig,
+)
 from homeassistant.components.event import EventDeviceClass
+from homeassistant.components.homeassistant.triggers import event as event_trigger
 from homeassistant.components.homekit import (
     MAX_DEVICES,
     STATUS_READY,
@@ -26,15 +34,17 @@ from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
 from homeassistant.components.homekit.const import (
     BRIDGE_NAME,
     BRIDGE_SERIAL_NUMBER,
+    CHAR_CONFIGURED_NAME,
     CONF_ADVERTISE_IP,
     DEFAULT_PORT,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
-    SERVICE_HOMEKIT_RESET_ACCESSORY,
-    SERVICE_HOMEKIT_UNPAIR,
+    SERV_STATELESS_PROGRAMMABLE_SWITCH,
+    SIGNAL_RELOAD_ENTITIES,
 )
 from homeassistant.components.homekit.models import HomeKitEntryData
+from homeassistant.components.homekit.services import HomeKitService
 from homeassistant.components.homekit.type_triggers import DeviceTriggerAccessory
 from homeassistant.components.homekit.util import get_persist_fullpath_for_entry_id
 from homeassistant.components.light import (
@@ -44,29 +54,32 @@ from homeassistant.components.light import (
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchDeviceClass
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_ZEROCONF
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    SOURCE_ZEROCONF,
+    ConfigEntryState,
+)
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
     ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
     CONF_PORT,
     EVENT_HOMEASSISTANT_STARTED,
-    SERVICE_RELOAD,
     STATE_ON,
+    CommonServiceArgument,
     EntityCategory,
     UnitOfDensity,
     UnitOfRatio,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     instance_id,
 )
+from homeassistant.helpers.dispatcher import DATA_DISPATCHER
 from homeassistant.helpers.entityfilter import (
     CONF_EXCLUDE_DOMAINS,
     CONF_EXCLUDE_ENTITIES,
@@ -77,11 +90,11 @@ from homeassistant.helpers.entityfilter import (
     EntityFilter,
     convert_filter,
 )
+from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
 
 from .util import PATH_HOMEKIT, async_init_entry, async_init_integration
-
-from tests.common import MockConfigEntry, get_fixture_path
 
 IP_ADDRESS = "127.0.0.1"
 
@@ -184,6 +197,7 @@ async def test_setup_min(hass: HomeAssistant) -> None:
     ):
         mock_homekit.return_value = homekit = Mock()
         type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -229,6 +243,7 @@ async def test_removing_entry(port_mock, hass: HomeAssistant) -> None:
     ):
         mock_homekit.return_value = homekit = Mock()
         type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -881,6 +896,158 @@ async def test_homekit_start_with_a_device(
     await homekit.async_stop()
 
 
+_TEST_TRIGGER_SCHEMA = probatio.Any(
+    DEVICE_TRIGGER_BASE_SCHEMA.extend(
+        {
+            probatio.Required("type"): "pressed",
+            probatio.Optional("event_type", default="test_event"): str,
+            probatio.Remove("event_data"): None,
+        }
+    ),
+    DEVICE_TRIGGER_BASE_SCHEMA.extend(
+        {
+            probatio.Required("type"): "needs_input",
+            probatio.Required("event_type"): str,
+        }
+    ),
+)
+
+
+async def _async_validate_test_trigger_config(
+    hass: HomeAssistant, config: ConfigType
+) -> ConfigType:
+    """Validate a test device trigger like a dynamic validator does."""
+    try:
+        return cast(ConfigType, _TEST_TRIGGER_SCHEMA(config))
+    except probatio.Invalid as err:
+        raise InvalidDeviceAutomationConfig("Invalid trigger") from err
+
+
+@pytest.mark.parametrize(
+    ("validator", "listed_options"),
+    [
+        pytest.param(
+            {"TRIGGER_SCHEMA": _TEST_TRIGGER_SCHEMA}, {}, id="schema_adds_default"
+        ),
+        pytest.param(
+            {"TRIGGER_SCHEMA": _TEST_TRIGGER_SCHEMA},
+            {"event_type": "test_event", "event_data": None},
+            id="schema_removes_key",
+        ),
+        pytest.param(
+            {"async_validate_trigger_config": _async_validate_test_trigger_config},
+            {},
+            id="dynamic_validator",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_homekit_attaches_validated_device_triggers(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+    validator: dict[str, Any],
+    listed_options: dict[str, Any],
+) -> None:
+    """Test device triggers are attached with their validated config."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
+    )
+    assert await async_setup_component(hass, "homeassistant", {})
+    await hass.async_block_till_done()
+
+    device_config_entry = MockConfigEntry(
+        domain="test", data={}, state=ConfigEntryState.LOADED
+    )
+    device_config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=device_config_entry.entry_id,
+        identifiers={("test", "device")},
+    )
+    hass.config.components.add("test")
+
+    async def async_get_triggers(
+        hass: HomeAssistant, device_id: str
+    ) -> list[dict[str, Any]]:
+        """List device triggers, which are only complete once validated."""
+        return [
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "pressed",
+                **listed_options,
+            },
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "needs_input",
+            },
+        ]
+
+    async def async_attach_trigger(
+        hass: HomeAssistant,
+        config: ConfigType,
+        action: TriggerActionType,
+        trigger_info: TriggerInfo,
+    ) -> CALLBACK_TYPE:
+        """Attach a trigger, relying on the config being validated."""
+        return await event_trigger.async_attach_trigger(
+            hass,
+            event_trigger.TRIGGER_SCHEMA(
+                {
+                    "platform": "event",
+                    "event_type": config["event_type"],
+                    **{key: config[key] for key in config.keys() & {"event_data"}},
+                }
+            ),
+            action,
+            trigger_info,
+            platform_type="device",
+        )
+
+    mock_platform(
+        hass,
+        "test.device_trigger",
+        Mock(
+            **validator,
+            async_get_triggers=async_get_triggers,
+            async_attach_trigger=async_attach_trigger,
+            spec=[*validator, "async_get_triggers", "async_attach_trigger"],
+        ),
+    )
+
+    await async_init_entry(hass, entry)
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, None, devices=[device.id])
+
+    with (
+        patch(f"{PATH_HOMEKIT}.get_accessory", side_effect=Exception),
+        patch(f"{PATH_HOMEKIT}.async_show_setup_message"),
+        caplog.at_level(logging.DEBUG, logger="homeassistant.components.homekit"),
+    ):
+        await homekit.async_start()
+        await hass.async_block_till_done()
+
+    assert "Error setting up trigger" not in caplog.text
+    # The trigger which fails validation is left out
+    assert "cannot add unsupported trigger" in caplog.text
+    accessory = list(homekit.driver.accessory.accessories.values())[0]
+    assert isinstance(accessory, DeviceTriggerAccessory)
+    assert [
+        service.get_characteristic(CHAR_CONFIGURED_NAME).value
+        for service in accessory.services
+        if service.display_name == SERV_STATELESS_PROGRAMMABLE_SWITCH
+    ] == ["Pressed"]
+
+    with patch.object(homekit.driver, "publish") as mock_publish:
+        hass.bus.async_fire("test_event")
+        await hass.async_block_till_done()
+    assert len(mock_publish.mock_calls) == 1
+
+    await homekit.async_stop()
+
+
 @pytest.mark.usefixtures("mock_async_zeroconf")
 async def test_homekit_start_with_a_child_device(
     hass: HomeAssistant,
@@ -1003,8 +1170,8 @@ async def test_homekit_reset_accessories(hass: HomeAssistant, mock_hap) -> None:
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_RESET_ACCESSORY,
-            {ATTR_ENTITY_ID: entity_id},
+            HomeKitService.RESET_ACCESSORY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1174,8 +1341,8 @@ async def test_homekit_unpair(
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_UNPAIR,
-            {ATTR_DEVICE_ID: hk_bridge_dev.id},
+            HomeKitService.UNPAIR,
+            {CommonServiceArgument.DEVICE_ID: hk_bridge_dev.id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1232,8 +1399,8 @@ async def test_homekit_unpair_device_with_children(
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_UNPAIR,
-            {ATTR_DEVICE_ID: hk_bridge_dev.id},
+            HomeKitService.UNPAIR,
+            {CommonServiceArgument.DEVICE_ID: hk_bridge_dev.id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1277,8 +1444,8 @@ async def test_homekit_unpair_missing_device_id(hass: HomeAssistant) -> None:
         with pytest.raises(HomeAssistantError):
             await hass.services.async_call(
                 DOMAIN,
-                SERVICE_HOMEKIT_UNPAIR,
-                {ATTR_DEVICE_ID: "notvalid"},
+                HomeKitService.UNPAIR,
+                {CommonServiceArgument.DEVICE_ID: "notvalid"},
                 blocking=True,
             )
         await hass.async_block_till_done()
@@ -1331,8 +1498,8 @@ async def test_homekit_unpair_not_homekit_device(
         with pytest.raises(HomeAssistantError):
             await hass.services.async_call(
                 DOMAIN,
-                SERVICE_HOMEKIT_UNPAIR,
-                {ATTR_DEVICE_ID: device_entry.id},
+                HomeKitService.UNPAIR,
+                {CommonServiceArgument.DEVICE_ID: device_entry.id},
                 blocking=True,
             )
         await hass.async_block_till_done()
@@ -1373,8 +1540,8 @@ async def test_homekit_reset_accessories_not_supported(hass: HomeAssistant) -> N
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_RESET_ACCESSORY,
-            {ATTR_ENTITY_ID: entity_id},
+            HomeKitService.RESET_ACCESSORY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1417,8 +1584,8 @@ async def test_homekit_reset_accessories_state_missing(hass: HomeAssistant) -> N
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_RESET_ACCESSORY,
-            {ATTR_ENTITY_ID: entity_id},
+            HomeKitService.RESET_ACCESSORY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1463,8 +1630,8 @@ async def test_homekit_reset_accessories_not_bridged(hass: HomeAssistant) -> Non
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_RESET_ACCESSORY,
-            {ATTR_ENTITY_ID: "light.not_bridged"},
+            HomeKitService.RESET_ACCESSORY,
+            {CommonServiceArgument.ENTITY_ID: "light.not_bridged"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1501,8 +1668,8 @@ async def test_homekit_reset_single_accessory(hass: HomeAssistant, mock_hap) -> 
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_RESET_ACCESSORY,
-            {ATTR_ENTITY_ID: entity_id},
+            HomeKitService.RESET_ACCESSORY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1542,8 +1709,8 @@ async def test_homekit_reset_single_accessory_unsupported(hass: HomeAssistant) -
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_RESET_ACCESSORY,
-            {ATTR_ENTITY_ID: entity_id},
+            HomeKitService.RESET_ACCESSORY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1583,8 +1750,8 @@ async def test_homekit_reset_single_accessory_state_missing(
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_RESET_ACCESSORY,
-            {ATTR_ENTITY_ID: entity_id},
+            HomeKitService.RESET_ACCESSORY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1622,8 +1789,8 @@ async def test_homekit_reset_single_accessory_no_match(hass: HomeAssistant) -> N
 
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_HOMEKIT_RESET_ACCESSORY,
-            {ATTR_ENTITY_ID: "light.no_match"},
+            HomeKitService.RESET_ACCESSORY,
+            {CommonServiceArgument.ENTITY_ID: "light.no_match"},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -1849,6 +2016,7 @@ async def test_yaml_updates_update_config_entry_for_name(hass: HomeAssistant) ->
     ):
         mock_homekit.return_value = homekit = Mock()
         type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
         assert await async_setup_component(
             hass, DOMAIN, {"homekit": {CONF_NAME: BRIDGE_NAME, CONF_PORT: 12345}}
         )
@@ -1897,6 +2065,7 @@ async def test_yaml_can_link_with_default_name(hass: HomeAssistant) -> None:
     ):
         mock_homekit.return_value = homekit = Mock()
         type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
         assert await async_setup_component(
             hass,
             DOMAIN,
@@ -1943,6 +2112,7 @@ async def test_yaml_can_link_with_port(hass: HomeAssistant) -> None:
     ):
         mock_homekit.return_value = homekit = Mock()
         type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
         assert await async_setup_component(
             hass,
             DOMAIN,
@@ -2432,11 +2602,13 @@ async def test_reload(mock_port_available: MagicMock, hass: HomeAssistant) -> No
     ):
         mock_homekit.return_value = homekit = Mock()
         type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
         assert await async_setup_component(
             hass, DOMAIN, {"homekit": {CONF_NAME: "reloadable", CONF_PORT: 12345}}
         )
         await hass.async_block_till_done()
 
+    old_homekit = homekit
     mock_homekit.assert_any_call(
         hass,
         "reloadable",
@@ -2469,14 +2641,16 @@ async def test_reload(mock_port_available: MagicMock, hass: HomeAssistant) -> No
     ):
         mock_homekit2.return_value = homekit = Mock()
         type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
         await hass.services.async_call(
             "homekit",
-            SERVICE_RELOAD,
+            HomeKitService.RELOAD,
             {},
             blocking=True,
         )
         await hass.async_block_till_done()
 
+    old_homekit.async_stop.assert_awaited_once()
     mock_homekit2.assert_any_call(
         hass,
         "reloadable",
@@ -2603,6 +2777,11 @@ async def test_homekit_start_in_accessory_mode_missing_entity(
     assert homekit.status == STATUS_WAIT
 
     assert "entity not available" in caplog.text
+
+    signal = SIGNAL_RELOAD_ENTITIES.format(entry.entry_id)
+    assert hass.data[DATA_DISPATCHER][signal]
+    await homekit.async_stop()
+    assert not hass.data[DATA_DISPATCHER][signal]
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")

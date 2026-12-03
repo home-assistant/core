@@ -5,6 +5,9 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from pytest_homeassistant.common import assert_setup_component, async_mock_service
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import tts
 from homeassistant.components.media_player import (
@@ -12,13 +15,11 @@ from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     SERVICE_PLAY_MEDIA,
 )
+from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from tests.common import assert_setup_component, async_mock_service
 from tests.components.tts.common import retrieve_media
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import ClientSessionGenerator
 
 URL = "https://api.voicerss.org/"
 FORM_DATA = {
@@ -79,7 +80,7 @@ async def test_service_say(
         "voicerss_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "I person is on front of your door.",
+            TextToSpeechServiceArgument.MESSAGE: "I person is on front of your door.",
         },
     )
     await hass.async_block_till_done()
@@ -121,7 +122,7 @@ async def test_service_say_german_config(
         "voicerss_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "I person is on front of your door.",
+            TextToSpeechServiceArgument.MESSAGE: "I person is on front of your door.",
         },
     )
     await hass.async_block_till_done()
@@ -157,8 +158,8 @@ async def test_service_say_german_service(
         "voicerss_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "I person is on front of your door.",
-            tts.ATTR_LANGUAGE: "de-de",
+            TextToSpeechServiceArgument.MESSAGE: "I person is on front of your door.",
+            TextToSpeechServiceArgument.LANGUAGE: "de-de",
         },
     )
     await hass.async_block_till_done()
@@ -193,7 +194,7 @@ async def test_service_say_error(
         "voicerss_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "I person is on front of your door.",
+            TextToSpeechServiceArgument.MESSAGE: "I person is on front of your door.",
         },
     )
     await hass.async_block_till_done()
@@ -227,7 +228,7 @@ async def test_service_say_timeout(
         "voicerss_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "I person is on front of your door.",
+            TextToSpeechServiceArgument.MESSAGE: "I person is on front of your door.",
         },
     )
     await hass.async_block_till_done()
@@ -266,7 +267,7 @@ async def test_service_say_error_msg(
         "voicerss_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "I person is on front of your door.",
+            TextToSpeechServiceArgument.MESSAGE: "I person is on front of your door.",
         },
     )
     await hass.async_block_till_done()

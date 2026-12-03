@@ -9,6 +9,14 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "reauth_confirm": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]",
+          "api_token": "[%key:common::config_flow::data::api_token%]"
+        },
+        "description": "The SwitchBot API token and secret are no longer valid. Please enter a new token and secret from the SwitchBot app.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
       "user": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
@@ -72,6 +80,42 @@
         "name": "Display"
       }
     },
+    "light": {
+      "light": {
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "alarm": "Alarm",
+              "cherry_blossom": "Cherry Blossom",
+              "christmas": "Christmas",
+              "dream": "Dream",
+              "dynamic": "Dynamic",
+              "film": "Film",
+              "fireworks": "Fireworks",
+              "game": "Game",
+              "halloween": "Halloween",
+              "heartthrob": "Heartthrob",
+              "lightning": "Lightning",
+              "meditation": "Meditation",
+              "mystery": "Mystery",
+              "new_year": "New Year",
+              "party": "Party",
+              "rainbow": "Rainbow",
+              "rock": "Rock",
+              "romance": "Romance",
+              "sleep": "Sleep",
+              "starlight": "Starlight",
+              "starlit_sky": "Starlit Sky",
+              "sunrise": "Sunrise",
+              "sunset": "Sunset",
+              "valentine_day": "Valentine's Day",
+              "vitality": "Vitality",
+              "waves": "Waves"
+            }
+          }
+        }
+      }
+    },
     "select": {
       "night_light_control": {
         "name": "Night light",
@@ -110,6 +154,18 @@
     },
     "device_offline": {
       "message": "SwitchBot Cloud device is offline."
+    },
+    "invalid_auth": {
+      "message": "Invalid authentication while connecting to the SwitchBot API"
+    },
+    "invalid_effect": {
+      "message": "Light effect {effect} is not supported."
+    },
+    "no_valid_mac_address": {
+      "message": "No valid MAC address obtained."
+    },
+    "update_connection_error": {
+      "message": "An error occurred while retrieving data from SwitchBot Cloud"
     }
   },
   "services": {

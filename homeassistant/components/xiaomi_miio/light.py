@@ -1,6 +1,6 @@
 """Support for Xiaomi Philips Lights."""
 
-import datetime
+import datetime as dt
 from datetime import timedelta
 from functools import partial
 import logging
@@ -23,13 +23,7 @@ from miio.gateway.gateway import (
     GatewayException,
 )
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MODEL, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -41,7 +35,6 @@ from .const import (
     CONF_FLOW_TYPE,
     CONF_GATEWAY,
     DOMAIN,
-    LIGHT_DATA_KEY as DATA_KEY,
     MODELS_LIGHT_BULB,
     MODELS_LIGHT_CEILING,
     MODELS_LIGHT_EYECARE,
@@ -108,9 +101,6 @@ async def async_setup_entry(
         )
 
     if config_entry.data[CONF_FLOW_TYPE] == CONF_DEVICE:
-        if DATA_KEY not in hass.data:
-            hass.data[DATA_KEY] = {}
-
         host = config_entry.data[CONF_HOST]
         token = config_entry.data[CONF_TOKEN]
         name = config_entry.title
@@ -123,35 +113,28 @@ async def async_setup_entry(
             light = PhilipsEyecare(host, token)
             entity = XiaomiPhilipsEyecareLamp(name, light, config_entry, unique_id)
             entities.append(entity)
-            hass.data[DATA_KEY][host] = entity
 
             entities.append(
                 XiaomiPhilipsEyecareLampAmbientLight(
                     name, light, config_entry, unique_id
                 )
             )
-            # The ambient light doesn't expose additional services.
-            # A hass.data[DATA_KEY] entry isn't needed.
         elif model in MODELS_LIGHT_CEILING:
             light = Ceil(host, token)
             entity = XiaomiPhilipsCeilingLamp(name, light, config_entry, unique_id)
             entities.append(entity)
-            hass.data[DATA_KEY][host] = entity
         elif model in MODELS_LIGHT_MOON:
             light = PhilipsMoonlight(host, token)
             entity = XiaomiPhilipsMoonlightLamp(name, light, config_entry, unique_id)
             entities.append(entity)
-            hass.data[DATA_KEY][host] = entity
         elif model in MODELS_LIGHT_BULB:
             light = PhilipsBulb(host, token)
             entity = XiaomiPhilipsBulb(name, light, config_entry, unique_id)
             entities.append(entity)
-            hass.data[DATA_KEY][host] = entity
         elif model in MODELS_LIGHT_MONO:
             light = PhilipsBulb(host, token)
             entity = XiaomiPhilipsGenericLight(name, light, config_entry, unique_id)
             entities.append(entity)
-            hass.data[DATA_KEY][host] = entity
         else:
             _LOGGER.error(
                 (
@@ -204,8 +187,8 @@ class XiaomiPhilipsAbstractLight(XiaomiMiioEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             percent_brightness = ceil(100 * brightness / 255.0)
 
             _LOGGER.debug("Setting brightness: %s %s%%", brightness, percent_brightness)
@@ -305,7 +288,7 @@ class XiaomiPhilipsGenericLight(XiaomiPhilipsAbstractLight):
 
     @staticmethod
     def delayed_turn_off_timestamp(
-        countdown: int, current: datetime.datetime, previous: datetime.datetime
+        countdown: int, current: dt.datetime, previous: dt.datetime
     ):
         """Update the turn off timestamp only if necessary."""
         if countdown is not None and countdown > 0:
@@ -384,19 +367,22 @@ class XiaomiPhilipsBulb(XiaomiPhilipsGenericLight):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             color_temp = color_util.color_temperature_kelvin_to_mired(
-                kwargs[ATTR_COLOR_TEMP_KELVIN]
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             )
             percent_color_temp = self.translate(
                 color_temp, self._max_mireds, self._min_mireds, CCT_MIN, CCT_MAX
             )
 
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             percent_brightness = ceil(100 * brightness / 255.0)
 
-        if ATTR_BRIGHTNESS in kwargs and ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if (
+            LightServiceArgument.BRIGHTNESS in kwargs
+            and LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
+        ):
             _LOGGER.debug(
                 "Setting brightness and color temperature:"
                 " %s %s%%, %s mireds, %s%% cct",
@@ -417,7 +403,7 @@ class XiaomiPhilipsBulb(XiaomiPhilipsGenericLight):
                 self._color_temp = color_temp
                 self._attr_brightness = brightness
 
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             _LOGGER.debug(
                 "Setting color temperature: %s mireds, %s%% cct",
                 color_temp,
@@ -433,8 +419,8 @@ class XiaomiPhilipsBulb(XiaomiPhilipsGenericLight):
             if result:
                 self._color_temp = color_temp
 
-        elif ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        elif LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             percent_brightness = ceil(100 * brightness / 255.0)
 
             _LOGGER.debug("Setting brightness: %s %s%%", brightness, percent_brightness)
@@ -667,7 +653,7 @@ class XiaomiPhilipsEyecareLamp(XiaomiPhilipsGenericLight):
     @staticmethod
     @override
     def delayed_turn_off_timestamp(
-        countdown: int, current: datetime.datetime, previous: datetime.datetime
+        countdown: int, current: dt.datetime, previous: dt.datetime
     ):
         """Update the turn off timestamp only if necessary."""
         if countdown is not None and countdown > 0:
@@ -710,8 +696,8 @@ class XiaomiPhilipsEyecareLampAmbientLight(XiaomiPhilipsAbstractLight):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             percent_brightness = ceil(100 * brightness / 255.0)
 
             _LOGGER.debug(
@@ -808,23 +794,26 @@ class XiaomiPhilipsMoonlightLamp(XiaomiPhilipsBulb):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             color_temp = color_util.color_temperature_kelvin_to_mired(
-                kwargs[ATTR_COLOR_TEMP_KELVIN]
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             )
             percent_color_temp = self.translate(
                 color_temp, self._max_mireds, self._min_mireds, CCT_MIN, CCT_MAX
             )
 
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             percent_brightness = ceil(100 * brightness / 255.0)
 
-        if ATTR_HS_COLOR in kwargs:
-            hs_color = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            hs_color = kwargs[LightServiceArgument.HS_COLOR]
             rgb = color_util.color_hs_to_RGB(*hs_color)
 
-        if ATTR_BRIGHTNESS in kwargs and ATTR_HS_COLOR in kwargs:
+        if (
+            LightServiceArgument.BRIGHTNESS in kwargs
+            and LightServiceArgument.HS_COLOR in kwargs
+        ):
             _LOGGER.debug(
                 "Setting brightness and color: %s %s%%, %s",
                 brightness,
@@ -843,7 +832,10 @@ class XiaomiPhilipsMoonlightLamp(XiaomiPhilipsBulb):
                 self._attr_hs_color = hs_color
                 self._attr_brightness = brightness
 
-        elif ATTR_BRIGHTNESS in kwargs and ATTR_COLOR_TEMP_KELVIN in kwargs:
+        elif (
+            LightServiceArgument.BRIGHTNESS in kwargs
+            and LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
+        ):
             _LOGGER.debug(
                 (
                     "Setting brightness and color temperature: "
@@ -866,7 +858,7 @@ class XiaomiPhilipsMoonlightLamp(XiaomiPhilipsBulb):
                 self._color_temp = color_temp
                 self._attr_brightness = brightness
 
-        elif ATTR_HS_COLOR in kwargs:
+        elif LightServiceArgument.HS_COLOR in kwargs:
             _LOGGER.debug("Setting color: %s", rgb)
 
             result = await self._try_command(
@@ -876,7 +868,7 @@ class XiaomiPhilipsMoonlightLamp(XiaomiPhilipsBulb):
             if result:
                 self._attr_hs_color = hs_color
 
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             _LOGGER.debug(
                 "Setting color temperature: %s mireds, %s%% cct",
                 color_temp,
@@ -892,8 +884,8 @@ class XiaomiPhilipsMoonlightLamp(XiaomiPhilipsBulb):
             if result:
                 self._color_temp = color_temp
 
-        elif ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        elif LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             percent_brightness = ceil(100 * brightness / 255.0)
 
             _LOGGER.debug("Setting brightness: %s %s%%", brightness, percent_brightness)
@@ -992,13 +984,13 @@ class XiaomiGatewayLight(LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if ATTR_HS_COLOR in kwargs:
-            rgb = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
+        if LightServiceArgument.HS_COLOR in kwargs:
+            rgb = color_util.color_hs_to_RGB(*kwargs[LightServiceArgument.HS_COLOR])
         else:
             rgb = self._rgb
 
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness_pct = int(100 * kwargs[ATTR_BRIGHTNESS] / 255)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness_pct = int(100 * kwargs[LightServiceArgument.BRIGHTNESS] / 255)
         else:
             brightness_pct = self._brightness_pct
 
@@ -1074,16 +1066,16 @@ class XiaomiGatewayBulb(XiaomiGatewayDevice, LightEntity):
         """Instruct the light to turn on."""
         await self.hass.async_add_executor_job(self._sub_device.on)
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             color_temp = color_util.color_temperature_kelvin_to_mired(
-                kwargs[ATTR_COLOR_TEMP_KELVIN]
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             )
             await self.hass.async_add_executor_job(
                 self._sub_device.set_color_temp, color_temp
             )
 
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = round((kwargs[ATTR_BRIGHTNESS] * 100) / 255)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = round((kwargs[LightServiceArgument.BRIGHTNESS] * 100) / 255)
             await self.hass.async_add_executor_job(
                 self._sub_device.set_brightness, brightness
             )

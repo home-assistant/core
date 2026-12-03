@@ -1,5 +1,6 @@
 """Light platform for Liebherr integration."""
 
+from dataclasses import replace
 import math
 from typing import TYPE_CHECKING, Any, override
 
@@ -9,7 +10,7 @@ from pyliebherrhomeapi.const import (
     DEFAULT_PRESENTATION_LIGHT_MAX_BRIGHTNESS,
 )
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -69,6 +70,7 @@ class LiebherrPresentationLight(LiebherrEntity, LightEntity):
     ) -> None:
         """Initialize the presentation light entity."""
         super().__init__(coordinator)
+        # Legacy format, kept as migrating existing unique IDs is not worth the risk
         self._attr_unique_id = f"{coordinator.device_id}_presentation_light"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
 
     @property
@@ -113,8 +115,10 @@ class LiebherrPresentationLight(LiebherrEntity, LightEntity):
             assert control is not None
         max_level = control.max or DEFAULT_PRESENTATION_LIGHT_MAX_BRIGHTNESS
 
-        if ATTR_BRIGHTNESS in kwargs:
-            target = max(1, round(kwargs[ATTR_BRIGHTNESS] * max_level / 255))
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            target = max(
+                1, round(kwargs[LightServiceArgument.BRIGHTNESS] * max_level / 255)
+            )
         else:
             target = max_level
 
@@ -122,15 +126,22 @@ class LiebherrPresentationLight(LiebherrEntity, LightEntity):
             self.coordinator.client.set_presentation_light(
                 device_id=self.coordinator.device_id,
                 target=target,
-            )
+            ),
+            control,
+            lambda control: replace(control, value=target),
         )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
+        control = self._light_control
+        if TYPE_CHECKING:
+            assert control is not None
         await self._async_send_command(
             self.coordinator.client.set_presentation_light(
                 device_id=self.coordinator.device_id,
                 target=0,
-            )
+            ),
+            control,
+            lambda control: replace(control, value=0),
         )

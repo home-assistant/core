@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_capture_events, async_mock_service
 
 from homeassistant.components import (
     alarm_control_panel,
@@ -36,6 +37,8 @@ from homeassistant.components import (
 )
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
+    AlarmControlPanelEntityStateAttribute,
+    AlarmControlPanelService,
     AlarmControlPanelState,
 )
 from homeassistant.components.camera import CameraEntityFeature
@@ -74,6 +77,7 @@ from homeassistant.const import (
     STATE_STANDBY,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     UnitOfTemperature,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
@@ -88,8 +92,6 @@ from homeassistant.util.unit_system import (
 )
 
 from . import BASIC_CONFIG, MockConfig
-
-from tests.common import async_capture_events, async_mock_service
 
 REQ_ID = "ff36a3cc-ec34-11e6-b1a0-64510650abcf"
 
@@ -313,12 +315,12 @@ async def test_onoff_fan(hass: HomeAssistant) -> None:
     trt_off = trait.OnOffTrait(hass, State("fan.bla", STATE_OFF), BASIC_CONFIG)
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, fan.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
     assert on_calls[0].data == {ATTR_ENTITY_ID: "fan.bla"}
 
-    off_calls = async_mock_service(hass, fan.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.TURN_OFF)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
     assert off_calls[0].data == {ATTR_ENTITY_ID: "fan.bla"}
@@ -596,10 +598,12 @@ async def test_dock_lawn_mower(hass: HomeAssistant) -> None:
 
     assert trt.query_attributes() == {"isDocked": False}
 
-    calls = async_mock_service(hass, lawn_mower.DOMAIN, lawn_mower.SERVICE_DOCK)
+    calls = async_mock_service(
+        hass, lawn_mower.DOMAIN, lawn_mower.LawnMowerService.DOCK
+    )
     await trt.execute(trait.COMMAND_DOCK, BASIC_DATA, {}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "lawn_mower.bla"}
+    assert calls[0].data == {CommonServiceArgument.ENTITY_ID: "lawn_mower.bla"}
 
 
 async def test_startstop_lawn_mower(hass: HomeAssistant) -> None:
@@ -622,23 +626,25 @@ async def test_startstop_lawn_mower(hass: HomeAssistant) -> None:
     assert trt.query_attributes() == {"isRunning": False, "isPaused": True}
 
     start_calls = async_mock_service(
-        hass, lawn_mower.DOMAIN, lawn_mower.SERVICE_START_MOWING
+        hass, lawn_mower.DOMAIN, lawn_mower.LawnMowerService.START_MOWING
     )
     await trt.execute(trait.COMMAND_START_STOP, BASIC_DATA, {"start": True}, {})
     assert len(start_calls) == 1
-    assert start_calls[0].data == {ATTR_ENTITY_ID: "lawn_mower.bla"}
+    assert start_calls[0].data == {CommonServiceArgument.ENTITY_ID: "lawn_mower.bla"}
 
-    pause_calls = async_mock_service(hass, lawn_mower.DOMAIN, lawn_mower.SERVICE_PAUSE)
+    pause_calls = async_mock_service(
+        hass, lawn_mower.DOMAIN, lawn_mower.LawnMowerService.PAUSE
+    )
     await trt.execute(trait.COMMAND_PAUSE_UNPAUSE, BASIC_DATA, {"pause": True}, {})
     assert len(pause_calls) == 1
-    assert pause_calls[0].data == {ATTR_ENTITY_ID: "lawn_mower.bla"}
+    assert pause_calls[0].data == {CommonServiceArgument.ENTITY_ID: "lawn_mower.bla"}
 
     unpause_calls = async_mock_service(
-        hass, lawn_mower.DOMAIN, lawn_mower.SERVICE_START_MOWING
+        hass, lawn_mower.DOMAIN, lawn_mower.LawnMowerService.START_MOWING
     )
     await trt.execute(trait.COMMAND_PAUSE_UNPAUSE, BASIC_DATA, {"pause": False}, {})
     assert len(unpause_calls) == 1
-    assert unpause_calls[0].data == {ATTR_ENTITY_ID: "lawn_mower.bla"}
+    assert unpause_calls[0].data == {CommonServiceArgument.ENTITY_ID: "lawn_mower.bla"}
 
 
 @pytest.mark.parametrize(
@@ -1260,10 +1266,10 @@ async def test_scene_scene(hass: HomeAssistant) -> None:
     assert trt.query_attributes() == {}
     assert trt.can_execute(trait.COMMAND_ACTIVATE_SCENE, {})
 
-    calls = async_mock_service(hass, scene.DOMAIN, SERVICE_TURN_ON)
+    calls = async_mock_service(hass, scene.DOMAIN, scene.SceneService.TURN_ON)
     await trt.execute(trait.COMMAND_ACTIVATE_SCENE, BASIC_DATA, {}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "scene.bla"}
+    assert calls[0].data == {CommonServiceArgument.ENTITY_ID: "scene.bla"}
 
 
 async def test_scene_script(hass: HomeAssistant) -> None:
@@ -1291,8 +1297,6 @@ async def test_temperature_setting_climate_onoff(hass: HomeAssistant) -> None:
     assert helpers.get_google_type(climate.DOMAIN, None) is not None
     assert trait.TemperatureSettingTrait.supported(climate.DOMAIN, 0, None, None)
 
-    hass.config.units = US_CUSTOMARY_SYSTEM
-
     trt = trait.TemperatureSettingTrait(
         hass,
         State(
@@ -1308,6 +1312,7 @@ async def test_temperature_setting_climate_onoff(hass: HomeAssistant) -> None:
                     climate.HVACMode.HEAT,
                     climate.HVACMode.HEAT_COOL,
                 ],
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
                 climate.ATTR_MIN_TEMP: 45,
                 climate.ATTR_MAX_TEMP: 95,
             },
@@ -1348,7 +1353,9 @@ async def test_temperature_setting_climate_no_modes(hass: HomeAssistant) -> None
             "climate.bla",
             climate.HVACMode.AUTO,
             {
+                ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
                 climate.ATTR_HVAC_MODES: [],
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
                 climate.ATTR_MIN_TEMP: climate.DEFAULT_MIN_TEMP,
                 climate.ATTR_MAX_TEMP: climate.DEFAULT_MAX_TEMP,
             },
@@ -1365,6 +1372,91 @@ async def test_temperature_setting_climate_no_modes(hass: HomeAssistant) -> None
     }
 
 
+@pytest.mark.parametrize(
+    ("hvac_modes", "expected_modes"),
+    [
+        # No made-up "heat" fallback: it only exists to allow setting a temperature.
+        pytest.param([], [], id="no_modes"),
+        pytest.param([climate.HVACMode.HEAT], ["heat"], id="single_mode"),
+    ],
+)
+async def test_temperature_setting_climate_query_only(
+    hass: HomeAssistant,
+    hvac_modes: list[climate.HVACMode],
+    expected_modes: list[str],
+) -> None:
+    """Test a climate entity that can neither set a target nor switch modes.
+
+    Such an entity (e.g. a template climate that only mirrors sensors) must be
+    reported as query-only so Google doesn't offer controls that would fail.
+    """
+    trt = trait.TemperatureSettingTrait(
+        hass,
+        State(
+            "climate.bla",
+            climate.HVACMode.HEAT,
+            {
+                ATTR_SUPPORTED_FEATURES: 0,
+                climate.ATTR_CURRENT_TEMPERATURE: 21.5,
+                climate.ATTR_CURRENT_HUMIDITY: 48,
+                climate.ATTR_HVAC_MODES: hvac_modes,
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                climate.ATTR_MIN_TEMP: climate.DEFAULT_MIN_TEMP,
+                climate.ATTR_MAX_TEMP: climate.DEFAULT_MAX_TEMP,
+            },
+        ),
+        BASIC_CONFIG,
+    )
+    assert trt.sync_attributes() == {
+        "availableThermostatModes": expected_modes,
+        "thermostatTemperatureRange": {
+            "minThresholdCelsius": climate.DEFAULT_MIN_TEMP,
+            "maxThresholdCelsius": climate.DEFAULT_MAX_TEMP,
+        },
+        "thermostatTemperatureUnit": "C",
+        "queryOnlyTemperatureSetting": True,
+    }
+    assert trt.query_attributes() == {
+        "thermostatMode": "heat",
+        "thermostatTemperatureAmbient": 21.5,
+        "thermostatHumidityAmbient": 48,
+    }
+
+
+@pytest.mark.parametrize(
+    ("features", "hvac_modes"),
+    [
+        pytest.param(ClimateEntityFeature.TARGET_TEMPERATURE, [], id="target"),
+        pytest.param(ClimateEntityFeature.TARGET_TEMPERATURE_RANGE, [], id="range"),
+        pytest.param(
+            0, [climate.HVACMode.OFF, climate.HVACMode.HEAT], id="multiple_modes"
+        ),
+    ],
+)
+async def test_temperature_setting_climate_not_query_only(
+    hass: HomeAssistant,
+    features: ClimateEntityFeature,
+    hvac_modes: list[climate.HVACMode],
+) -> None:
+    """Test a climate entity with any control is not reported as query-only."""
+    trt = trait.TemperatureSettingTrait(
+        hass,
+        State(
+            "climate.bla",
+            climate.HVACMode.HEAT,
+            {
+                ATTR_SUPPORTED_FEATURES: features,
+                climate.ATTR_HVAC_MODES: hvac_modes,
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+                climate.ATTR_MIN_TEMP: climate.DEFAULT_MIN_TEMP,
+                climate.ATTR_MAX_TEMP: climate.DEFAULT_MAX_TEMP,
+            },
+        ),
+        BASIC_CONFIG,
+    )
+    assert "queryOnlyTemperatureSetting" not in trt.sync_attributes()
+
+
 async def test_temperature_setting_climate_range_fahrenheit_precision(
     hass: HomeAssistant,
 ) -> None:
@@ -1377,8 +1469,6 @@ async def test_temperature_setting_climate_range_fahrenheit_precision(
     place of Celsius precision keeps Google's displayed range aligned with
     Home Assistant's.
     """
-    hass.config.units = US_CUSTOMARY_SYSTEM
-
     trt = trait.TemperatureSettingTrait(
         hass,
         State(
@@ -1387,6 +1477,7 @@ async def test_temperature_setting_climate_range_fahrenheit_precision(
             {
                 ATTR_SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
                 climate.ATTR_HVAC_MODES: [climate.HVACMode.OFF, climate.HVACMode.COOL],
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
                 climate.ATTR_MIN_TEMP: 62,
                 climate.ATTR_MAX_TEMP: 86,
             },
@@ -1407,8 +1498,6 @@ async def test_temperature_setting_climate_range(hass: HomeAssistant) -> None:
     assert helpers.get_google_type(climate.DOMAIN, None) is not None
     assert trait.TemperatureSettingTrait.supported(climate.DOMAIN, 0, None, None)
 
-    hass.config.units = US_CUSTOMARY_SYSTEM
-
     trt = trait.TemperatureSettingTrait(
         hass,
         State(
@@ -1428,6 +1517,7 @@ async def test_temperature_setting_climate_range(hass: HomeAssistant) -> None:
                 ],
                 climate.ATTR_TARGET_TEMP_HIGH: 75,
                 climate.ATTR_TARGET_TEMP_LOW: 65,
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
                 climate.ATTR_MIN_TEMP: 50,
                 climate.ATTR_MAX_TEMP: 80,
             },
@@ -1532,6 +1622,7 @@ async def test_temperature_setting_climate_setpoint(hass: HomeAssistant) -> None
                 | ClimateEntityFeature.TURN_ON
                 | ClimateEntityFeature.TURN_OFF,
                 climate.ATTR_HVAC_MODES: [STATE_OFF, climate.HVACMode.COOL],
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
                 climate.ATTR_MIN_TEMP: 10,
                 climate.ATTR_MAX_TEMP: 30,
                 climate.ATTR_PRESET_MODE: climate.PRESET_ECO,
@@ -1617,6 +1708,7 @@ async def test_temperature_setting_climate_setpoint_auto(hass: HomeAssistant) ->
                     climate.HVACMode.OFF,
                     climate.HVACMode.HEAT_COOL,
                 ],
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
                 climate.ATTR_MIN_TEMP: 10,
                 climate.ATTR_MAX_TEMP: 30,
                 ATTR_TEMPERATURE: 18,
@@ -1665,6 +1757,7 @@ async def test_temperature_setting_action_change(hass: HomeAssistant) -> None:
                 climate.ATTR_HVAC_MODES: [climate.HVACMode.OFF, climate.HVACMode.COOL],
                 climate.ATTR_HVAC_ACTION: climate.HVACAction.IDLE,
                 climate.ATTR_CURRENT_TEMPERATURE: 18,
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
                 climate.ATTR_MIN_TEMP: 10,
                 climate.ATTR_MAX_TEMP: 30,
                 ATTR_TEMPERATURE: 18,
@@ -1682,6 +1775,7 @@ async def test_temperature_setting_action_change(hass: HomeAssistant) -> None:
                 climate.ATTR_HVAC_MODES: [climate.HVACMode.OFF, climate.HVACMode.COOL],
                 climate.ATTR_HVAC_ACTION: climate.HVACAction.COOLING,
                 climate.ATTR_CURRENT_TEMPERATURE: 23,
+                climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
                 climate.ATTR_MIN_TEMP: 10,
                 climate.ATTR_MAX_TEMP: 30,
                 ATTR_TEMPERATURE: 18,
@@ -1716,13 +1810,17 @@ async def test_temperature_control(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     ("unit_in", "unit_out", "temp_in", "temp_out", "current_in", "current_out"),
     [
-        (METRIC_SYSTEM, "C", "120", 120, "130", 130),
-        (US_CUSTOMARY_SYSTEM, "F", "248", 120, "266", 130),
+        pytest.param(
+            UnitOfTemperature.CELSIUS, "C", "120", 120, "130", 130, id="celsius"
+        ),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, "F", "248", 120, "266", 130, id="fahrenheit"
+        ),
     ],
 )
 async def test_temperature_control_water_heater(
     hass: HomeAssistant,
-    unit_in: UnitSystem,
+    unit_in: UnitOfTemperature,
     unit_out: str,
     temp_in: str,
     temp_out: float,
@@ -1730,17 +1828,11 @@ async def test_temperature_control_water_heater(
     current_out: float,
 ) -> None:
     """Test TemperatureControl trait support for water heater domain."""
-    hass.config.units = unit_in
-
     min_temp = TemperatureConverter.convert(
-        water_heater.DEFAULT_MIN_TEMP,
-        UnitOfTemperature.CELSIUS,
-        unit_in.temperature_unit,
+        water_heater.DEFAULT_MIN_TEMP, UnitOfTemperature.CELSIUS, unit_in
     )
     max_temp = TemperatureConverter.convert(
-        water_heater.DEFAULT_MAX_TEMP,
-        UnitOfTemperature.CELSIUS,
-        unit_in.temperature_unit,
+        water_heater.DEFAULT_MAX_TEMP, UnitOfTemperature.CELSIUS, unit_in
     )
 
     trt = trait.TemperatureControlTrait(
@@ -1753,6 +1845,7 @@ async def test_temperature_control_water_heater(
                 "max_temp": max_temp,
                 "temperature": temp_in,
                 "current_temperature": current_in,
+                water_heater.WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: unit_in,
             },
         ),
         BASIC_CONFIG,
@@ -1774,31 +1867,23 @@ async def test_temperature_control_water_heater(
 @pytest.mark.parametrize(
     ("unit", "temp_init", "temp_in", "temp_out", "current_init"),
     [
-        (METRIC_SYSTEM, "180", 220, 220, "180"),
-        (US_CUSTOMARY_SYSTEM, "356", 220, 428, "356"),
+        pytest.param(UnitOfTemperature.CELSIUS, "180", 220, 220, "180", id="celsius"),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, "356", 220, 428, "356", id="fahrenheit"
+        ),
     ],
 )
 async def test_temperature_control_water_heater_set_temperature(
     hass: HomeAssistant,
-    unit: UnitSystem,
+    unit: UnitOfTemperature,
     temp_init: str,
     temp_in: float,
     temp_out: float,
     current_init: str,
 ) -> None:
     """Test TemperatureControl trait for water heater SetTemperature."""
-    hass.config.units = unit
-
-    min_temp = TemperatureConverter.convert(
-        40,
-        UnitOfTemperature.CELSIUS,
-        unit.temperature_unit,
-    )
-    max_temp = TemperatureConverter.convert(
-        230,
-        UnitOfTemperature.CELSIUS,
-        unit.temperature_unit,
-    )
+    min_temp = TemperatureConverter.convert(40, UnitOfTemperature.CELSIUS, unit)
+    max_temp = TemperatureConverter.convert(230, UnitOfTemperature.CELSIUS, unit)
 
     trt = trait.TemperatureControlTrait(
         hass,
@@ -1810,6 +1895,7 @@ async def test_temperature_control_water_heater_set_temperature(
                 "max_temp": max_temp,
                 "temperature": temp_init,
                 "current_temperature": current_init,
+                water_heater.WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: unit,
             },
         ),
         BASIC_CONFIG,
@@ -1898,7 +1984,7 @@ async def test_lock_unlock_lock(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": True})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_LOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.LOCK)
 
     await trt.execute(trait.COMMAND_LOCK_UNLOCK, PIN_DATA, {"lock": True}, {})
 
@@ -1941,7 +2027,7 @@ async def test_lock_unlock_lock_jammed(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": True})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_LOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.LOCK)
 
     await trt.execute(trait.COMMAND_LOCK_UNLOCK, PIN_DATA, {"lock": True}, {})
 
@@ -1966,7 +2052,7 @@ async def test_lock_unlock_unlock(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": False})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_UNLOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.UNLOCK)
 
     # No challenge data
     with pytest.raises(error.ChallengeNeeded) as err:
@@ -2023,7 +2109,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
             {
-                alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True,
+                AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True,
                 ATTR_SUPPORTED_FEATURES: AlarmControlPanelEntityFeature.ARM_HOME
                 | AlarmControlPanelEntityFeature.ARM_AWAY,
             },
@@ -2061,7 +2147,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
     )
 
     calls = async_mock_service(
-        hass, alarm_control_panel.DOMAIN, alarm_control_panel.SERVICE_ALARM_ARM_AWAY
+        hass, alarm_control_panel.DOMAIN, AlarmControlPanelService.ARM_AWAY
     )
 
     # Test with no secure_pin configured
@@ -2071,7 +2157,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         BASIC_CONFIG,
     )
@@ -2090,7 +2176,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         PIN_CONFIG,
     )
@@ -2134,7 +2220,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         PIN_CONFIG,
     )
@@ -2154,7 +2240,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: False},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: False},
         ),
         PIN_CONFIG,
     )
@@ -2187,7 +2273,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
             {
-                alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True,
+                AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True,
                 ATTR_SUPPORTED_FEATURES: AlarmControlPanelEntityFeature.TRIGGER
                 | AlarmControlPanelEntityFeature.ARM_HOME
                 | AlarmControlPanelEntityFeature.ARM_AWAY,
@@ -2233,7 +2319,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
     assert trt.can_execute(trait.COMMAND_ARM_DISARM, {"arm": False})
 
     calls = async_mock_service(
-        hass, alarm_control_panel.DOMAIN, alarm_control_panel.SERVICE_ALARM_DISARM
+        hass, alarm_control_panel.DOMAIN, AlarmControlPanelService.DISARM
     )
 
     # Test without secure_pin configured
@@ -2242,7 +2328,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         BASIC_CONFIG,
     )
@@ -2257,7 +2343,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         PIN_CONFIG,
     )
@@ -2291,7 +2377,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         PIN_CONFIG,
     )
@@ -2305,7 +2391,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: False},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: False},
         ),
         PIN_CONFIG,
     )
@@ -2325,7 +2411,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.PENDING,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: False},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: False},
         ),
         PIN_CONFIG,
     )
@@ -2366,7 +2452,7 @@ async def test_fan_speed(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_SET_FAN_SPEED, params={"fanSpeedPercent": 10})
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PERCENTAGE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PERCENTAGE)
     await trt.execute(
         trait.COMMAND_SET_FAN_SPEED, BASIC_DATA, {"fanSpeedPercent": 10}, {}
     )
@@ -2506,7 +2592,7 @@ async def test_fan_speed_ordered(
 
     assert trt.can_execute(trait.COMMAND_SET_FAN_SPEED, params={"fanSpeed": speed})
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PERCENTAGE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PERCENTAGE)
     await trt.execute(trait.COMMAND_SET_FAN_SPEED, BASIC_DATA, {"fanSpeed": speed}, {})
 
     assert len(calls) == 1
@@ -2529,7 +2615,7 @@ async def test_fan_reverse(
 ) -> None:
     """Test FanSpeed trait speed control support for fan domain."""
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_DIRECTION)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_DIRECTION)
 
     trt = trait.FanSpeedTrait(
         hass,
@@ -3191,8 +3277,8 @@ async def test_preset_modes(hass: HomeAssistant) -> None:
             "fan.living_room",
             STATE_ON,
             attributes={
-                fan.ATTR_PRESET_MODES: ["auto", "whoosh"],
-                fan.ATTR_PRESET_MODE: "auto",
+                fan.FanEntityCapabilityAttribute.PRESET_MODES: ["auto", "whoosh"],
+                fan.FanEntityStateAttribute.PRESET_MODE: "auto",
                 ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
             },
         ),
@@ -3234,7 +3320,7 @@ async def test_preset_modes(hass: HomeAssistant) -> None:
         params={"updateModeSettings": {"preset mode": "auto"}},
     )
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PRESET_MODE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PRESET_MODE)
     await trt.execute(
         trait.COMMAND_SET_MODES,
         BASIC_DATA,

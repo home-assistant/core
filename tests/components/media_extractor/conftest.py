@@ -1,17 +1,16 @@
 """Common fixtures for the Media Extractor tests."""
 
 from collections.abc import Generator
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_extractor import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from . import MockYoutubeDL
-from .const import AUDIO_QUERY
 
 
 @pytest.fixture(autouse=True)
@@ -33,26 +32,24 @@ async def setup_media_player(hass: HomeAssistant) -> None:
 async def setup_mock_yt_dlp(hass: HomeAssistant) -> MockYoutubeDL:
     """Mock YoutubeDL."""
     mock = MockYoutubeDL({})
-    with patch("homeassistant.components.media_extractor.YoutubeDL", return_value=mock):
+    with patch(
+        "homeassistant.components.media_extractor.services.YoutubeDL", return_value=mock
+    ):
         yield mock
 
 
-@pytest.fixture(name="empty_media_extractor_config")
-def empty_media_extractor_config() -> dict[str, Any]:
-    """Return base media extractor config."""
-    return {DOMAIN: {}}
-
-
-@pytest.fixture(name="audio_media_extractor_config")
-def audio_media_extractor_config() -> dict[str, Any]:
-    """Media extractor config for audio."""
-    return {DOMAIN: {"default_query": AUDIO_QUERY}}
+@pytest.fixture
+def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """Add a Media Extractor config entry."""
+    entry = MockConfigEntry(domain=DOMAIN, title="Media extractor")
+    entry.add_to_hass(hass)
+    return entry
 
 
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.media_extractor.async_setup_entry", return_value=True
+        "homeassistant.components.media_extractor.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry

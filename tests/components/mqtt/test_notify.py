@@ -5,14 +5,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
-from homeassistant.components import notify
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.notify import ATTR_MESSAGE
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
-
-from .common import (
+from pytest_homeassistant.components.mqtt.common import (
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
     help_test_custom_availability_payload,
@@ -38,8 +31,13 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
+from homeassistant.components import notify
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.notify import NotifyService, NotifyServiceArgument
+from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_UNKNOWN, TargetKey
+from homeassistant.core import HomeAssistant
 
 DEFAULT_CONFIG = {
     DOMAIN: {notify.DOMAIN: {"name": "test", "command_topic": "test-topic"}}
@@ -74,8 +72,11 @@ async def test_sending_mqtt_commands(
 
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
-        {ATTR_MESSAGE: "Beer message", ATTR_ENTITY_ID: "notify.test_notify"},
+        NotifyService.SEND_MESSAGE,
+        {
+            NotifyServiceArgument.MESSAGE: "Beer message",
+            TargetKey.ENTITY_ID: "notify.test_notify",
+        },
         blocking=True,
     )
 
@@ -113,8 +114,11 @@ async def test_command_template(
 
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
-        {ATTR_MESSAGE: "Beer message", ATTR_ENTITY_ID: "notify.test"},
+        NotifyService.SEND_MESSAGE,
+        {
+            NotifyServiceArgument.MESSAGE: "Beer message",
+            TargetKey.ENTITY_ID: "notify.test",
+        },
         blocking=True,
     )
 
@@ -359,7 +363,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         notify.DOMAIN,
         DEFAULT_CONFIG,
-        notify.SERVICE_SEND_MESSAGE,
+        NotifyService.SEND_MESSAGE,
         command_topic="test-topic",
         command_payload="Milk",
         state_topic=None,
@@ -371,7 +375,7 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            notify.SERVICE_SEND_MESSAGE,
+            NotifyService.SEND_MESSAGE,
             "command_topic",
             {"message": "Beer test"},
             "Beer test",

@@ -7,10 +7,11 @@ from operator import attrgetter
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from lyngdorf import LyngdorfModel
+from lyngdorf import LyngdorfInvalidValueError, LyngdorfModel, LyngdorfUnsupportedError
 from lyngdorf.states import Control, PlaybackState, Repeat
 from lyngdorf.streaming import NowPlaying
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
@@ -34,6 +35,8 @@ from homeassistant.components.media_player import (
     SERVICE_SELECT_SOUND_MODE,
     SERVICE_SELECT_SOURCE,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     RepeatMode,
 )
@@ -45,18 +48,16 @@ from homeassistant.const import (
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
     SERVICE_VOLUME_UP,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import notify_position_jump, notify_receiver_update
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 POSITION_UPDATED_AT = datetime(2026, 8, 17, 13, tzinfo=UTC)
 
@@ -80,7 +81,7 @@ def media_proxy_token() -> Generator[None]:
 @pytest.fixture
 def playing_receiver(mock_receiver: MagicMock) -> MagicMock:
     """Return a receiver that is streaming a track."""
-    mock_receiver.power_on = True
+    mock_receiver.power.value = True
     mock_receiver.player.now_playing = NowPlaying(
         state=PlaybackState.PLAYING,
         title="The Killing Moon",
@@ -143,10 +144,10 @@ async def test_no_zone_b_entity_for_model_without_zone_b(
 @pytest.mark.parametrize(
     ("entity_id", "service", "attr", "expected"),
     [
-        (MAIN_ZONE, SERVICE_TURN_ON, "set_power", True),
-        (MAIN_ZONE, SERVICE_TURN_OFF, "set_power", False),
-        (ZONE_B, SERVICE_TURN_ON, "zone_b.set_power", True),
-        (ZONE_B, SERVICE_TURN_OFF, "zone_b.set_power", False),
+        (MAIN_ZONE, SERVICE_TURN_ON, "power.set", True),
+        (MAIN_ZONE, SERVICE_TURN_OFF, "power.set", False),
+        (ZONE_B, SERVICE_TURN_ON, "zone_b.power.set", True),
+        (ZONE_B, SERVICE_TURN_OFF, "zone_b.power.set", False),
     ],
 )
 async def test_power(
@@ -215,8 +216,11 @@ async def test_volume_set(
     """Test setting and clamping volume on both zones."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: entity_id, ATTR_MEDIA_VOLUME_LEVEL: level},
+        MediaPlayerService.VOLUME_SET,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.VOLUME_LEVEL: level,
+        },
         blocking=True,
     )
     attrgetter(method)(mock_receiver).assert_awaited_once_with(
@@ -227,8 +231,8 @@ async def test_volume_set(
 @pytest.mark.parametrize(
     ("entity_id", "attr"),
     [
-        (MAIN_ZONE, "set_muted"),
-        (ZONE_B, "zone_b.set_muted"),
+        (MAIN_ZONE, "mute.set"),
+        (ZONE_B, "zone_b.mute.set"),
     ],
 )
 async def test_mute(
@@ -241,8 +245,11 @@ async def test_mute(
     """Test muting both zones."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
         blocking=True,
     )
     attrgetter(attr)(mock_receiver).assert_awaited_once_with(True)
@@ -251,8 +258,8 @@ async def test_mute(
 @pytest.mark.parametrize(
     ("entity_id", "attr"),
     [
-        (MAIN_ZONE, "set_source"),
-        (ZONE_B, "zone_b.set_source"),
+        (MAIN_ZONE, "source_selector.select"),
+        (ZONE_B, "zone_b.source_selector.select"),
     ],
 )
 async def test_select_source(
@@ -265,11 +272,63 @@ async def test_select_source(
     """Test selecting source on both zones."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_INPUT_SOURCE: "HDMI"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: entity_id, MediaPlayerServiceArgument.SOURCE: "HDMI"},
         blocking=True,
     )
     attrgetter(attr)(mock_receiver).assert_awaited_once_with("HDMI")
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "service", "payload", "method"),
+    [
+        pytest.param(
+            MAIN_ZONE,
+            SERVICE_SELECT_SOURCE,
+            {ATTR_INPUT_SOURCE: "Bogus"},
+            "source_selector.select",
+            id="main_source",
+        ),
+        pytest.param(
+            ZONE_B,
+            SERVICE_SELECT_SOURCE,
+            {ATTR_INPUT_SOURCE: "Bogus"},
+            "zone_b.source_selector.select",
+            id="zone_b_source",
+        ),
+        pytest.param(
+            MAIN_ZONE,
+            SERVICE_SELECT_SOUND_MODE,
+            {ATTR_SOUND_MODE: "Bogus"},
+            "sound_mode_selector.select",
+            id="sound_mode",
+        ),
+    ],
+)
+async def test_select_invalid_option(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_receiver: MagicMock,
+    entity_id: str,
+    service: str,
+    payload: dict[str, Any],
+    method: str,
+) -> None:
+    """Test a source or sound mode the device does not offer is reported."""
+    attrgetter(method)(mock_receiver).side_effect = LyngdorfInvalidValueError(
+        "Bogus is not valid"
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: entity_id} | payload,
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "invalid_option"
+    assert err.value.translation_placeholders["option"] == "Bogus"
 
 
 async def test_select_sound_mode(
@@ -280,11 +339,14 @@ async def test_select_sound_mode(
     """Test selecting sound mode on the main zone."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOUND_MODE,
-        {ATTR_ENTITY_ID: MAIN_ZONE, ATTR_SOUND_MODE: "Movie"},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {
+            TargetKey.ENTITY_ID: MAIN_ZONE,
+            MediaPlayerServiceArgument.SOUND_MODE: "Movie",
+        },
         blocking=True,
     )
-    mock_receiver.set_sound_mode.assert_awaited_once_with("Movie")
+    mock_receiver.sound_mode_selector.select.assert_awaited_once_with("Movie")
 
 
 async def test_availability(
@@ -314,13 +376,13 @@ async def test_main_zone_state_properties(
     mock_receiver: MagicMock,
 ) -> None:
     """Test main zone state properties are reported correctly."""
-    mock_receiver.power_on = True
+    mock_receiver.power.value = True
     mock_receiver.volume.value = -40.0
-    mock_receiver.muted = False
-    mock_receiver.source = "HDMI"
-    mock_receiver.sound_mode = "Movie"
-    mock_receiver.sources = ["HDMI", "Optical"]
-    mock_receiver.sound_modes = ["Movie", "Stereo"]
+    mock_receiver.mute.value = False
+    mock_receiver.source_selector.value = "HDMI"
+    mock_receiver.sound_mode_selector.value = "Movie"
+    mock_receiver.source_selector.options = ["HDMI", "Optical"]
+    mock_receiver.sound_mode_selector.options = ["Movie", "Stereo"]
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
@@ -339,7 +401,7 @@ async def test_main_zone_state_properties(
     state = hass.states.get(MAIN_ZONE)
     assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) is None
 
-    mock_receiver.power_on = False
+    mock_receiver.power.value = False
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
     state = hass.states.get(MAIN_ZONE)
@@ -352,11 +414,11 @@ async def test_zone_b_state_properties(
     mock_receiver: MagicMock,
 ) -> None:
     """Test zone B state properties are reported correctly."""
-    mock_receiver.zone_b.power_on = True
+    mock_receiver.zone_b.power.value = True
     mock_receiver.zone_b.volume.value = -30.0
-    mock_receiver.zone_b.muted = True
-    mock_receiver.zone_b.source = "Optical"
-    mock_receiver.zone_b.sources = ["HDMI", "Optical"]
+    mock_receiver.zone_b.mute.value = True
+    mock_receiver.zone_b.source_selector.value = "Optical"
+    mock_receiver.zone_b.source_selector.options = ["HDMI", "Optical"]
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
@@ -434,8 +496,11 @@ async def test_seek_converts_to_milliseconds(
     """Test seek converts the position Home Assistant gives in seconds."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_SEEK,
-        {ATTR_ENTITY_ID: MAIN_ZONE, ATTR_MEDIA_SEEK_POSITION: 42.5},
+        MediaPlayerService.MEDIA_SEEK,
+        {
+            TargetKey.ENTITY_ID: MAIN_ZONE,
+            MediaPlayerServiceArgument.SEEK_POSITION: 42.5,
+        },
         blocking=True,
     )
     playing_receiver.player.seek.assert_awaited_once_with(42500)
@@ -478,6 +543,68 @@ async def test_set_play_mode(
         blocking=True,
     )
     attrgetter(method)(playing_receiver).assert_awaited_once_with(expected)
+
+
+@pytest.mark.parametrize(
+    ("service", "payload", "method"),
+    [
+        pytest.param(SERVICE_MEDIA_PAUSE, {}, "player.pause", id="pause"),
+        pytest.param(SERVICE_MEDIA_NEXT_TRACK, {}, "player.next_track", id="next"),
+        pytest.param(
+            SERVICE_MEDIA_PREVIOUS_TRACK, {}, "player.previous_track", id="previous"
+        ),
+        pytest.param(
+            SERVICE_MEDIA_SEEK, {ATTR_MEDIA_SEEK_POSITION: 42}, "player.seek", id="seek"
+        ),
+        pytest.param(
+            SERVICE_SHUFFLE_SET,
+            {ATTR_MEDIA_SHUFFLE: True},
+            "player.set_shuffle",
+            id="shuffle",
+        ),
+        pytest.param(
+            SERVICE_REPEAT_SET,
+            {ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+            "player.set_repeat",
+            id="repeat",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("result", "exception", "translation_key"),
+    [
+        pytest.param(False, HomeAssistantError, "command_failed", id="not_sent"),
+        pytest.param(
+            LyngdorfUnsupportedError("not offered"),
+            ServiceValidationError,
+            "unsupported_command",
+            id="unsupported",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_transport_failure(
+    hass: HomeAssistant,
+    playing_receiver: MagicMock,
+    service: str,
+    payload: dict[str, Any],
+    method: str,
+    result: bool | Exception,
+    exception: type[HomeAssistantError],
+    translation_key: str,
+) -> None:
+    """Test a transport command the device does not take raises."""
+    attrgetter(method)(playing_receiver).side_effect = [result]
+
+    with pytest.raises(exception) as err:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: MAIN_ZONE} | payload,
+            blocking=True,
+        )
+
+    assert err.value.translation_key == translation_key
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -546,3 +673,33 @@ async def test_position_jump_updates_state(
     state = hass.states.get(MAIN_ZONE)
     assert state.attributes[ATTR_MEDIA_POSITION] == 1
     assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == POSITION_UPDATED_AT
+
+
+@pytest.mark.usefixtures("receiver_without_optional_features", "init_integration")
+async def test_sound_mode_feature_absent_without_selector(
+    hass: HomeAssistant,
+    mock_receiver: MagicMock,
+) -> None:
+    """Test a model without sound modes does not advertise selecting one."""
+    mock_receiver.power.value = True
+    notify_receiver_update(mock_receiver)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(MAIN_ZONE)
+    assert state.state == MediaPlayerState.ON
+    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & (
+        MediaPlayerEntityFeature.SELECT_SOUND_MODE
+    )
+    assert ATTR_SOUND_MODE not in state.attributes
+    assert ATTR_SOUND_MODE_LIST not in state.attributes
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_sound_mode_feature_present_with_empty_options(
+    hass: HomeAssistant,
+    mock_receiver: MagicMock,
+) -> None:
+    """Test a sound mode selector with no options still advertises the feature."""
+    assert mock_receiver.sound_mode_selector.options == []
+    features = hass.states.get(MAIN_ZONE).attributes[ATTR_SUPPORTED_FEATURES]
+    assert features & MediaPlayerEntityFeature.SELECT_SOUND_MODE

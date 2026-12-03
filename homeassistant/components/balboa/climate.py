@@ -9,15 +9,11 @@ from pybalboa.enums import HeatMode, HeatState, TemperatureUnit
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -106,19 +102,19 @@ class BalboaClimateEntity(BalboaEntity, ClimateEntity):
 
     @property
     @override
-    def temperature_unit(self) -> str:
+    def native_temperature_unit(self) -> str:
         """Return the unit of measurement used by the platform."""
         return TEMPERATURE_UNIT_MAP[self._client.temperature_unit]
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._client.temperature
 
     @property
     @override
-    def target_temperature(self) -> float:
+    def native_target_temperature(self) -> float:
         """Return the target temperature we try to reach."""
         return self._client.target_temperature
 
@@ -143,7 +139,7 @@ class BalboaClimateEntity(BalboaEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set a new target temperature."""
-        await self._client.set_temperature(kwargs[ATTR_TEMPERATURE])
+        await self._client.set_temperature(kwargs[ClimateServiceArgument.TEMPERATURE])
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:

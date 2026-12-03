@@ -3,17 +3,17 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.wmspro.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_ON
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_config_entry
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.parametrize(
@@ -70,8 +70,8 @@ async def test_scene_activate(
     await async_setup_component(hass, "homeassistant", {})
     await hass.services.async_call(
         "homeassistant",
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity.entity_id},
+        HomeAssistantService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity.entity_id},
         blocking=True,
     )
 

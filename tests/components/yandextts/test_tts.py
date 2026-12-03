@@ -5,6 +5,9 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from pytest_homeassistant.common import assert_setup_component, async_mock_service
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import tts
 from homeassistant.components.media_player import (
@@ -12,13 +15,11 @@ from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     SERVICE_PLAY_MEDIA,
 )
+from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from tests.common import assert_setup_component, async_mock_service
 from tests.components.tts.common import retrieve_media
-from tests.test_util.aiohttp import AiohttpClientMocker
-from tests.typing import ClientSessionGenerator
 
 URL = "https://tts.voicetech.yandex.net/generate?"
 
@@ -79,7 +80,10 @@ async def test_service_say(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
@@ -125,7 +129,10 @@ async def test_service_say_russian_config(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
 
@@ -168,8 +175,8 @@ async def test_service_say_russian_service(
         "yandextts_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "HomeAssistant",
-            tts.ATTR_LANGUAGE: "ru-RU",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+            TextToSpeechServiceArgument.LANGUAGE: "ru-RU",
         },
         blocking=True,
     )
@@ -215,7 +222,10 @@ async def test_service_say_timeout(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -262,7 +272,10 @@ async def test_service_say_http_error(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
 
@@ -307,7 +320,10 @@ async def test_service_say_specified_speaker(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
@@ -353,7 +369,10 @@ async def test_service_say_specified_emotion(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
@@ -395,7 +414,10 @@ async def test_service_say_specified_low_speed(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
@@ -435,7 +457,10 @@ async def test_service_say_specified_speed(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
@@ -476,7 +501,7 @@ async def test_service_say_specified_options(
         "yandextts_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "HomeAssistant",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             "options": {"emotion": "evil", "speed": 2},
         },
         blocking=True,

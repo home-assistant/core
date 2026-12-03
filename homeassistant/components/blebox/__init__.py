@@ -1,4 +1,4 @@
-"""The BleBox devices integration."""
+"""The BleBox integration."""
 
 from blebox_uniapi.box import Box
 from blebox_uniapi.error import ConnectionError, Error, HttpError, UnauthorizedRequest
@@ -34,8 +34,8 @@ PLATFORMS = [
 ]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: BleBoxConfigEntry) -> bool:
-    """Set up BleBox devices from a config entry."""
+async def async_setup_entry(hass: HomeAssistant, entry: BleBoxConfigEntry) -> None:
+    """Set up BleBox from a config entry."""
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
 
@@ -67,9 +67,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleBoxConfigEntry) -> bo
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: BleBoxConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: BleBoxConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

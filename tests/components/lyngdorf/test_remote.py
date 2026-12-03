@@ -6,25 +6,28 @@ from lyngdorf import LyngdorfModel
 from lyngdorf.exceptions import LyngdorfUnsupportedError
 from lyngdorf.remote import RemoteKey, resolve_remote_key
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.remote import (
-    ATTR_COMMAND,
-    ATTR_NUM_REPEATS,
     DOMAIN as REMOTE_DOMAIN,
-    SERVICE_SEND_COMMAND,
+    RemoteService,
+    RemoteServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
-from tests.common import MockConfigEntry, snapshot_platform
+from .conftest import notify_receiver_update
 
 REMOTE = "remote.mock_lyngdorf"
 
@@ -53,10 +56,14 @@ async def test_send_command(
     """Test sending a sequence of remote keys."""
     await hass.services.async_call(
         REMOTE_DOMAIN,
-        SERVICE_SEND_COMMAND,
+        RemoteService.SEND_COMMAND,
         {
-            ATTR_ENTITY_ID: REMOTE,
-            ATTR_COMMAND: [RemoteKey.MENU, RemoteKey.DOWN, RemoteKey.ENTER],
+            TargetKey.ENTITY_ID: REMOTE,
+            RemoteServiceArgument.COMMAND: [
+                RemoteKey.MENU,
+                RemoteKey.DOWN,
+                RemoteKey.ENTER,
+            ],
         },
         blocking=True,
     )
@@ -74,11 +81,11 @@ async def test_send_command_repeats(
     """Test the repeat count is passed through to the library."""
     await hass.services.async_call(
         REMOTE_DOMAIN,
-        SERVICE_SEND_COMMAND,
+        RemoteService.SEND_COMMAND,
         {
-            ATTR_ENTITY_ID: REMOTE,
-            ATTR_COMMAND: [RemoteKey.DOWN],
-            ATTR_NUM_REPEATS: 3,
+            TargetKey.ENTITY_ID: REMOTE,
+            RemoteServiceArgument.COMMAND: [RemoteKey.DOWN],
+            RemoteServiceArgument.NUM_REPEATS: 3,
         },
         blocking=True,
     )
@@ -97,8 +104,8 @@ async def test_send_unsupported_command(
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             REMOTE_DOMAIN,
-            SERVICE_SEND_COMMAND,
-            {ATTR_ENTITY_ID: REMOTE, ATTR_COMMAND: ["nonsense"]},
+            RemoteService.SEND_COMMAND,
+            {TargetKey.ENTITY_ID: REMOTE, RemoteServiceArgument.COMMAND: ["nonsense"]},
             blocking=True,
         )
 
@@ -107,6 +114,28 @@ async def test_send_unsupported_command(
     listed = err.value.translation_placeholders["keys"].split(", ")
     assert listed
     assert all(resolve_remote_key(key) is not None for key in listed)
+
+
+@pytest.mark.parametrize(
+    ("power", "expected"),
+    [
+        pytest.param(True, STATE_ON, id="on"),
+        pytest.param(False, STATE_OFF, id="off"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_is_on(
+    hass: HomeAssistant,
+    mock_receiver: MagicMock,
+    power: bool,
+    expected: str,
+) -> None:
+    """Test the remote state follows the receiver power."""
+    mock_receiver.power.value = power
+    notify_receiver_update(mock_receiver)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(REMOTE).state == expected
 
 
 @pytest.mark.parametrize(
@@ -131,7 +160,7 @@ async def test_power(
         blocking=True,
     )
 
-    mock_receiver.set_power.assert_awaited_once_with(expected)
+    mock_receiver.power.set.assert_awaited_once_with(expected)
 
 
 @pytest.mark.usefixtures("mock_receiver")

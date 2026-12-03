@@ -7,7 +7,6 @@ from aiolookin import Climate, MeteoSensor, Remote
 from aiolookin.models import UDPCommandType, UDPEvent
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -16,14 +15,10 @@ from homeassistant.components.climate import (
     SWING_OFF,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_WHOLE,
-    Platform,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_WHOLE, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -90,7 +85,7 @@ class ConditionerEntity(LookinCoordinatorEntity, ClimateEntity):
     """An aircon or heat pump."""
 
     _attr_current_humidity: float | None = None
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
@@ -131,11 +126,11 @@ class ConditionerEntity(LookinCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the temperature of the device."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         self._climate.temp_celsius = int(temperature)
         lookin_index = LOOKIN_HVAC_MODE_IDX_TO_HASS
-        if hvac_mode := kwargs.get(ATTR_HVAC_MODE):
+        if hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             self._climate.hvac_mode = HASS_TO_LOOKIN_HVAC_MODE[hvac_mode]
         elif self._climate.hvac_mode == lookin_index.index(HVACMode.OFF):
             #
@@ -193,9 +188,9 @@ class ConditionerEntity(LookinCoordinatorEntity, ClimateEntity):
         else:
             temperature = humidity = None
 
-        self._attr_current_temperature = temperature
+        self._attr_native_current_temperature = temperature
         self._attr_current_humidity = humidity
-        self._attr_target_temperature = self._climate.temp_celsius
+        self._attr_native_target_temperature = self._climate.temp_celsius
         self._attr_fan_mode = LOOKIN_FAN_MODE_IDX_TO_HASS[self._climate.fan_mode]
         self._attr_swing_mode = LOOKIN_SWING_MODE_IDX_TO_HASS[self._climate.swing_mode]
         self._attr_hvac_mode = LOOKIN_HVAC_MODE_IDX_TO_HASS[self._climate.hvac_mode]
@@ -203,7 +198,7 @@ class ConditionerEntity(LookinCoordinatorEntity, ClimateEntity):
     @callback
     def _async_update_meteo_from_value(self, event: UDPEvent) -> None:
         """Update temperature and humidity from UDP event."""
-        self._attr_current_temperature = float(int(event.value[:4], 16)) / 10
+        self._attr_native_current_temperature = float(int(event.value[:4], 16)) / 10
         self._attr_current_humidity = float(int(event.value[-4:], 16)) / 10
 
     @callback

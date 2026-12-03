@@ -1,10 +1,12 @@
 """The tests for the time_pattern automation."""
 
 from datetime import timedelta
+from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed, mock_component
 
 from homeassistant.components import automation
 from homeassistant.components.homeassistant.triggers import time_pattern
@@ -12,8 +14,6 @@ from homeassistant.const import ATTR_ENTITY_ID, ENTITY_MATCH_ALL, SERVICE_TURN_O
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import async_fire_time_changed, mock_component
 
 
 @pytest.fixture(autouse=True)
@@ -372,3 +372,22 @@ async def test_invalid_schemas() -> None:
     for value in schemas:
         with pytest.raises(probatio.Invalid):
             time_pattern.TRIGGER_SCHEMA(value)
+
+
+@pytest.mark.parametrize("key", ["hours", "minutes", "seconds"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(None, id="none"),
+        pytest.param([1], id="list"),
+        pytest.param({"a": 1}, id="dict"),
+    ],
+)
+def test_invalid_value_type(key: str, value: Any) -> None:
+    """Test a value of the wrong type is a validation error."""
+    with pytest.raises(probatio.MultipleInvalid) as excinfo:
+        time_pattern.TRIGGER_SCHEMA({"platform": "time_pattern", key: value})
+
+    assert len(excinfo.value.errors) == 1
+    assert excinfo.value.errors[0].error_message == "invalid time_pattern value"
+    assert excinfo.value.errors[0].path == [key]

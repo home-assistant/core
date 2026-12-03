@@ -5,9 +5,7 @@ rules:
     status: exempt
     comment: Integration does not poll.
   brands: done
-  common-modules:
-    status: exempt
-    comment: No common modules exist, only a single platform.
+  common-modules: done
   config-flow-test-coverage: done
   config-flow: done
   dependency-transparency:
@@ -63,7 +61,7 @@ rules:
   devices:
     status: exempt
     comment: Adding a device adds no benefit for a single entity config entry.
-  diagnostics: todo
+  diagnostics: done
   discovery-update-info:
     status: exempt
     comment: Nothing to discover.

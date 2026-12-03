@@ -3,7 +3,8 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "no_ipv4_address": "No IPv4 address found."
+      "no_ipv4_address": "No IPv4 address found.",
+      "wrong_device": "The Bluesound player at this host does not match the configured player. Make sure you entered the correct host."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
@@ -12,6 +13,14 @@
       "confirm": {
         "description": "[%key:common::config_flow::description::confirm_setup%]",
         "title": "Discover Bluesound player"
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "[%key:component::bluesound::config::step::user::data_description::host%]"
+        }
       },
       "user": {
         "data": {
@@ -35,40 +44,24 @@
       }
     }
   },
-  "issues": {
-    "deprecated_service_join": {
-      "description": "Use the `media_player.join` action instead.\n\nPlease replace this action and adjust your automations and scripts.",
-      "title": "Detected use of deprecated action bluesound.join"
+  "exceptions": {
+    "cannot_join_self": {
+      "message": "Cannot join player to itself"
     },
-    "deprecated_service_unjoin": {
-      "description": "Use the `media_player.unjoin` action instead.\n\nPlease replace this action and adjust your automations and scripts.",
-      "title": "Detected use of deprecated action bluesound.unjoin"
-    }
-  },
-  "services": {
-    "join": {
-      "description": "Groups players together under a single master speaker.",
-      "fields": {
-        "entity_id": {
-          "description": "Name of entity that will group to master speaker. Platform dependent.",
-          "name": "Entity"
-        },
-        "master": {
-          "description": "Entity ID of the player that should become the master of the group.",
-          "name": "Master"
-        }
-      },
-      "name": "Join"
+    "leader_not_loaded": {
+      "message": "The group leader {leader_id} is not set up in Home Assistant"
     },
-    "unjoin": {
-      "description": "Separates a player from a group.",
-      "fields": {
-        "entity_id": {
-          "description": "Name of entity that will be separated from their group. Platform dependent.",
-          "name": "Entity"
-        }
-      },
-      "name": "Unjoin"
+    "player_unreachable": {
+      "message": "Could not reach the Bluesound player: {error}"
+    },
+    "setup_cannot_connect": {
+      "message": "Error connecting to {host}:{port}"
+    },
+    "source_not_found": {
+      "message": "Source {source} not found"
+    },
+    "unexpected_response": {
+      "message": "The Bluesound player returned an unexpected response: {error}"
     }
   }
 }

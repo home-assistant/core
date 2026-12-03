@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 import dataclasses
 import functools
+import math
 
 from homeassistant.components import recorder, sensor
 from homeassistant.const import (
@@ -17,7 +18,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback, valid_entity_id
 
 from . import data
-from .const import DOMAIN
+from .const import BATTERY_DIRECTIONS, DOMAIN
 
 ENERGY_USAGE_DEVICE_CLASSES = (sensor.SensorDeviceClass.ENERGY,)
 ENERGY_USAGE_UNITS: dict[str, tuple[UnitOfEnergy, ...]] = {
@@ -37,6 +38,7 @@ ENERGY_PRICE_UNITS = tuple(
     f"/{unit}" for units in ENERGY_USAGE_UNITS.values() for unit in units
 )
 ENERGY_UNIT_ERROR = "entity_unexpected_unit_energy"
+FIXED_COST_UNIT_ERROR = "entity_unexpected_unit_fixed_cost"
 ENERGY_PRICE_UNIT_ERROR = "entity_unexpected_unit_energy_price"
 POWER_UNIT_ERROR = "entity_unexpected_unit_power"
 GAS_USAGE_DEVICE_CLASSES = (
@@ -60,6 +62,7 @@ GAS_PRICE_UNITS = tuple(
 )
 GAS_UNIT_ERROR = "entity_unexpected_unit_gas"
 GAS_PRICE_UNIT_ERROR = "entity_unexpected_unit_gas_price"
+GAS_PRICE_UNIT_MISMATCH_ERROR = "entity_gas_price_unit_mismatch"
 WATER_USAGE_DEVICE_CLASSES = (sensor.SensorDeviceClass.WATER,)
 WATER_USAGE_UNITS: dict[str, tuple[UnitOfVolume, ...]] = {
     sensor.SensorDeviceClass.WATER: (
@@ -113,6 +116,8 @@ def _get_placeholders(hass: HomeAssistant, issue_type: str) -> dict[str, str] | 
         return {
             "price_units": ", ".join(f"{currency}{unit}" for unit in WATER_PRICE_UNITS),
         }
+    if issue_type == FIXED_COST_UNIT_ERROR:
+        return {"currency": currency}
     if issue_type == VOLUME_FLOW_RATE_UNIT_ERROR:
         return {
             "flow_rate_units": ", ".join(
@@ -166,6 +171,10 @@ class EnergyPreferencesValidation:
     device_consumption_water: list[ValidationIssues] = dataclasses.field(
         default_factory=list
     )
+    device_consumption_gas: list[ValidationIssues] = dataclasses.field(
+        default_factory=list
+    )
+    fixed_costs: list[ValidationIssues] = dataclasses.field(default_factory=list)
 
     def as_dict(self) -> dict:
         """Return dictionary version."""
@@ -181,6 +190,14 @@ class EnergyPreferencesValidation:
             "device_consumption_water": [
                 [dataclasses.asdict(issue) for issue in issues.issues.values()]
                 for issues in self.device_consumption_water
+            ],
+            "device_consumption_gas": [
+                [dataclasses.asdict(issue) for issue in issues.issues.values()]
+                for issues in self.device_consumption_gas
+            ],
+            "fixed_costs": [
+                [dataclasses.asdict(issue) for issue in issues.issues.values()]
+                for issues in self.fixed_costs
             ],
         }
 
@@ -286,7 +303,7 @@ def _async_validate_usage_stat(
 
     if (
         state_class == sensor.SensorStateClass.MEASUREMENT
-        and sensor.ATTR_LAST_RESET not in state.attributes
+        and sensor.SensorEntityStateAttribute.LAST_RESET not in state.attributes
     ):
         issues.add_issue(
             hass, "entity_state_class_measurement_no_last_reset", entity_id
@@ -319,6 +336,36 @@ def _async_validate_price_entity(
 
 
 @callback
+def _async_validate_gas_price_unit_mismatch(
+    hass: HomeAssistant,
+    usage_entity_id: str,
+    price_entity_id: str,
+    issues: ValidationIssues,
+) -> None:
+    """Validate that the gas price unit can be converted to the usage unit."""
+    if (usage_state := hass.states.get(usage_entity_id)) is None or (
+        price_state := hass.states.get(price_entity_id)
+    ) is None:
+        return
+
+    usage_unit = usage_state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+    price_unit = (
+        price_state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) or ""
+    )
+    price_usage_unit = price_unit.partition("/")[2]
+    energy_units = GAS_USAGE_UNITS[sensor.SensorDeviceClass.ENERGY]
+    volume_units = GAS_USAGE_UNITS[sensor.SensorDeviceClass.GAS]
+    # Unknown price units are reported by _async_validate_price_entity, and the
+    # cost sensor still uses them as a price per meter unit
+    if (usage_unit in energy_units and price_usage_unit in volume_units) or (
+        usage_unit in volume_units and price_usage_unit in energy_units
+    ):
+        issues.add_issue(
+            hass, GAS_PRICE_UNIT_MISMATCH_ERROR, price_entity_id, price_unit
+        )
+
+
+@callback
 def _async_validate_power_stat(
     hass: HomeAssistant,
     metadata: dict[str, tuple[int, recorder.models.StatisticMetaData]],
@@ -327,6 +374,7 @@ def _async_validate_power_stat(
     allowed_units: Mapping[str, Sequence[str]],
     unit_error: str,
     issues: ValidationIssues,
+    check_negative: bool = False,
 ) -> None:
     """Validate a power statistic."""
     entity_id = _async_validate_stat_common(
@@ -337,7 +385,7 @@ def _async_validate_power_stat(
         allowed_units,
         unit_error,
         issues,
-        check_negative=False,
+        check_negative=check_negative,
     )
 
     if entity_id is None:
@@ -390,9 +438,49 @@ def _async_validate_cost_stat(
 
     if (
         state_class == sensor.SensorStateClass.MEASUREMENT
-        and sensor.ATTR_LAST_RESET not in state.attributes
+        and sensor.SensorEntityStateAttribute.LAST_RESET not in state.attributes
     ):
         issues.add_issue(hass, "entity_state_class_measurement_no_last_reset", stat_id)
+
+
+@callback
+def _async_validate_fixed_cost_entity(
+    hass: HomeAssistant, entity_id: str, period: str, issues: ValidationIssues
+) -> None:
+    """Validate the entity holding the amount of a fixed cost."""
+    if (state := hass.states.get(entity_id)) is None:
+        issues.add_issue(hass, "entity_not_defined", entity_id)
+        return
+
+    try:
+        amount = float(state.state)
+    except ValueError:
+        amount = math.nan
+    if not math.isfinite(amount):
+        issues.add_issue(hass, "entity_state_non_numeric", entity_id, state.state)
+        return
+
+    currency = hass.config.currency
+    unit = state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+    # The amount is added as is, so the unit must be the currency itself
+    if unit not in (currency, f"{currency}/{period}"):
+        issues.add_issue(hass, FIXED_COST_UNIT_ERROR, entity_id, unit)
+
+
+@callback
+def _async_validate_fixed_cost(
+    hass: HomeAssistant, fixed_cost: data.FixedCostType, issues: ValidationIssues
+) -> None:
+    """Validate the amount entity and the sensor of a fixed cost."""
+    if (entity_id := fixed_cost["entity_amount"]) is not None:
+        _async_validate_fixed_cost_entity(hass, entity_id, fixed_cost["period"], issues)
+
+    if (
+        sensor_entity_id := hass.data[DOMAIN]["fixed_cost_sensors"].get(
+            fixed_cost["id"]
+        )
+    ) is not None and not recorder.is_entity_recorded(hass, sensor_entity_id):
+        issues.add_issue(hass, "recorder_untracked", sensor_entity_id)
 
 
 @callback
@@ -592,6 +680,15 @@ def _validate_gas_source(
                 GAS_PRICE_UNIT_ERROR,
             )
         )
+        validate_calls.append(
+            functools.partial(
+                _async_validate_gas_price_unit_mismatch,
+                hass,
+                source["stat_energy_from"],
+                entity_energy_price,
+                source_result,
+            )
+        )
 
     if (
         source.get("entity_energy_price") is not None
@@ -697,6 +794,80 @@ def _validate_water_source(
         )
 
 
+def _validate_battery_source(
+    hass: HomeAssistant,
+    source: data.BatterySourceType,
+    sources: list[data.SourceType],
+    statistics_metadata: dict[str, tuple[int, recorder.models.StatisticMetaData]],
+    wanted_statistics_metadata: set[str],
+    source_result: ValidationIssues,
+    validate_calls: list[functools.partial[None]],
+) -> None:
+    """Validate battery energy source."""
+    energy_stats = [
+        source.get("stat_energy_from"),
+        source.get("stat_energy_to"),
+        *(source.get(energy_key) for energy_key, _ in BATTERY_DIRECTIONS),
+    ]
+    for stat in energy_stats:
+        if stat is None:
+            continue
+        wanted_statistics_metadata.add(stat)
+        validate_calls.append(
+            functools.partial(
+                _async_validate_usage_stat,
+                hass,
+                statistics_metadata,
+                stat,
+                ENERGY_USAGE_DEVICE_CLASSES,
+                ENERGY_USAGE_UNITS,
+                ENERGY_UNIT_ERROR,
+                source_result,
+            )
+        )
+
+    if power_config := source.get("power_config"):
+        for _, power_key in BATTERY_DIRECTIONS:
+            if (stat_rate := power_config.get(power_key)) is None:
+                continue
+            wanted_statistics_metadata.add(stat_rate)
+            validate_calls.append(
+                functools.partial(
+                    _async_validate_power_stat,
+                    hass,
+                    statistics_metadata,
+                    stat_rate,
+                    POWER_USAGE_DEVICE_CLASSES,
+                    POWER_USAGE_UNITS,
+                    POWER_UNIT_ERROR,
+                    source_result,
+                    check_negative=True,
+                )
+            )
+
+    grids = [grid for grid in sources if grid["type"] == "grid"]
+    # The dashboard has nowhere to draw a flow from or to a missing source
+    for stat, has_source, issue_type in (
+        (
+            source.get("stat_energy_from_grid"),
+            any(grid["stat_energy_from"] is not None for grid in grids),
+            "battery_from_grid_without_grid_import",
+        ),
+        (
+            source.get("stat_energy_to_grid"),
+            any(grid["stat_energy_to"] is not None for grid in grids),
+            "battery_to_grid_without_grid_export",
+        ),
+        (
+            source.get("stat_energy_from_solar"),
+            any(solar["type"] == "solar" for solar in sources),
+            "battery_from_solar_without_solar",
+        ),
+    ):
+        if stat is not None and not has_source:
+            source_result.add_issue(hass, issue_type, stat)
+
+
 async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
     """Validate the energy configuration."""
     manager: data.EnergyManager = await data.async_get_manager(hass)
@@ -759,20 +930,7 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
                 )
             )
 
-        elif source["type"] == "battery":
-            wanted_statistics_metadata.add(source["stat_energy_from"])
-            validate_calls.append(
-                functools.partial(
-                    _async_validate_usage_stat,
-                    hass,
-                    statistics_metadata,
-                    source["stat_energy_from"],
-                    ENERGY_USAGE_DEVICE_CLASSES,
-                    ENERGY_USAGE_UNITS,
-                    ENERGY_UNIT_ERROR,
-                    source_result,
-                )
-            )
+        elif source["type"] == "home":
             wanted_statistics_metadata.add(source["stat_energy_to"])
             validate_calls.append(
                 functools.partial(
@@ -785,6 +943,31 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
                     ENERGY_UNIT_ERROR,
                     source_result,
                 )
+            )
+            if stat_rate := source.get("stat_rate"):
+                wanted_statistics_metadata.add(stat_rate)
+                validate_calls.append(
+                    functools.partial(
+                        _async_validate_power_stat,
+                        hass,
+                        statistics_metadata,
+                        stat_rate,
+                        POWER_USAGE_DEVICE_CLASSES,
+                        POWER_USAGE_UNITS,
+                        POWER_UNIT_ERROR,
+                        source_result,
+                    )
+                )
+
+        elif source["type"] == "battery":
+            _validate_battery_source(
+                hass,
+                source,
+                manager.data["energy_sources"],
+                statistics_metadata,
+                wanted_statistics_metadata,
+                source_result,
+                validate_calls,
             )
 
     for device in manager.data["device_consumption"]:
@@ -818,6 +1001,32 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
                 WATER_USAGE_UNITS,
                 WATER_UNIT_ERROR,
                 device_result,
+            )
+        )
+
+    for device in manager.data.get("device_consumption_gas", []):
+        device_result = ValidationIssues()
+        result.device_consumption_gas.append(device_result)
+        wanted_statistics_metadata.add(device["stat_consumption"])
+        validate_calls.append(
+            functools.partial(
+                _async_validate_usage_stat,
+                hass,
+                statistics_metadata,
+                device["stat_consumption"],
+                GAS_USAGE_DEVICE_CLASSES,
+                GAS_USAGE_UNITS,
+                GAS_UNIT_ERROR,
+                device_result,
+            )
+        )
+
+    for fixed_cost in manager.data.get("fixed_costs", []):
+        fixed_cost_result = ValidationIssues()
+        result.fixed_costs.append(fixed_cost_result)
+        validate_calls.append(
+            functools.partial(
+                _async_validate_fixed_cost, hass, fixed_cost, fixed_cost_result
             )
         )
 

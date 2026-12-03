@@ -6,21 +6,21 @@ from unittest.mock import AsyncMock, patch
 
 from pynina import Warning
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    load_json_array_fixture,
+    load_json_object_fixture,
+)
 
 from homeassistant.components.nina.const import DOMAIN
 from homeassistant.core import HomeAssistant
 
 from .const import (
     DUMMY_CONFIG_ENTRY,
-    DUMMY_CONFIG_ENTRY_AREA_FILTERS,
-    DUMMY_CONFIG_ENTRY_DEFAULT_FILTERS,
+    DUMMY_CONFIG_ENTRY_AREA_FILTERS_OPTIONS,
+    DUMMY_CONFIG_ENTRY_DEFAULT_FILTERS_OPTIONS,
     DUMMY_CONFIG_ENTRY_MULTIPLE_REGIONS,
-)
-
-from tests.common import (
-    MockConfigEntry,
-    load_json_array_fixture,
-    load_json_object_fixture,
+    DUMMY_CONFIG_ENTRY_OPTIONS,
 )
 
 
@@ -28,7 +28,7 @@ from tests.common import (
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.nina.async_setup_entry", return_value=True
+        "homeassistant.components.nina.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -40,8 +40,9 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
         domain=DOMAIN,
         title="NINA",
         data=deepcopy(DUMMY_CONFIG_ENTRY),
-        version=1,
-        minor_version=3,
+        options=deepcopy(DUMMY_CONFIG_ENTRY_OPTIONS),
+        version=2,
+        minor_version=1,
     )
 
     config_entry.add_to_hass(hass)
@@ -55,9 +56,10 @@ def mock_config_entry_default_filter(hass: HomeAssistant) -> MockConfigEntry:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         title="NINA",
-        data=deepcopy(DUMMY_CONFIG_ENTRY_DEFAULT_FILTERS),
-        version=1,
-        minor_version=3,
+        data=deepcopy(DUMMY_CONFIG_ENTRY),
+        options=deepcopy(DUMMY_CONFIG_ENTRY_DEFAULT_FILTERS_OPTIONS),
+        version=2,
+        minor_version=1,
     )
 
     config_entry.add_to_hass(hass)
@@ -71,9 +73,10 @@ def mock_config_entry_area_filter(hass: HomeAssistant) -> MockConfigEntry:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         title="NINA",
-        data=deepcopy(DUMMY_CONFIG_ENTRY_AREA_FILTERS),
-        version=1,
-        minor_version=3,
+        data=deepcopy(DUMMY_CONFIG_ENTRY),
+        options=deepcopy(DUMMY_CONFIG_ENTRY_AREA_FILTERS_OPTIONS),
+        version=2,
+        minor_version=1,
     )
 
     config_entry.add_to_hass(hass)
@@ -83,13 +86,14 @@ def mock_config_entry_area_filter(hass: HomeAssistant) -> MockConfigEntry:
 
 @pytest.fixture
 def mock_config_entry_multiple_regions(hass: HomeAssistant) -> MockConfigEntry:
-    """Provide a common mock config entry with an area filter."""
+    """Provide a common mock config entry with multiple regions."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         title="NINA",
         data=deepcopy(DUMMY_CONFIG_ENTRY_MULTIPLE_REGIONS),
-        version=1,
-        minor_version=3,
+        options=deepcopy(DUMMY_CONFIG_ENTRY_DEFAULT_FILTERS_OPTIONS),
+        version=2,
+        minor_version=1,
     )
 
     config_entry.add_to_hass(hass)

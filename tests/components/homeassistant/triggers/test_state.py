@@ -1,10 +1,17 @@
 """The test for state automation."""
 
 from datetime import timedelta
+from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
+from pytest_homeassistant.common import (
+    assert_setup_component,
+    async_fire_time_changed,
+    mock_component,
+)
 
 from homeassistant.components import automation
 from homeassistant.components.homeassistant.triggers import state as state_trigger
@@ -16,10 +23,9 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import assert_setup_component, async_fire_time_changed, mock_component
 
 
 @pytest.fixture(autouse=True)
@@ -800,6 +806,60 @@ async def test_if_fires_on_entity_change_with_for(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done()
     assert len(service_calls) == 1
+
+
+async def test_if_fires_on_entity_change_with_for_list_of_states(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_calls: list[ServiceCall],
+) -> None:
+    """Test for firing on entity change with for and a list of states.
+
+    The entity must stay in one of the listed states for the whole duration;
+    changing between listed states restarts the duration. This is intentional:
+    it makes the state trigger behave the same as the state condition, which
+    can only check how long the entity has been in its current state.
+    """
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "trigger": {
+                    "platform": "state",
+                    "entity_id": "test.entity",
+                    "to": ["world", "universe"],
+                    "for": {"seconds": 5},
+                },
+                "action": {
+                    "service": "test.automation",
+                    "data_template": {"to_state": "{{ trigger.to_state.state }}"},
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    hass.states.async_set("test.entity", "world")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=4))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(service_calls) == 0
+
+    # Changing to another listed state restarts the duration
+    hass.states.async_set("test.entity", "universe")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=4))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(service_calls) == 0
+
+    freezer.tick(timedelta(seconds=1, microseconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(service_calls) == 1
+    assert service_calls[0].data["to_state"] == "universe"
 
 
 async def test_if_fires_on_entity_change_with_for_without_to(
@@ -1769,3 +1829,49 @@ async def test_variables_priority(
     await hass.async_block_till_done()
     assert len(service_calls) == 2
     assert service_calls[1].data["some"] == "test.entity_2 - 0:00:10"
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "state", "to": "on"},
+            [([0, "entity_id"], "required key not provided at '[0].entity_id'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "state", "options": {"to": "on"}},
+            [
+                (
+                    [0, "options", "entity_id"],
+                    "required key not provided at '[0].options.entity_id'",
+                )
+            ],
+            id="options_missing_field",
+        ),
+        pytest.param(
+            {
+                "platform": "state",
+                "options": {"entity_id": "test.entity", "to": "on", "not_to": "off"},
+            },
+            [
+                (
+                    [0, "options", "to"],
+                    "two or more values in the same group of exclusion "
+                    "<StateTriggerArgument.TO: 'to'> at '[0].options.<to>'",
+                )
+            ],
+            id="options_exclusive",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
