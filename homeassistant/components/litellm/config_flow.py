@@ -120,7 +120,12 @@ async def _get_models(
         return models
 
     deployments = info.get("data") if isinstance(info, dict) else None
-    if not isinstance(deployments, list):
+    if not isinstance(deployments, list) or not all(
+        isinstance(deployment, dict)
+        and isinstance(deployment.get("model_name"), str)
+        and isinstance(deployment.get("model_info"), dict)
+        for deployment in deployments
+    ):
         # A backend that is not a LiteLLM proxy may answer `/model/info` with
         # something else, such as its own web page. Without modes to filter by,
         # every model stays selectable.

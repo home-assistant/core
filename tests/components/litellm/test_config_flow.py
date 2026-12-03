@@ -618,7 +618,15 @@ async def test_subentry_model_options_without_modes(
 @pytest.mark.usefixtures("mock_openai_client")
 @pytest.mark.parametrize("proxy_models", [("gpt-4o", "whisper-1")])
 @pytest.mark.parametrize(
-    "model_info", ["<!doctype html><html></html>", {}, [], {"data": "not-a-list"}]
+    "model_info",
+    [
+        "<!doctype html><html></html>",
+        {},
+        [],
+        {"data": "not-a-list"},
+        {"data": [{"id": "gpt-4o"}]},
+        {"data": [{"model_name": "gpt-4o", "model_info": "not-a-dict"}]},
+    ],
 )
 async def test_subentry_model_options_with_unreadable_model_info(
     hass: HomeAssistant,
