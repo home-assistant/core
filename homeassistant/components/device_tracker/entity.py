@@ -1,5 +1,7 @@
 """Provide functionality to keep track of devices."""
 
+from collections.abc import Collection
+from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING, Any, final, override
 
@@ -30,13 +32,10 @@ from homeassistant.helpers.entity import CalculatedState, Entity, EntityDescript
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.frame import ReportBehavior, report_usage
 from homeassistant.loader import async_suggest_report_issue
+from homeassistant.util.signal_type import SignalType
 
 from .const import (
-    ATTR_HOST_NAME,
-    ATTR_IP,
-    ATTR_MAC,
     CONF_ASSOCIATED_ZONE,
-    CONNECTED_DEVICE_REGISTERED,
     DOMAIN,
     DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
@@ -47,6 +46,20 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectedDeviceData:
+    """Data of a connected device registered by a device tracker entity."""
+
+    ip: str | None
+    mac: str | None
+    host_name: str | None
+
+
+CONNECTED_DEVICE_REGISTERED = SignalType[ConnectedDeviceData](
+    "device_tracker_connected_device_registered"
+)
 
 
 @callback
@@ -62,11 +75,7 @@ def _async_connected_device_registered(
     async_dispatcher_send(
         hass,
         CONNECTED_DEVICE_REGISTERED,
-        {
-            ATTR_IP: ip_address,
-            ATTR_MAC: mac,
-            ATTR_HOST_NAME: hostname,
-        },
+        ConnectedDeviceData(ip=ip_address, mac=mac, host_name=hostname),
     )
 
 
@@ -169,6 +178,9 @@ class TrackerEntity(
     # If we reported setting deprecated _attr_location_name
     __deprecated_attr_location_name_reported = False
     __in_zones: list[str] | None = None
+    # Zones the device was last found in, used by improved zone presence
+    # detection to resolve ambiguous locations; survives unavailability
+    __previous_in_zones: Collection[str] = ()
 
     @override
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -211,7 +223,8 @@ class TrackerEntity(
 
         The list may be in any order; the base class sorts it by zone radius
         and discards zones which do not exist. Takes precedence over latitude
-        and longitude when set (including when set to an empty list).
+        and longitude when set (including when set to an empty list), with
+        both the default and the improved zone presence detection.
         """
         return self._attr_in_zones
 
@@ -277,6 +290,21 @@ class TrackerEntity(
         self._async_update_zones()
         return super()._async_calculate_state()
 
+    @final
+    @callback
+    def async_internal_zone_presence_detection_changed(self) -> None:
+        """Recalculate active zones from the current location alone."""
+        self.__previous_in_zones = ()
+        calculated = self._async_calculate_state()
+        # Avoid rewriting the state if it didn't change to avoid person
+        # entities recalculating their source tracker
+        if (
+            (current := self.hass.states.get(self.entity_id)) is None
+            or current.state != calculated.state
+            or current.attributes != calculated.attributes
+        ):
+            self.async_write_ha_state()
+
     @callback
     def _async_update_zones(self) -> None:
         """Calculate active zones."""
@@ -297,13 +325,20 @@ class TrackerEntity(
                 ),
                 None,
             )
-            self.__in_zones = [z.entity_id for z in zone_states]
+            self.__in_zones = self.__previous_in_zones = [
+                z.entity_id for z in zone_states
+            ]
         elif (
             self.available and self.latitude is not None and self.longitude is not None
         ):
             self.__active_zone, self.__in_zones = zone.async_in_zones(
-                self.hass, self.latitude, self.longitude, self.location_accuracy
+                self.hass,
+                self.latitude,
+                self.longitude,
+                self.location_accuracy,
+                self.__previous_in_zones,
             )
+            self.__previous_in_zones = self.__in_zones
         else:
             self.__active_zone = None
             self.__in_zones = None

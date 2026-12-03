@@ -195,6 +195,7 @@ async def test_switch_action_error(
     ("charging_state", "expected_state"),
     [
         (ChargingState.CHARGING, STATE_ON),
+        (ChargingState.CHARGING_ERROR, STATE_OFF),
         (ChargingState.UNKNOWN, STATE_UNKNOWN),
     ],
 )
