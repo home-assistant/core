@@ -161,13 +161,6 @@ class PropertyZWaveJSEntityDescription(BinarySensorEntityDescription):
 
 
 @dataclass(frozen=True, kw_only=True)
-class NewNotificationZWaveJSEntityDescription(BinarySensorEntityDescription):
-    """Represent a Z-Wave JS binary sensor entity description."""
-
-    state_key: str
-
-
-@dataclass(frozen=True, kw_only=True)
 class OpeningStateZWaveJSEntityDescription(BinarySensorEntityDescription):
     """Describe an Access Control binary sensor from Opening state."""
 
