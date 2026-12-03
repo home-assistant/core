@@ -9,15 +9,12 @@ from .coordinator import PeblarConfigEntry
 
 TO_REDACT = {
     "BopHomeWizardAddress",
-    "BopSourceParameters",
-    "CustomCustomerId",
     "CustomerId",
     "CustomerUpdatePackagePubKey",
     "EthMacAddr",
     "Hostname",
     "MainboardSn",
     "ProductSn",
-    "SeccOcppUri",
     "SolarChargingSourceParameters",
     "UserDefinedHouseholdPowerLimitSourceParameters",
     "WlanApMacAddr",
