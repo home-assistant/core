@@ -51,7 +51,6 @@ from homeassistant.components.valve import (
 )
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_UNKNOWN,
     TargetKey,
@@ -506,7 +505,7 @@ async def test_controlling_valve_by_state(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -661,7 +660,7 @@ async def test_controlling_valve_by_state_optimistic(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -712,7 +711,7 @@ async def test_controlling_valve_by_position(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -917,7 +916,7 @@ async def test_controlling_valve_with_alt_range_by_position(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -981,7 +980,7 @@ async def test_controlling_valve_by_position_optimistic(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 

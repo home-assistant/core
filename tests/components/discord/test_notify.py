@@ -9,9 +9,9 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.discord.notify import DiscordNotificationService
 from homeassistant.components.notify import (
-    ATTR_TARGET,
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
@@ -56,7 +56,7 @@ async def test_send_message_communication_error(
         pytest.raises(HomeAssistantError) as exc_info,
     ):
         await discord_notification_service.async_send_message(
-            MESSAGE, **{ATTR_TARGET: [TARGET]}
+            MESSAGE, **{NotifyServiceArgument.TARGET: [TARGET]}
         )
     assert exc_info.value.translation_key == "communication_error"
     client.close.assert_awaited_once()

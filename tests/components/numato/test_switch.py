@@ -5,13 +5,7 @@ import pytest
 from homeassistant.components import switch
 from homeassistant.components.numato import DOMAIN
 from homeassistant.components.switch import SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import discovery
@@ -82,28 +76,28 @@ async def test_regular_hass_operations(hass: HomeAssistant, numato_fixture) -> N
     ("service", "entity_id", "port", "translation_key"),
     [
         pytest.param(
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "switch.numato_switch_mock_port5",
             5,
             "turn_on_failed",
             id="turn_on_port5",
         ),
         pytest.param(
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "switch.numato_switch_mock_port6",
             6,
             "turn_on_failed",
             id="turn_on_port6",
         ),
         pytest.param(
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "switch.numato_switch_mock_port5",
             5,
             "turn_off_failed",
             id="turn_off_port5",
         ),
         pytest.param(
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "switch.numato_switch_mock_port6",
             6,
             "turn_off_failed",
@@ -133,7 +127,7 @@ async def test_failing_hass_operations(
         await hass.services.async_call(
             switch.DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
     assert exc_info.value.translation_key == translation_key

@@ -268,20 +268,20 @@ async def test_light_on_off(hass: HomeAssistant, mock_govee_api: AsyncMock) -> N
     ("attribute", "value", "mock_call", "mock_call_args", "mock_call_kwargs"),
     [
         (
-            ATTR_RGB_COLOR,
+            LightServiceArgument.RGB_COLOR,
             [100, 255, 50],
             "set_color",
             [],
             {"temperature": None, "rgb": (100, 255, 50)},
         ),
         (
-            ATTR_COLOR_TEMP_KELVIN,
+            LightServiceArgument.COLOR_TEMP_KELVIN,
             4400,
             "set_color",
             [],
             {"temperature": 4400, "rgb": None},
         ),
-        (ATTR_EFFECT, "sunrise", "set_scene", ["sunrise"], {}),
+        (LightServiceArgument.EFFECT, "sunrise", "set_scene", ["sunrise"], {}),
     ],
 )
 async def test_turn_on_call_order(

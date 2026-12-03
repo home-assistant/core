@@ -53,6 +53,7 @@ from homeassistant.components.emulated_hue.hue_api import (
     HueUsernameView,
     _remote_is_allowed,
 )
+from homeassistant.components.humidifier import HumidifierService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
@@ -61,6 +62,7 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.typing import ConfigType
@@ -908,8 +910,8 @@ async def test_put_light_state_humidifier_set_humidity(
     # Turn the humidifier off first
     await hass_hue.services.async_call(
         humidifier.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "humidifier.humidifier"},
+        HumidifierService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "humidifier.humidifier"},
         blocking=True,
     )
 
