@@ -95,8 +95,8 @@ async def test_command_quota_exceeded(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.theater_2nd_floor_hallway"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.theater_2nd_floor_hallway"},
             blocking=True,
         )
 
@@ -120,8 +120,8 @@ async def test_command_forbidden(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.theater_2nd_floor_hallway"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.theater_2nd_floor_hallway"},
             blocking=True,
         )
 

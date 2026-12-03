@@ -5,7 +5,7 @@ from collections.abc import Callable, Coroutine
 from datetime import timedelta
 import logging
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
 import pytest
@@ -36,6 +36,7 @@ from homeassistant.components.automation.const import (
     AutomationService,
     AutomationServiceArgument,
 )
+from homeassistant.components.automation.entity import BaseAutomationEntity
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -68,6 +69,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
     trigger as trigger_helper,
 )
+from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.script import (
     SCRIPT_MODE_CHOICES,
@@ -745,6 +747,109 @@ async def test_reload_config_service(
     await hass.async_block_till_done()
     assert len(calls) == 2
     assert calls[1].data.get("event") == "test_event2"
+
+
+@pytest.mark.parametrize(
+    "reload_data",
+    [pytest.param({}, id="all"), pytest.param({"id": "reload_self"}, id="single")],
+)
+async def test_reload_from_changed_automation(
+    hass: HomeAssistant,
+    calls: list[ServiceCall],
+    reload_data: dict[str, str],
+) -> None:
+    """A running automation can reload its own changed configuration."""
+    config = {
+        automation.DOMAIN: [
+            {
+                "id": "reload_self",
+                "alias": "reload_self",
+                "triggers": [{"trigger": "event", "event_type": "reload_self"}],
+                "actions": [{"action": "automation.reload", "data": reload_data}],
+            },
+            {
+                "id": "bystander",
+                "alias": "bystander",
+                "triggers": [{"trigger": "event", "event_type": "bystander"}],
+                "actions": [{"action": "test.automation"}],
+            },
+        ]
+    }
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+    reloaded = async_capture_events(hass, EVENT_AUTOMATION_RELOADED)
+    new_config = {
+        automation.DOMAIN: [
+            {
+                **config[automation.DOMAIN][0],
+                "alias": "reloaded_self",
+                "actions": [{"action": "test.automation"}],
+            },
+            config[automation.DOMAIN][1],
+        ]
+    }
+    with patch("homeassistant.config.load_yaml_config_file", return_value=new_config):
+        hass.bus.async_fire("reload_self")
+        await hass.async_block_till_done()
+
+    assert len(reloaded) == 1
+    assert hass.states.get("automation.reload_self").state == STATE_ON
+    assert hass.states.get("automation.reload_self").name == "reloaded_self"
+    assert hass.states.get("automation.bystander").state == STATE_ON
+    hass.bus.async_fire("reload_self")
+    hass.bus.async_fire("bystander")
+    await hass.async_block_till_done()
+    assert len(calls) == 2
+
+
+async def test_reload_cancellation_preserves_serialization(hass: HomeAssistant) -> None:
+    """Cancelling a caller must not interrupt a reload or allow overlapping reloads."""
+    config = {automation.DOMAIN: []}
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+    reloaded = async_capture_events(hass, EVENT_AUTOMATION_RELOADED)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def async_process_config(
+        hass: HomeAssistant,
+        config: ConfigType,
+        component: EntityComponent[BaseAutomationEntity],
+    ) -> None:
+        started.set()
+        await finish.wait()
+
+    with (
+        patch("homeassistant.config.load_yaml_config_file", return_value=config),
+        patch(
+            "homeassistant.components.automation.services.async_process_config",
+            side_effect=async_process_config,
+        ) as process_config,
+    ):
+        first_reload = hass.async_create_task(
+            hass.services.async_call(
+                automation.DOMAIN, AutomationService.RELOAD, blocking=True
+            )
+        )
+        await started.wait()
+        first_reload.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first_reload
+
+        second_reload = hass.async_create_task(
+            hass.services.async_call(
+                automation.DOMAIN, AutomationService.RELOAD, blocking=True
+            ),
+            eager_start=True,
+        )
+        assert process_config.await_count == 1
+        assert not second_reload.done()
+        assert not reloaded
+
+        finish.set()
+        await second_reload
+        await hass.async_block_till_done()
+
+    assert process_config.await_count == 2
+    assert len(reloaded) == 2
 
 
 async def test_reload_config_when_invalid_config(
@@ -2163,6 +2268,184 @@ async def test_automation_trigger_validation_home_assistant_error(
         " and has been disabled: trigger validator went boom"
     ) in caplog.text
     assert hass.states.get("automation.bad_automation").state == STATE_UNAVAILABLE
+
+
+@pytest.fixture
+def broken_items(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> dict[str, dict[str, str]]:
+    """Mock an integration with validators raising an exception they must not raise.
+
+    Return a trigger, condition or action for each validator.
+    """
+    validate = AsyncMock(side_effect=KeyError("subtype"))
+    item_class = Mock(async_validate_complete_config=validate)
+    mock_integration(hass, MockModule("test"))
+    hass.config.components.add("test")
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=[
+                "async_attach_trigger",
+                "async_get_triggers",
+                "async_validate_trigger_config",
+            ],
+            async_attach_trigger=AsyncMock(),
+            async_get_triggers=AsyncMock(return_value={"new_style": item_class}),
+            async_validate_trigger_config=validate,
+        ),
+    )
+    mock_platform(
+        hass,
+        "test.condition",
+        Mock(async_get_conditions=AsyncMock(return_value={"_": item_class})),
+    )
+    for platform, validator in (
+        ("device_trigger", "async_validate_trigger_config"),
+        ("device_condition", "async_validate_condition_config"),
+        ("device_action", "async_validate_action_config"),
+    ):
+        mock_platform(
+            hass, f"test.{platform}", Mock(spec=[validator], **{validator: validate})
+        )
+
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "device")}
+    )
+    device_item = {"domain": "test", "device_id": device.id}
+    return {
+        "device_trigger": {"trigger": "device", **device_item},
+        "device_condition": {"condition": "device", **device_item},
+        "device_action": device_item,
+        "legacy_trigger": {"trigger": "test"},
+        "trigger": {"trigger": "test.new_style"},
+        "condition": {"condition": "test"},
+    }
+
+
+_GOOD_AUTOMATION = {
+    "alias": "good_automation",
+    "triggers": [{"trigger": "event", "event_type": "test_event"}],
+    "actions": [{"action": "test.automation"}],
+}
+
+
+def _unexpected_error(key: str, item: dict[str, str]) -> str:
+    """Return the error of an item whose validator raised an unexpected exception."""
+    return (
+        "Unexpected error during validation: KeyError('subtype')"
+        f" at '{key}[0]'. Got {item}"
+    )
+
+
+async def _assert_only_bad_automation_is_disabled(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    key: str,
+    error: str,
+) -> None:
+    """Assert the bad automation is disabled with the error, and the good one works."""
+    assert (
+        f"Automation with alias 'bad_automation' failed to setup {key} and has been"
+        f" disabled: {error}"
+    ) in _error_messages(caplog)
+    assert hass.states.get("automation.bad_automation").state == STATE_UNAVAILABLE
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, f"automation.bad_automation_validation_failed_{key}"
+    )
+    assert issue.translation_placeholders["error"] == error
+
+    assert hass.states.get("automation.good_automation").state == STATE_ON
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " fails the setup of the automation integration"
+    ),
+)
+@pytest.mark.parametrize(
+    ("key", "item_name"),
+    [
+        pytest.param("triggers", "device_trigger", id="device_trigger"),
+        pytest.param("conditions", "device_condition", id="device_condition"),
+        pytest.param("actions", "device_action", id="device_action"),
+        pytest.param("triggers", "legacy_trigger", id="legacy_trigger"),
+        pytest.param("triggers", "trigger", id="trigger"),
+        pytest.param("conditions", "condition", id="condition"),
+        pytest.param("actions", "condition", id="condition_action"),
+    ],
+)
+async def test_automation_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    broken_items: dict[str, dict[str, str]],
+    key: str,
+    item_name: str,
+) -> None:
+    """Test a validator raising an unexpected exception only fails its automation."""
+    item = broken_items[item_name]
+    error = _unexpected_error(key, item)
+
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: [
+                {**_GOOD_AUTOMATION, "alias": "bad_automation", key: [item]},
+                _GOOD_AUTOMATION,
+            ]
+        },
+    )
+
+    await _assert_only_bad_automation_is_disabled(hass, caplog, calls, key, error)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "An unexpected exception of a trigger, condition or action validator"
+        " fails the reload of all automations"
+    ),
+)
+async def test_reload_automation_validator_unexpected_error(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    calls: list[ServiceCall],
+    broken_items: dict[str, dict[str, str]],
+) -> None:
+    """Test a validator raising an unexpected exception does not fail the reload."""
+    item = broken_items["device_trigger"]
+    error = _unexpected_error("triggers", item)
+    assert await async_setup_component(hass, automation.DOMAIN, {})
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={
+            automation.DOMAIN: [
+                {**_GOOD_AUTOMATION, "alias": "bad_automation", "triggers": [item]},
+                _GOOD_AUTOMATION,
+            ]
+        },
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+
+    await _assert_only_bad_automation_is_disabled(
+        hass, caplog, calls, "triggers", error
+    )
 
 
 async def test_automation_with_error_in_script(

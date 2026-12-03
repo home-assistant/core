@@ -8,6 +8,7 @@ from freezegun.api import FrozenDateTimeFactory
 from here_routing import (
     HERERoutingError,
     HERERoutingTooManyRequestsError,
+    HERERoutingUnauthorizedError,
     Place,
     Return,
     RoutingMode,
@@ -20,6 +21,7 @@ from here_transit import (
     HERETransitNoRouteFoundError,
     HERETransitNoTransitRouteFoundError,
     HERETransitTooManyRequestsError,
+    HERETransitUnauthorizedError,
 )
 import pytest
 from pytest_homeassistant.common import (
@@ -60,6 +62,7 @@ from homeassistant.components.sensor import (
     ATTR_STATE_CLASS,
     SensorStateClass,
 )
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     ATTR_ATTRIBUTION,
     ATTR_ICON,
@@ -73,6 +76,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.setup import async_setup_component
 
 from .conftest import RESPONSE, TRANSIT_RESPONSE
@@ -92,8 +96,8 @@ async def _setup_and_start(
     data: Mapping[str, object] | None = None,
     options: Mapping[str, object] | None = None,
     already_started: bool = False,
-) -> None:
-    """Set up the entry before or after Home Assistant startup."""
+) -> MockConfigEntry:
+    """Set up and return the entry before or after Home Assistant startup."""
     hass.set_state(CoreState.running if already_started else CoreState.not_running)
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -111,6 +115,7 @@ async def _setup_and_start(
         hass.set_state(CoreState.running)
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
         await hass.async_block_till_done()
+    return entry
 
 
 @pytest.mark.parametrize(
@@ -193,6 +198,20 @@ async def test_sensor(
         hass.states.get("sensor.test_destination").attributes.get(ATTR_LONGITUDE)
         == "-77.10014"
     )
+
+
+@pytest.mark.usefixtures("valid_response")
+@pytest.mark.parametrize(
+    "already_started",
+    [pytest.param(False, id="before_startup"), pytest.param(True, id="after_startup")],
+)
+async def test_first_reading(hass: HomeAssistant, already_started: bool) -> None:
+    """Test that the first route refresh publishes a sensor reading."""
+    await _setup_and_start(hass, already_started=already_started)
+
+    state = hass.states.get("sensor.test_distance")
+    assert state is not None
+    assert state.state == "13.682"
 
 
 @pytest.mark.usefixtures("valid_response")
@@ -408,6 +427,98 @@ async def test_route_not_found(
         )
 
         assert "Route calculation failed: Couldn't find a route." in caplog.text
+
+
+async def test_restored_reading_unavailable_after_failed_refresh(
+    hass: HomeAssistant,
+) -> None:
+    """Test that a failed first refresh marks the restored reading unavailable."""
+    entity_id = "sensor.test_distance"
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(entity_id, "123"),
+                {
+                    "native_value": 123,
+                    "native_unit_of_measurement": UnitOfLength.KILOMETERS,
+                },
+            )
+        ],
+    )
+
+    with patch(
+        "here_routing.HERERoutingApi.route",
+        side_effect=HERERoutingError("Couldn't find a route."),
+    ):
+        await _setup_and_start(hass)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "unavailable"
+
+
+@pytest.mark.usefixtures("valid_response")
+@pytest.mark.parametrize(
+    ("mode", "route_method", "error"),
+    [
+        pytest.param(
+            TRAVEL_MODE_CAR,
+            "here_routing.HERERoutingApi.route",
+            HERERoutingUnauthorizedError,
+            id="routing",
+        ),
+        pytest.param(
+            TRAVEL_MODE_PUBLIC,
+            "here_transit.HERETransitApi.route",
+            HERETransitUnauthorizedError,
+            id="transit",
+        ),
+    ],
+)
+async def test_expired_api_key(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mode: str,
+    route_method: str,
+    error: type[Exception],
+) -> None:
+    """Test reauthentication after the API rejects a previously valid key."""
+    entry_data = {**DEFAULT_CONFIG, CONF_MODE: mode}
+    entry = await _setup_and_start(
+        hass,
+        data=entry_data,
+        already_started=True,
+    )
+
+    with patch(route_method, side_effect=error("Invalid API key")):
+        freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL + 1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    (flow,) = entry.async_get_active_flows(hass, {SOURCE_REAUTH})
+    assert flow["step_id"] == "reauth_confirm"
+
+    # First verify that reauthentication rejects an invalid replacement key.
+    with patch(
+        "here_routing.HERERoutingApi.route",
+        side_effect=HERERoutingUnauthorizedError("Invalid API key"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {CONF_API_KEY: "invalid-key"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert entry.data == entry_data
+
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_API_KEY: "replacement-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {**entry_data, CONF_API_KEY: "replacement-key"}
 
 
 @pytest.mark.usefixtures("valid_response")

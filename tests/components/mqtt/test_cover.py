@@ -69,6 +69,7 @@ from homeassistant.const import (
     SERVICE_CLOSE_COVER_TILT,
     SERVICE_OPEN_COVER,
     SERVICE_OPEN_COVER_TILT,
+    SERVICE_RELOAD,
     SERVICE_SET_COVER_POSITION,
     SERVICE_SET_COVER_TILT_POSITION,
     SERVICE_STOP_COVER,
@@ -82,6 +83,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.json import json_dumps
+from homeassistant.helpers.typing import ConfigType
 
 DEFAULT_CONFIG = {DOMAIN: {cover.DOMAIN: {"name": "test", "state_topic": "test-topic"}}}
 
@@ -4255,6 +4257,9 @@ async def test_deprecated_tilt_values_yaml_issue_details(
 
     issue = issue_registry.async_get_issue(DOMAIN, "deprecated_tilt_values_cover.test")
     assert issue is not None
+    assert (
+        issue.config_entry_id == hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    )
     assert issue.breaks_in_ha_version == "2027.7.0"
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.translation_key == "deprecated_tilt_values"
@@ -4262,6 +4267,89 @@ async def test_deprecated_tilt_values_yaml_issue_details(
         "entity_id": "cover.test",
         "breaks_in_ha_version": "2027.7.0",
     }
+
+
+DEPRECATED_TILT_YAML_CONFIG = {
+    DOMAIN: {cover.DOMAIN: {**TILT_BASE_CONFIG, "tilt_closed_value": 0}}
+}
+DEPRECATED_TILT_ISSUE_ID = "deprecated_tilt_values_cover.test"
+
+
+async def _reload_yaml(hass: HomeAssistant, config: ConfigType) -> None:
+    with patch("homeassistant.config.load_yaml_config_file", return_value=config):
+        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, {}, blocking=True)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("hass_config", [DEPRECATED_TILT_YAML_CONFIG])
+@pytest.mark.parametrize(
+    ("reload_config", "expected_issue_ids"),
+    [
+        pytest.param(
+            DEPRECATED_TILT_YAML_CONFIG, {DEPRECATED_TILT_ISSUE_ID}, id="unchanged"
+        ),
+        pytest.param(
+            {
+                DOMAIN: {
+                    cover.DOMAIN: {
+                        **TILT_BASE_CONFIG,
+                        "tilt_start_angle": -90,
+                        "tilt_end_angle": 90,
+                    }
+                }
+            },
+            set(),
+            id="migrated",
+        ),
+        pytest.param({DOMAIN: {}}, set(), id="removed"),
+        pytest.param(
+            {
+                DOMAIN: {
+                    cover.DOMAIN: {
+                        **TILT_BASE_CONFIG,
+                        "name": "renamed",
+                        "tilt_closed_value": 0,
+                    }
+                }
+            },
+            {"deprecated_tilt_values_cover.renamed"},
+            id="renamed",
+        ),
+    ],
+)
+async def test_deprecated_tilt_values_yaml_issue_refreshed_on_reload(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+    reload_config: ConfigType,
+    expected_issue_ids: set[str],
+) -> None:
+    """Test the repair issue follows the YAML config on a reload."""
+    await mqtt_mock_entry()
+    assert issue_registry.async_get_issue(DOMAIN, DEPRECATED_TILT_ISSUE_ID) is not None
+
+    await _reload_yaml(hass, reload_config)
+
+    assert {
+        issue_id for domain, issue_id in issue_registry.issues if domain == DOMAIN
+    } == expected_issue_ids
+
+
+@pytest.mark.parametrize("hass_config", [DEPRECATED_TILT_YAML_CONFIG])
+async def test_ignored_deprecated_tilt_values_yaml_issue_kept_on_reload(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an ignored repair issue stays ignored when the cover is unchanged."""
+    await mqtt_mock_entry()
+    ir.async_ignore_issue(hass, DOMAIN, DEPRECATED_TILT_ISSUE_ID, True)
+
+    await _reload_yaml(hass, DEPRECATED_TILT_YAML_CONFIG)
+
+    issue = issue_registry.async_get_issue(DOMAIN, DEPRECATED_TILT_ISSUE_ID)
+    assert issue is not None
+    assert issue.dismissed_version is not None
 
 
 @pytest.mark.parametrize(

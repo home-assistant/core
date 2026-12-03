@@ -9,11 +9,11 @@ from smart_meter_texas.exceptions import SmartMeterTexasAuthError
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.smart_meter_texas.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -53,8 +53,8 @@ async def test_update_failure(
     with patch("smart_meter_texas.Meter.read_meter") as updater:
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: TEST_ENTITY_ID},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -77,8 +77,8 @@ async def test_update_auth_failure_starts_reauth(
     ):
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: TEST_ENTITY_ID},
             blocking=True,
         )
         await hass.async_block_till_done()
