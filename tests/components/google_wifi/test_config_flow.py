@@ -11,7 +11,11 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.google_wifi import CONF_HOST, DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
-from homeassistant.const import CONF_MONITORED_CONDITIONS, CONF_NAME
+from homeassistant.const import (
+    CONF_ENTITY_NAMESPACE,
+    CONF_MONITORED_CONDITIONS,
+    CONF_NAME,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -20,7 +24,6 @@ from .const import DEFAULT_RESPONSE
 IMPORT_DATA = {
     CONF_HOST: "192.168.86.1",
     CONF_NAME: "Test Wifi",
-    CONF_MONITORED_CONDITIONS: ["uptime"],
 }
 NEW_HOST = "192.168.86.2"
 NEW_RESOURCE_URL = f"http://{NEW_HOST}{ENDPOINT}"
@@ -58,12 +61,29 @@ async def test_import(
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_IMPORT},
-        data=IMPORT_DATA,
+        data={**IMPORT_DATA, CONF_MONITORED_CONDITIONS: ["uptime"]},
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Test Wifi"
     assert result["data"] == IMPORT_DATA
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_success")
+async def test_import_keeps_entity_namespace(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test YAML entity_namespace is stored for entity id migration."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={**IMPORT_DATA, CONF_ENTITY_NAMESPACE: "lab"},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_ENTITY_NAMESPACE] == "lab"
     assert len(mock_setup_entry.mock_calls) == 1
 
 
