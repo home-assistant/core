@@ -47,6 +47,7 @@ from homeassistant.components.cover import (
     CoverServiceArgument,
     CoverState,
 )
+from homeassistant.components.mqtt import MqttService
 from homeassistant.components.mqtt.const import CONF_STATE_TOPIC, DOMAIN
 from homeassistant.components.mqtt.cover import (
     CONF_GET_POSITION_TEMPLATE,
@@ -64,14 +65,6 @@ from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
     CONF_VALUE_TEMPLATE,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_RELOAD,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER_TILT,
-    SERVICE_TOGGLE_COVER_TILT,
     STATE_CLOSED,
     STATE_OPEN,
     STATE_UNKNOWN,
@@ -218,8 +211,8 @@ async def test_open_closed_state_from_position_optimistic(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: position},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -279,8 +272,8 @@ async def test_open_closed_state_from_position_optimistic_alt_positions(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: position},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -329,9 +322,9 @@ async def test_tilt_open_closed_toggle_optimistic(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
+        CoverService.SET_TILT_POSITION,
         {
-            ATTR_ENTITY_ID: "cover.test",
+            TargetKey.ENTITY_ID: "cover.test",
             CoverServiceArgument.TILT_POSITION: tilt_position,
         },
         blocking=True,
@@ -347,8 +340,8 @@ async def test_tilt_open_closed_toggle_optimistic(
     # toggle cover tilt
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_TOGGLE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -403,9 +396,9 @@ async def test_tilt_open_closed_toggle_optimistic_alt_positions(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
+        CoverService.SET_TILT_POSITION,
         {
-            ATTR_ENTITY_ID: "cover.test",
+            TargetKey.ENTITY_ID: "cover.test",
             CoverServiceArgument.TILT_POSITION: tilt_position,
         },
         blocking=True,
@@ -421,8 +414,8 @@ async def test_tilt_open_closed_toggle_optimistic_alt_positions(
     # toggle cover tilt
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_TOGGLE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1055,8 +1048,8 @@ async def test_send_stop_tilt_command(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_STOP_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.STOP_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1310,8 +1303,8 @@ async def test_set_position_templated(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: pos_call},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: pos_call},
         blocking=True,
     )
 
@@ -1358,8 +1351,8 @@ async def test_set_position_templated_and_attributes(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 100},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 100},
         blocking=True,
     )
 
@@ -1399,8 +1392,8 @@ async def test_set_tilt_templated(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 41},
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 41},
         blocking=True,
     )
 
@@ -1444,8 +1437,8 @@ async def test_set_tilt_templated_and_attributes(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 45},
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 45},
         blocking=True,
     )
 
@@ -1460,8 +1453,8 @@ async def test_set_tilt_templated_and_attributes(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1475,8 +1468,8 @@ async def test_set_tilt_templated_and_attributes(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1490,8 +1483,8 @@ async def test_set_tilt_templated_and_attributes(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_TOGGLE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -1529,8 +1522,8 @@ async def test_set_position_untemplated(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 62},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 62},
         blocking=True,
     )
 
@@ -1567,8 +1560,8 @@ async def test_set_position_untemplated_custom_percentage_range(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 38},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.POSITION: 38},
         blocking=True,
     )
 
@@ -1769,8 +1762,8 @@ async def test_tilt_via_invocation_defaults(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1781,8 +1774,8 @@ async def test_tilt_via_invocation_defaults(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1801,8 +1794,8 @@ async def test_tilt_via_invocation_defaults(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_TOGGLE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1821,8 +1814,8 @@ async def test_tilt_via_invocation_defaults(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_TOGGLE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1861,8 +1854,8 @@ async def test_tilt_given_value(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1873,8 +1866,8 @@ async def test_tilt_given_value(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1893,8 +1886,8 @@ async def test_tilt_given_value(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_TOGGLE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1913,8 +1906,8 @@ async def test_tilt_given_value(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_TOGGLE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1954,8 +1947,8 @@ async def test_tilt_given_value_optimistic(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -1971,8 +1964,8 @@ async def test_tilt_given_value_optimistic(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
         blocking=True,
     )
 
@@ -1988,8 +1981,8 @@ async def test_tilt_given_value_optimistic(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -2036,8 +2029,8 @@ async def test_tilt_given_value_altered_range(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -2053,8 +2046,8 @@ async def test_tilt_given_value_altered_range(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -2070,8 +2063,8 @@ async def test_tilt_given_value_altered_range(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_TOGGLE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.test"},
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: "cover.test"},
         blocking=True,
     )
 
@@ -2476,8 +2469,8 @@ async def test_tilt_position(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
         blocking=True,
     )
 
@@ -2515,8 +2508,8 @@ async def test_tilt_position_templated(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 100},
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 100},
         blocking=True,
     )
 
@@ -2557,8 +2550,8 @@ async def test_tilt_position_altered_range(
 
     await hass.services.async_call(
         cover.DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
+        CoverService.SET_TILT_POSITION,
+        {TargetKey.ENTITY_ID: "cover.test", CoverServiceArgument.TILT_POSITION: 50},
         blocking=True,
     )
 
@@ -2848,7 +2841,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         cover.DOMAIN,
         DEFAULT_CONFIG,
-        SERVICE_OPEN_COVER,
+        CoverService.OPEN,
         command_payload="OPEN",
     )
 
@@ -3509,21 +3502,21 @@ async def test_tilt_status_template_without_tilt_status_topic_topic(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             "command_topic",
             None,
             "OPEN",
             None,
         ),
         (
-            SERVICE_SET_COVER_POSITION,
+            CoverService.SET_POSITION,
             "set_position_topic",
             {CoverServiceArgument.POSITION: "50"},
             50,
             "set_position_template",
         ),
         (
-            SERVICE_SET_COVER_TILT_POSITION,
+            CoverService.SET_TILT_POSITION,
             "tilt_command_topic",
             {CoverServiceArgument.TILT_POSITION: "45"},
             45,
@@ -3856,28 +3849,28 @@ async def test_tilt_position_attributes(
         pytest.param(
             {DOMAIN: {cover.DOMAIN: TILT_BASE_CONFIG}},
             None,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "100",
             id="defaults_open",
         ),
         pytest.param(
             {DOMAIN: {cover.DOMAIN: TILT_BASE_CONFIG}},
             None,
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "0",
             id="defaults_close",
         ),
         pytest.param(
             {DOMAIN: {cover.DOMAIN: {**TILT_BASE_CONFIG, "tilt_max": 180}}},
             None,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "100",
             id="defaults_open_altered_range",
         ),
         pytest.param(
             {DOMAIN: {cover.DOMAIN: {**TILT_BASE_CONFIG, "tilt_max": 180}}},
             "100",
-            SERVICE_TOGGLE_COVER_TILT,
+            CoverService.TOGGLE_TILT,
             "0",
             id="defaults_toggle_altered_range",
         ),
@@ -3892,7 +3885,7 @@ async def test_tilt_position_attributes(
                 }
             },
             None,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "180",
             id="open_position_altered_range",
         ),
@@ -3908,7 +3901,7 @@ async def test_tilt_position_attributes(
                 }
             },
             None,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "90",
             id="angles_open",
         ),
@@ -3924,7 +3917,7 @@ async def test_tilt_position_attributes(
                 }
             },
             None,
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "0",
             id="angles_close_tilt_unknown",
         ),
@@ -3940,7 +3933,7 @@ async def test_tilt_position_attributes(
                 }
             },
             "20",
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "0",
             id="angles_close_nearest_start",
         ),
@@ -3956,7 +3949,7 @@ async def test_tilt_position_attributes(
                 }
             },
             "170",
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "180",
             id="angles_close_nearest_end",
         ),
@@ -3972,7 +3965,7 @@ async def test_tilt_position_attributes(
                 }
             },
             "180",
-            SERVICE_TOGGLE_COVER_TILT,
+            CoverService.TOGGLE_TILT,
             "90",
             id="angles_toggle_open_from_end",
         ),
@@ -3988,7 +3981,7 @@ async def test_tilt_position_attributes(
                 }
             },
             "90",
-            SERVICE_TOGGLE_COVER_TILT,
+            CoverService.TOGGLE_TILT,
             "0",
             id="angles_toggle_close_from_open",
         ),
@@ -4003,7 +3996,7 @@ async def test_tilt_position_attributes(
                 }
             },
             None,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "0",
             id="angles_open_at_start",
         ),
@@ -4018,7 +4011,7 @@ async def test_tilt_position_attributes(
                 }
             },
             None,
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "100",
             id="angles_close_at_end",
         ),
@@ -4034,7 +4027,7 @@ async def test_tilt_position_attributes(
                 }
             },
             "5",
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "100",
             id="angles_close_at_flattest_end",
         ),
@@ -4051,7 +4044,7 @@ async def test_tilt_position_attributes(
                 }
             },
             None,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "90",
             id="angles_inverted_range_open",
         ),
@@ -4068,7 +4061,7 @@ async def test_tilt_position_attributes(
                 }
             },
             None,
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "180",
             id="angles_inverted_range_close",
         ),
@@ -4083,7 +4076,7 @@ async def test_tilt_position_attributes(
                 }
             },
             "80",
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "100",
             id="explicit_positions_close_nearest_end",
         ),
@@ -4099,7 +4092,7 @@ async def test_tilt_position_attributes(
                 }
             },
             "70",
-            SERVICE_TOGGLE_COVER_TILT,
+            CoverService.TOGGLE_TILT,
             "100",
             id="legacy_toggle_open_from_closed_value",
         ),
@@ -4325,7 +4318,7 @@ DEPRECATED_TILT_ISSUE_ID = "deprecated_tilt_values_cover.test"
 
 async def _reload_yaml(hass: HomeAssistant, config: ConfigType) -> None:
     with patch("homeassistant.config.load_yaml_config_file", return_value=config):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, {}, blocking=True)
+        await hass.services.async_call(DOMAIN, MqttService.RELOAD, {}, blocking=True)
     await hass.async_block_till_done()
 
 
