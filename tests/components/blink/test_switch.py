@@ -5,14 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 
 ENTITY_ID = "switch.camera_1_camera_motion_detection"
@@ -21,8 +15,8 @@ ENTITY_ID = "switch.camera_1_camera_motion_detection"
 @pytest.mark.parametrize(
     ("initial_enabled", "service", "expected_enabled", "expected_state"),
     [
-        pytest.param(False, SERVICE_TURN_ON, True, STATE_ON, id="turn_on"),
-        pytest.param(True, SERVICE_TURN_OFF, False, STATE_OFF, id="turn_off"),
+        pytest.param(False, SwitchService.TURN_ON, True, STATE_ON, id="turn_on"),
+        pytest.param(True, SwitchService.TURN_OFF, False, STATE_OFF, id="turn_off"),
     ],
 )
 async def test_motion_state_updates_when_refresh_is_skipped(
@@ -44,7 +38,7 @@ async def test_motion_state_updates_when_refresh_is_skipped(
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     assert hass.states.get(ENTITY_ID).state == expected_state
