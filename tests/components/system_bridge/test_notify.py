@@ -18,7 +18,6 @@ from systembridgeconnector.models.notification import (
 from systembridgeconnector.models.response import Response
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
     ATTR_MESSAGE,
     ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
@@ -144,8 +143,8 @@ async def test_legacy_notify_service(
         NOTIFY_DOMAIN,
         "system_bridge_hostname",
         {
-            ATTR_MESSAGE: "World",
-            ATTR_DATA: {
+            NotifyServiceArgument.MESSAGE: "World",
+            NotifyServiceArgument.DATA: {
                 "actions": [{"command": "test", "label": "Test"}],
                 "icon": "mdi:test",
                 "image": "https://example.com/image.png",
@@ -432,7 +431,7 @@ async def test_legacy_notify_service_error(
         await hass.services.async_call(
             NOTIFY_DOMAIN,
             "system_bridge_hostname",
-            {ATTR_MESSAGE: "World"},
+            {NotifyServiceArgument.MESSAGE: "World"},
             blocking=True,
         )
 
@@ -480,7 +479,7 @@ async def test_legacy_notify_service_reload(
     await hass.services.async_call(
         NOTIFY_DOMAIN,
         "system_bridge_hostname",
-        {ATTR_MESSAGE: "World"},
+        {NotifyServiceArgument.MESSAGE: "World"},
         blocking=True,
     )
 
@@ -637,7 +636,7 @@ async def test_legacy_notify_service_shared_hostname(
     await hass.services.async_call(
         NOTIFY_DOMAIN,
         "system_bridge_hostname",
-        {ATTR_MESSAGE: "World"},
+        {NotifyServiceArgument.MESSAGE: "World"},
         blocking=True,
     )
     second.runtime_data.websocket_client.send_notification.assert_awaited_once()

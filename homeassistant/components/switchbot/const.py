@@ -78,6 +78,7 @@ class SupportedModels(StrEnum):
     SMART_THERMOSTAT_RADIATOR = "smart_thermostat_radiator"
     S20_VACUUM = "s20_vacuum"
     ART_FRAME = "art_frame"
+    KEYPAD = "keypad"
     KEYPAD_VISION = "keypad_vision"
     KEYPAD_VISION_PRO = "keypad_vision_pro"
     LOCK_VISION_PRO = "lock_vision_pro"
@@ -172,6 +173,7 @@ NON_CONNECTABLE_SUPPORTED_MODEL_TYPES = {
     SwitchbotModel.HUB4: SupportedModels.HUB4,
     SwitchbotModel.CLIMATE_PANEL: SupportedModels.CLIMATE_PANEL,
     SwitchbotModel.WEATHER_STATION: SupportedModels.WEATHER_STATION,
+    SwitchbotModel.KEYPAD: SupportedModels.KEYPAD,
 }
 
 SUPPORTED_MODEL_TYPES = (

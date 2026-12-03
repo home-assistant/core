@@ -11,6 +11,7 @@ import requests_mock
 
 from homeassistant.components import notify
 from homeassistant.components.clicksend_tts import notify as cs_tts
+from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml import parse_yaml
@@ -87,7 +88,7 @@ async def test_send_simple_message(hass: HomeAssistant) -> None:
 
         # Sending message
         data = {
-            notify.ATTR_MESSAGE: TEST_MESSAGE,
+            NotifyServiceArgument.MESSAGE: TEST_MESSAGE,
         }
         await hass.services.async_call(
             notify.DOMAIN, cs_tts.DEFAULT_NAME, data, blocking=True

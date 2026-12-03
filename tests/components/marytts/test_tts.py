@@ -16,6 +16,7 @@ from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     SERVICE_PLAY_MEDIA,
 )
+from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -68,7 +69,7 @@ async def test_service_say(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
             blocking=True,
         )
@@ -108,7 +109,7 @@ async def test_service_say_with_effect(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
             blocking=True,
         )
@@ -148,7 +149,7 @@ async def test_service_say_http_error(
             "marytts_say",
             {
                 "entity_id": "media_player.something",
-                tts.ATTR_MESSAGE: "HomeAssistant",
+                TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             },
         )
         await hass.async_block_till_done()

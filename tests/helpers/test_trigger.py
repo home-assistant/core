@@ -70,6 +70,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.automation import (
     DomainSpec,
     move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.template import Template
@@ -1185,6 +1186,178 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
     ]
     result = await async_validate_trigger_config(hass, config_new_style)
     assert result == config_old_style
+
+
+class _MockLegacySchemaTriggerPlatform:
+    """Mock legacy trigger platform with a schema."""
+
+    TRIGGER_SCHEMA = cv.TRIGGER_BASE_SCHEMA.extend(
+        {
+            probatio.Required("option_1"): str,
+            probatio.Optional("option_2"): int,
+        }
+    )
+
+
+class _MockLegacyValidatorTriggerPlatform:
+    """Mock legacy trigger platform with a validator."""
+
+    @staticmethod
+    async def async_validate_trigger_config(
+        hass: HomeAssistant, config: ConfigType
+    ) -> ConfigType:
+        """Validate config."""
+        return _MockLegacySchemaTriggerPlatform.TRIGGER_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    "platform",
+    [
+        pytest.param(_MockLegacySchemaTriggerPlatform, id="schema"),
+        pytest.param(_MockLegacyValidatorTriggerPlatform, id="validator"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [([0, "options", "option_2"], "expected int at '[0].options.option_2'")],
+            id="field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": 1, "option_2": "x"}},
+            [
+                ([0, "options", "option_1"], "expected str at '[0].options.option_1'"),
+                ([0, "options", "option_2"], "expected int at '[0].options.option_2'"),
+            ],
+            id="multiple_fields_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "unknown": 1}},
+            [
+                (
+                    [0, "options", "unknown"],
+                    "not a valid option at '[0].options.unknown'",
+                )
+            ],
+            id="unknown_field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_2": 2}},
+            [
+                (
+                    [0, "options", "option_1"],
+                    "required key not provided at '[0].options.option_1'",
+                )
+            ],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"platform": "test", "option_1": "value_1", "option_2": "x"},
+            [([0, "option_2"], "expected int at '[0].option_2'")],
+            id="field_at_top_level",
+        ),
+    ],
+)
+async def test_legacy_platform_new_style_config_error_paths(
+    hass: HomeAssistant,
+    platform: type,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of old-style triggers are reported where the fields were set."""
+    mock_integration(hass, MockModule("test"))
+    mock_platform(hass, "test.trigger", platform())
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "test", "option_1": "value_1", "option_2": "x"},
+            [([0, "option_2"], "expected int at '[0].option_2'")],
+            id="field_at_top_level",
+        ),
+        pytest.param(
+            {"platform": "test", "option_1": 1, "option_2": "x"},
+            [
+                ([0, "option_1"], "expected str at '[0].option_1'"),
+                ([0, "option_2"], "expected int at '[0].option_2'"),
+            ],
+            id="multiple_fields_at_top_level",
+        ),
+        pytest.param(
+            {"platform": "test", "option_2": 2},
+            [([0, "option_1"], "required key not provided at '[0].option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_2": 2}},
+            [
+                (
+                    [0, "options", "option_1"],
+                    "required key not provided at '[0].options.option_1'",
+                )
+            ],
+            id="missing_field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [([0, "options", "option_2"], "expected int at '[0].options.option_2'")],
+            id="field_in_options",
+        ),
+    ],
+)
+async def test_platform_migrate_trigger_error_paths(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of migrated triggers are reported where the fields were set."""
+
+    OPTIONS_SCHEMA_DICT = {
+        probatio.Required("option_1"): str,
+        probatio.Optional("option_2"): int,
+    }
+
+    class MockTrigger(Trigger):
+        """Mock trigger."""
+
+        @classmethod
+        async def async_validate_complete_config(
+            cls, hass: HomeAssistant, complete_config: ConfigType
+        ) -> ConfigType:
+            """Validate complete config."""
+            with validate_top_level_schema_fields_in_options(
+                complete_config, OPTIONS_SCHEMA_DICT
+            ) as moved_config:
+                return await super().async_validate_complete_config(hass, moved_config)
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return probatio.Schema({"options": OPTIONS_SCHEMA_DICT})(config)
+
+    async def async_get_triggers(hass: HomeAssistant) -> dict[str, type[Trigger]]:
+        return {
+            "_": MockTrigger,
+        }
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(hass, "test.trigger", Mock(async_get_triggers=async_get_triggers))
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
 
 
 async def test_get_trigger_platform_registers_triggers(

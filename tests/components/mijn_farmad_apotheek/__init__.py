@@ -1,7 +1,6 @@
 """Tests for the Mijn Farmad Apotheek integration."""
 
-from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import MagicMock
 
 from aiofarmad import (
     AccountMembership,
@@ -14,13 +13,9 @@ from aiofarmad import (
 )
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.mijn_farmad_apotheek.const import (
-    CONF_REFRESH_TOKEN,
-    DOMAIN,
-)
+from homeassistant.components.mijn_farmad_apotheek.const import CONF_REFRESH_TOKEN
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.typing import Undefined
 
 API_ACCOUNT_ID = "auth0|farmad-account"
 API_ACCOUNT_EMAIL = "test@example.com"
@@ -40,6 +35,7 @@ API_BASKET_ID = "mock-basket-id"
 API_SEARCH_QUERY = "dafalgan"
 API_OTP = "123456"
 API_OTP_2 = "654321"
+MOCK_ENTRY_ID = "01JGFJJZ008DNE3BKJ7ZE14YFE"
 
 ENTRY_DATA = {
     CONF_EMAIL: API_ACCOUNT_EMAIL,
@@ -102,14 +98,12 @@ def get_mock_baskets(
     )
 
 
-def get_mock_catalog_product(
-    cnk: str = API_PRODUCT_CNK_2, description: str = API_PRODUCT_DESCRIPTION_2
-) -> CatalogProduct:
+def get_mock_catalog_product() -> CatalogProduct:
     """Return a catalog product for the mocked client."""
     return CatalogProduct(
-        cnk=cnk,
+        cnk=API_PRODUCT_CNK_2,
         apb=API_APB,
-        descriptions={"nl": description},
+        descriptions={"nl": API_PRODUCT_DESCRIPTION_2},
         brand="Bristol-Myers Squibb",
         labo="Bristol-Myers Squibb",
         package_code="1612907",
@@ -133,40 +127,24 @@ def get_mock_catalog_product(
     )
 
 
-def get_mock_client() -> Mock:
-    """Return a mock of FarmadClient."""
-    client = Mock()
+def configure_mock_client(client: MagicMock) -> None:
+    """Set the default answers of a mocked FarmadClient."""
     client.access_token = API_ACCESS_TOKEN
     client.refresh_token = API_REFRESH_TOKEN
-    client.async_login = AsyncMock(return_value=None)
-    client.async_get_account = AsyncMock(return_value=get_mock_account())
-    client.async_get_baskets = AsyncMock(return_value=get_mock_baskets())
-    client.async_search_products_in_apb = AsyncMock(
-        return_value=(get_mock_catalog_product(),)
-    )
-    client.async_get_draft_basket = AsyncMock(return_value=None)
-    client.async_save_draft_basket = AsyncMock(return_value=API_DRAFT_ID)
-    client.async_update_draft_basket = AsyncMock(return_value=API_DRAFT_ID)
-    client.async_submit_basket = AsyncMock(return_value=API_BASKET_ID)
-    client.async_clear_draft_basket = AsyncMock(return_value=None)
-    client.async_close = AsyncMock(return_value=None)
-    return client
+    client.async_login.return_value = None
+    client.async_get_account.return_value = get_mock_account()
+    client.async_get_baskets.return_value = get_mock_baskets()
+    client.async_search_products_in_apb.return_value = (get_mock_catalog_product(),)
+    client.async_get_draft_basket.return_value = None
+    client.async_save_draft_basket.return_value = API_DRAFT_ID
+    client.async_update_draft_basket.return_value = API_DRAFT_ID
+    client.async_submit_basket.return_value = API_BASKET_ID
+    client.async_clear_draft_basket.return_value = None
+    client.async_close.return_value = None
 
 
-async def init_integration(
-    hass: HomeAssistant,
-    *,
-    data: dict[str, Any] | Undefined = Undefined,
-    entry_id: str | None = None,
-) -> MockConfigEntry:
+async def setup_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     """Set up the Mijn Farmad Apotheek integration in Home Assistant."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data=ENTRY_DATA if data is Undefined else data,
-        unique_id=API_ACCOUNT_ID,
-        entry_id=entry_id,
-    )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    return entry

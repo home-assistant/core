@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
 
 from homeassistant.components.keba.const import DOMAIN, KebaService, KebaServiceArgument
@@ -40,7 +41,25 @@ FAILSAFE = {
         (KebaService.DEAUTHORIZE, {}, "stop", ("00845500",), 2),
         (KebaService.ENABLE, {}, "enable", (True,), 2),
         (KebaService.DISABLE, {}, "enable", (False,), 2),
+        (
+            KebaService.SET_ENERGY,
+            {KebaServiceArgument.ENERGY: 0},
+            "set_energy",
+            (0.0,),
+            2,
+        ),
         (KebaService.SET_FAILSAFE, FAILSAFE, "set_failsafe", (30, 6.0, 1), 2),
+        (
+            KebaService.SET_FAILSAFE,
+            {
+                KebaServiceArgument.FAILSAFE_TIMEOUT: 0,
+                KebaServiceArgument.FAILSAFE_FALLBACK: 0,
+                KebaServiceArgument.FAILSAFE_PERSIST: 0,
+            },
+            "set_failsafe",
+            (0, 0.0, 0),
+            2,
+        ),
     ],
 )
 async def test_action(
@@ -94,88 +113,76 @@ async def test_request_data(
 
 
 @pytest.mark.parametrize(
-    ("service", "data", "method", "message"),
+    ("service", "data", "method"),
     [
-        (KebaService.SET_ENERGY, {}, "set_energy", "Energy value is not correct"),
-        (
-            KebaService.SET_ENERGY,
-            {KebaServiceArgument.ENERGY: "lots"},
-            "set_energy",
-            "Energy value is not correct",
-        ),
-        (KebaService.SET_CURRENT, {}, "set_current", "Current value is not correct"),
-        (
-            KebaService.SET_CURRENT,
-            {KebaServiceArgument.CURRENT: "max"},
-            "set_current",
-            "Current value is not correct",
-        ),
-        (KebaService.SET_FAILSAFE, {}, "set_failsafe", "Values are not correct for"),
+        (KebaService.SET_ENERGY, {}, "set_energy"),
+        (KebaService.SET_ENERGY, {KebaServiceArgument.ENERGY: "lots"}, "set_energy"),
+        (KebaService.SET_ENERGY, {KebaServiceArgument.ENERGY: 0.5}, "set_energy"),
+        (KebaService.SET_ENERGY, {KebaServiceArgument.ENERGY: 10000}, "set_energy"),
+        (KebaService.SET_CURRENT, {}, "set_current"),
+        (KebaService.SET_CURRENT, {KebaServiceArgument.CURRENT: "max"}, "set_current"),
+        (KebaService.SET_CURRENT, {KebaServiceArgument.CURRENT: 5}, "set_current"),
+        (KebaService.SET_CURRENT, {KebaServiceArgument.CURRENT: 63}, "set_current"),
+        (KebaService.SET_FAILSAFE, {}, "set_failsafe"),
         (
             KebaService.SET_FAILSAFE,
             {**FAILSAFE, KebaServiceArgument.FAILSAFE_TIMEOUT: "x"},
             "set_failsafe",
-            "Values are not correct for",
-        ),
-    ],
-)
-async def test_invalid_value_is_logged(
-    hass: HomeAssistant,
-    setup_keba: MagicMock,
-    caplog: pytest.LogCaptureFixture,
-    service: KebaService,
-    data: dict[str, Any],
-    method: str,
-    message: str,
-) -> None:
-    """Test a missing or non-numeric value logs a warning and calls nothing."""
-    mock = getattr(setup_keba, method)
-    mock.reset_mock()
-
-    await hass.services.async_call(DOMAIN, service, data, blocking=True)
-
-    mock.assert_not_awaited()
-    assert message in caplog.text
-
-
-@pytest.mark.parametrize(
-    ("service", "data", "method", "message"),
-    [
-        (
-            KebaService.SET_ENERGY,
-            {KebaServiceArgument.ENERGY: 0.5},
-            "set_energy",
-            "Energy value is not correct",
-        ),
-        (
-            KebaService.SET_CURRENT,
-            {KebaServiceArgument.CURRENT: 63},
-            "set_current",
-            "Current value is not correct",
         ),
         (
             KebaService.SET_FAILSAFE,
             {**FAILSAFE, KebaServiceArgument.FAILSAFE_TIMEOUT: 5},
             "set_failsafe",
-            "Values are not correct for",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_TIMEOUT: 30.5},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_TIMEOUT: None},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_FALLBACK: 64},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_PERSIST: 0.5},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_PERSIST: 2},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_PERSIST: None},
+            "set_failsafe",
+        ),
+        (
+            KebaService.SET_FAILSAFE,
+            {**FAILSAFE, KebaServiceArgument.FAILSAFE_PERSIST: [1]},
+            "set_failsafe",
         ),
     ],
 )
-async def test_library_rejection_is_logged(
+async def test_invalid_value_is_rejected(
     hass: HomeAssistant,
     setup_keba: MagicMock,
-    freezer: FrozenDateTimeFactory,
-    caplog: pytest.LogCaptureFixture,
     service: KebaService,
     data: dict[str, Any],
     method: str,
-    message: str,
 ) -> None:
-    """Test a value the library rejects logs a warning, without fast polling."""
-    getattr(setup_keba, method).side_effect = ValueError("rejected by the library")
+    """Test a missing, non-numeric or out-of-range value is rejected and calls nothing."""
+    mock = getattr(setup_keba, method)
+    mock.reset_mock()
 
-    await hass.services.async_call(DOMAIN, service, data, blocking=True)
-    await async_settle(hass)
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(DOMAIN, service, data, blocking=True)
 
-    assert message in caplog.text
-    assert await async_seconds_until_poll(hass, freezer, setup_keba) == 5
+    mock.assert_not_awaited()

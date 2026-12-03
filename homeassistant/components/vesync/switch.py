@@ -33,7 +33,7 @@ from .common import (
     is_wall_switch,
     rgetattr,
 )
-from .const import VS_DEVICES, VS_DISCOVERY
+from .const import DOMAIN, VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
 
@@ -48,21 +48,27 @@ def _toggle_switch(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
         return device.turn_on()
     if args and args[0] is False and hasattr(device, "turn_off"):
         return device.turn_off()
-    raise HomeAssistantError("Device does not support toggling power.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="power_not_supported"
+    )
 
 
 def _toggle_display(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
     """Toggle display on."""
     if hasattr(device, "toggle_display"):
         return device.toggle_display(*args)
-    raise HomeAssistantError("Device does not support toggling display.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="display_not_supported"
+    )
 
 
 def _toggle_child_lock(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
     """Toggle child lock on."""
     if hasattr(device, "toggle_child_lock"):
         return device.toggle_child_lock(*args)
-    raise HomeAssistantError("Device does not support toggling child lock.")
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="child_lock_not_supported"
+    )
 
 
 def _toggle_auto_stop(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
@@ -71,7 +77,9 @@ def _toggle_auto_stop(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
         case VeSyncHumidifier() as sw if hasattr(sw, "toggle_automatic_stop"):
             return sw.toggle_automatic_stop(*args)
         case _:
-            raise HomeAssistantError("Device does not support toggling automatic stop.")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auto_stop_not_supported"
+            )
 
 
 def _toggle_drying_mode_on_power_off(
@@ -82,7 +90,9 @@ def _toggle_drying_mode_on_power_off(
         case VeSyncHumidifier() as sw if hasattr(sw, "toggle_drying_mode"):
             return sw.toggle_drying_mode(target)
         case _:
-            raise HomeAssistantError("Device does not support toggling drying mode.")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="drying_mode_not_supported"
+            )
 
 
 def _toggle_light_detection(device: VeSyncBaseDevice, target: bool) -> Awaitable[bool]:
@@ -92,7 +102,8 @@ def _toggle_light_detection(device: VeSyncBaseDevice, target: bool) -> Awaitable
             return sw.toggle_light_detection(target)
         case _:
             raise HomeAssistantError(
-                "Device does not support toggling light detection."
+                translation_domain=DOMAIN,
+                translation_key="light_detection_not_supported",
             )
 
 
@@ -102,7 +113,9 @@ def _toggle_mute(device: VeSyncBaseDevice, target: bool) -> Awaitable[bool]:
         case VeSyncFanBase() as sw if hasattr(sw, "toggle_mute"):
             return sw.toggle_mute(target)
         case _:
-            raise HomeAssistantError("Device does not support toggling mute.")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="mute_not_supported"
+            )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -205,7 +218,9 @@ async def async_setup_entry(
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
