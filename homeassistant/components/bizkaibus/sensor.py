@@ -67,19 +67,33 @@ async def async_setup_platform(
         context={"source": SOURCE_IMPORT},
         data=config,
     )
-    if result.get("type") is FlowResultType.ABORT and result.get("reason") not in {
+    if result["type"] is FlowResultType.ABORT and result["reason"] not in {
         "already_configured",
         "import_updated",
     }:
+        stop_id = config[OLD_CONF_STOP_ID]
+        line_id = config[OLD_CONF_ROUTE_ID]
         ir.async_create_issue(
             hass,
             DOMAIN,
-            f"deprecated_yaml_import_issue_{result.get('reason')}",
+            f"deprecated_yaml_import_issue_{stop_id}_{line_id}",
             is_fixable=False,
             issue_domain=DOMAIN,
             severity=ir.IssueSeverity.WARNING,
-            translation_key="deprecated_yaml_import_issue",
+            translation_key=f"deprecated_yaml_import_issue_{result['reason']}",
+            translation_placeholders={"stop_id": stop_id, "line_id": line_id},
         )
+        # The shared issue tells users to remove all YAML, which would drop this one.
+        ir.async_delete_issue(hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}")
+        return
+
+    # Each YAML sensor imports on its own, so another one may already have failed.
+    if any(
+        issue.active
+        and issue.domain == DOMAIN
+        and issue.issue_id.startswith("deprecated_yaml_import_issue_")
+        for issue in ir.async_get(hass).issues.values()
+    ):
         return
 
     ir.async_create_issue(

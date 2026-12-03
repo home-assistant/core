@@ -1,6 +1,7 @@
 """Tests for the Bizkaibus integration setup."""
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from bizkaibus import (
@@ -24,6 +25,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, UnitOfTime
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
@@ -35,64 +37,106 @@ def _create_coordinator(
     return BizkaibusUpdateCoordinator(hass, Mock(), entry)
 
 
-async def test_setup_platform_imports_yaml(hass: HomeAssistant) -> None:
-    """Test importing the legacy YAML configuration."""
-    config: ConfigType = {"stopid": "1234", "route": "A"}
+YAML_CONFIG: ConfigType = {"stopid": "1234", "route": "A"}
 
-    with (
-        patch.object(
-            hass.config_entries.flow,
-            "async_init",
-            return_value={"type": FlowResultType.CREATE_ENTRY},
-        ) as mock_async_init,
-        patch(
-            "homeassistant.components.bizkaibus.sensor.ir.async_create_issue"
-        ) as mock_create_issue,
-    ):
-        await sensor.async_setup_platform(hass, config, Mock())
+
+async def test_setup_platform_imports_yaml(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test importing the legacy YAML configuration."""
+    with patch.object(
+        hass.config_entries.flow,
+        "async_init",
+        return_value={"type": FlowResultType.CREATE_ENTRY},
+    ) as mock_async_init:
+        await sensor.async_setup_platform(hass, YAML_CONFIG, Mock())
 
     mock_async_init.assert_awaited_once_with(
         DOMAIN,
         context={"source": "import"},
-        data=config,
+        data=YAML_CONFIG,
     )
-    mock_create_issue.assert_called_once_with(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        "deprecated_yaml_bizkaibus",
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=sensor.ir.IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders={"domain": DOMAIN, "integration_title": "Bizkaibus"},
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, "deprecated_yaml_bizkaibus"
     )
+    assert issue is not None
+    assert issue.translation_key == "deprecated_yaml"
+    assert issue.translation_placeholders == {
+        "domain": DOMAIN,
+        "integration_title": "Bizkaibus",
+    }
 
 
-async def test_setup_platform_failed_import_creates_issue(hass: HomeAssistant) -> None:
-    """Test a failed YAML import creates a repair issue."""
-    with (
-        patch.object(
-            hass.config_entries.flow,
-            "async_init",
-            return_value={
-                "type": FlowResultType.ABORT,
-                "reason": "cannot_connect",
-            },
-        ),
-        patch(
-            "homeassistant.components.bizkaibus.sensor.ir.async_create_issue"
-        ) as mock_create_issue,
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "api_parse_error",
+        "cannot_connect",
+        "invalid_line_id",
+        "no_lines",
+        "stop_not_found",
+    ],
+)
+async def test_setup_platform_failed_import_creates_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, reason: str
+) -> None:
+    """Test a failed YAML import creates a repair issue for that sensor."""
+    with patch.object(
+        hass.config_entries.flow,
+        "async_init",
+        return_value={"type": FlowResultType.ABORT, "reason": reason},
     ):
-        await sensor.async_setup_platform(hass, {}, Mock())
+        await sensor.async_setup_platform(hass, YAML_CONFIG, Mock())
 
-    assert mock_create_issue.call_args.args == (
-        hass,
-        DOMAIN,
-        "deprecated_yaml_import_issue_cannot_connect",
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_1234_A"
     )
-    assert mock_create_issue.call_args.kwargs["translation_key"] == (
-        "deprecated_yaml_import_issue"
+    assert issue is not None
+    assert issue.translation_key == f"deprecated_yaml_import_issue_{reason}"
+    assert issue.translation_placeholders == {"stop_id": "1234", "line_id": "A"}
+    assert (
+        issue_registry.async_get_issue(
+            HOMEASSISTANT_DOMAIN, "deprecated_yaml_bizkaibus"
+        )
+        is None
     )
+
+
+CREATED: dict[str, Any] = {"type": FlowResultType.CREATE_ENTRY}
+FAILED: dict[str, Any] = {"type": FlowResultType.ABORT, "reason": "cannot_connect"}
+
+
+@pytest.mark.parametrize(
+    ("first_result", "second_result"),
+    [
+        pytest.param(CREATED, FAILED, id="success-then-failure"),
+        pytest.param(FAILED, CREATED, id="failure-then-success"),
+    ],
+)
+async def test_setup_platform_partial_import_keeps_yaml(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    first_result: dict[str, Any],
+    second_result: dict[str, Any],
+) -> None:
+    """Test the YAML removal issue is not shown when any sensor failed to import."""
+    with patch.object(
+        hass.config_entries.flow,
+        "async_init",
+        side_effect=[first_result, second_result],
+    ):
+        await sensor.async_setup_platform(hass, YAML_CONFIG, Mock())
+        await sensor.async_setup_platform(
+            hass, {"stopid": "1234", "route": "B"}, Mock()
+        )
+
+    assert (
+        issue_registry.async_get_issue(
+            HOMEASSISTANT_DOMAIN, "deprecated_yaml_bizkaibus"
+        )
+        is None
+    )
+    assert len(issue_registry.issues) == 1
 
 
 @pytest.mark.parametrize(
@@ -103,30 +147,18 @@ async def test_setup_platform_failed_import_creates_issue(hass: HomeAssistant) -
     ],
 )
 async def test_setup_platform_successful_abort_creates_deprecation_issue(
-    hass: HomeAssistant, reason: str
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, reason: str
 ) -> None:
     """Test successful import aborts create the deprecation repair issue."""
-    with (
-        patch.object(
-            hass.config_entries.flow,
-            "async_init",
-            return_value={"type": FlowResultType.ABORT, "reason": reason},
-        ),
-        patch(
-            "homeassistant.components.bizkaibus.sensor.ir.async_create_issue"
-        ) as mock_create_issue,
+    with patch.object(
+        hass.config_entries.flow,
+        "async_init",
+        return_value={"type": FlowResultType.ABORT, "reason": reason},
     ):
-        await sensor.async_setup_platform(hass, {}, Mock())
+        await sensor.async_setup_platform(hass, YAML_CONFIG, Mock())
 
-    mock_create_issue.assert_called_once_with(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        "deprecated_yaml_bizkaibus",
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=sensor.ir.IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders={"domain": DOMAIN, "integration_title": "Bizkaibus"},
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, "deprecated_yaml_bizkaibus"
     )
 
 
