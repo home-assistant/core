@@ -8,6 +8,7 @@ import whirlpool
 
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -144,6 +145,27 @@ async def test_oven_cook_mode_current(
     mock.get_cook_mode.return_value = whirlpool.oven.CookMode.Broil
     await trigger_attr_callback(hass, mock)
     assert hass.states.get(entity_id).state == "broil"
+
+
+async def test_oven_cook_mode_supported_options(
+    hass: HomeAssistant,
+    oven_cook_mode_entity: tuple[str, str, whirlpool.oven.Cavity],
+    request: pytest.FixtureRequest,
+) -> None:
+    """Test only the cook modes the cavity supports are offered."""
+    entity_id, mock_fixture, cavity = oven_cook_mode_entity
+    mock = request.getfixturevalue(mock_fixture)
+    mock.get_supported_cook_modes.side_effect = {
+        cavity: {whirlpool.oven.CookMode.Broil, whirlpool.oven.CookMode.Bake}
+    }.get
+    await init_integration(hass)
+
+    state = hass.states.get(entity_id)
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "standby",
+        "bake",
+        "broil",
+    ]
 
 
 async def test_oven_cook_mode_select(

@@ -116,11 +116,16 @@ class WhirlpoolSelectEntity(WhirlpoolEntity, SelectEntity):
 class WhirlpoolOvenCookModeSelect(WhirlpoolOvenEntity, SelectEntity):
     """Settable cook mode for an oven cavity."""
 
-    _attr_options = list(OVEN_COOK_MODES.values())
-
     def __init__(self, appliance: Oven, cavity: OvenCavity) -> None:
         """Initialize the oven cook mode select."""
         super().__init__(appliance, cavity, "oven_cook_mode", "-cook_mode")
+        # None when the supported modes are unknown: offer them all
+        supported = appliance.get_supported_cook_modes(cavity)
+        self._attr_options = [
+            option
+            for mode, option in OVEN_COOK_MODES.items()
+            if supported is None or mode is CookMode.Standby or mode in supported
+        ]
 
     @override
     @property
