@@ -45,6 +45,7 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 from homeassistant.components import alarm_control_panel
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
+    AlarmControlPanelService,
     AlarmControlPanelState,
 )
 from homeassistant.components.mqtt.alarm_control_panel import (
@@ -330,17 +331,33 @@ async def test_supported_features(
 @pytest.mark.parametrize(
     ("hass_config", "service", "payload"),
     [
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_ARM_HOME, "ARM_HOME"),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_ARM_AWAY, "ARM_AWAY"),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_ARM_NIGHT, "ARM_NIGHT"),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_ARM_VACATION, "ARM_VACATION"),
+        (
+            DEFAULT_CONFIG_CODE_NOT_REQUIRED,
+            AlarmControlPanelService.ARM_HOME,
+            "ARM_HOME",
+        ),
+        (
+            DEFAULT_CONFIG_CODE_NOT_REQUIRED,
+            AlarmControlPanelService.ARM_AWAY,
+            "ARM_AWAY",
+        ),
+        (
+            DEFAULT_CONFIG_CODE_NOT_REQUIRED,
+            AlarmControlPanelService.ARM_NIGHT,
+            "ARM_NIGHT",
+        ),
+        (
+            DEFAULT_CONFIG_CODE_NOT_REQUIRED,
+            AlarmControlPanelService.ARM_VACATION,
+            "ARM_VACATION",
+        ),
         (
             DEFAULT_CONFIG_CODE_NOT_REQUIRED,
             SERVICE_ALARM_ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
         ),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_DISARM, "DISARM"),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_TRIGGER, "TRIGGER"),
+        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, AlarmControlPanelService.DISARM, "DISARM"),
+        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, AlarmControlPanelService.TRIGGER, "TRIGGER"),
     ],
 )
 async def test_publish_mqtt_no_code(
@@ -397,8 +414,18 @@ async def test_publish_mqtt_no_code(
             "ARM_CUSTOM_BYPASS",
             pytest.raises(ServiceValidationError),
         ),
-        (DEFAULT_CONFIG_CODE, SERVICE_ALARM_DISARM, "DISARM", does_not_raise()),
-        (DEFAULT_CONFIG_CODE, SERVICE_ALARM_TRIGGER, "TRIGGER", does_not_raise()),
+        (
+            DEFAULT_CONFIG_CODE,
+            AlarmControlPanelService.DISARM,
+            "DISARM",
+            does_not_raise(),
+        ),
+        (
+            DEFAULT_CONFIG_CODE,
+            AlarmControlPanelService.TRIGGER,
+            "TRIGGER",
+            does_not_raise(),
+        ),
     ],
 )
 async def test_publish_mqtt_with_code(
@@ -476,7 +503,12 @@ async def test_publish_mqtt_with_code(
             "ARM_CUSTOM_BYPASS",
             pytest.raises(ServiceValidationError),
         ),
-        (DEFAULT_CONFIG_REMOTE_CODE, SERVICE_ALARM_DISARM, "DISARM", does_not_raise()),
+        (
+            DEFAULT_CONFIG_REMOTE_CODE,
+            AlarmControlPanelService.DISARM,
+            "DISARM",
+            does_not_raise(),
+        ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
             SERVICE_ALARM_TRIGGER,
@@ -801,7 +833,9 @@ async def test_attributes_code_number(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(alarm_control_panel.ATTR_CODE_FORMAT)
+        state.attributes.get(
+            alarm_control_panel.AlarmControlPanelEntityStateAttribute.CODE_FORMAT
+        )
         == alarm_control_panel.CodeFormat.NUMBER
     )
 
@@ -824,7 +858,9 @@ async def test_attributes_remote_code_number(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(alarm_control_panel.ATTR_CODE_FORMAT)
+        state.attributes.get(
+            alarm_control_panel.AlarmControlPanelEntityStateAttribute.CODE_FORMAT
+        )
         == alarm_control_panel.CodeFormat.NUMBER
     )
 
@@ -845,7 +881,9 @@ async def test_attributes_code_text(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(alarm_control_panel.ATTR_CODE_FORMAT)
+        state.attributes.get(
+            alarm_control_panel.AlarmControlPanelEntityStateAttribute.CODE_FORMAT
+        )
         == alarm_control_panel.CodeFormat.TEXT
     )
 
@@ -1188,7 +1226,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         alarm_control_panel.DOMAIN,
         DEFAULT_CONFIG,
-        alarm_control_panel.SERVICE_ALARM_DISARM,
+        alarm_control_panel.AlarmControlPanelService.DISARM,
         command_payload="DISARM",
     )
 
@@ -1197,7 +1235,7 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template", "tpl_par", "tpl_output"),
     [
         (
-            alarm_control_panel.SERVICE_ALARM_ARM_AWAY,
+            alarm_control_panel.AlarmControlPanelService.ARM_AWAY,
             "command_topic",
             {"code": "secret"},
             "ARM_AWAY",
@@ -1206,7 +1244,7 @@ async def test_entity_debug_info_message(
             b"s",
         ),
         (
-            alarm_control_panel.SERVICE_ALARM_DISARM,
+            alarm_control_panel.AlarmControlPanelService.DISARM,
             "command_topic",
             {"code": "secret"},
             "DISARM",
