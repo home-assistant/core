@@ -2,7 +2,7 @@
 
 from collections.abc import Generator, Iterable
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from homeassistant.components import (
     binary_sensor,
@@ -350,7 +350,8 @@ class AlexaEntity:
         """Return a list of display categories."""
         entity_conf = self.config.entity_config.get(self.entity.entity_id, {})
         if CONF_DISPLAY_CATEGORIES in entity_conf:
-            return entity_conf[CONF_DISPLAY_CATEGORIES]
+            # Validated as a list of categories by the entity config schema
+            return cast(list[str], entity_conf[CONF_DISPLAY_CATEGORIES])
         return self.default_display_categories()
 
     def default_display_categories(self) -> list[str] | None:
