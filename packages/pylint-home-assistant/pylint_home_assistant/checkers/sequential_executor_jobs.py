@@ -50,10 +50,12 @@ _LOOP_ONLY_FUNCTIONS = frozenset(
         "current_task",
         "ensure_future",
         "Future",
+        "gather",
         "get_event_loop",
         "get_running_loop",
         "set_exception",
         "set_result",
+        "Task",
         "timeout",
     }
 )
@@ -252,6 +254,22 @@ def _executor_jobs(parts: list[nodes.NodeNG]) -> list[tuple[str, nodes.Call]] | 
     return jobs
 
 
+def _runs_until_cancelled(loop: nodes.While) -> bool:
+    """Return True if only cancellation or an exception can end *loop*.
+
+    An executor job cannot be cancelled, so such a loop must stay in the
+    event loop.
+    """
+    if not isinstance(loop.test, nodes.Const) or not loop.test.value:
+        return False
+    return not any(
+        loop.nodes_of_class(
+            nodes.Break,
+            skip_klass=(nodes.For, nodes.AsyncFor, nodes.While, *_NEW_SCOPE_NODES),
+        )
+    )
+
+
 def _loop_executor_key(loop: nodes.For | nodes.While) -> str | None:
     """Return the executor key if every await in *loop* is a job on that executor.
 
@@ -261,7 +279,11 @@ def _loop_executor_key(loop: nodes.For | nodes.While) -> str | None:
     """
     parts: list[nodes.NodeNG] = list(loop.body)
     if isinstance(loop, nodes.While):
+        if _runs_until_cancelled(loop):
+            return None
         parts.append(loop.test)
+    else:
+        parts.append(loop.target)
     body_jobs = _executor_jobs(parts)
     else_jobs = _executor_jobs(loop.orelse)
     if body_jobs is None or else_jobs is None:
@@ -375,7 +397,9 @@ class SequentialExecutorJobsChecker(BaseChecker):
 
         for stmt in body:
             if (executor := _executor_job_key(stmt)) is not None:
-                if executor == prev_executor:
+                # Pairing is unsafe when the statement can change the
+                # executor before its own job runs
+                if executor == prev_executor and not _rebinds_executor(stmt, executor):
                     self.add_message(
                         "home-assistant-sequential-executor-jobs",
                         node=stmt,

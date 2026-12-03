@@ -255,6 +255,32 @@ async def async_setup(hass, config):
         pytest.param(
             """
 async def async_setup(hass, config):
+    await hass.async_add_executor_job(call_a)
+    task = asyncio.Task(work())
+    await hass.async_add_executor_job(call_b)
+""",
+            id="task_between_jobs",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    await hass.async_add_executor_job(call_a)
+    results = asyncio.gather(work())
+    await hass.async_add_executor_job(call_b)
+""",
+            id="gather_between_jobs",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    await loop.run_in_executor(pool, call_a)
+    result = ((pool := other_pool), await loop.run_in_executor(pool, call_b))
+""",
+            id="executor_rebound_before_job_in_statement",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
     await loop.run_in_executor(pool, call_a)
     get_pool = lambda selected=(pool := other_pool): selected
     await loop.run_in_executor(pool, call_b)
@@ -622,6 +648,15 @@ async def async_setup(hass, config):
         pytest.param(
             """
 async def async_setup(hass, config):
+    while True:
+        if not await hass.async_add_executor_job(read_chunk):
+            break
+""",
+            id="while_true_with_break",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
     for item in items:
         await loop.run_in_executor(pool, call_a, item)
         callback = lambda pool: pool
@@ -930,6 +965,50 @@ async def async_setup(hass, config):
         future.set_exception(err)
 """,
             id="future_set_exception",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    for item in items:
+        await hass.async_add_executor_job(call_a, item)
+        task = asyncio.Task(work())
+""",
+            id="task",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    for item in items:
+        await hass.async_add_executor_job(call_a, item)
+        results = asyncio.gather(work())
+""",
+            id="gather",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    while True:
+        await hass.async_add_executor_job(read_chunk)
+""",
+            id="runs_until_cancelled",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    while True:
+        for item in items:
+            break
+        await hass.async_add_executor_job(read_chunk)
+""",
+            id="runs_until_cancelled_with_inner_break",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    for slots[await get_index()] in items:
+        await hass.async_add_executor_job(call_a)
+""",
+            id="await_in_target",
         ),
         pytest.param(
             """
