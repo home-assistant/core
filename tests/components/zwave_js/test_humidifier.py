@@ -18,6 +18,7 @@ from homeassistant.components.humidifier import (
 )
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
+    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
@@ -25,6 +26,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .common import DEHUMIDIFIER_ADC_T3000_ENTITY, HUMIDIFIER_ADC_T3000_ENTITY
 
@@ -33,6 +35,45 @@ from .common import DEHUMIDIFIER_ADC_T3000_ENTITY, HUMIDIFIER_ADC_T3000_ENTITY
 def platforms() -> list[str]:
     """Fixture to specify platforms to test."""
     return [Platform.HUMIDIFIER]
+
+
+@pytest.mark.usefixtures("climate_adc_t3000", "integration")
+@pytest.mark.parametrize(
+    ("entity_id", "original_name", "friendly_name", "unique_id"),
+    [
+        pytest.param(
+            HUMIDIFIER_ADC_T3000_ENTITY,
+            "Humidifier",
+            "ADC-T3000 Humidifier",
+            "3245146787.68-109-0-mode_humidifier",
+            id="humidifier",
+        ),
+        pytest.param(
+            DEHUMIDIFIER_ADC_T3000_ENTITY,
+            "Dehumidifier",
+            "ADC-T3000 Dehumidifier",
+            "3245146787.68-109-0-mode_dehumidifier",
+            id="dehumidifier",
+        ),
+    ],
+)
+async def test_humidifier_entity_names(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entity_id: str,
+    original_name: str,
+    friendly_name: str,
+    unique_id: str,
+) -> None:
+    """Test humidifier and dehumidifier entity names and unique IDs."""
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.original_name == original_name
+    assert entity_entry.unique_id == unique_id
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[ATTR_FRIENDLY_NAME] == friendly_name
 
 
 async def test_humidifier(
