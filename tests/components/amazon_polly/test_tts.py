@@ -12,7 +12,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import tts
 from homeassistant.components.amazon_polly.const import DOMAIN
-from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
+from homeassistant.components.media_player import MediaPlayerServiceArgument
 from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.const import (
     CONF_PLATFORM,
@@ -70,7 +70,9 @@ async def _say(
     )
     assert len(service_calls) == 2
     return await retrieve_media(
-        hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+        hass,
+        hass_client,
+        service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
     )
 
 

@@ -23,13 +23,8 @@ from homeassistant.components.icloud.coordinator import (
     _is_zone_not_found_error,
 )
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
     TodoServices,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -285,9 +280,9 @@ async def test_create_item(
         TodoServices.ADD_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Eggs",
-            ATTR_DUE_DATE: date(2024, 5, 1),
-            ATTR_DESCRIPTION: "a dozen",
+            TodoServiceArgument.ITEM: "Eggs",
+            TodoServiceArgument.DUE_DATE: date(2024, 5, 1),
+            TodoServiceArgument.DESCRIPTION: "a dozen",
         },
         blocking=True,
     )
@@ -318,9 +313,9 @@ async def test_update_item(
         TodoServices.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Milk",
-            ATTR_RENAME: "Oat milk",
-            ATTR_STATUS: "completed",
+            TodoServiceArgument.ITEM: "Milk",
+            TodoServiceArgument.RENAME: "Oat milk",
+            TodoServiceArgument.STATUS: "completed",
         },
         blocking=True,
     )
@@ -344,7 +339,7 @@ async def test_delete_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.REMOVE_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
         blocking=True,
     )
 
@@ -373,7 +368,10 @@ async def test_partial_delete_still_refreshes(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
-            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: ["Milk", "Eggs"]},
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                TodoServiceArgument.ITEM: ["Milk", "Eggs"],
+            },
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -396,7 +394,7 @@ async def test_api_error_raises(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
-            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+            {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
             blocking=True,
         )
 
@@ -440,8 +438,8 @@ async def test_create_item_with_date_due(
         TodoServices.ADD_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Eggs",
-            ATTR_DUE_DATE: date(2024, 5, 1),
+            TodoServiceArgument.ITEM: "Eggs",
+            TodoServiceArgument.DUE_DATE: date(2024, 5, 1),
         },
         blocking=True,
     )
@@ -470,8 +468,8 @@ async def test_update_item_with_datetime_due(
         TodoServices.UPDATE_ITEM,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_ITEM: "Milk",
-            ATTR_DUE_DATETIME: datetime(2024, 5, 1, 9, 30),
+            TodoServiceArgument.ITEM: "Milk",
+            TodoServiceArgument.DUE_DATETIME: datetime(2024, 5, 1, 9, 30),
         },
         blocking=True,
     )
@@ -487,35 +485,35 @@ async def test_update_item_with_datetime_due(
     ("due_data", "expected_due", "all_day", "time_zone"),
     [
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="summer",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-12-09T13:50:00+01:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-12-09T13:50:00+01:00"},
             datetime(2026, 12, 9, 12, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="winter",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-08T23:50:00Z"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-08T23:50:00Z"},
             datetime(2026, 10, 8, 23, 50, tzinfo=UTC),
             False,
             "Europe/Paris",
             id="utc-previous-day",
         ),
         pytest.param(
-            {ATTR_DUE_DATE: "2026-10-09"},
+            {TodoServiceArgument.DUE_DATE: "2026-10-09"},
             datetime(2026, 10, 9),
             True,
             None,
             id="all-day",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: None},
+            {TodoServiceArgument.DUE_DATETIME: None},
             None,
             False,
             None,
@@ -543,7 +541,7 @@ async def test_item_due_time_zone(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Eggs", **due_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Eggs", **due_data},
         blocking=True,
     )
 
@@ -559,7 +557,7 @@ async def test_item_due_time_zone(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk", **due_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk", **due_data},
         blocking=True,
     )
 
@@ -573,27 +571,27 @@ async def test_item_due_time_zone(
     ("update_data", "due"),
     [
         pytest.param(
-            {ATTR_RENAME: "Oat milk"},
+            {TodoServiceArgument.RENAME: "Oat milk"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="rename",
         ),
         pytest.param(
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="status",
         ),
         pytest.param(
-            {ATTR_DESCRIPTION: "One bottle"},
+            {TodoServiceArgument.DESCRIPTION: "One bottle"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="description",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-09T13:50:00+02:00"},
             datetime(2026, 10, 9, 11, 50, tzinfo=UTC),
             id="same-instant-different-offset",
         ),
         pytest.param(
-            {ATTR_DUE_DATETIME: "2026-10-25T02:30:00+01:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2026-10-25T02:30:00+01:00"},
             datetime(2026, 10, 25, 1, 30, tzinfo=UTC),
             id="same-instant-dst-fallback",
         ),
@@ -626,7 +624,11 @@ async def test_update_item_with_unchanged_due_time_zone(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.UPDATE_ITEM,
-        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk", **update_data},
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TodoServiceArgument.ITEM: "Milk",
+            **update_data,
+        },
         blocking=True,
     )
 
@@ -748,8 +750,8 @@ async def test_update_refused_when_title_undecrypted(
             TodoServices.UPDATE_ITEM,
             {
                 TargetKey.ENTITY_ID: ENTITY_ID,
-                ATTR_ITEM: "Milk",
-                ATTR_STATUS: "completed",
+                TodoServiceArgument.ITEM: "Milk",
+                TodoServiceArgument.STATUS: "completed",
             },
             blocking=True,
         )
@@ -771,7 +773,7 @@ async def test_missing_reminder_raises_service_error(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.REMOVE_ITEM,
-            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_ITEM: "Milk"},
+            {TargetKey.ENTITY_ID: ENTITY_ID, TodoServiceArgument.ITEM: "Milk"},
             blocking=True,
         )
 

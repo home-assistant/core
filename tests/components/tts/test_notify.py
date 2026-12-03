@@ -8,7 +8,7 @@ from pytest_homeassistant.common import assert_setup_component, async_mock_servi
 from homeassistant.components import notify
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
 )
 from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.core import HomeAssistant
@@ -91,7 +91,7 @@ async def test_setup_legacy_service(
     hass: HomeAssistant, mock_provider: MockTTSProvider
 ) -> None:
     """Set up the legacy platform and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     config = {
         notify.DOMAIN: {
@@ -129,7 +129,7 @@ async def test_setup_service(
     hass: HomeAssistant, mock_tts_entity: MockTTSEntity
 ) -> None:
     """Set up platform and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     config = {
         notify.DOMAIN: {

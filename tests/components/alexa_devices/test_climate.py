@@ -14,30 +14,18 @@ from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
     ATTR_FAN_MODE,
     ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
     ATTR_TARGET_TEMP_HIGH,
     ATTR_TARGET_TEMP_LOW,
     ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import ATTR_TEMPERATURE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -170,23 +158,23 @@ def _operation(
     [
         pytest.param(
             "AUTO",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             [_operation("setThermostatMode", {"thermostatMode": "HEAT"})],
             (HVACMode.HEAT, {ATTR_TEMPERATURE: 16.7}),
             id="hvac_mode",
         ),
         pytest.param(
             "ECO",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT_COOL},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL},
             [_operation("setThermostatMode", {"thermostatMode": "AUTO"})],
             (HVACMode.HEAT_COOL, {ATTR_TARGET_TEMP_LOW: 18.3}),
             id="hvac_mode_heat_cool",
         ),
         pytest.param(
             "AUTO",
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             {},
             [_operation("setThermostatMode", {"thermostatMode": "OFF"})],
             (HVACMode.OFF, {}),
@@ -194,7 +182,7 @@ def _operation(
         ),
         pytest.param(
             "OFF",
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             {},
             [_operation("setThermostatMode", {"thermostatMode": "AUTO"})],
             (HVACMode.HEAT_COOL, {ATTR_TARGET_TEMP_LOW: 18.3}),
@@ -202,8 +190,8 @@ def _operation(
         ),
         pytest.param(
             "HEAT",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 20},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 20},
             [
                 _operation(
                     "setTargetSetpoint",
@@ -215,8 +203,8 @@ def _operation(
         ),
         pytest.param(
             "HEAT",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 20.3},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 20.3},
             [
                 _operation(
                     "setTargetSetpoint",
@@ -228,8 +216,11 @@ def _operation(
         ),
         pytest.param(
             "HEAT",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT, ATTR_TEMPERATURE: 20},
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+                ClimateServiceArgument.TEMPERATURE: 20,
+            },
             [
                 _operation(
                     "setTargetSetpoint",
@@ -241,8 +232,11 @@ def _operation(
         ),
         pytest.param(
             "COOL",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT, ATTR_TEMPERATURE: 20},
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+                ClimateServiceArgument.TEMPERATURE: 20,
+            },
             [
                 _operation("setThermostatMode", {"thermostatMode": "HEAT"}),
                 _operation(
@@ -255,8 +249,11 @@ def _operation(
         ),
         pytest.param(
             "AUTO",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TARGET_TEMP_LOW: 18, ATTR_TARGET_TEMP_HIGH: 24},
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TARGET_TEMP_LOW: 18,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 24,
+            },
             [
                 _operation(
                     "setTargetSetpoint",
@@ -274,8 +271,11 @@ def _operation(
         ),
         pytest.param(
             "ECO",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TARGET_TEMP_LOW: 18, ATTR_TARGET_TEMP_HIGH: 24},
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TARGET_TEMP_LOW: 18,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 24,
+            },
             [
                 _operation(
                     "setTargetSetpoint",
@@ -293,8 +293,8 @@ def _operation(
         ),
         pytest.param(
             "AUTO",
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: "circulate"},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: "circulate"},
             [_operation("setMode", {"mode": "3"}, "mode", "5")],
             (HVACMode.HEAT_COOL, {ATTR_FAN_MODE: "circulate"}),
             id="fan_mode",
@@ -320,7 +320,7 @@ async def test_climate_services(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 

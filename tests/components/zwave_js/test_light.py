@@ -12,9 +12,7 @@ from homeassistant.components.light import (
     ATTR_MAX_COLOR_TEMP_KELVIN,
     ATTR_MIN_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     LightEntityFeature,
     LightService,
@@ -95,7 +93,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_TRANSITION: 10},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.TRANSITION: 10,
+        },
         blocking=True,
     )
 
@@ -144,7 +145,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_BRIGHTNESS: 255},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
 
@@ -156,7 +160,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_BRIGHTNESS: 129},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.BRIGHTNESS: 129,
+        },
         blocking=True,
     )
 
@@ -180,8 +187,8 @@ async def test_light(
         "turn_on",
         {
             "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
-            ATTR_BRIGHTNESS: 129,
-            ATTR_TRANSITION: 20,
+            LightServiceArgument.BRIGHTNESS: 129,
+            LightServiceArgument.TRANSITION: 20,
         },
         blocking=True,
     )
@@ -204,7 +211,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_RGB_COLOR: (255, 76, 255)},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.RGB_COLOR: (255, 76, 255),
+        },
         blocking=True,
     )
 
@@ -271,7 +281,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_RGB_COLOR: (255, 76, 255)},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.RGB_COLOR: (255, 76, 255),
+        },
         blocking=True,
     )
 
@@ -285,8 +298,8 @@ async def test_light(
         "turn_on",
         {
             "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
-            ATTR_RGB_COLOR: (128, 76, 255),
-            ATTR_TRANSITION: 20,
+            LightServiceArgument.RGB_COLOR: (128, 76, 255),
+            LightServiceArgument.TRANSITION: 20,
         },
         blocking=True,
     )
@@ -300,7 +313,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_COLOR_TEMP_KELVIN: 5881},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 5881,
+        },
         blocking=True,
     )
 
@@ -372,7 +388,10 @@ async def test_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY, ATTR_COLOR_TEMP_KELVIN: 5881},
+        {
+            "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 5881,
+        },
         blocking=True,
     )
 
@@ -386,8 +405,8 @@ async def test_light(
         "turn_on",
         {
             "entity_id": BULB_6_MULTI_COLOR_LIGHT_ENTITY,
-            ATTR_COLOR_TEMP_KELVIN: 5881,
-            ATTR_TRANSITION: 35,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 5881,
+            LightServiceArgument.TRANSITION: 35,
         },
         blocking=True,
     )
@@ -477,7 +496,7 @@ async def test_rgbw_light(hass: HomeAssistant, client, zen_31, integration) -> N
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": ZEN_31_ENTITY, ATTR_RGBW_COLOR: (0, 0, 0, 128)},
+        {"entity_id": ZEN_31_ENTITY, LightServiceArgument.RGBW_COLOR: (0, 0, 0, 128)},
         blocking=True,
     )
 
@@ -1345,7 +1364,7 @@ async def test_basic_cc_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": BASIC_LIGHT_ENTITY, ATTR_BRIGHTNESS: 128},
+        {"entity_id": BASIC_LIGHT_ENTITY, LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
 

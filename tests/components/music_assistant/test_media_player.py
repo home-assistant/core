@@ -30,7 +30,6 @@ from syrupy.filters import paths
 
 from homeassistant.components.media_player import (
     ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_SEEK_POSITION,
     ATTR_MEDIA_SHUFFLE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerEntityFeature,
@@ -50,21 +49,7 @@ from homeassistant.components.music_assistant.services import (
 )
 from homeassistant.components.tts import DATA_TTS_MANAGER
 from homeassistant.config_entries import ConfigFlow, HomeAssistantError
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_UP,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import ServiceValidationError
@@ -169,19 +154,19 @@ async def test_media_player_basic_actions(
     state = hass.states.get(entity_id)
     assert state
     for action, cmd in (
-        (SERVICE_MEDIA_PLAY, "play"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next"),
-        (SERVICE_VOLUME_UP, "volume_up"),
-        (SERVICE_VOLUME_DOWN, "volume_down"),
+        (MediaPlayerService.MEDIA_PLAY, "play"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next"),
+        (MediaPlayerService.VOLUME_UP, "volume_up"),
+        (MediaPlayerService.VOLUME_DOWN, "volume_down"),
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             action,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
@@ -207,8 +192,8 @@ async def test_media_player_seek_action(
         MEDIA_PLAYER_DOMAIN,
         "media_seek",
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_MEDIA_SEEK_POSITION: 100,
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.SEEK_POSITION: 100,
         },
         blocking=True,
     )
@@ -294,14 +279,14 @@ async def test_media_player_turn_on_off_actions(
     state = hass.states.get(entity_id)
     assert state
     for action, pwr in (
-        (SERVICE_TURN_ON, True),
-        (SERVICE_TURN_OFF, False),
+        (MediaPlayerService.TURN_ON, True),
+        (MediaPlayerService.TURN_OFF, False),
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             action,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )

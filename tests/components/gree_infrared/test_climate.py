@@ -37,8 +37,6 @@ from homeassistant.components.climate import (
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateEntityFeature,
     ClimateService,
     ClimateServiceArgument,
@@ -46,7 +44,6 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.infrared import InfraredCommand, InfraredReceivedSignal
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -269,11 +266,11 @@ async def test_set_hvac_mode_off_keeps_the_last_active_mode(
     ("prior_modes", "service", "power", "expected_state"),
     [
         pytest.param(
-            (HVACMode.DRY,), SERVICE_TURN_OFF, False, HVACMode.OFF, id="turn_off"
+            (HVACMode.DRY,), ClimateService.TURN_OFF, False, HVACMode.OFF, id="turn_off"
         ),
         pytest.param(
             (HVACMode.DRY, HVACMode.OFF),
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             True,
             HVACMode.DRY,
             id="turn_on",
@@ -305,7 +302,7 @@ async def test_turn_on_off_uses_the_last_active_mode(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID},
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
         blocking=True,
     )
 
