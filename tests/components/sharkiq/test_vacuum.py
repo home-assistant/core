@@ -15,7 +15,7 @@ from sharkiq import AylaApi, SharkIqAuthError, SharkIqNotAuthedError, SharkIqVac
 from homeassistant import exceptions
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.sharkiq.const import ATTR_ROOMS, DOMAIN
 from homeassistant.components.sharkiq.services import (
@@ -306,7 +306,10 @@ async def test_coordinator_updates(
     ) as mock_update:
         data = {ATTR_ENTITY_ID: [VAC_ENTITY_ID]}
         await hass.services.async_call(
-            HOMEASSISTANT_DOMAIN, SERVICE_UPDATE_ENTITY, data, blocking=True
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            data,
+            blocking=True,
         )
         assert coordinator.last_update_success == success
         mock_update.assert_called_once()

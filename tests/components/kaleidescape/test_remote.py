@@ -9,12 +9,7 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    TargetKey,
-)
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -32,8 +27,8 @@ async def test_entity(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        pytest.param(SERVICE_TURN_ON, "leave_standby", id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, "enter_standby", id="turn_off"),
+        pytest.param(RemoteService.TURN_ON, "leave_standby", id="turn_on"),
+        pytest.param(RemoteService.TURN_OFF, "enter_standby", id="turn_off"),
     ],
 )
 @pytest.mark.usefixtures("mock_integration")
@@ -44,7 +39,7 @@ async def test_turn_on_off(
     await hass.services.async_call(
         REMOTE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     getattr(mock_device, method).assert_awaited_once_with()

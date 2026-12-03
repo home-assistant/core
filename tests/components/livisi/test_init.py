@@ -37,8 +37,6 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -576,10 +574,20 @@ async def test_climate_target_temperature_read_failure_recovery(
     ("device", "platform", "domain", "service", "service_data"),
     [
         pytest.param(
-            DEVICES[1], Platform.SWITCH, SWITCH_DOMAIN, SERVICE_TURN_ON, {}, id="on"
+            DEVICES[1],
+            Platform.SWITCH,
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {},
+            id="on",
         ),
         pytest.param(
-            DEVICES[1], Platform.SWITCH, SWITCH_DOMAIN, SERVICE_TURN_OFF, {}, id="off"
+            DEVICES[1],
+            Platform.SWITCH,
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {},
+            id="off",
         ),
         pytest.param(
             DEVICES[2],

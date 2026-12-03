@@ -168,13 +168,14 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self.mesh_wifi_uplink = False
         self.device_conn_type: str | None = None
         self.device_is_router: bool = False
-        self.hosts: dict[str, Device] = {}
+        self.hosts: dict[str, Device] | None = None
         self.password = password
         self.port = port
         self.username = username
         self.use_tls = use_tls
         self.device_discovery_enabled = device_discovery_enabled
         self.has_call_deflections: bool = False
+        self.has_guest_wifi: bool = False
         self._model: str | None = None
         self._current_firmware: str | None = None
         self._latest_firmware: str | None = None
@@ -276,6 +277,18 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 self.device_is_router = False
 
         self.has_call_deflections = "X_AVM-DE_OnTel1" in self.connection.services
+
+        # Some firmwares advertise the guest Wi-Fi service but reject every call to it
+        try:
+            self.fritz_guest_wifi.get_info()
+        except FritzConnectionException as ex:
+            LOGGER.warning(
+                "Guest Wi-Fi of %s is not accessible, skipping guest Wi-Fi entities: %s",
+                self.host,
+                ex,
+            )
+        else:
+            self.has_guest_wifi = True
 
     async def async_register_entity_updates(
         self, key: str, update_fn: Callable[[FritzStatus, StateType], Any]
@@ -411,7 +424,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             "port_mappings": {},
         }
         self.connection.clear_cache()
-        self.hosts = {}
+        self.hosts = None
         try:
             await self.async_update_device_info()
 
@@ -689,12 +702,12 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             consider_home = _default_consider_home
 
         new_device = False
-        self.hosts = await self._async_update_hosts_info()
 
         if not self.fritz_status.device_has_mesh_support or (
             self._options
             and self._options.get(CONF_OLD_DISCOVERY, DEFAULT_CONF_OLD_DISCOVERY)
         ):
+            self.hosts = await self._async_update_hosts_info()
             LOGGER.debug(
                 "Using old hosts discovery method. (Mesh not supported or user option)"
             )
@@ -746,6 +759,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                     self.mesh_role = MeshRoles(node["mesh_role"])
 
         # second get all client devices
+        self.hosts = await self._async_update_hosts_info()
         for node in topology.get("nodes", []):
             if node["is_meshed"]:
                 continue
@@ -824,6 +838,9 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         LOGGER.debug("Device tracker cleanup triggered")
         device_hosts = {self.mac: Device(True, "", "", "", "", None)}
         if self.device_discovery_enabled:
+            if self.hosts is None:
+                # Hosts were not fetched in this update, so clients can't be judged stale
+                return
             device_hosts.update(self.hosts)
         entity_reg: er.EntityRegistry = er.async_get(self.hass)
         config_entry = self.config_entry

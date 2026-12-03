@@ -15,11 +15,11 @@ from homeassistant.components.accuweather.const import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
     EntityStateAttribute,
     Platform,
     UnitOfLength,
@@ -148,8 +148,8 @@ async def test_manual_update_entity(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ["sensor.home_cloud_ceiling"]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ["sensor.home_cloud_ceiling"]},
         blocking=True,
     )
 

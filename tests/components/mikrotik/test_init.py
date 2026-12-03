@@ -24,12 +24,17 @@ from homeassistant.components.mikrotik.const import (
     INTERFACE,
     MIKROTIK_SERVICES,
     PING,
+    RESOURCE,
     ROUTERBOARD,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_VERIFY_SSL
+from homeassistant.const import CONF_VERIFY_SSL, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    label_registry as lr,
+)
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -46,9 +51,12 @@ from .const import (
     INTERFACE_DATA,
     MOCK_DATA,
     ROUTERBOARD_DATA,
+    SYSTEM_DATA,
     TEST_SERIAL_NUMBER,
     WLAN1_INTERFACE,
 )
+
+CPU_USAGE_ENTITY_ID = "sensor.mikrotik_cpu_usage"
 
 _BASE_COMMAND_RESPONSES: dict[str, list[dict[str, Any]]] = {
     MIKROTIK_SERVICES[IDENTITY]: [{"name": "Mikrotik"}]
@@ -295,6 +303,54 @@ async def test_hub_reconnect_error_during_refresh_raises_update_failed(
     assert entry.state is ConfigEntryState.LOADED
     assert coordinator.last_update_success is False
     assert isinstance(coordinator.last_exception, UpdateFailed)
+
+
+@pytest.mark.parametrize(
+    "reconnect",
+    [
+        pytest.param({"side_effect": OSError()}, id="reconnect_fails"),
+        pytest.param(
+            {"return_value": MagicMock(side_effect=ConnectionClosed())},
+            id="retry_fails",
+        ),
+    ],
+)
+async def test_failed_reconnect_discards_dropped_connection(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+    freezer: FrozenDateTimeFactory,
+    reconnect: dict[str, Any],
+) -> None:
+    """Test a dropped connection is never reused once the reconnect fails.
+
+    A reply cut off by the drop stays unread on the old socket, so reusing it
+    would hand every following command the reply of an earlier one.
+    """
+    responses = _BASE_COMMAND_RESPONSES | {MIKROTIK_SERVICES[RESOURCE]: SYSTEM_DATA}
+    entry = mock_config_entry()
+    await setup_integration(hass, entry, command_responses=responses)
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == "15"
+
+    mock_api.side_effect = ConnectionClosed()
+
+    with patch("librouteros.connect", **reconnect):
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == STATE_UNAVAILABLE
+    mock_api.close.assert_called_once()
+
+    new_api = MagicMock(side_effect=lambda cmd, **params: responses.get(cmd, []))
+    with patch("librouteros.connect", return_value=new_api) as mock_connect:
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == "15"
+    mock_connect.assert_called_once()
+    mock_api.close.assert_called_once()
 
 
 async def test_connection_dropped_during_refresh_reconnects_and_succeeds(
@@ -620,6 +676,7 @@ async def test_removed_interface_entities_are_restored_and_migrated(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
     mock_config_entry: MockConfigEntryFactory,
 ) -> None:
     """Test entities removed by the old stale-device cleanup keep their settings."""
@@ -639,6 +696,7 @@ async def test_removed_interface_entities_are_restored_and_migrated(
     entity_registry.async_update_entity(
         entity.entity_id, new_entity_id="binary_sensor.vpn", name="VPN"
     )
+    label_registry.async_create("vpn")
     device_registry.async_update_device(
         device.id, name_by_user="Office VPN", labels={"vpn"}
     )
