@@ -66,10 +66,7 @@
       "properties": {
         "enabled": {
           "type": "array",
-          "value": [
-            0,
-            2
-          ]
+          "value": [0, 2]
         }
       },
       "timestamp": "2026-10-29T00:55:37.635Z",
