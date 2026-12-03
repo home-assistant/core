@@ -2238,12 +2238,24 @@ async def test_device_discovery_replace_all_components(
     assert entity_registry.async_is_registered("switch.parent_switch_1")
     mqtt_mock.async_publish.reset_mock()
 
+    setup_started = asyncio.Event()
+    switch_removed = asyncio.Event()
     platform_setup = asyncio.Event()
     forward_entry_setup = mqtt.discovery.async_forward_entry_setup_and_setup_discovery
 
     async def _wait_for_platform_setup(*args: Any) -> None:
+        setup_started.set()
         await platform_setup.wait()
         await forward_entry_setup(*args)
+
+    @callback
+    def _entity_registry_updated(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
+        if event.data["action"] == "remove":
+            switch_removed.set()
+
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _entity_registry_updated)
 
     with patch(
         "homeassistant.components.mqtt.discovery.async_forward_entry_setup_and_setup_discovery",
@@ -2265,8 +2277,8 @@ async def test_device_discovery_replace_all_components(
             ),
         )
         # The omitted components are removed before the sensor platform is set up
-        for _ in range(10):
-            await asyncio.sleep(0)
+        await setup_started.wait()
+        await switch_removed.wait()
         assert not entity_registry.async_is_registered("switch.parent_switch_1")
         assert not await mqtt.device_trigger.async_get_triggers(hass, device_id)
         assert device_registry.async_get(device_id) is not None
@@ -2292,10 +2304,12 @@ async def test_device_discovery_omitted_pending_component(
 ) -> None:
     """Test a component omitted while its platform is set up is removed."""
     await mqtt_mock_entry()
+    setup_started = asyncio.Event()
     platform_setup = asyncio.Event()
     forward_entry_setup = mqtt.discovery.async_forward_entry_setup_and_setup_discovery
 
     async def _wait_for_platform_setup(*args: Any) -> None:
+        setup_started.set()
         await platform_setup.wait()
         await forward_entry_setup(*args)
 
@@ -2310,9 +2324,7 @@ async def test_device_discovery_omitted_pending_component(
                 {"sw1": DESIRED_STATE_SWITCH_1, "sw2": DESIRED_STATE_SWITCH_2}
             ),
         )
-        # Let the discovery reach the blocked platform setup
-        for _ in range(5):
-            await asyncio.sleep(0)
+        await setup_started.wait()
         mqtt_data = hass.data[DATA_MQTT]
         assert ("switch", "parent sw2") in mqtt_data.discovery_pending_discovered
         assert ("switch", "parent sw2") not in mqtt_data.discovery_already_discovered
@@ -3687,6 +3699,46 @@ async def test_remove_device_receiving_cleared_topic_while_publishing(
     mqtt_mock.async_publish.assert_called_once_with(
         DESIRED_STATE_DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
     )
+
+
+@pytest.mark.parametrize(
+    "component",
+    [
+        pytest.param(DESIRED_STATE_TRIGGER, id="device_trigger"),
+        pytest.param({"p": "tag", "topic": "tag/scanned"}, id="tag"),
+    ],
+)
+async def test_remove_device_clears_device_discovery_topic_once(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    component: dict[str, Any],
+) -> None:
+    """Test a device trigger or tag leaves the device discovery topic to the hook."""
+    mqtt_mock = await mqtt_mock_entry()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"item": component, "sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+    mqtt_mock.async_publish.reset_mock()
+
+    # The broker does not return the cleared topic before the device is removed
+    with patch("homeassistant.components.mqtt.discovery.async_publish") as hook_publish:
+        response = await ws_client.remove_device(device_id)
+        assert response["success"]
+        await hass.async_block_till_done()
+    assert _desired_state_device_id(hass, device_registry) is None
+    hook_publish.assert_called_once_with(
+        hass, DESIRED_STATE_DEVICE_TOPIC, None, retain=True
+    )
+    mqtt_mock.async_publish.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -1172,7 +1172,9 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
             self.hass, self._discovery_data, self._remove_discovery_updated
         )
         await self.async_tear_down()
-        await async_remove_discovery_payload(self.hass, self._discovery_data)
+        # The device removal hook clears a device discovery topic
+        if not self._discovery_data[ATTR_DISCOVERY_PAYLOAD].device_discovery:
+            await async_remove_discovery_payload(self.hass, self._discovery_data)
 
     @abstractmethod
     async def async_update(self, discovery_data: MQTTDiscoveryPayload) -> None:
