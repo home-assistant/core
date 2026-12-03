@@ -126,7 +126,6 @@ async def test_image_multi(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     config_entry: MockConfigEntry,
-    media_source_state: MediaSourceState,
     uris: list[str],
     expected_images: list[str],
 ) -> None:
@@ -135,9 +134,7 @@ async def test_image_multi(
         freeze_time(TEST_TIME),
         patch(
             "homeassistant.components.collection_image.image.random.choice",
-            return_value=media_source_state.browse_results[
-                MOCK_MEDIA_DIR_URI_2
-            ].children[2],
+            side_effect=lambda images: images[-1],
         ) as mock_choice,
     ):
         config_entry = config_entry_from_uri(uris)
@@ -146,7 +143,7 @@ async def test_image_multi(
         await hass.async_block_till_done()
 
     assert [
-        image.media_content_id for image in mock_choice.call_args.args[0]
+        image.media_content_id for _, image in mock_choice.call_args.args[0]
     ] == expected_images
     state = hass.states.get(DEFAULT_ENTITY_ID)
     assert state and state.state == TEST_TIME
@@ -400,16 +397,17 @@ async def test_multi_shuffle(
         freeze_time(TEST_TIME),
         patch(
             "homeassistant.components.collection_image.image.random.choice",
-            return_value=media_source_state.browse_results[
-                MOCK_MEDIA_DIR_URI_2
-            ].children[1],
+            return_value=(
+                0,
+                media_source_state.browse_results[MOCK_MEDIA_DIR_URI_2].children[1],
+            ),
         ) as mock_choice,
     ):
         config_entry.add_to_hass(hass)
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
-    assert [image.media_content_id for image in mock_choice.call_args.args[0]] == [
+    assert [image.media_content_id for _, image in mock_choice.call_args.args[0]] == [
         MOCK_MEDIA_IMAGE_URI_2,
         MOCK_MEDIA_IMAGE_URI_3,
         MOCK_MEDIA_IMAGE_URI_4,
@@ -432,9 +430,10 @@ async def test_multi_shuffle(
         freeze_time(TEST_TIME_NEXT),
         patch(
             "homeassistant.components.collection_image.image.random.choice",
-            return_value=media_source_state.browse_results[
-                MOCK_MEDIA_DIR_URI_2
-            ].children[2],
+            return_value=(
+                0,
+                media_source_state.browse_results[MOCK_MEDIA_DIR_URI_2].children[2],
+            ),
         ) as mock_choice,
     ):
         await hass.services.async_call(
@@ -445,7 +444,7 @@ async def test_multi_shuffle(
         )
 
     # On the second call, URI_3 will not be included as it is the current image.
-    assert [image.media_content_id for image in mock_choice.call_args.args[0]] == [
+    assert [image.media_content_id for _, image in mock_choice.call_args.args[0]] == [
         MOCK_MEDIA_IMAGE_URI_2,
         MOCK_MEDIA_IMAGE_URI_4,
     ]
