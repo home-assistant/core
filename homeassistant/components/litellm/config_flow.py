@@ -364,17 +364,8 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
                         ),
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=[
-                                SelectOptionDict(
-                                    value=value,
-                                    label=(
-                                        "Proxy default"
-                                        if value == REASONING_EFFORT_UNSET
-                                        else value.capitalize()
-                                    ),
-                                )
-                                for value in REASONING_EFFORT_OPTIONS
-                            ],
+                            options=REASONING_EFFORT_OPTIONS,
+                            translation_key=CONF_REASONING_EFFORT,
                             mode=SelectSelectorMode.DROPDOWN,
                             sort=False,
                         )
