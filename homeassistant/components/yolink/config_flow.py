@@ -140,7 +140,7 @@ class OAuth2FlowHandler(
         if user_input is None:
             return self.async_show_form(step_id="reauth_confirm")
 
-        if self._get_reauth_entry().data.get(CONF_AUTH_TYPE) == AUTH_TYPE_UAC:
+        if self._get_reauth_entry().data[CONF_AUTH_TYPE] == AUTH_TYPE_UAC:
             return await self.async_step_uac()
 
         return await super().async_step_user()

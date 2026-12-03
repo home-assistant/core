@@ -43,6 +43,12 @@ OAUTH_ENTRY_DATA = {
 }
 
 
+MIGRATION_AUTH_FAILED = (
+    "YoLink rejected the authentication while migrating this entry. "
+    "Remove the integration and add it again"
+)
+
+
 def _add_legacy_oauth_entry(hass: HomeAssistant) -> MockConfigEntry:
     """Add an OAuth2 entry of the first version, which is migrated on setup."""
     entry = MockConfigEntry(
@@ -268,10 +274,25 @@ async def test_migrate_is_retried_when_home_lookup_fails(
 
 
 @pytest.mark.usefixtures("setup_credentials", "mock_yolink_home")
-async def test_migrate_is_retried_when_refresh_token_is_refused(
+async def test_migrate_is_retried_when_token_refresh_fails(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
-    """Test a refused refresh token retries the migration."""
+    """Test a token refresh that fails for now retries the migration later."""
+    aioclient_mock.post(OAUTH2_TOKEN, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+    entry = _add_legacy_oauth_entry(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.version == 1
+    assert entry.data == OAUTH_ENTRY_DATA
+
+
+@pytest.mark.usefixtures("setup_credentials", "mock_yolink_home")
+async def test_migrate_fails_when_refresh_token_is_refused(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a refused refresh token fails the migration without a reauth."""
     aioclient_mock.post(
         OAUTH2_TOKEN, status=HTTPStatus.BAD_REQUEST, json={"error": "invalid_grant"}
     )
@@ -280,9 +301,11 @@ async def test_migrate_is_retried_when_refresh_token_is_refused(
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert entry.reason == MIGRATION_AUTH_FAILED
     assert entry.version == 1
-    assert CONF_HOME_ID not in entry.data
+    assert entry.data == OAUTH_ENTRY_DATA
+    assert hass.config_entries.flow.async_progress() == []
 
 
 @pytest.mark.usefixtures("setup_credentials", "mock_auth_manager", "mock_yolink_home")
@@ -297,9 +320,7 @@ async def test_migrate_fails_when_home_lookup_is_refused(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.MIGRATION_ERROR
-    assert entry.reason == (
-        "YoLink rejected the authentication while obtaining the home of this account"
-    )
+    assert entry.reason == MIGRATION_AUTH_FAILED
     assert entry.version == 1
     assert entry.data == OAUTH_ENTRY_DATA
     assert hass.config_entries.flow.async_progress() == []

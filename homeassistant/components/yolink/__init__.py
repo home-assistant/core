@@ -18,6 +18,7 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
     ConfigEntryNotReady,
+    OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import (
     aiohttp_client,
@@ -215,11 +216,18 @@ async def _async_get_home_id(hass: HomeAssistant, entry: YoLinkConfigEntry) -> s
     """Look up the id of the home of an OAuth2 entry."""
     auth_mgr = await _async_get_oauth_auth_mgr(hass, entry)
     try:
+        # The library reports a token refresh error as a client error.
+        await auth_mgr.check_and_refresh_token()
+    except OAuth2TokenRequestReauthError as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="migration_auth_failed"
+        ) from err
+    try:
         async with asyncio.timeout(10):
             home_info = await async_get_home_info(auth_mgr)
     except YoLinkAuthFailError as err:
         raise ConfigEntryError(
-            translation_domain=DOMAIN, translation_key="home_lookup_auth_failed"
+            translation_domain=DOMAIN, translation_key="migration_auth_failed"
         ) from err
     except (YoLinkClientError, TimeoutError) as err:
         raise ConfigEntryNotReady(
