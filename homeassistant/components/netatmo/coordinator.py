@@ -179,7 +179,6 @@ class NetatmoDataHandler:
         self.publisher: dict[str, NetatmoPublisher] = {}
         self._queue: deque[NetatmoPublisher] = deque()
         self._webhook_delivering: bool = False
-        self.last_webhook_at: float | None = None
         self.webhook_registered: bool = False
         # Netatmo can hold a registration made before this load, so the first
         # teardown drops one even though this load never registered
@@ -421,6 +420,11 @@ class NetatmoDataHandler:
             self._queue.remove(self.publisher[signal_name])
             self.publisher.pop(signal_name)
             _LOGGER.debug("Publisher %s removed", signal_name)
+
+    @callback
+    def mark_webhook_delivering(self) -> None:
+        """Record that a push reached this entry, which proves the webhook works."""
+        self._webhook_delivering = True
 
     @property
     def webhook_delivering(self) -> bool:

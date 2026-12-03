@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from http import HTTPStatus
 import logging
 import secrets
-from time import time
 from typing import Any
 
 import aiohttp
@@ -41,15 +40,19 @@ from .const import (
     MAX_WEBHOOK_RETRY_DELAY,
     NETATMO_EVENT,
     WEBHOOK_DEACTIVATION,
-    WEBHOOK_LIMIT_REACHED_CODE,
     WEBHOOK_PUSH_TYPE,
-    WEBHOOK_REARM_GRACE,
-    WEBHOOK_REARM_PAUSE,
     WEBHOOK_RETRY_DELAY,
 )
 from .coordinator import NetatmoConfigEntry, NetatmoDataHandler
 
 _LOGGER = logging.getLogger(__name__)
+
+# Netatmo's answer to registering while the application already has a webhook
+WEBHOOK_LIMIT_REACHED_CODE = "WH009"
+# Activations can take one to two minutes to arrive
+WEBHOOK_REARM_GRACE = 150
+# Netatmo refuses a registration that follows a drop too closely
+WEBHOOK_REARM_PAUSE = 10
 
 SUBEVENT_TYPE_MAP = {
     "outdoor": "",
@@ -80,7 +83,8 @@ async def async_handle_webhook(
     if entry is None:
         return
     data_handler = entry.runtime_data
-    data_handler.last_webhook_at = time()
+    if data.get(WEBHOOK_PUSH_TYPE) != WEBHOOK_DEACTIVATION:
+        data_handler.mark_webhook_delivering()
 
     event_type = data.get(ATTR_EVENT_TYPE)
 
@@ -158,12 +162,13 @@ async def async_cloudhook_generate_url(
 
 
 async def async_unregister_webhook(
-    hass: HomeAssistant, entry: NetatmoConfigEntry
+    hass: HomeAssistant, entry: NetatmoConfigEntry, *, drop_remote: bool = True
 ) -> None:
     """Unregister the webhook from the Netatmo backend.
 
     Dropped at most once per teardown, and never gated on whether this load was
-    the one that registered: what Netatmo holds outlives a restart.
+    the one that registered: what Netatmo holds outlives a restart. The registration
+    is left alone when it is known to be someone else's.
     """
     if CONF_WEBHOOK_ID not in entry.data:
         return
@@ -182,6 +187,9 @@ async def async_unregister_webhook(
     )
 
     webhook_unregister(hass, entry.data[CONF_WEBHOOK_ID])
+
+    if not drop_remote:
+        return
 
     try:
         await entry.runtime_data.auth.async_dropwebhook()
@@ -318,6 +326,7 @@ class NetatmoWebhookManager:
         self._cancel_attempt: CALLBACK_TYPE | None = None
         self._cancel_rearm: CALLBACK_TYPE | None = None
         self._rearm_used = False
+        self._foreign = False
         self._foreign_warned = False
 
     @callback
@@ -357,6 +366,7 @@ class NetatmoWebhookManager:
                 self.hass
             ) or cloud.async_is_connected(self.hass):
                 attempt = await async_register_webhook(self.hass, self.entry)
+                self._foreign = attempt.foreign
 
             if attempt.settled:
                 self._registered = True
@@ -400,23 +410,28 @@ class NetatmoWebhookManager:
         async with self._register_lock:
             self._cancel_rearm = None
             data_handler = self.entry.runtime_data
-            if (
-                not self._registered
-                or data_handler.webhook_delivering
-                or data_handler.last_webhook_at is not None
-            ):
+            if not self._registered or data_handler.webhook_delivering:
                 return
 
-            self._rearm_used = True
             _LOGGER.debug("No webhook activation received, registering again")
 
+            # Whatever is registered now may no longer be ours to drop
+            dropped = False
             try:
-                await data_handler.auth.async_dropwebhook()
+                registered = await data_handler.auth.async_list_webhooks()
+                if registered and all(
+                    _is_own_webhook_url(self.entry, url) for url in registered
+                ):
+                    await data_handler.auth.async_dropwebhook()
+                    dropped = True
             except pyatmo.ApiError, TimeoutError, aiohttp.ClientError:
                 _LOGGER.debug("The webhook could not be dropped to register again")
 
+            if dropped:
+                self._rearm_used = True
+                self._attempt_delay = WEBHOOK_REARM_PAUSE
+
             self._registered = False
-            self._attempt_delay = WEBHOOK_REARM_PAUSE
             self._schedule_attempt()
             self._attempt_delay = WEBHOOK_RETRY_DELAY
 
@@ -425,7 +440,9 @@ class NetatmoWebhookManager:
         async with self._register_lock:
             self.cancel_pending_attempt()
             self._registered = False
-            await async_unregister_webhook(self.hass, self.entry)
+            await async_unregister_webhook(
+                self.hass, self.entry, drop_remote=not self._foreign
+            )
 
     async def async_handle_cloud_state(self, state: cloud.CloudConnectionState) -> None:
         """Follow the cloud connection the webhook URL is delivered over."""
