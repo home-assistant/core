@@ -137,8 +137,8 @@ SWITCH_ENTITIES = (
         translation_key="guard_return",
         entity_category=EntityCategory.CONFIG,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_guard", sub),
-        value=lambda api, ch, sub: api.ptz_guard_enabled(ch),
-        method=lambda api, ch, sub, value: api.set_ptz_guard(ch, enable=value),
+        value=lambda api, ch, sub: api.ptz_guard_enabled(ch, sub),
+        method=lambda api, ch, sub, value: api.set_ptz_guard(ch, sub, enable=value),
     ),
     ReolinkSwitchEntityDescription(
         key="ptz_patrol",
