@@ -123,6 +123,7 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
         self.discovergy_client = discovergy_client
         self._statistics_hour: datetime | None = None
         self._statistics_task: asyncio.Task[None] | None = None
+        self._statistics_unavailable = False
 
         super().__init__(
             hass,
@@ -224,7 +225,20 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
                     self.meter.meter_id,
                     exc_info=True,
                 )
+                if not self._statistics_unavailable:
+                    self._statistics_unavailable = True
+                    _LOGGER.info(
+                        "Hourly readings of meter %s are unavailable, the statistics"
+                        " import will be retried",
+                        self.meter.meter_id,
+                    )
                 return
+            if self._statistics_unavailable:
+                self._statistics_unavailable = False
+                _LOGGER.info(
+                    "Hourly readings of meter %s are available again",
+                    self.meter.meter_id,
+                )
             for description in descriptions:
                 self._add_statistics(description, states[description.key], readings)
             start = end
