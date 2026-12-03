@@ -23,6 +23,7 @@ from homeassistant.const import (
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -165,11 +166,21 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         """Initialize a Google Wifi sensor."""
         super().__init__(coordinator)
         self.entity_description = description
+        data = self.coordinator.data
+        if data is None:
+            raise RuntimeError("Coordinator data is None, cannot initialize sensor")
         self._attr_name = (
             f"{coordinator.config_entry.title} "
             f"{description.key.replace('_', ' ').title()}"
         )
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
+            name=self.coordinator.config_entry.title,
+            manufacturer="Google",
+            model_id=data.system.model_id,
+            sw_version=data.software.software_version,
+        )
 
     @property
     @override

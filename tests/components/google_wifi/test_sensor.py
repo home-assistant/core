@@ -15,7 +15,11 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from homeassistant.components.google_wifi import const
 from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -91,8 +95,9 @@ async def test_config_entry_setup(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test config-entry setup creates registry entities for the router."""
+    """Test config-entry setup creates and links entities to the router device."""
     mock_config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -102,15 +107,19 @@ async def test_config_entry_setup(
     assert entity_entry is not None
     assert entity_entry.config_entry_id == mock_config_entry.entry_id
     assert entity_entry.unique_id == f"{mock_config_entry.entry_id}_{const.ATTR_UPTIME}"
-    assert entity_entry.device_id is None
+    assert entity_entry.device_id is not None
+
+    device_entry = device_registry.async_get(entity_entry.device_id)
+    assert device_entry is not None
+    assert (const.DOMAIN, mock_config_entry.entry_id) in device_entry.identifiers
 
 
-async def test_config_entries_keep_separate_unique_ids(
+async def test_config_entry_setup_creates_separate_devices_for_same_hardware_id(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test each config entry gets its own entity unique IDs."""
+    """Test units with a shared hardware ID retain separate device identities."""
     second_host = "192.168.86.2"
     aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
     aioclient_mock.get(f"http://{second_host}/api/v1/status", json=DEFAULT_RESPONSE)
@@ -133,8 +142,8 @@ async def test_config_entries_keep_separate_unique_ids(
         for entry in entries
     ]
     assert entity_entries[0].unique_id != entity_entries[1].unique_id
-    assert entity_entries[0].device_id is None
-    assert entity_entries[1].device_id is None
+    assert entity_entries[0].device_id != entity_entries[1].device_id
+    assert entity_entries[0].device_id is not None
 
 
 @pytest.mark.usefixtures("mock_success")
