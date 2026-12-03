@@ -321,6 +321,42 @@ async def test_reconfigure_unload_failed(hass: HomeAssistant) -> None:
     assert config_entry.data[CONF_PORT] == "/test/port"
 
 
+async def test_reconfigure_non_recoverable_state(hass: HomeAssistant) -> None:
+    """Test we abort instead of raising when the entry is non-recoverable.
+
+    A real unload failure leaves the entry in FAILED_UNLOAD, which is not
+    recoverable: calling async_unload() again raises OperationNotAllowed
+    instead of returning False.
+    """
+    conf = {CONF_PORT: "/test/port", CONF_SOURCES: {"1": "one"}}
+
+    config_entry = MockConfigEntry(domain=DOMAIN, data=conf)
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch("homeassistant.components.monoprice.get_monoprice", return_value=Mock()),
+        patch(
+            "homeassistant.components.monoprice.media_player.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        with patch("homeassistant.components.monoprice.cleanup", side_effect=Exception):
+            assert not await hass.config_entries.async_unload(config_entry.entry_id)
+
+        assert config_entry.state is ConfigEntryState.FAILED_UNLOAD
+
+        result = await config_entry.start_reconfigure_flow(hass)
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PORT: "/test/other_port"}
+        )
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "reconfigure_unload_failed"
+
+
 async def test_reconfigure_cannot_connect(hass: HomeAssistant) -> None:
     """Test we handle cannot connect error during reconfiguration."""
     conf = {CONF_PORT: "/test/port", CONF_SOURCES: {"1": "one"}}

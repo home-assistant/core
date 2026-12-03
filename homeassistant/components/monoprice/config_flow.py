@@ -78,6 +78,15 @@ async def validate_input(hass: HomeAssistant, data):
     return {CONF_PORT: data[CONF_PORT], CONF_SOURCES: sources}
 
 
+def _probe_port(port: str) -> None:
+    """Open and release a connection to validate the port.
+
+    Done entirely in the executor so opening and releasing the serial
+    connection never blocks the event loop.
+    """
+    cleanup(get_monoprice(port))
+
+
 class MonoPriceConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Monoprice 6-Zone Amplifier."""
 
@@ -114,6 +123,11 @@ class MonoPriceConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             port = user_input[CONF_PORT]
 
+            # A non-recoverable state (e.g. a previous failed unload) makes
+            # async_unload() raise instead of returning False.
+            if not reconfigure_entry.state.recoverable:
+                return self.async_abort(reason="reconfigure_unload_failed")
+
             # The entry may already hold this exact port open, so free it
             # before probing, whether or not the port is actually changing.
             if not await self.hass.config_entries.async_unload(
@@ -122,18 +136,13 @@ class MonoPriceConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="reconfigure_unload_failed")
 
             try:
-                monoprice = await self.hass.async_add_executor_job(get_monoprice, port)
+                await self.hass.async_add_executor_job(_probe_port, port)
             except SerialException:
                 errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                # Release the probe connection before setting the entry up
-                # again, or it will fail to reacquire the exclusive port.
-                await self.hass.async_add_executor_job(cleanup, monoprice)
-                del monoprice
-
                 # Keep the title in sync with the port, unless it was
                 # customized to something other than the previous port.
                 title = (
