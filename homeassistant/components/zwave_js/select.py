@@ -7,15 +7,19 @@ from zwave_js_server.const.command_class.lock import TARGET_MODE_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY, ToneID
 from zwave_js_server.model.driver import Driver
 
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectEntity
-from homeassistant.const import EntityCategory
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectEntity,
+    SelectEntityDescription,
+)
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
-from .entity import ZWaveBaseEntity
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .const import DOMAIN, DOOR_LOCK_CURRENT_MODE_SCHEMA
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .models import NewZWaveDiscoverySchema, ZwaveDiscoveryInfo, ZwaveJSConfigEntry
 
 PARALLEL_UPDATES = 0
 
@@ -29,12 +33,14 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_select(info: ZwaveDiscoveryInfo) -> None:
+    def async_add_select(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave select entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
         entities: list[ZWaveBaseEntity] = []
-        if info.platform_hint == "Default tone":
+        if isinstance(info, NewZwaveDiscoveryInfo):
+            entities.append(info.entity_class(config_entry, driver, info))
+        elif info.platform_hint == "Default tone":
             entities.append(ZwaveDefaultToneSelectEntity(config_entry, driver, info))
         elif info.platform_hint == "multilevel_switch":
             entities.append(
@@ -44,8 +50,6 @@ async def async_setup_entry(
             entities.append(
                 ZWaveConfigParameterSelectEntity(config_entry, driver, info)
             )
-        elif info.platform_hint == "door_lock":
-            entities.append(ZWaveDoorLockSelectEntity(config_entry, driver, info))
         else:
             entities.append(ZwaveSelectEntity(config_entry, driver, info))
         async_add_entities(entities)
@@ -65,7 +69,10 @@ class ZwaveSelectEntity(ZWaveBaseEntity, SelectEntity):
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveSelectEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -101,7 +108,10 @@ class ZWaveDoorLockSelectEntity(ZwaveSelectEntity):
     """Representation of a Z-Wave door lock CC mode select entity."""
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveDoorLockSelectEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -227,3 +237,14 @@ class ZwaveMultilevelSwitchSelectEntity(ZWaveBaseEntity, SelectEntity):
         assert self._target_value is not None
         key = next(key for key, val in self._lookup_map.items() if val == option)
         await self._async_set_value(self._target_value, int(key))
+
+
+DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Door Lock CC current lock mode select
+    NewZWaveDiscoverySchema(
+        platform=Platform.SELECT,
+        primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
+        entity_description=SelectEntityDescription(key="door_lock_mode"),
+        entity_class=ZWaveDoorLockSelectEntity,
+    ),
+]
