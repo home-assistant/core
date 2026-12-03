@@ -1,9 +1,13 @@
 """Test repairs handling for Sonos."""
 
+from collections.abc import Callable, Coroutine
+from typing import Any
 from unittest.mock import Mock, patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from soco import SoCo
+import soco.config as soco_config
 
 from homeassistant.components.sonos.const import (
     DOMAIN,
@@ -118,3 +122,38 @@ async def test_fallback_polling_repair_issue_per_speaker(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert issue_registry.async_get_issue(DOMAIN, issue_id_1)
     assert not issue_registry.async_get_issue(DOMAIN, issue_id_2)
+
+
+@pytest.mark.parametrize(
+    ("advertise_ip", "translation_key", "placeholders"),
+    [
+        pytest.param(None, "subscriptions_failed", {}, id="no_advertise"),
+        pytest.param(
+            "10.0.0.5",
+            "subscriptions_failed_advertise",
+            {"advertise_ip": "10.0.0.5"},
+            id="advertise",
+        ),
+    ],
+)
+async def test_fallback_polling_repair_issue_advertise_ip(
+    hass: HomeAssistant,
+    async_setup_sonos: Callable[[], Coroutine[Any, Any, None]],
+    soco: SoCo,
+    issue_registry: ir.IssueRegistry,
+    advertise_ip: str | None,
+    translation_key: str,
+    placeholders: dict[str, str],
+) -> None:
+    """Test the repair issue uses the advertise translation when configured."""
+    await async_setup_sonos()
+
+    with patch.object(soco_config, "EVENT_ADVERTISE_IP", advertise_ip):
+        async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    issue = issue_registry.async_get_issue(DOMAIN, f"{SUB_FAIL_ISSUE_ID}_{soco.uid}")
+    assert issue
+    assert issue.translation_key == translation_key
+    assert placeholders.items() <= issue.translation_placeholders.items()
+    assert "advertising" not in issue.translation_placeholders["listener_address"]

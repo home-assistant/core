@@ -187,8 +187,16 @@ def async_create_subscriptions_failed_issue(
     listener_address: str,
 ) -> None:
     """Create the subscription failure repair issue for a speaker."""
+    translation_key = "subscriptions_failed"
+    translation_placeholders = {
+        "speaker_name": speaker_name,
+        "device_ip": ip_address,
+        "listener_address": listener_address,
+        "sub_fail_url": SUB_FAIL_URL,
+    }
     if advertise_ip := soco_config.EVENT_ADVERTISE_IP:
-        listener_address += f" (advertising as {advertise_ip})"
+        translation_key = "subscriptions_failed_advertise"
+        translation_placeholders["advertise_ip"] = advertise_ip
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -196,13 +204,8 @@ def async_create_subscriptions_failed_issue(
         config_entry_id=config_entry.entry_id,
         is_fixable=False,
         severity=ir.IssueSeverity.ERROR,
-        translation_key="subscriptions_failed",
-        translation_placeholders={
-            "speaker_name": speaker_name,
-            "device_ip": ip_address,
-            "listener_address": listener_address,
-            "sub_fail_url": SUB_FAIL_URL,
-        },
+        translation_key=translation_key,
+        translation_placeholders=translation_placeholders,
     )
 
 
