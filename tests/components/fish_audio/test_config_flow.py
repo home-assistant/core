@@ -29,7 +29,7 @@ from homeassistant.const import CONF_API_KEY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
-CURRENT_BACKENDS = ["s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3", "s3-pro"]
+CURRENT_BACKENDS = ["s3-pro", "s2.1-pro", "s2.1-pro-free", "s2-pro", "drama-3"]
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -466,13 +466,13 @@ def _backend_field(result: SubentryFlowResult) -> tuple[str, list[str]]:
 async def test_subflow_backend_options(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test a new voice offers the current models and defaults to s2.1-pro."""
+    """Test a new voice offers the current models and defaults to s3-pro."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     result = await _open_model_step(hass, mock_config_entry, {"source": SOURCE_USER})
 
-    assert _backend_field(result) == ("s2.1-pro", CURRENT_BACKENDS)
+    assert _backend_field(result) == ("s3-pro", CURRENT_BACKENDS)
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
@@ -480,7 +480,7 @@ async def test_subflow_backend_options(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_BACKEND] == "s2.1-pro"
+    assert result["data"][CONF_BACKEND] == "s3-pro"
 
 
 @pytest.mark.usefixtures("mock_fishaudio_client")
@@ -531,13 +531,13 @@ async def test_subflow_reconfigure_keeps_legacy_backend(
             ConfigSubentryDataWithId(
                 data={
                     CONF_VOICE_ID: "voice-legacy",
-                    CONF_BACKEND: "s2.1-pro",
+                    CONF_BACKEND: "s3-pro",
                     CONF_LATENCY: "normal",
                 },
                 subentry_type="tts",
                 title="Current Voice",
                 subentry_id="current-subentry-id",
-                unique_id="voice-legacy-s2.1-pro",
+                unique_id="voice-legacy-s3-pro",
             ),
         ],
     )

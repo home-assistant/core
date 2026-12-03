@@ -61,7 +61,7 @@ from .types import FishAudioConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_BACKEND = "s2.1-pro"
+DEFAULT_BACKEND = "s3-pro"
 
 
 def get_api_key_schema(default: str | None = None) -> probatio.Schema:
