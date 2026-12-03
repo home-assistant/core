@@ -21,6 +21,7 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
     HomeAssistantServiceArgument,
 )
+from homeassistant.components.light import LightService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_EXCLUDE,
@@ -28,9 +29,6 @@ from homeassistant.const import (
     ENTITY_MATCH_NONE,
     EVENT_CORE_CONFIG_UPDATE,
     EVENT_HOMEASSISTANT_STARTED,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     TargetKey,
@@ -44,7 +42,7 @@ from homeassistant.setup import async_setup_component
 async def test_turn_on_without_entities(hass: HomeAssistant) -> None:
     """Test turn_on method without entities."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
     await hass.services.async_call(
         ha.DOMAIN, HomeAssistantService.TURN_ON, blocking=True
     )
@@ -54,7 +52,7 @@ async def test_turn_on_without_entities(hass: HomeAssistant) -> None:
 async def test_turn_on(hass: HomeAssistant) -> None:
     """Test turn_on method."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
     await hass.services.async_call(
         ha.DOMAIN,
         HomeAssistantService.TURN_ON,
@@ -67,7 +65,7 @@ async def test_turn_on(hass: HomeAssistant) -> None:
 async def test_turn_off(hass: HomeAssistant) -> None:
     """Test turn_off method."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TURN_OFF)
+    calls = async_mock_service(hass, "light", LightService.TURN_OFF)
     await hass.services.async_call(
         ha.DOMAIN,
         HomeAssistantService.TURN_OFF,
@@ -80,7 +78,7 @@ async def test_turn_off(hass: HomeAssistant) -> None:
 async def test_toggle(hass: HomeAssistant) -> None:
     """Test toggle method."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TOGGLE)
+    calls = async_mock_service(hass, "light", LightService.TOGGLE)
     await hass.services.async_call(
         ha.DOMAIN,
         HomeAssistantService.TOGGLE,
@@ -209,7 +207,7 @@ async def test_turn_on_skips_domains_without_service(
 ) -> None:
     """Test if turn_on is blocking domain with no service."""
     await async_setup_component(hass, DOMAIN, {})
-    async_mock_service(hass, "light", SERVICE_TURN_ON)
+    async_mock_service(hass, "light", LightService.TURN_ON)
     hass.states.async_set("light.Bowl", STATE_ON)
     hass.states.async_set("light.Ceiling", STATE_OFF)
 
@@ -376,7 +374,7 @@ async def test_turn_on_off_toggle_schema(
 async def test_turn_on_exclude(hass: HomeAssistant) -> None:
     """Test turn_on skips entities matched by the exclude block."""
     await async_setup_component(hass, DOMAIN, {})
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     await hass.services.async_call(
         ha.DOMAIN,
