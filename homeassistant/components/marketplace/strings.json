@@ -368,6 +368,25 @@
       "description": "Your dashboard resources in YAML still load from `/hacsfiles`, the path HACS used. The Marketplace keeps serving it for compatibility, but installed resources use `/local/community`. Change these resources in your YAML configuration:\n\n{resources}",
       "title": "Dashboard resources use an old path"
     },
+    "moved_integration": {
+      "fix_flow": {
+        "abort": {
+          "domain_mismatch": "{repository} does not install the {domain} integration.",
+          "install_failed": "Version {version} of {repository} could not be installed. The built-in integration stays in use.",
+          "not_loaded": "The Marketplace is not set up or is disabled. Set up the Marketplace, then try again.",
+          "repository_not_found": "The Marketplace catalog does not list {repository}. Try again after the Marketplace has loaded its catalog.",
+          "warning_not_accepted": "Open the Marketplace and accept its warning first, then try again."
+        },
+        "step": {
+          "confirm": {
+            "description": "The {domain} integration is no longer part of Home Assistant. It continues as the custom integration {repository}.\n\nThe Marketplace installs version {version}, which keeps your configuration. Updates then come from the Marketplace.\n\nAfter the install, Home Assistant must restart to load the custom integration. A separate repair then asks you to restart.",
+            "submit": "Install",
+            "title": "Move {domain} to the Marketplace"
+          }
+        }
+      },
+      "title": "{name} moved to the Marketplace"
+    },
     "python_scripts_not_supported": {
       "description": "The Marketplace no longer manages Python scripts. The scripts it installed stay in place and the Python scripts integration keeps running them: {scripts}.\n\nUpdates for these scripts no longer come from the Marketplace. Keep them up to date yourself, outside of the Marketplace.",
       "title": "Python scripts are no longer managed by the Marketplace"

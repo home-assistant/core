@@ -13228,3 +13228,84 @@ async def test_remove_subentry_cleans_registries_before_update_listener(
     assert hass.config_entries.async_remove_subentry(entry, "removed")
     await hass.async_block_till_done()
     assert observed == [(False, False, False)]
+
+
+@pytest.mark.parametrize(
+    ("built_in", "source", "result_type"),
+    [
+        pytest.param(
+            True,
+            config_entries.SOURCE_USER,
+            data_entry_flow.FlowResultType.ABORT,
+            id="built_in_user",
+        ),
+        pytest.param(
+            True,
+            config_entries.SOURCE_DISCOVERY,
+            data_entry_flow.FlowResultType.ABORT,
+            id="built_in_discovery",
+        ),
+        pytest.param(
+            False,
+            config_entries.SOURCE_USER,
+            data_entry_flow.FlowResultType.FORM,
+            id="custom_user",
+        ),
+    ],
+)
+async def test_moved_integration_flow(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    built_in: bool,
+    source: str,
+    result_type: data_entry_flow.FlowResultType,
+) -> None:
+    """Test new config entries of a moved integration need its custom integration."""
+    mock_integration(hass, MockModule("comp"), built_in=built_in)
+    mock_platform(hass, "comp.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        async def async_step_user(self, user_input=None):
+            """Test user step."""
+            return self.async_show_form(step_id="user")
+
+        async def async_step_discovery(self, discovery_info):
+            """Test discovery step."""
+            return self.async_show_form(step_id="user")
+
+    with (
+        mock_config_flow("comp", TestFlow),
+        patch.dict(
+            loader.MOVED_INTEGRATIONS,
+            {"comp": loader.MovedIntegration("owner/comp", "v1.0.0")},
+        ),
+    ):
+        result = await manager.flow.async_init("comp", context={"source": source})
+
+    assert result["type"] is result_type
+
+
+async def test_moved_integration_flow_abort(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Test the abort of a moved integration names its repository."""
+    mock_integration(hass, MockModule("comp"))
+
+    with patch.dict(
+        loader.MOVED_INTEGRATIONS,
+        {"comp": loader.MovedIntegration("owner/comp", "v1.0.0")},
+    ):
+        result = await manager.flow.async_init(
+            "comp", context={"source": config_entries.SOURCE_USER}
+        )
+
+    assert result == {
+        "type": data_entry_flow.FlowResultType.ABORT,
+        "flow_id": ANY,
+        "handler": "comp",
+        "reason": "moved_to_marketplace",
+        "translation_domain": HOMEASSISTANT_DOMAIN,
+        "description_placeholders": {"repository": "owner/comp"},
+    }

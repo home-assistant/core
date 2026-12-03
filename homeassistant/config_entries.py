@@ -1699,6 +1699,20 @@ class ConfigEntriesFlowManager(
                 translation_domain=HOMEASSISTANT_DOMAIN,
             )
 
+        if source not in {
+            SOURCE_IGNORE,
+            SOURCE_REAUTH,
+            SOURCE_RECONFIGURE,
+        } and (moved := await _async_moved_integration(self.hass, handler)):
+            return ConfigFlowResult(
+                type=data_entry_flow.FlowResultType.ABORT,
+                flow_id=flow_id,
+                handler=handler,
+                reason="moved_to_marketplace",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+                description_placeholders={"repository": moved.repository},
+            )
+
         loop = self.hass.loop
 
         if source == SOURCE_IMPORT:
@@ -4619,6 +4633,19 @@ async def support_remove_from_device(hass: HomeAssistant, domain: str) -> bool:
     integration = await loader.async_get_integration(hass, domain)
     component = await integration.async_get_component()
     return hasattr(component, "async_remove_config_entry_device")
+
+
+async def _async_moved_integration(
+    hass: HomeAssistant, domain: str
+) -> loader.MovedIntegration | None:
+    """Return where a built-in integration moved to, while it is still loaded."""
+    if (moved := loader.MOVED_INTEGRATIONS.get(domain)) is None:
+        return None
+    try:
+        integration = await loader.async_get_integration(hass, domain)
+    except loader.IntegrationNotFound:
+        return None
+    return moved if integration.is_built_in else None
 
 
 async def _support_single_config_entry_only(hass: HomeAssistant, domain: str) -> bool:
