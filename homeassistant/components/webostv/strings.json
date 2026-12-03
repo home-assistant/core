@@ -44,6 +44,16 @@
     }
   },
   "entity": {
+    "sensor": {
+      "screen_state": {
+        "name": "Screen state",
+        "state": {
+          "active": "Active",
+          "screen_saver": "Screen saver",
+          "screen_off": "Screen off"
+        }
+      }
+    },
     "switch": {
       "screen": {
         "name": "Screen"
