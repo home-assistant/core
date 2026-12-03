@@ -41,7 +41,7 @@ from homeassistant.components.light import (
     LightEntityFeature,
     LightServiceArgument,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -78,7 +78,7 @@ async def async_setup_entry(
     """Set up SwitchBot Cloud entry."""
     data = config.runtime_data
     async_add_entities(
-        _async_make_entity(data.api, device, coordinator)
+        _LIGHT_CLASSES[device.device_type](data.api, device, coordinator)
         for device, coordinator in data.devices.lights
     )
 
@@ -358,33 +358,17 @@ class SwitchBotCloudCeilingLightPro(SwitchBotCloudCeilingLight):
     _color_temperature_command = CeilingLightProCommands.SET_COLOR_TEMPERATURE
 
 
-@callback
-def _async_make_entity(
-    api: SwitchBotAPI, device: Device | Remote, coordinator: SwitchBotCoordinator
-) -> SwitchBotCloudLight:
-    """Make a SwitchBot Cloud light entity for the device type."""
-    if device.device_type == STRIP_LIGHT:
-        return SwitchBotCloudStripLight(api, device, coordinator)
-    if device.device_type == STRIP_LIGHT_3:
-        return SwitchBotCloudStripLight3(api, device, coordinator)
-    if device.device_type == FLOOR_LAMP:
-        return SwitchBotCloudFloorLamp(api, device, coordinator)
-    if device.device_type == COLOR_BULB:
-        return SwitchBotCloudColorBulb(api, device, coordinator)
-    if device.device_type == RGBICWW_FLOOR_LAMP:
-        return SwitchBotCloudRGBICWWFloorLamp(api, device, coordinator)
-    if device.device_type == PERMANENT_OUTDOOR_LIGHTS:
-        return SwitchBotCloudPermanentOutdoorLights(api, device, coordinator)
-    if device.device_type == RGBICWW_STRIP_LIGHT:
-        return SwitchBotCloudRGBICWWStripLight(api, device, coordinator)
-    if device.device_type == CEILING_LIGHT:
-        return SwitchBotCloudCeilingLight(api, device, coordinator)
-    if device.device_type == CEILING_LIGHT_PRO:
-        return SwitchBotCloudCeilingLightPro(api, device, coordinator)
-    if device.device_type == RGBIC_NEON_ROPE_LIGHT:
-        return SwitchBotCloudRGBICNeonRopeLight(api, device, coordinator)
-    if device.device_type == RGBIC_NEON_WIRE_ROPE_LIGHT:
-        return SwitchBotCloudRGBICNeonWireRopeLight(api, device, coordinator)
-    if device.device_type == CANDLE_WARMER_LAMP:
-        return SwitchBotCloudCandleWarmerLamp(api, device, coordinator)
-    raise NotImplementedError(f"Unsupported device type: {device.device_type}")
+_LIGHT_CLASSES: dict[str, type[SwitchBotCloudLight]] = {
+    STRIP_LIGHT: SwitchBotCloudStripLight,
+    STRIP_LIGHT_3: SwitchBotCloudStripLight3,
+    FLOOR_LAMP: SwitchBotCloudFloorLamp,
+    COLOR_BULB: SwitchBotCloudColorBulb,
+    RGBICWW_FLOOR_LAMP: SwitchBotCloudRGBICWWFloorLamp,
+    PERMANENT_OUTDOOR_LIGHTS: SwitchBotCloudPermanentOutdoorLights,
+    RGBICWW_STRIP_LIGHT: SwitchBotCloudRGBICWWStripLight,
+    CEILING_LIGHT: SwitchBotCloudCeilingLight,
+    CEILING_LIGHT_PRO: SwitchBotCloudCeilingLightPro,
+    RGBIC_NEON_ROPE_LIGHT: SwitchBotCloudRGBICNeonRopeLight,
+    RGBIC_NEON_WIRE_ROPE_LIGHT: SwitchBotCloudRGBICNeonWireRopeLight,
+    CANDLE_WARMER_LAMP: SwitchBotCloudCandleWarmerLamp,
+}

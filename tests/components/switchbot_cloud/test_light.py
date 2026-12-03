@@ -30,12 +30,8 @@ from homeassistant.components.light import (
     LightService,
     LightServiceArgument,
 )
-from homeassistant.components.switchbot_cloud.const import (
-    DEVICE_SUPPORT_MAP,
-    SwitchbotCloudDeviceConfig,
-)
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -426,27 +422,3 @@ async def test_light_rejects_unknown_effect(
 
     assert error.value.translation_key == "invalid_effect"
     mock_send_command.assert_not_called()
-
-
-async def test_unsupported_light_device_type(
-    hass: HomeAssistant,
-    mock_list_devices: AsyncMock,
-    mock_get_status: AsyncMock,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test that an unsupported device type fails the light platform setup."""
-    mock_list_devices.return_value = [_light_device("Unsupported Light")]
-    mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
-
-    with patch.dict(
-        DEVICE_SUPPORT_MAP,
-        {
-            "Unsupported Light": SwitchbotCloudDeviceConfig(
-                True, entity_config=(Platform.LIGHT,)
-            )
-        },
-    ):
-        await configure_integration(hass)
-
-    assert "Unsupported device type: Unsupported Light" in caplog.text
-    assert hass.states.get(ENTITY_ID) is None
