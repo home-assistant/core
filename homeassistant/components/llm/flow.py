@@ -217,7 +217,7 @@ def format_result(
                         domain = entry.domain
             except data_entry_flow.UnknownFlow as ex:
                 raise HomeAssistantError(
-                    f"The `next_flow` ('{next_flow_type.value}', '{next_flow_id}') in the flow result does not exist"
+                    f"The `next_flow` ('{next_flow_type!s}', '{next_flow_id}') in the flow result does not exist"
                 ) from ex
             next_flow_id = f"{domain}:{next_flow_id[-SHORT_ID_MIN_LENGTH:]}"
 
