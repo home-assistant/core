@@ -142,5 +142,17 @@
         }
       }
     }
+  },
+  "selector": {
+    "reasoning_effort": {
+      "options": {
+        "high": "[%key:common::state::high%]",
+        "low": "[%key:common::state::low%]",
+        "medium": "[%key:common::state::medium%]",
+        "minimal": "Minimal",
+        "none": "None",
+        "unset": "Proxy default"
+      }
+    }
   }
 }
