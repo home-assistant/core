@@ -35,7 +35,9 @@ def feedparser_fixture(feed_one_event: bytes) -> Mock:
 def setup_entry_fixture(feed_one_event: bytes) -> Mock:
     """Patch libraries."""
     with (
-        patch("homeassistant.components.feedreader.async_setup_entry") as setup_entry,
+        patch(
+            "homeassistant.components.feedreader.async_setup_entry", return_value=None
+        ) as setup_entry,
     ):
         yield setup_entry
 

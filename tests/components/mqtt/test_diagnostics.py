@@ -20,7 +20,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-default_entry_data = {"broker": "mock-broker", "protocol": "5"}
+default_entry_data = {"broker": "mock-broker"}
 default_entry_options = {"birth_message": {}}
 
 
@@ -146,7 +146,6 @@ async def test_entry_diagnostics(
         (
             {
                 mqtt.CONF_BROKER: "mock-broker",
-                mqtt.CONF_PROTOCOL: "5",
                 CONF_PASSWORD: "hunter2",
                 CONF_USERNAME: "my_user",
             },
