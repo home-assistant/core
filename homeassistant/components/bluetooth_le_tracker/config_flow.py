@@ -41,7 +41,7 @@ def _battery_schema() -> dict:
 def _normalize_address(address: str) -> str | None:
     address = address.strip()
     if re.fullmatch(r"(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}", address):
-        return format_mac(address).upper()
+        return format_mac(address.replace("-", ":")).upper()
     try:
         return str(UUID(address)).upper()
     except ValueError:
