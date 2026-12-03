@@ -601,7 +601,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         select.DOMAIN,
         DEFAULT_CONFIG,
-        select.SelectService.SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         service_parameters={SelectServiceArgument.OPTION: "beer"},
         command_payload="beer",
         state_payload="milk",
@@ -678,7 +678,7 @@ async def test_mqtt_payload_not_an_option_warning(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            select.SelectService.SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             "command_topic",
             {"option": "beer"},
             "beer",
