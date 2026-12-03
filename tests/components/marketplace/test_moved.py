@@ -13,6 +13,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.marketplace.base import MarketplaceManager
 from homeassistant.components.marketplace.const import DOMAIN
+from homeassistant.components.marketplace.enums import DisabledReason
 from homeassistant.components.marketplace.exceptions import MarketplaceError
 from homeassistant.components.marketplace.moved import (
     async_update_moved_integration_issues,
@@ -20,7 +21,11 @@ from homeassistant.components.marketplace.moved import (
 from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.loader import MOVED_INTEGRATIONS, MovedIntegration
+from homeassistant.loader import (
+    MOVED_INTEGRATIONS,
+    IntegrationNotFound,
+    MovedIntegration,
+)
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
@@ -67,20 +72,30 @@ async def moved_issue(hass: HomeAssistant, marketplace: MarketplaceManager) -> N
     await async_update_moved_integration_issues(hass)
 
 
+def _mock_integration(built_in: bool) -> Mock:
+    """Return the integration the loader finds for the moved domain."""
+    integration = Mock(is_built_in=built_in)
+    integration.name = "Sun"
+    return integration
+
+
 @pytest.mark.usefixtures("marketplace")
 @pytest.mark.parametrize(
-    ("has_entry", "custom_installed", "has_issue"),
+    ("has_entry", "integration", "has_issue"),
     [
-        pytest.param(True, False, True, id="built_in_with_entry"),
-        pytest.param(False, False, False, id="no_entry"),
-        pytest.param(True, True, False, id="custom_installed"),
+        pytest.param(True, _mock_integration(True), True, id="built_in_with_entry"),
+        pytest.param(False, _mock_integration(True), False, id="no_entry"),
+        pytest.param(True, _mock_integration(False), False, id="custom_installed"),
+        pytest.param(
+            True, IntegrationNotFound(MOVED_DOMAIN), False, id="integration_removed"
+        ),
     ],
 )
 async def test_moved_integration_issue(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     has_entry: bool,
-    custom_installed: bool,
+    integration: Mock | IntegrationNotFound,
     has_issue: bool,
 ) -> None:
     """Test the issue is only there while the built-in integration is in use."""
@@ -95,12 +110,10 @@ async def test_moved_integration_issue(
     )
     if has_entry:
         MockConfigEntry(domain=MOVED_DOMAIN).add_to_hass(hass)
-    integration = Mock(is_built_in=not custom_installed)
-    integration.name = "Sun"
 
     with patch(
         "homeassistant.components.marketplace.moved.async_get_integration",
-        return_value=integration,
+        side_effect=[integration],
     ):
         await async_update_moved_integration_issues(hass)
 
@@ -234,6 +247,22 @@ async def test_moved_integration_fix_flow_not_loaded(
     assert await hass.config_entries.async_unload(
         marketplace.configuration.config_entry.entry_id
     )
+    client = await hass_client()
+
+    data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "not_loaded"
+
+
+@pytest.mark.usefixtures("moved_issue")
+async def test_moved_integration_fix_flow_disabled(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test the repair aborts while the Marketplace is disabled."""
+    marketplace.disable(DisabledReason.RATE_LIMIT)
     client = await hass_client()
 
     data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)

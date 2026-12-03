@@ -13309,3 +13309,19 @@ async def test_moved_integration_flow_abort(
         "translation_domain": HOMEASSISTANT_DOMAIN,
         "description_placeholders": {"repository": "owner/comp"},
     }
+
+
+async def test_moved_integration_flow_not_found(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Test a moved integration that no longer exists has no flow handler."""
+    with (
+        patch.dict(
+            loader.MOVED_INTEGRATIONS,
+            {"comp": loader.MovedIntegration("owner/comp", "v1.0.0")},
+        ),
+        pytest.raises(data_entry_flow.UnknownHandler),
+    ):
+        await manager.flow.async_init(
+            "comp", context={"source": config_entries.SOURCE_USER}
+        )
