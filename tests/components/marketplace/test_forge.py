@@ -438,3 +438,26 @@ async def test_forge_updates_stop_on_removal(
     ):
         await marketplace.async_update_installed_custom_repositories()
     assert not marketplace.recurring_runs
+
+
+async def test_unreachable_forge_keeps_what_was_known(
+    mock_repository: Repository,
+) -> None:
+    """A background check that cannot reach the forge keeps the releases known."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    mock_repository.data.releases = True
+    mock_repository.data.last_version = "v1.2.0"
+    with (
+        patch.object(
+            mock_repository.api,
+            "generic",
+            AsyncMock(side_effect=GitHubException("forge down")),
+        ),
+        patch.object(
+            mock_repository, "get_releases", AsyncMock(side_effect=MarketplaceError)
+        ) as get_releases,
+    ):
+        await mock_repository.common_update_data(ignore_issues=True)
+    get_releases.assert_not_awaited()
+    assert mock_repository.data.releases is True
+    assert mock_repository.data.last_version == "v1.2.0"

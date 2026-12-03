@@ -1807,7 +1807,9 @@ class Repository:
             if not ignore_issues:
                 self.validate.errors.append(exception)
                 raise
-            return True
+            # A forge that could not be reached says nothing about its releases:
+            # the refresh stops here, so what was known is kept and saved as it was
+            return self.forge_host is None
 
         self._reached()
         self.repository_object = repository_object
@@ -1822,20 +1824,25 @@ class Repository:
         return True
 
     def _not_reached(self, exception: MarketplaceError) -> None:
-        """Mark the repository unreachable on GitHub, telling so once."""
+        """Mark the repository unreachable on its host, telling so once."""
+        host = self.forge_host or "GitHub"
         if self.unreachable:
-            self.logger.debug("%s still can not be reached on GitHub", self.string)
+            self.logger.debug("%s still can not be reached on %s", self.string, host)
             return
 
-        self.logger.info("%s can not be reached on GitHub: %s", self.string, exception)
+        self.logger.info(
+            "%s can not be reached on %s: %s", self.string, host, exception
+        )
         self.unreachable = True
 
     def _reached(self) -> None:
-        """Mark the repository reachable on GitHub, telling so when it was not."""
+        """Mark the repository reachable on its host, telling so when it was not."""
         if not self.unreachable:
             return
 
-        self.logger.info("%s can be reached on GitHub again", self.string)
+        self.logger.info(
+            "%s can be reached on %s again", self.string, self.forge_host or "GitHub"
+        )
         self.unreachable = False
 
     def _raise_when_unusable(self) -> None:
