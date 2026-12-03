@@ -256,8 +256,11 @@ CONF_WHITE_SCALE = "white_scale"
 
 # Config flow constants
 CONF_CERTIFICATE = "certificate"
+CONF_CERTIFICATE_FILE = "certificate_file"
 CONF_CLIENT_KEY = "client_key"
+CONF_CLIENT_KEY_FILE = "client_key_file"
 CONF_CLIENT_CERT = "client_cert"
+CONF_CLIENT_CERT_FILE = "client_cert_file"
 CONF_COMPONENTS = "components"
 CONF_TLS_INSECURE = "tls_insecure"
 
@@ -348,17 +351,11 @@ ALARM_CONTROL_PANEL_SUPPORTED_FEATURES = {
 REMOTE_CODE = "REMOTE_CODE"
 REMOTE_CODE_TEXT = "REMOTE_CODE_TEXT"
 
-PROTOCOL_31 = "3.1"
-PROTOCOL_311 = "3.1.1"
-PROTOCOL_5 = "5"
-SUPPORTED_PROTOCOLS = [PROTOCOL_5, PROTOCOL_311, PROTOCOL_31]
-
 TRANSPORT_TCP = "tcp"
 TRANSPORT_WEBSOCKETS = "websockets"
 
 DEFAULT_PORT = 1883
 DEFAULT_KEEPALIVE = 60
-DEFAULT_PROTOCOL = PROTOCOL_5
 DEFAULT_TRANSPORT = TRANSPORT_TCP
 
 DEFAULT_BIRTH = {
@@ -375,8 +372,19 @@ DEFAULT_WILL = {
     ATTR_RETAIN: DEFAULT_RETAIN,
 }
 
+DEPRECATED_DEVICE_TRACKER_STATE_TOPIC_ISSUE_PREFIX = (
+    "deprecated_device_tracker_state_topic_"
+)
+DEPRECATED_TILT_VALUES_ISSUE_PREFIX = "deprecated_tilt_values_"
 DOMAIN = "mqtt"
 INVALID_PLATFORM_CONFIG_ISSUE_PREFIX = "invalid_platform_config_"
+# Issues of manually configured items, they must be re-created on every setup and
+# reload, and need the config_entry_id of the MQTT entry
+YAML_ISSUE_PREFIXES = (
+    DEPRECATED_DEVICE_TRACKER_STATE_TOPIC_ISSUE_PREFIX,
+    DEPRECATED_TILT_VALUES_ISSUE_PREFIX,
+    INVALID_PLATFORM_CONFIG_ISSUE_PREFIX,
+)
 LOGGER = logging.getLogger(__package__)
 
 MQTT_CONNECTION_STATE = "mqtt_connection_state"
