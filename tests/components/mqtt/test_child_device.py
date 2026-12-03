@@ -593,25 +593,30 @@ async def test_device_discovery_update_child_devices(
     assert _get_device(hass, device_registry, "parent") is None
 
 
+@pytest.mark.parametrize(
+    "switch_options",
+    [
+        pytest.param({}, id="enabled"),
+        pytest.param({"enabled_by_default": False}, id="disabled"),
+    ],
+)
 async def test_device_discovery_move_last_component_keeps_child_device(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    switch_options: dict[str, Any],
 ) -> None:
     """Test moving the last component of a kept child device keeps the device.
 
     The child device gets a new component, of a platform that is not set up yet.
     """
     await mqtt_mock_entry()
+    switch = _discovery_switch("sw1") | switch_options
     await _discover_device(
         hass,
         _device_payload(
-            child_devices=[
-                _child_device_payload(
-                    "sub1", "Sub 1", {"sw1": _discovery_switch("sw1")}
-                )
-            ]
+            child_devices=[_child_device_payload("sub1", "Sub 1", {"sw1": switch})]
         ),
     )
     parent = _get_device(hass, device_registry, "parent")
@@ -626,9 +631,7 @@ async def test_device_discovery_move_last_component_keeps_child_device(
         hass,
         _device_payload(
             child_devices=[
-                _child_device_payload(
-                    "sub2", "Sub 2", {"sw1": _discovery_switch("sw1")}
-                ),
+                _child_device_payload("sub2", "Sub 2", {"sw1": switch}),
                 _child_device_payload("sub1", "Sub 1", {"sens1": sensor}),
             ]
         ),

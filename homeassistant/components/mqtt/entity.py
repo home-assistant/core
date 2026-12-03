@@ -1636,6 +1636,8 @@ class MqttEntityDeviceInfo(Entity):
     _main_device_id: str | None = None
     # The device of the registry entry before the entity is added, set by MqttEntity
     _previous_device_id: str | None = None
+    # The devices its device discovery payload keeps, set by MqttEntity
+    _kept_devices: KeptDevices | None = None
     _register_device_on_add = False
 
     def __init__(self, config: ConfigType, config_entry: ConfigEntry) -> None:
@@ -1739,10 +1741,8 @@ class MqttEntityDeviceInfo(Entity):
             return
         self._config_entry.async_create_task(
             hass,
-            async_cleanup_device_registry(
-                hass,
-                unused_device_id,
-                self._config_entry.entry_id,
+            async_cleanup_removed_component_device(
+                hass, unused_device_id, self._config_entry.entry_id, self._kept_devices
             ),
             "mqtt cleanup device of aborted entity",
         )
@@ -1844,6 +1844,8 @@ class MqttEntity(
 
         # Initialize entity_id from config
         self._init_entity_registry(discovery_data)
+        if discovery_data is not None:
+            self._kept_devices = discovery_data[ATTR_DISCOVERY_PAYLOAD].kept_devices
 
         # Initialize mixin classes
         MqttAttributesMixin.__init__(self, config)
@@ -2002,10 +2004,11 @@ class MqttEntity(
             assert self.registry_entry is not None
         if previous_device_id == self.registry_entry.device_id:
             return
-        await async_cleanup_device_registry(
+        await async_cleanup_removed_component_device(
             self.hass,
             previous_device_id,
             self._config_entry.entry_id,
+            self._kept_devices,
         )
 
     async def mqtt_async_added_to_hass(self) -> None:
