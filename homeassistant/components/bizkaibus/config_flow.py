@@ -76,16 +76,16 @@ def _lines_schema(line_ids: list[str], lines: dict[str, Any]) -> probatio.Schema
 
 async def _async_get_lines(
     api: BizkaibusAPI,
-) -> tuple[list[str], dict[str, Any]]:
-    """Fetch the available lines for a bus stop."""
+) -> tuple[list[str], dict[str, Any]] | None:
+    """Fetch the available lines for a bus stop, or None if it cannot connect."""
 
     try:
         if not await api.test_connection():
-            return [], {}
+            return None
 
         bizkaibus_lines = await api.get_lines_on_stop()
     except BizkaibusConnectionError:
-        return [], {}
+        return None
 
     return (
         [line.id for line in bizkaibus_lines],
@@ -174,7 +174,7 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
 
                 try:
-                    self._line_ids, self._lines = await _async_get_lines(api)
+                    lines_result = await _async_get_lines(api)
                 except BizkaibusParseError:
                     errors["base"] = "api_parse_error"
                     return self.async_show_form(
@@ -184,9 +184,12 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
                         ),
                         errors=errors,
                     )
-                if self._line_ids == []:
+                if lines_result is None:
                     errors["base"] = "cannot_connect"
+                elif not lines_result[0]:
+                    errors["base"] = "no_lines"
                 else:
+                    self._line_ids, self._lines = lines_result
                     try:
                         title = await _get_title_name(api, self._stop_id)
                     except BizkaibusParseError:
@@ -252,11 +255,14 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="api_parse_error")
 
         try:
-            line_ids, lines = await _async_get_lines(api)
+            lines_result = await _async_get_lines(api)
         except BizkaibusParseError:
             return self.async_abort(reason="api_parse_error")
-        if line_ids == []:
+        if lines_result is None:
             return self.async_abort(reason="cannot_connect")
+        line_ids, lines = lines_result
+        if not line_ids:
+            return self.async_abort(reason="no_lines")
 
         route_ids = _normalize_route_ids(
             info.get(CONF_LINE_IDS, info.get(OLD_CONF_ROUTE_ID))

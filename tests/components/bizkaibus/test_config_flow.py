@@ -221,6 +221,47 @@ async def test_user_flow_with_offline_stop(hass: HomeAssistant) -> None:
         assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+async def test_user_flow_with_stop_without_lines(hass: HomeAssistant) -> None:
+    """Test the user flow recovers when a stop without lines gets lines."""
+    stop_id = "9999"
+
+    with (
+        patch(
+            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
+        ) as mock_api_class,
+        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
+    ):
+        mock_setup.return_value = True
+        mock_api = _mock_api(mock_api_class)
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_STOP_ID: stop_id}
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "no_lines"}
+
+        mock_api.get_lines_on_stop.return_value = [
+            SimpleNamespace(id="A", route="Route A")
+        ]
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_STOP_ID: stop_id}
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "lines"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_LINE_IDS: ["A"]}
+        )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_user_flow_with_parse_error(hass: HomeAssistant) -> None:
     """Test the user flow handles a parse error from the API factory."""
     with (
@@ -781,8 +822,22 @@ async def test_duplicate_stop_entry_is_blocked(hass: HomeAssistant) -> None:
         assert result["reason"] == "already_configured"
 
 
-async def test_import_flow(hass: HomeAssistant) -> None:
-    """Test importing a stop creates a config entry."""
+async def test_import_flow_lines_connection_error(hass: HomeAssistant) -> None:
+    """Test importing aborts when the lines cannot be fetched."""
+    with patch(
+        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
+    ) as mock_api_class:
+        _mock_api(mock_api_class, test_connection=False)
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data={CONF_STOP_ID: "1234"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+
+
+async def test_import_flow_without_lines(hass: HomeAssistant) -> None:
+    """Test importing a stop without lines aborts."""
     with (
         patch(
             "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
@@ -796,7 +851,7 @@ async def test_import_flow(hass: HomeAssistant) -> None:
         )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
+    assert result["reason"] == "no_lines"
 
 
 @pytest.mark.parametrize(
