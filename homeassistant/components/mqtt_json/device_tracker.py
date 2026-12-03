@@ -11,13 +11,14 @@ from homeassistant.components.device_tracker import (
     AsyncSeeCallback,
 )
 from homeassistant.components.mqtt import CONF_QOS
-from homeassistant.const import ATTR_BATTERY_LEVEL, ATTR_GPS_ACCURACY, CONF_DEVICES
+from homeassistant.const import ATTR_GPS_ACCURACY, CONF_DEVICES
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 _LOGGER = logging.getLogger(__name__)
 
+ATTR_BATTERY_LEVEL = "battery_level"
 ATTR_LATITUDE = "latitude"
 ATTR_LONGITUDE = "longitude"
 GPS_JSON_PAYLOAD_SCHEMA = probatio.Schema(
