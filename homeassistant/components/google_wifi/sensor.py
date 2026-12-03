@@ -49,11 +49,13 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     GoogleWifiSensorEntityDescription(
         key=ATTR_CURRENT_VERSION,
+        translation_key=ATTR_CURRENT_VERSION,
         icon="mdi:checkbox-marked-circle-outline",
         value_fn=lambda status: status.software.software_version,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_NEW_VERSION,
+        translation_key=ATTR_NEW_VERSION,
         icon="mdi:update",
         value_fn=lambda status: (
             "Latest"
@@ -64,17 +66,20 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     # deprecated: The uptime sensor is deprecated and will be removed in 2027.4.0. Use last_restart instead.
     GoogleWifiSensorEntityDescription(
         key=ATTR_UPTIME,
+        translation_key=ATTR_UPTIME,
         native_unit_of_measurement=UnitOfTime.DAYS,
         icon="mdi:timelapse",
         value_fn=lambda status: round(status.system.uptime / (3600 * 24), 2),
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_LAST_RESTART,
+        translation_key=ATTR_LAST_RESTART,
         icon="mdi:restart",
         value_fn=lambda status: status.system.last_restart,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_LOCAL_IP,
+        translation_key=ATTR_LOCAL_IP,
         icon="mdi:access-point-network",
         value_fn=lambda status: (
             str(status.wan.local_ip_address) if status.wan.online else None
@@ -82,6 +87,7 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_STATUS,
+        translation_key=ATTR_STATUS,
         icon="mdi:google",
         value_fn=lambda status: "Online" if status.wan.online else "Offline",
     ),
@@ -130,6 +136,8 @@ async def async_setup_platform(
 class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
     """Representation of a Google Wifi sensor."""
 
+    _attr_has_entity_name = True
+
     entity_description: GoogleWifiSensorEntityDescription
 
     def __init__(
@@ -141,7 +149,13 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         """Initialize a Google Wifi sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_name = f"{name}_{description.key}"
+        self._object_id_prefix = name
+
+    @property
+    @override
+    def suggested_object_id(self) -> str:
+        """Return the historical entity id, not the friendly name."""
+        return f"{self._object_id_prefix}_{self.entity_description.key}"
 
     @property
     @override
