@@ -42,7 +42,22 @@ _VALIDATOR_PREFIXES = ("async_validate_", "validate_")
 _PLATFORM_MODULE_SEGMENTS = 4
 
 
-def _is_schema_call(node: nodes.NodeNG | None, schema: str, arg: str) -> bool:
+def _is_name(node: nodes.NodeNG, name: str, scope: nodes.FunctionDef) -> bool:
+    """Return if node is the name ``name`` bound in ``scope``.
+
+    A nested function's own parameter of the same name is another value, while
+    a closure reading the name of ``scope`` is the same value.
+    """
+    return (
+        isinstance(node, nodes.Name)
+        and node.name == name
+        and node.lookup(name)[0] is scope
+    )
+
+
+def _is_schema_call(
+    node: nodes.NodeNG | None, schema: str, arg: str, scope: nodes.FunctionDef
+) -> bool:
     """Return if node is ``SCHEMA(arg)``."""
     return (
         isinstance(node, nodes.Call)
@@ -50,21 +65,16 @@ def _is_schema_call(node: nodes.NodeNG | None, schema: str, arg: str) -> bool:
         and node.func.name == schema
         and len(node.args) == 1
         and not node.keywords
-        and isinstance(node.args[0], nodes.Name)
-        and node.args[0].name == arg
+        and _is_name(node.args[0], arg, scope)
     )
 
 
-def _is_name(node: nodes.NodeNG, name: str) -> bool:
-    """Return if node is the name ``name``."""
-    return isinstance(node, nodes.Name) and node.name == name
-
-
-def _validates(call: nodes.Call, name: str, scope: nodes.FunctionDef) -> bool:
-    """Return if the call looks like a validation of ``name``."""
+def _validates(call: nodes.Call, names: set[str], scope: nodes.FunctionDef) -> bool:
+    """Return if the call looks like a validation of one of ``names``."""
     if not any(
-        _is_name(arg, name)
+        _is_name(arg, name, scope)
         for arg in (*call.args, *(keyword.value for keyword in call.keywords))
+        for name in names
     ):
         return False
     func = call.func
@@ -83,7 +93,10 @@ def _validates(call: nodes.Call, name: str, scope: nodes.FunctionDef) -> bool:
     # `schema(config)`, `VALIDATORS[key](config)`. A function called by its
     # own name only reads the config.
     if isinstance(func, nodes.Name):
-        return func.name.isupper() or func.name in scope.locals
+        return func.name.isupper() or any(
+            isinstance(binding, nodes.AssignName)
+            for binding in scope.locals.get(func.name, ())
+        )
     return isinstance(func, (nodes.Call, nodes.Subscript))
 
 
@@ -160,7 +173,7 @@ class HassDeviceAutomationStaticSchemaChecker(BaseChecker):
         """Check that the consumer does not validate its config."""
         config_arg = consumer.args.args[1].name
         for call in consumer.nodes_of_class(nodes.Call):
-            if _is_schema_call(call, schema, config_arg):
+            if _is_schema_call(call, schema, config_arg, consumer):
                 self.add_message(
                     "home-assistant-device-automation-revalidated-config",
                     node=call,
@@ -175,24 +188,26 @@ class HassDeviceAutomationStaticSchemaChecker(BaseChecker):
         value: nodes.NodeNG | None = None
         if isinstance(first, (nodes.Assign, nodes.AnnAssign, nodes.Return)):
             value = first.value
-        if not _is_schema_call(value, schema, config_arg):
+        if not _is_schema_call(value, schema, config_arg, validator):
             self.add_message(
                 "home-assistant-device-automation-static-schema-first",
                 node=validator,
                 args=(validator.name, schema),
             )
             return
-        if isinstance(first, nodes.Assign) and len(first.targets) == 1:
-            target = first.targets[0]
+        if isinstance(first, nodes.Assign):
+            targets = first.targets
         elif isinstance(first, nodes.AnnAssign):
-            target = first.target
+            targets = [first.target]
         else:
-            return
-        if not isinstance(target, nodes.AssignName):
             return
         # The config as passed in can still be validated when the result of
         # the static schema is kept in another name
-        validated = target.name
+        validated = {
+            target.name for target in targets if isinstance(target, nodes.AssignName)
+        }
+        if not validated:
+            return
         for call in validator.nodes_of_class(nodes.Call):
             if call is not value and _validates(call, validated, validator):
                 self.add_message(
