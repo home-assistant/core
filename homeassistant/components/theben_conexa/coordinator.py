@@ -81,8 +81,8 @@ class SmgwSensorCoordinator(DataUpdateCoordinator[dict[str, ConexaSMGW.MeterValu
         # So we leverage this information to set up a scheduled poll at
         # exactly these times + some seconds to allow for processing,
         # with an optional offset to avoid collisions between multiple accounts on the same gateway.
-        query_offset = self.config_entry.options.get(
-            CONF_QUERY_OFFSET, DEFAULT_QUERY_OFFSET
+        query_offset = int(
+            self.config_entry.options.get(CONF_QUERY_OFFSET, DEFAULT_QUERY_OFFSET)
         )
         base_second = 40 + query_offset
         target_second = base_second % 60

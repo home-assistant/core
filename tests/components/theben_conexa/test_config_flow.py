@@ -455,5 +455,6 @@ async def test_options_flow(
         result["flow_id"],
         user_input={CONF_QUERY_OFFSET: 30},
     )
+    await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_config_entry.options == {CONF_QUERY_OFFSET: 30}

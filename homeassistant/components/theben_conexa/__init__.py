@@ -17,7 +17,7 @@ _PLATFORMS: list[Platform] = [Platform.SENSOR]
 async def async_setup_entry(hass: HomeAssistant, entry: ThebenConfigEntry) -> None:
     """Set up Theben Conexa Smartmeter gateway from a config entry."""
 
-    query_offset: int = entry.options.get(CONF_QUERY_OFFSET, DEFAULT_QUERY_OFFSET)
+    query_offset = int(entry.options.get(CONF_QUERY_OFFSET, DEFAULT_QUERY_OFFSET))
     if query_offset > 0:
         _LOGGER.debug(
             "Delaying initial setup of Conexa entry %s by %s seconds",
