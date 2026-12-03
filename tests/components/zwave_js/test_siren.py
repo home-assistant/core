@@ -1,7 +1,9 @@
 """Test the Z-Wave JS siren platform."""
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.event import Event
+from zwave_js_server.model.node import Node
 
 from homeassistant.components.siren import (
     SirenEntityCapabilityAttribute,
@@ -9,6 +11,7 @@ from homeassistant.components.siren import (
 )
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 SIREN_ENTITY = "siren.indoor_siren_6_play_tone_2"
 
@@ -68,6 +71,68 @@ TONE_ID_VALUE_ID = {
 def platforms() -> list[str]:
     """Fixture to specify platforms to test."""
     return [Platform.SIREN]
+
+
+async def test_siren_entity_count(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aeotec_zw164_siren: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test one siren entity per Sound Switch CC tone ID value."""
+    entries = sorted(
+        (
+            entry
+            for entry in entity_registry.entities.values()
+            if entry.domain == Platform.SIREN
+        ),
+        key=lambda entry: entry.unique_id,
+    )
+    assert [entry.entity_id for entry in entries] == [
+        "siren.indoor_siren_6_tone_id",
+        "siren.indoor_siren_6_play_tone_2",
+        "siren.indoor_siren_6_play_tone_3",
+        "siren.indoor_siren_6_play_tone_4",
+        "siren.indoor_siren_6_play_tone_5",
+        "siren.indoor_siren_6_play_tone_6",
+        "siren.indoor_siren_6_play_tone_7",
+        "siren.indoor_siren_6_play_tone_8",
+    ]
+    for endpoint, entry in enumerate(entries, start=1):
+        assert entry.unique_id.endswith(
+            f".{aeotec_zw164_siren.node_id}-121-{endpoint}-toneId"
+        )
+        assert entry.entity_category is None
+        assert entry.disabled_by is None
+        assert hass.states.get(entry.entity_id)
+
+
+@pytest.mark.parametrize(
+    ("platforms", "property_name"),
+    [
+        pytest.param([Platform.SELECT], "defaultToneId", id="default_tone_select"),
+        pytest.param([Platform.NUMBER], "defaultVolume", id="default_volume_number"),
+    ],
+)
+async def test_siren_default_tone_and_volume_entities(
+    entity_registry: er.EntityRegistry,
+    aeotec_zw164_siren: Node,
+    integration: MockConfigEntry,
+    platforms: list[Platform],
+    property_name: str,
+) -> None:
+    """Test the Sound Switch CC defaults still require the tone ID value."""
+    unique_ids = sorted(
+        entry.unique_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == platforms[0]
+        and entry.unique_id.endswith(f"-{property_name}")
+    )
+    assert unique_ids == [
+        f"{aeotec_zw164_siren.client.driver.controller.home_id}."
+        f"{aeotec_zw164_siren.node_id}-121-{endpoint}-{property_name}"
+        for endpoint in range(1, 9)
+    ]
 
 
 async def test_siren(
