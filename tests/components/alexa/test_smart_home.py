@@ -2867,6 +2867,28 @@ async def test_doorbell_event(
     assert doorbell_capability["proactivelyReported"] is True
 
 
+async def test_binary_sensor_multiple_display_categories(hass: HomeAssistant) -> None:
+    """Test binary sensor discovery with multiple display categories."""
+    device = (
+        "binary_sensor.test_doorbell_camera",
+        "on",
+        {"friendly_name": "Test doorbell camera"},
+    )
+
+    appliance = await discovery_test(device, hass)
+
+    assert appliance["endpointId"] == "binary_sensor#test_doorbell_camera"
+    assert appliance["displayCategories"] == ["CAMERA", "DOORBELL"]
+
+    capabilities = assert_endpoint_capabilities(
+        appliance, "Alexa.DoorbellEventSource", "Alexa.EndpointHealth", "Alexa"
+    )
+
+    # The doorbell interface takes priority over the camera interface
+    assert get_capability(capabilities, "Alexa.DoorbellEventSource") is not None
+    assert get_capability(capabilities, "Alexa.EventDetectionSensor") is None
+
+
 async def test_unknown_sensor(hass: HomeAssistant) -> None:
     """Test sensors of unknown quantities are not discovered."""
     device = (
@@ -3772,7 +3794,7 @@ async def test_entity_config(hass: HomeAssistant) -> None:
     alexa_config.entity_config = {
         "light.test_1": {
             "name": "Config *name*",
-            "display_categories": "SWITCH",
+            "display_categories": ["SWITCH"],
             "description": "Config >!<description",
         },
         "scene.test_1": {"description": "Config description"},
@@ -3799,6 +3821,29 @@ async def test_entity_config(hass: HomeAssistant) -> None:
     assert scene["displayCategories"][0] == "SCENE_TRIGGER"
     assert scene["friendlyName"] == "Test 1"
     assert scene["description"] == "Config description via Home Assistant (Scene)"
+
+
+async def test_entity_config_multiple_display_categories(hass: HomeAssistant) -> None:
+    """Test that multiple display categories are exposed in order."""
+    request = get_new_request("Alexa.Discovery", "Discover")
+
+    hass.states.async_set("camera.test_1", "idle", {"friendly_name": "Test camera"})
+
+    alexa_config = MockConfig(hass)
+    alexa_config.entity_config = {
+        "camera.test_1": {"display_categories": ["CAMERA", "DOORBELL"]},
+    }
+
+    msg = await smart_home.async_handle_message(hass, alexa_config, request)
+
+    assert "event" in msg
+    msg = msg["event"]
+
+    assert len(msg["payload"]["endpoints"]) == 1
+
+    appliance = msg["payload"]["endpoints"][0]
+    assert appliance["endpointId"] == "camera#test_1"
+    assert appliance["displayCategories"] == ["CAMERA", "DOORBELL"]
 
 
 async def test_logging_request(hass: HomeAssistant, events: list[Event]) -> None:

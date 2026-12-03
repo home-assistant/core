@@ -350,7 +350,7 @@ class AlexaEntity:
         """Return a list of display categories."""
         entity_conf = self.config.entity_config.get(self.entity.entity_id, {})
         if CONF_DISPLAY_CATEGORIES in entity_conf:
-            return [entity_conf[CONF_DISPLAY_CATEGORIES]]
+            return entity_conf[CONF_DISPLAY_CATEGORIES]
         return self.default_display_categories()
 
     def default_display_categories(self) -> list[str] | None:
@@ -1007,13 +1007,13 @@ class BinarySensorCapabilities(AlexaEntity):
         # yield additional interfaces based on specified display category in config.
         entity_conf = self.config.entity_config.get(self.entity.entity_id, {})
         if CONF_DISPLAY_CATEGORIES in entity_conf:
-            if entity_conf[CONF_DISPLAY_CATEGORIES] == DisplayCategory.DOORBELL:
+            if DisplayCategory.DOORBELL in entity_conf[CONF_DISPLAY_CATEGORIES]:
                 yield AlexaDoorbellEventSource(self.entity)
-            elif entity_conf[CONF_DISPLAY_CATEGORIES] == DisplayCategory.CONTACT_SENSOR:
+            elif DisplayCategory.CONTACT_SENSOR in entity_conf[CONF_DISPLAY_CATEGORIES]:
                 yield AlexaContactSensor(self.hass, self.entity)
-            elif entity_conf[CONF_DISPLAY_CATEGORIES] == DisplayCategory.MOTION_SENSOR:
+            elif DisplayCategory.MOTION_SENSOR in entity_conf[CONF_DISPLAY_CATEGORIES]:
                 yield AlexaMotionSensor(self.hass, self.entity)
-            elif entity_conf[CONF_DISPLAY_CATEGORIES] == DisplayCategory.CAMERA:
+            elif DisplayCategory.CAMERA in entity_conf[CONF_DISPLAY_CATEGORIES]:
                 yield AlexaEventDetectionSensor(self.hass, self.entity)
 
         yield AlexaEndpointHealth(self.hass, self.entity)

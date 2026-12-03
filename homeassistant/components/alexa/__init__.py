@@ -44,10 +44,25 @@ VALID_ENDPOINTS = [
 ]
 
 
+def validate_display_categories(value: str) -> list[str]:
+    """Validate and split comma-separated display categories.
+
+    The first category is the primary display category.
+    """
+    categories = [category.strip() for category in value.split(",")]
+    if not all(categories):
+        raise probatio.Invalid(
+            "display_categories must be a comma-separated list of display categories"
+        )
+    return categories
+
+
 ALEXA_ENTITY_SCHEMA = probatio.Schema(
     {
         probatio.Optional(CONF_DESCRIPTION): cv.string,
-        probatio.Optional(CONF_DISPLAY_CATEGORIES): cv.string,
+        probatio.Optional(CONF_DISPLAY_CATEGORIES): probatio.All(
+            cv.string, validate_display_categories
+        ),
         probatio.Optional(CONF_NAME): cv.string,
     }
 )
