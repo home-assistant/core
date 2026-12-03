@@ -4,8 +4,6 @@ from collections.abc import Iterable
 import functools as ft
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.helpers.entity import ToggleEntity, ToggleEntityDescription
 
 from .const import RemoteEntityFeature, RemoteEntityStateAttribute
@@ -30,18 +28,18 @@ class RemoteEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_)
     _attr_current_activity: str | None = None
     _attr_supported_features: RemoteEntityFeature = RemoteEntityFeature(0)
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> RemoteEntityFeature:
         """Flag supported features."""
         return self._attr_supported_features
 
-    @cached_property
+    @property
     def current_activity(self) -> str | None:
         """Active activity."""
         return self._attr_current_activity
 
-    @cached_property
+    @property
     def activity_list(self) -> list[str] | None:
         """List of available activities."""
         return self._attr_activity_list

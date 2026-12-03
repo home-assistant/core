@@ -2,8 +2,6 @@
 
 from typing import final, override
 
-from propcache.api import cached_property
-
 from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import Entity, EntityDescription
@@ -49,7 +47,7 @@ class BinarySensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_)
         """
         return self.device_class is not None
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> BinarySensorDeviceClass | None:
         """Return the class of this entity."""
@@ -59,7 +57,7 @@ class BinarySensorEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_)
             return self.entity_description.device_class
         return None
 
-    @cached_property
+    @property
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self._attr_is_on

@@ -21,7 +21,7 @@ class CookidooBaseEntity(CoordinatorEntity[CookidooDataUpdateCoordinator]):
 
         assert coordinator.config_entry.unique_id
 
-        self.device_info = DeviceInfo(
+        self._attr_device_info = DeviceInfo(
             entry_type=DeviceEntryType.SERVICE,
             name="Cookidoo",
             identifiers={(DOMAIN, coordinator.config_entry.unique_id)},

@@ -4,8 +4,6 @@ import functools as ft
 import re
 from typing import TYPE_CHECKING, Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import Entity, EntityDescription
@@ -82,12 +80,12 @@ class LockEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             data[LockServiceArgument.CODE] = code
         return data
 
-    @cached_property
+    @property
     def changed_by(self) -> str | None:
         """Last change triggered by."""
         return self._attr_changed_by
 
-    @cached_property
+    @property
     def code_format(self) -> str | None:
         """Regex for code format or None if no code is required."""
         return self._attr_code_format
@@ -106,32 +104,32 @@ class LockEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             self.__code_format_cmp = re.compile(self.code_format)
         return self.__code_format_cmp
 
-    @cached_property
+    @property
     def is_locked(self) -> bool | None:
         """Return true if the lock is locked."""
         return self._attr_is_locked
 
-    @cached_property
+    @property
     def is_locking(self) -> bool | None:
         """Return true if the lock is locking."""
         return self._attr_is_locking
 
-    @cached_property
+    @property
     def is_unlocking(self) -> bool | None:
         """Return true if the lock is unlocking."""
         return self._attr_is_unlocking
 
-    @cached_property
+    @property
     def is_open(self) -> bool | None:
         """Return true if the lock is open."""
         return self._attr_is_open
 
-    @cached_property
+    @property
     def is_opening(self) -> bool | None:
         """Return true if the lock is opening."""
         return self._attr_is_opening
 
-    @cached_property
+    @property
     def is_jammed(self) -> bool | None:
         """Return true if the lock is jammed (incomplete locking)."""
         return self._attr_is_jammed
@@ -205,7 +203,7 @@ class LockEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return None
         return LockState.LOCKED if locked else LockState.UNLOCKED
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> LockEntityFeature:
         """Return the list of supported features."""

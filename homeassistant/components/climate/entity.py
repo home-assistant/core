@@ -5,8 +5,6 @@ import functools as ft
 import math
 from typing import Any, Final, Literal, Self, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.const import PRECISION_TENTHS, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import State, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -263,7 +261,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return data
 
-    @cached_property
+    @property
     def native_temperature_unit(self) -> str:
         """Return the unit of measurement the entity reports temperatures in."""
         return self._attr_native_temperature_unit
@@ -279,32 +277,32 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def current_humidity(self) -> float | None:
         """Return the current humidity."""
         return self._attr_current_humidity
 
-    @cached_property
+    @property
     def target_humidity(self) -> float | None:
         """Return the humidity we try to reach."""
         return self._attr_target_humidity
 
-    @cached_property
+    @property
     def hvac_mode(self) -> HVACMode | None:
         """Return hvac operation ie. heat, cool mode."""
         return self._attr_hvac_mode
 
-    @cached_property
+    @property
     def hvac_modes(self) -> list[HVACMode]:
         """Return the list of available hvac operation modes."""
         return self._attr_hvac_modes
 
-    @cached_property
+    @property
     def hvac_action(self) -> HVACAction | None:
         """Return the current running hvac operation if supported."""
         return self._attr_hvac_action
 
-    @cached_property
+    @property
     def native_current_temperature(self) -> float | None:
         """Return the current temperature in the native unit."""
         return self._attr_native_current_temperature
@@ -320,7 +318,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach, in the native unit."""
         return self._attr_native_target_temperature
@@ -336,12 +334,12 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def target_temperature_step(self) -> float | None:
         """Return the supported step of target temperature."""
         return self._attr_target_temperature_step
 
-    @cached_property
+    @property
     def native_target_temperature_high(self) -> float | None:
         """Return the highbound target temperature we try to reach.
 
@@ -360,7 +358,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def native_target_temperature_low(self) -> float | None:
         """Return the lowbound target temperature we try to reach.
 
@@ -379,7 +377,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         core_integration_behavior=ReportBehavior.ERROR,
     )
 
-    @cached_property
+    @property
     def preset_mode(self) -> str | None:
         """Return the current preset mode, e.g., home, away, temp.
 
@@ -387,7 +385,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_preset_mode
 
-    @cached_property
+    @property
     def preset_modes(self) -> list[str] | None:
         """Return a list of available preset modes.
 
@@ -395,7 +393,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_preset_modes
 
-    @cached_property
+    @property
     def fan_mode(self) -> str | None:
         """Return the fan setting.
 
@@ -403,7 +401,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_fan_mode
 
-    @cached_property
+    @property
     def fan_modes(self) -> list[str] | None:
         """Return the list of available fan modes.
 
@@ -411,7 +409,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_fan_modes
 
-    @cached_property
+    @property
     def swing_mode(self) -> str | None:
         """Return the swing setting.
 
@@ -419,7 +417,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_swing_mode
 
-    @cached_property
+    @property
     def swing_modes(self) -> list[str] | None:
         """Return the list of available swing modes.
 
@@ -427,7 +425,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_swing_modes
 
-    @cached_property
+    @property
     def swing_horizontal_mode(self) -> str | None:
         """Return the horizontal swing setting.
 
@@ -435,7 +433,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_swing_horizontal_mode
 
-    @cached_property
+    @property
     def swing_horizontal_modes(self) -> list[str] | None:
         """Return the list of available horizontal swing modes.
 
@@ -622,13 +620,13 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         else:
             await self.async_turn_off()
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> ClimateEntityFeature:
         """Return the list of supported features."""
         return self._attr_supported_features
 
-    @cached_property
+    @property
     def min_temp(self) -> float:
         """Return the minimum temperature."""
         if not hasattr(self, "_attr_min_temp"):
@@ -639,7 +637,7 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             )
         return self._attr_min_temp
 
-    @cached_property
+    @property
     def max_temp(self) -> float:
         """Return the maximum temperature."""
         if not hasattr(self, "_attr_max_temp"):
@@ -650,17 +648,17 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             )
         return self._attr_max_temp
 
-    @cached_property
+    @property
     def min_humidity(self) -> float:
         """Return the minimum humidity."""
         return self._attr_min_humidity
 
-    @cached_property
+    @property
     def max_humidity(self) -> float:
         """Return the maximum humidity."""
         return self._attr_max_humidity
 
-    @cached_property
+    @property
     def target_humidity_step(self) -> int | None:
         """Return the supported step of humidity."""
         return self._attr_target_humidity_step

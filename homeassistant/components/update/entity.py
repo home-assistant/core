@@ -10,7 +10,6 @@ from awesomeversion import (
     AwesomeVersionCompareException,
     AwesomeVersionStrategy,
 )
-from propcache.api import cached_property
 
 from homeassistant.const import (
     STATE_OFF,
@@ -120,12 +119,12 @@ class UpdateEntity(
     __skipped_version: str | None = None
     __in_progress: bool = False
 
-    @cached_property
+    @property
     def auto_update(self) -> bool:
         """Indicate if the device or service has auto update enabled."""
         return self._attr_auto_update
 
-    @cached_property
+    @property
     def installed_version(self) -> str | None:
         """Version installed and in use."""
         return self._attr_installed_version
@@ -138,7 +137,7 @@ class UpdateEntity(
         """
         return self.device_class is not None
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> UpdateDeviceClass | None:
         """Return the class of this entity."""
@@ -148,7 +147,7 @@ class UpdateEntity(
             return self.entity_description.device_class
         return None
 
-    @cached_property
+    @property
     def display_precision(self) -> int:
         """Return number of decimal digits for display of update progress."""
         if hasattr(self, "_attr_display_precision"):
@@ -179,7 +178,7 @@ class UpdateEntity(
         """
         return f"/api/brands/integration/{self.platform.platform_name}/icon.png"
 
-    @cached_property
+    @property
     def in_progress(self) -> bool | None:
         """Update installation progress.
 
@@ -189,12 +188,12 @@ class UpdateEntity(
         """
         return self._attr_in_progress
 
-    @cached_property
+    @property
     def latest_version(self) -> str | None:
         """Latest version available for install."""
         return self._attr_latest_version
 
-    @cached_property
+    @property
     def release_summary(self) -> str | None:
         """Summary of the release notes or changelog.
 
@@ -203,7 +202,7 @@ class UpdateEntity(
         """
         return self._attr_release_summary
 
-    @cached_property
+    @property
     def release_url(self) -> str | None:
         """URL to the full release notes of the latest version available."""
         return self._attr_release_url
@@ -217,7 +216,7 @@ class UpdateEntity(
             return self.entity_description.release_notes_messages
         return ()
 
-    @cached_property
+    @property
     def restart_required(self) -> bool:
         """Return if Home Assistant needs a restart after installing the update."""
         if hasattr(self, "_attr_restart_required"):
@@ -226,13 +225,13 @@ class UpdateEntity(
             return self.entity_description.restart_required
         return False
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> UpdateEntityFeature:
         """Flag supported features."""
         return self._attr_supported_features
 
-    @cached_property
+    @property
     def title(self) -> str | None:
         """Title of the software.
 
@@ -241,7 +240,7 @@ class UpdateEntity(
         """
         return self._attr_title
 
-    @cached_property
+    @property
     def update_percentage(self) -> int | float | None:
         """Update installation progress.
 

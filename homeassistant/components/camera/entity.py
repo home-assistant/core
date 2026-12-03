@@ -185,43 +185,43 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Whether or not to use stream to generate stills."""
         return False
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> CameraEntityFeature:
         """Flag supported features."""
         return self._attr_supported_features
 
-    @cached_property
+    @property
     def is_recording(self) -> bool:
         """Return true if the device is recording."""
         return self._attr_is_recording
 
-    @cached_property
+    @property
     def is_streaming(self) -> bool:
         """Return true if the device is streaming."""
         return self._attr_is_streaming
 
-    @cached_property
+    @property
     def brand(self) -> str | None:
         """Return the camera brand."""
         return self._attr_brand
 
-    @cached_property
+    @property
     def motion_detection_enabled(self) -> bool:
         """Return the camera motion detection status."""
         return self._attr_motion_detection_enabled
 
-    @cached_property
+    @property
     def model(self) -> str | None:
         """Return the camera model."""
         return self._attr_model
 
-    @cached_property
+    @property
     def frame_interval(self) -> float:
         """Return the interval between frames of the mjpeg stream."""
         return self._attr_frame_interval
 
-    @cached_property
+    @property
     def camera_entity_capabilities(self) -> CameraEntityCapabilities:
         """Return the capabilities declared by the camera entity."""
         return self._attr_camera_entity_capabilities
@@ -337,7 +337,7 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return CameraState.STREAMING
         return CameraState.IDLE
 
-    @cached_property
+    @property
     def is_on(self) -> bool:
         """Return true if on."""
         return self._attr_is_on

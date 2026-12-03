@@ -5,8 +5,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     MediaPlayerService,
@@ -68,22 +66,22 @@ class TextToSpeechEntity(RestoreEntity, cached_properties=CACHED_PROPERTIES_WITH
             return None
         return self.__last_tts_loaded
 
-    @cached_property
+    @property
     def supported_languages(self) -> list[str]:
         """Return a list of supported languages."""
         return self._attr_supported_languages
 
-    @cached_property
+    @property
     def default_language(self) -> str:
         """Return the default language."""
         return self._attr_default_language
 
-    @cached_property
+    @property
     def supported_options(self) -> list[str] | None:
         """Return a list of supported options like voice, emotions."""
         return self._attr_supported_options
 
-    @cached_property
+    @property
     def default_options(self) -> Mapping[str, Any] | None:
         """Return a mapping with the default options."""
         return self._attr_default_options

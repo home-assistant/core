@@ -4,8 +4,6 @@ from dataclasses import asdict, dataclass
 import re
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.const import MAX_LENGTH_STATE_STATE
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
@@ -87,7 +85,7 @@ class TextEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             )
         return self.native_value
 
-    @cached_property
+    @property
     def mode(self) -> TextMode:
         """Return the mode of the entity."""
         if hasattr(self, "_attr_mode"):
@@ -96,7 +94,7 @@ class TextEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self.entity_description.mode
         return TextMode.TEXT
 
-    @cached_property
+    @property
     def native_min(self) -> int:
         """Return the minimum length of the value."""
         if hasattr(self, "_attr_native_min"):
@@ -111,7 +109,7 @@ class TextEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Return the minimum length of the value."""
         return max(self.native_min, 0)
 
-    @cached_property
+    @property
     def native_max(self) -> int:
         """Return the maximum length of the value."""
         if hasattr(self, "_attr_native_max"):
@@ -137,7 +135,7 @@ class TextEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             self.__pattern_cmp = re.compile(self.pattern)
         return self.__pattern_cmp
 
-    @cached_property
+    @property
     def pattern(self) -> str | None:
         """Return the regex pattern that the value must match."""
         if hasattr(self, "_attr_pattern"):
@@ -146,7 +144,7 @@ class TextEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self.entity_description.pattern
         return None
 
-    @cached_property
+    @property
     def native_value(self) -> str | None:
         """Return the value reported by the text."""
         return self._attr_native_value

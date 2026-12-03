@@ -40,7 +40,7 @@ class ButtonEntity(RestoreEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_
         """
         return self.device_class is not None
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> ButtonDeviceClass | None:
         """Return the class of this entity."""

@@ -372,7 +372,9 @@ class CachedProperties(type):
     A class which has CachedProperties can optionally have a list of cached
     properties, passed as cached_properties, which must be a set of strings.
     - Each item in the cached_property set must be the name of a method decorated
-      with @cached_property
+      with @property or @cached_property
+    - A read-only @property defined in the class itself is replaced with a
+      @cached_property, so type checkers see a read-only property
     - For each item in the cached_property set, a property function with the
       same name, prefixed with _attr_, will be created
     - The property _attr_-property functions allow setting, getting and deleting
@@ -391,9 +393,17 @@ class CachedProperties(type):
     ) -> Any:
         """Start creating a new CachedProperties.
 
-        Pop cached_properties and store it in the namespace.
+        Pop cached_properties and store it in the namespace, and replace
+        properties in the cached_properties set with cached properties.
         """
-        namespace["_CachedProperties__cached_properties"] = cached_properties or set()
+        cached_properties = cached_properties or set()
+        for property_name in cached_properties:
+            if not isinstance(prop := namespace.get(property_name), property):
+                continue
+            if prop.fget is None or prop.fset is not None or prop.fdel is not None:
+                raise TypeError(f"Cached property {property_name} must be read-only")
+            namespace[property_name] = cached_property(prop.fget)
+        namespace["_CachedProperties__cached_properties"] = cached_properties
         return super().__new__(mcs, name, bases, namespace, **kwargs)
 
     def __init__(
@@ -658,7 +668,7 @@ class Entity(
             )
         return self._job_types[function_name]
 
-    @cached_property
+    @property
     def should_poll(self) -> bool:
         """Return True if entity has to be polled for state.
 
@@ -666,12 +676,12 @@ class Entity(
         """
         return self._attr_should_poll
 
-    @cached_property
+    @property
     def unique_id(self) -> str | None:
         """Return a unique ID."""
         return self._attr_unique_id
 
-    @cached_property
+    @property
     def has_entity_name(self) -> bool:
         """Return if the name of the entity is describing only the entity itself."""
         if hasattr(self, "_attr_has_entity_name"):
@@ -810,7 +820,7 @@ class Entity(
 
         return None if name is Undefined else name
 
-    @cached_property
+    @property
     def name(self) -> str | Undefined | None:
         """Return the name of the entity."""
         # The check for self.platform_data guards against integrations not using an
@@ -822,12 +832,12 @@ class Entity(
             self.platform_data.platform_translations,
         )
 
-    @cached_property
+    @property
     def state(self) -> StateType:
         """Return the state of the entity."""
         return self._attr_state
 
-    @cached_property
+    @property
     def capability_attributes(self) -> dict[str, Any] | None:
         """Return the capability attributes.
 
@@ -859,7 +869,7 @@ class Entity(
         """
         return None
 
-    @cached_property
+    @property
     def extra_state_attributes(self) -> Mapping[str, Any] | None:
         """Return entity specific state attributes.
 
@@ -870,7 +880,7 @@ class Entity(
             return self._attr_extra_state_attributes
         return None
 
-    @cached_property
+    @property
     def device_info(self) -> DeviceInfo | ChildDeviceInfo | None:
         """Return device specific attributes.
 
@@ -878,7 +888,7 @@ class Entity(
         """
         return self._attr_device_info
 
-    @cached_property
+    @property
     def device_class(self) -> str | None:
         """Return the class of this device, from component DEVICE_CLASSES."""
         if hasattr(self, "_attr_device_class"):
@@ -887,7 +897,7 @@ class Entity(
             return self.entity_description.device_class
         return None
 
-    @cached_property
+    @property
     def unit_of_measurement(self) -> str | None:
         """Return the unit of measurement of this entity, if any."""
         if hasattr(self, "_attr_unit_of_measurement"):
@@ -896,7 +906,7 @@ class Entity(
             return self.entity_description.unit_of_measurement
         return None
 
-    @cached_property
+    @property
     def icon(self) -> str | None:
         """Return the icon to use in the frontend, if any."""
         if hasattr(self, "_attr_icon"):
@@ -905,22 +915,22 @@ class Entity(
             return self.entity_description.icon
         return None
 
-    @cached_property
+    @property
     def entity_picture(self) -> str | None:
         """Return the entity picture to use in the frontend, if any."""
         return self._attr_entity_picture
 
-    @cached_property
+    @property
     def available(self) -> bool:
         """Return True if entity is available."""
         return self._attr_available
 
-    @cached_property
+    @property
     def assumed_state(self) -> bool:
         """Return True if unable to access real state of the entity."""
         return self._attr_assumed_state
 
-    @cached_property
+    @property
     def force_update(self) -> bool:
         """Return True if state updates should be forced.
 
@@ -933,12 +943,12 @@ class Entity(
             return self.entity_description.force_update
         return False
 
-    @cached_property
+    @property
     def supported_features(self) -> int | None:
         """Flag supported features."""
         return self._attr_supported_features
 
-    @cached_property
+    @property
     def entity_registry_enabled_default(self) -> bool:
         """Return if the entity should be enabled when first added.
 
@@ -950,7 +960,7 @@ class Entity(
             return self.entity_description.entity_registry_enabled_default
         return True
 
-    @cached_property
+    @property
     def entity_registry_visible_default(self) -> bool:
         """Return if the entity should be visible when first added.
 
@@ -962,12 +972,12 @@ class Entity(
             return self.entity_description.entity_registry_visible_default
         return True
 
-    @cached_property
+    @property
     def attribution(self) -> str | None:
         """Return the attribution."""
         return self._attr_attribution
 
-    @cached_property
+    @property
     def entity_category(self) -> EntityCategory | None:
         """Return the category of the entity, if any."""
         if hasattr(self, "_attr_entity_category"):
@@ -976,7 +986,7 @@ class Entity(
             return self.entity_description.entity_category
         return None
 
-    @cached_property
+    @property
     def translation_key(self) -> str | None:
         """Return the translation key to translate the entity's states."""
         if hasattr(self, "_attr_translation_key"):
@@ -986,7 +996,7 @@ class Entity(
         return None
 
     @final
-    @cached_property
+    @property
     def translation_placeholders(self) -> Mapping[str, str]:
         """Return the translation placeholders for translated entity's name."""
         if hasattr(self, "_attr_translation_placeholders"):
@@ -1941,7 +1951,7 @@ class ToggleEntity(
             return None
         return STATE_ON if is_on else STATE_OFF
 
-    @cached_property
+    @property
     def is_on(self) -> bool | None:
         """Return True if entity is on."""
         return self._attr_is_on

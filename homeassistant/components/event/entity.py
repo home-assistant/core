@@ -5,8 +5,6 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any, Self, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.core import callback
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
@@ -77,7 +75,7 @@ class EventEntity(RestoreEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_)
     __doorbell_event_type_checked: bool = False
     _event_types_known: bool = True
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> EventDeviceClass | None:
         """Return the class of this entity."""
@@ -87,7 +85,7 @@ class EventEntity(RestoreEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_)
             return self.entity_description.device_class
         return None
 
-    @cached_property
+    @property
     def event_types(self) -> list[str]:
         """Return a list of possible events."""
         if hasattr(self, "_attr_event_types"):

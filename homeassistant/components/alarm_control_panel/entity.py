@@ -2,8 +2,6 @@
 
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import Entity, EntityDescription
@@ -51,7 +49,7 @@ class AlarmControlPanelEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_A
         """Return the current state."""
         return self.alarm_state
 
-    @cached_property
+    @property
     def alarm_state(self) -> AlarmControlPanelState | None:
         """Return the current alarm control panel entity state.
 
@@ -74,17 +72,17 @@ class AlarmControlPanelEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_A
         # Fallback to default code or None if not set
         return self._alarm_control_panel_option_default_code
 
-    @cached_property
+    @property
     def code_format(self) -> CodeFormat | None:
         """Code format or None if no code is required."""
         return self._attr_code_format
 
-    @cached_property
+    @property
     def changed_by(self) -> str | None:
         """Last change triggered by."""
         return self._attr_changed_by
 
-    @cached_property
+    @property
     def code_arm_required(self) -> bool:
         """Whether the code is required for arm actions."""
         return self._attr_code_arm_required
@@ -191,7 +189,7 @@ class AlarmControlPanelEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_A
         """Send arm custom bypass command."""
         await self.hass.async_add_executor_job(self.alarm_arm_custom_bypass, code)
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> AlarmControlPanelEntityFeature:
         """Return the list of supported features."""

@@ -2,8 +2,6 @@
 
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.const import EntityStateAttribute
 from homeassistant.helpers.entity import Entity
 
@@ -35,22 +33,22 @@ class GeolocationEvent(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return round(self.distance, 1)
         return None
 
-    @cached_property
+    @property
     def source(self) -> str:
         """Return source value of this external event."""
         return self._attr_source
 
-    @cached_property
+    @property
     def distance(self) -> float | None:
         """Return distance value of this external event."""
         return self._attr_distance
 
-    @cached_property
+    @property
     def latitude(self) -> float | None:
         """Return latitude value of this external event."""
         return self._attr_latitude
 
-    @cached_property
+    @property
     def longitude(self) -> float | None:
         """Return longitude value of this external event."""
         return self._attr_longitude

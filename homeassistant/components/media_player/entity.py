@@ -14,7 +14,6 @@ from urllib.parse import quote, urlparse
 
 import aiohttp
 from aiohttp.hdrs import CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE
-from propcache.api import cached_property
 from yarl import URL
 
 from homeassistant.const import EntityStateAttribute
@@ -187,7 +186,7 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     _attr_volume_step: float
 
     # Implement these for your media player
-    @cached_property
+    @property
     @override
     def device_class(self) -> MediaPlayerDeviceClass | None:
         """Return the class of this entity."""
@@ -197,7 +196,7 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return self.entity_description.device_class
         return None
 
-    @cached_property
+    @property
     @override
     def state(self) -> MediaPlayerState | None:
         """State of the player."""
@@ -210,12 +209,12 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             self._access_token = secrets.token_hex(32)
         return self._access_token
 
-    @cached_property
+    @property
     def volume_level(self) -> float | None:
         """Volume level of the media player (0..1)."""
         return self._attr_volume_level
 
-    @cached_property
+    @property
     def volume_step(self) -> float:
         """Return the step to be used by the volume_up and volume_down services."""
         if hasattr(self, "_attr_volume_step"):
@@ -227,32 +226,32 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return volume_step
         return 0.1
 
-    @cached_property
+    @property
     def is_volume_muted(self) -> bool | None:
         """Boolean if volume is currently muted."""
         return self._attr_is_volume_muted
 
-    @cached_property
+    @property
     def media_content_id(self) -> str | None:
         """Content ID of current playing media."""
         return self._attr_media_content_id
 
-    @cached_property
+    @property
     def media_content_type(self) -> MediaType | str | None:
         """Content type of current playing media."""
         return self._attr_media_content_type
 
-    @cached_property
+    @property
     def media_duration(self) -> int | None:
         """Duration of current playing media in seconds."""
         return self._attr_media_duration
 
-    @cached_property
+    @property
     def media_position(self) -> int | None:
         """Position of current playing media in seconds."""
         return self._attr_media_position
 
-    @cached_property
+    @property
     def media_position_updated_at(self) -> dt.datetime | None:
         """When was the position of the current playing media valid.
 
@@ -260,12 +259,12 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_media_position_updated_at
 
-    @cached_property
+    @property
     def media_image_url(self) -> str | None:
         """Image url of current playing media."""
         return self._attr_media_image_url
 
-    @cached_property
+    @property
     def media_image_remotely_accessible(self) -> bool:
         """If the image url is remotely accessible."""
         return self._attr_media_image_remotely_accessible
@@ -300,102 +299,102 @@ class MediaPlayerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return None, None
 
-    @cached_property
+    @property
     def media_title(self) -> str | None:
         """Title of current playing media."""
         return self._attr_media_title
 
-    @cached_property
+    @property
     def media_artist(self) -> str | None:
         """Artist of current playing media, music track only."""
         return self._attr_media_artist
 
-    @cached_property
+    @property
     def media_album_name(self) -> str | None:
         """Album name of current playing media, music track only."""
         return self._attr_media_album_name
 
-    @cached_property
+    @property
     def media_album_artist(self) -> str | None:
         """Album artist of current playing media, music track only."""
         return self._attr_media_album_artist
 
-    @cached_property
+    @property
     def media_track(self) -> int | None:
         """Track number of current playing media, music track only."""
         return self._attr_media_track
 
-    @cached_property
+    @property
     def media_series_title(self) -> str | None:
         """Title of series of current playing media, TV show only."""
         return self._attr_media_series_title
 
-    @cached_property
+    @property
     def media_season(self) -> str | None:
         """Season of current playing media, TV show only."""
         return self._attr_media_season
 
-    @cached_property
+    @property
     def media_episode(self) -> str | None:
         """Episode of current playing media, TV show only."""
         return self._attr_media_episode
 
-    @cached_property
+    @property
     def media_channel(self) -> str | None:
         """Channel currently playing."""
         return self._attr_media_channel
 
-    @cached_property
+    @property
     def media_playlist(self) -> str | None:
         """Title of Playlist currently playing."""
         return self._attr_media_playlist
 
-    @cached_property
+    @property
     def app_id(self) -> str | None:
         """ID of the current running app."""
         return self._attr_app_id
 
-    @cached_property
+    @property
     def app_name(self) -> str | None:
         """Name of the current running app."""
         return self._attr_app_name
 
-    @cached_property
+    @property
     def source(self) -> str | None:
         """Name of the current input source."""
         return self._attr_source
 
-    @cached_property
+    @property
     def source_list(self) -> list[str] | None:
         """List of available input sources."""
         return self._attr_source_list
 
-    @cached_property
+    @property
     def sound_mode(self) -> str | None:
         """Name of the current sound mode."""
         return self._attr_sound_mode
 
-    @cached_property
+    @property
     def sound_mode_list(self) -> list[str] | None:
         """List of available sound modes."""
         return self._attr_sound_mode_list
 
-    @cached_property
+    @property
     def shuffle(self) -> bool | None:
         """Boolean if shuffle is enabled."""
         return self._attr_shuffle
 
-    @cached_property
+    @property
     def repeat(self) -> RepeatMode | str | None:
         """Return current repeat mode."""
         return self._attr_repeat
 
-    @cached_property
+    @property
     def group_members(self) -> list[str] | None:
         """List of members which are currently grouped together."""
         return self._attr_group_members
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Flag media player features that are supported."""

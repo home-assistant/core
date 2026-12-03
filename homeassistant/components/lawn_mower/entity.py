@@ -2,8 +2,6 @@
 
 from typing import final, override
 
-from propcache.api import cached_property
-
 from homeassistant.helpers.entity import Entity, EntityDescription
 
 from .const import LawnMowerActivity, LawnMowerEntityFeature
@@ -33,12 +31,12 @@ class LawnMowerEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Return the current state."""
         return self.activity
 
-    @cached_property
+    @property
     def activity(self) -> LawnMowerActivity | None:
         """Return the current lawn mower activity."""
         return self._attr_activity
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> LawnMowerEntityFeature:
         """Flag lawn mower features that are supported."""

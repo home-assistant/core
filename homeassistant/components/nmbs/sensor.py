@@ -110,7 +110,7 @@ class NMBSLiveBoard(SensorEntity):
 
         self._state: str | None = None
 
-        self.entity_registry_enabled_default = False
+        self._attr_entity_registry_enabled_default = False
 
     @property
     @override

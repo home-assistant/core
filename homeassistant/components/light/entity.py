@@ -3,7 +3,6 @@
 from typing import Any, final, override
 
 import probatio
-from propcache.api import cached_property
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import ToggleEntity, ToggleEntityDescription
@@ -91,32 +90,32 @@ class LightEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     _attr_supported_features: LightEntityFeature = LightEntityFeature(0)
     _attr_xy_color: tuple[float, float] | None = None
 
-    @cached_property
+    @property
     def brightness(self) -> int | None:
         """Return the brightness of this light between 0..255."""
         return self._attr_brightness
 
-    @cached_property
+    @property
     def color_mode(self) -> ColorMode | None:
         """Return the color mode of the light."""
         return self._attr_color_mode
 
-    @cached_property
+    @property
     def hs_color(self) -> tuple[float, float] | None:
         """Return the hue and saturation color value [float, float]."""
         return self._attr_hs_color
 
-    @cached_property
+    @property
     def xy_color(self) -> tuple[float, float] | None:
         """Return the xy color value [float, float]."""
         return self._attr_xy_color
 
-    @cached_property
+    @property
     def rgb_color(self) -> tuple[int, int, int] | None:
         """Return the rgb color value [int, int, int]."""
         return self._attr_rgb_color
 
-    @cached_property
+    @property
     def rgbw_color(self) -> tuple[int, int, int, int] | None:
         """Return the rgbw color value [int, int, int, int]."""
         return self._attr_rgbw_color
@@ -126,7 +125,7 @@ class LightEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Return the rgbw color value [int, int, int, int]."""
         return self.rgbw_color
 
-    @cached_property
+    @property
     def rgbww_color(self) -> tuple[int, int, int, int, int] | None:
         """Return the rgbww color value [int, int, int, int, int]."""
         return self._attr_rgbww_color
@@ -146,12 +145,12 @@ class LightEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Return the coldest color_temp_kelvin that this light supports."""
         return self._attr_max_color_temp_kelvin
 
-    @cached_property
+    @property
     def effect_list(self) -> list[str] | None:
         """Return the list of supported effects."""
         return self._attr_effect_list
 
-    @cached_property
+    @property
     def effect(self) -> str | None:
         """Return the current effect."""
         return self._attr_effect
@@ -382,12 +381,12 @@ class LightEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self.__validate_supported_color_modes(_supported_color_modes)
         return _supported_color_modes
 
-    @cached_property
+    @property
     def supported_color_modes(self) -> set[ColorMode] | None:
         """Flag supported color modes."""
         return self._attr_supported_color_modes
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> LightEntityFeature:
         """Flag supported features."""

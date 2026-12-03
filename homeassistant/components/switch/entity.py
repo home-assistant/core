@@ -2,8 +2,6 @@
 
 from typing import override
 
-from propcache.api import cached_property
-
 from homeassistant.helpers.entity import ToggleEntity, ToggleEntityDescription
 
 from .const import SwitchDeviceClass
@@ -26,7 +24,7 @@ class SwitchEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_)
     entity_description: SwitchEntityDescription
     _attr_device_class: SwitchDeviceClass | None
 
-    @cached_property
+    @property
     @override
     def device_class(self) -> SwitchDeviceClass | None:
         """Return the class of this entity."""

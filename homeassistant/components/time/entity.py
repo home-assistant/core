@@ -46,7 +46,7 @@ class TimeEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             return None
         return self.native_value.isoformat()
 
-    @cached_property
+    @property
     def native_value(self) -> time | None:
         """Return the value reported by the time."""
         return self._attr_native_value

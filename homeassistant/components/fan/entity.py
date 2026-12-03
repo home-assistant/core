@@ -4,8 +4,6 @@ import functools as ft
 import math
 from typing import Any, final, override
 
-from propcache.api import cached_property
-
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import ToggleEntity, ToggleEntityDescription
@@ -198,12 +196,12 @@ class FanEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             self.percentage is not None and self.percentage > 0
         ) or self.preset_mode is not None
 
-    @cached_property
+    @property
     def percentage(self) -> int | None:
         """Return the current speed as a percentage."""
         return self._attr_percentage
 
-    @cached_property
+    @property
     def speed_count(self) -> int:
         """Return the number of speeds the fan supports."""
         return self._attr_speed_count
@@ -213,12 +211,12 @@ class FanEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Return the step size for percentage."""
         return 100 / self.speed_count
 
-    @cached_property
+    @property
     def current_direction(self) -> str | None:
         """Return the current direction of the fan."""
         return self._attr_current_direction
 
-    @cached_property
+    @property
     def oscillating(self) -> bool | None:
         """Return whether or not the fan is currently oscillating."""
         return self._attr_oscillating
@@ -263,13 +261,13 @@ class FanEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return data
 
-    @cached_property
+    @property
     @override
     def supported_features(self) -> FanEntityFeature:
         """Flag supported features."""
         return self._attr_supported_features
 
-    @cached_property
+    @property
     def preset_mode(self) -> str | None:
         """Return the current preset mode, e.g., auto, smart, interval, favorite.
 
@@ -277,7 +275,7 @@ class FanEntity(ToggleEntity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return self._attr_preset_mode
 
-    @cached_property
+    @property
     def preset_modes(self) -> list[str] | None:
         """Return a list of available preset modes.
 
