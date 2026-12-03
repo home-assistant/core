@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import re
 from typing import Any, Literal, override
+from urllib.parse import quote
 
 from yarl import URL
 
@@ -10,8 +11,6 @@ from ..profiles import Endpoint
 from .forge import forge_web_base, split_full_name
 
 GIT_SHA = re.compile(r"^[a-fA-F0-9]{40}$")
-# A commit, whole or shortened (the Marketplace keeps 7 characters of it)
-GIT_COMMIT = re.compile(r"^[a-fA-F0-9]{7,40}$")
 
 # How the Marketplace refers to a tag internally, GitHub URLs do not use it
 TAG_REF_PREFIX = "tags/"
@@ -86,11 +85,12 @@ def github_raw_file(*, repository: str, ref: str | None, path: str) -> RemoteFil
     """Return a file in a repository to download."""
     host, name = split_full_name(repository)
     if host is not None:
-        # Forgejo's /raw/{ref}/ finds branches and tags, and a commit only by its
-        # whole id; /raw/commit/{id}/ takes a shortened one too
-        if ref and GIT_COMMIT.match(ref):
-            return _forge_file(host, f"{name}/raw/commit/{ref}/{path}")
-        return _forge_file(host, f"{name}/raw/{ref}/{path}")
+        # The API's raw route takes any ref and works out whether it is a
+        # branch, a tag or a commit, a shortened one too; the web's /raw/{ref}/
+        # finds a commit only by its whole id
+        return _forge_file(
+            host, f"api/v1/repos/{name}/raw/{path}?ref={quote(ref or '', safe='')}"
+        )
     return RemoteFile(Endpoint.RAW, f"{repository}/{ref}/{path}")
 
 

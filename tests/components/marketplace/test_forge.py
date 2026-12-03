@@ -88,7 +88,9 @@ def test_forge_downloads_come_from_the_forge() -> None:
 
     assert github_raw_file(
         repository=repository, ref="main", path="hacs.json"
-    ) == RemoteFile(Endpoint.GITHUB, "owner/repo/raw/main/hacs.json", base)
+    ) == RemoteFile(
+        Endpoint.GITHUB, "api/v1/repos/owner/repo/raw/hacs.json?ref=main", base
+    )
     assert github_archive(
         repository=repository, version="v1.0", variant="tags"
     ) == RemoteFile(Endpoint.GITHUB, "owner/repo/archive/v1.0.zip", base)
@@ -199,7 +201,7 @@ async def test_forge_file_downloads_from_the_forge(
     marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
 ) -> None:
     """A file of a forge repository is fetched from that forge itself."""
-    url = "https://codeberg.org/owner/repo/raw/main/hacs.json"
+    url = "https://codeberg.org/api/v1/repos/owner/repo/raw/hacs.json?ref=main"
     response_mocker.add(url, mocked_response(url, content=b"{}"))
     remote_file = github_raw_file(
         repository="codeberg.org/owner/repo", ref="main", path="hacs.json"
@@ -471,25 +473,20 @@ async def test_unreachable_forge_keeps_what_was_known(
     assert mock_repository.data.releases is True
 
 
-def test_forge_raw_file_by_commit() -> None:
-    """A file at a shortened commit is fetched by the route that knows commits.
+def test_forge_raw_file_by_any_ref() -> None:
+    """A file is fetched by the forge's API, which works out what its ref is.
 
-    Codeberg, 3 Dec 2026: /raw/<7 characters>/README.md answers 404, the same
-    commit under /raw/commit/ answers 200; branches and tags work on /raw/.
+    Codeberg, 3 Dec 2026: the web's /raw/<7 characters>/README.md answers 404;
+    the API's /raw/README.md?ref= answers 200 for a shortened commit, a whole
+    one, a branch and a tag. Nothing is guessed from how a ref is spelled, so a
+    branch called "deadbee" stays a branch.
     """
     base = "https://codeberg.org"
-    by_commit = github_raw_file(
-        repository="codeberg.org/owner/repo", ref="5426875", path="README.md"
-    )
-    assert (by_commit.path, by_commit.base) == (
-        "owner/repo/raw/commit/5426875/README.md",
-        base,
-    )
-    by_branch = github_raw_file(
-        repository="codeberg.org/owner/repo", ref="main", path="README.md"
-    )
-    assert by_branch.path == "owner/repo/raw/main/README.md"
-    by_tag = github_raw_file(
-        repository="codeberg.org/owner/repo", ref="v1.0.0", path="README.md"
-    )
-    assert by_tag.path == "owner/repo/raw/v1.0.0/README.md"
+    for ref in ("5426875", "deadbee", "main", "v1.0.0", "feature/x"):
+        remote = github_raw_file(
+            repository="codeberg.org/owner/repo", ref=ref, path="docs/README.md"
+        )
+        assert remote.base == base
+        assert remote.path == (
+            "api/v1/repos/owner/repo/raw/docs/README.md?ref=" + ref.replace("/", "%2F")
+        )

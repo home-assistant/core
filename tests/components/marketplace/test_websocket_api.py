@@ -1609,7 +1609,7 @@ FORGE_REPOSITORY = "codeberg.org/hacs-test-org/integration-forge"
 FORGE_COMMIT = "4a5b6c7d8e9f00112233445566778899aabbccdd"
 FORGE_RAW = (
     Path(__file__).parent
-    / "fixtures/proxy/codeberg.org/hacs-test-org/integration-forge/raw/main"
+    / "fixtures/proxy/codeberg.org/api/v1/repos/hacs-test-org/integration-forge/raw"
 )
 
 

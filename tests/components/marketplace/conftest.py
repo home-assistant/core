@@ -101,7 +101,8 @@ def _fixture_key(url: URL) -> str:
 
     key = f"{host}{path}"
     if (
-        host in JSON_HOSTS or (host in FORGE_HOSTS and path.startswith("/api/"))
+        host in JSON_HOSTS
+        or (host in FORGE_HOSTS and path.startswith("/api/") and "/raw/" not in path)
     ) and not path.endswith(".json"):
         return f"{key}.json"
     return key
