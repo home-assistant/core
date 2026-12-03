@@ -687,7 +687,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         same tick, and a change the tick misses is recorded by its
         final reconcile, which the next tick polls. The task is owned
         by the entry, so removing the hub mid-poll cancels it instead
-        of letting the old coordinator finish the tick.
+        of letting the old coordinator finish the tick. It starts
+        lazily, as an empty hub's follow-up completes without
+        suspending: a done task left in the pending slot would
+        coalesce away every later schedule.
         """
         if self._followup is not None:
             return
@@ -695,6 +698,7 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             hass,
             self._async_followup_refresh(),
             name=f"{DOMAIN}_subentry_refresh_{entry.entry_id}",
+            eager_start=False,
         )
 
     async def _async_followup_refresh(self) -> None:

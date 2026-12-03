@@ -2300,6 +2300,48 @@ async def test_subentry_change_after_followup_rides_next_tick(
     assert subentry_b.data[CONF_USERNAME] == "changed-twice"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_followup_on_an_empty_hub_stores_a_pending_task(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+) -> None:
+    """Test a follow-up on an empty hub leaves the pending slot clear.
+
+    With no router to poll, the follow-up's refresh completes without
+    suspending: an eagerly started task would finish before the
+    assignment stored it, leaving its done task in the pending slot,
+    where the coalesce guard would drop every later schedule.
+    """
+    _mock, ubus = mock_ubus_by_host
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    entry.add_to_hass(hass)
+    ubus[MOCK_HOST].get_hostapd_clients.return_value = {"clients": {}}
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator: UbusDataUpdateCoordinator = entry.runtime_data
+    subentry = next(iter(entry.subentries.values()))
+
+    # The removal's follow-up has no router to poll, so its refresh
+    # completes without suspending.
+    hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+    followup = coordinator._followup
+    assert followup is not None
+    assert not followup.done()
+    # The follow-up's completion clears the pending slot, so the next
+    # schedule is not dropped by the coalesce guard.
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator._followup is None
+    coordinator.async_schedule_subentry_refresh(hass, entry)
+    assert coordinator._followup is not None
+    assert coordinator._followup is not followup
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
 async def test_failed_router_is_ordered_ahead_of_answered_routers(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
