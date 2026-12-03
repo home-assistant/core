@@ -63,7 +63,6 @@ from homeassistant.components.mqtt.cover import (
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     CONF_VALUE_TEMPLATE,
     STATE_CLOSED,
     STATE_OPEN,
@@ -4111,7 +4110,7 @@ async def test_tilt_open_close_toggle_positions(
         async_fire_mqtt_message(hass, "tilt-status-topic", tilt_status)
 
     await hass.services.async_call(
-        cover.DOMAIN, service, {ATTR_ENTITY_ID: "cover.test"}, blocking=True
+        cover.DOMAIN, service, {TargetKey.ENTITY_ID: "cover.test"}, blocking=True
     )
 
     mqtt_mock.async_publish.assert_called_once_with(
