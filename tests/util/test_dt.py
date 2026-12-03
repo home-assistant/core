@@ -64,6 +64,23 @@ def test_set_default_time_zone() -> None:
     assert dt_util.now().tzinfo is time_zone
 
 
+@pytest.mark.parametrize(
+    "invalid_time_zone",
+    [
+        pytest.param("UTC", id="string"),
+        pytest.param(None, id="none"),
+    ],
+)
+def test_set_default_time_zone_invalid(invalid_time_zone: str | None) -> None:
+    """Test setting an invalid default time zone raises TypeError."""
+    previous = dt_util.get_default_time_zone()
+
+    with pytest.raises(TypeError):
+        dt_util.set_default_time_zone(invalid_time_zone)  # type: ignore[arg-type]
+
+    assert dt_util.get_default_time_zone() is previous
+
+
 def test_utcnow() -> None:
     """Test the UTC now method."""
     assert abs(

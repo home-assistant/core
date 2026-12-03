@@ -87,7 +87,8 @@ def set_default_time_zone(time_zone: dt.tzinfo) -> None:
     # pylint: disable-next=global-statement
     global DEFAULT_TIME_ZONE  # noqa: PLW0603
 
-    assert isinstance(time_zone, dt.tzinfo)
+    if not isinstance(time_zone, dt.tzinfo):
+        raise TypeError(f"Expected tzinfo, got {type(time_zone).__name__}")  # type: ignore[unreachable]
 
     DEFAULT_TIME_ZONE = time_zone
     get_default_time_zone.cache_clear()
