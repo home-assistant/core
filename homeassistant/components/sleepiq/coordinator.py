@@ -93,6 +93,7 @@ class SleepIQPauseUpdateCoordinator(DataUpdateCoordinator[None]):
         )
         self.client = client
         self.responsive_air_sleepers: list[SleepIQSleeper] = []
+        self._unsupported_favorite_sleepers: set[SleepIQSleeper] = set()
 
     @override
     async def _async_setup(self) -> None:
@@ -114,15 +115,29 @@ class SleepIQPauseUpdateCoordinator(DataUpdateCoordinator[None]):
             if available
         ]
 
+    def supports_favorite_firmness(self, sleeper: SleepIQSleeper) -> bool:
+        """Return whether the sleeper supports favorite firmness."""
+        return sleeper not in self._unsupported_favorite_sleepers
+
+    async def _async_fetch_favorite_firmness(self, sleeper: SleepIQSleeper) -> None:
+        try:
+            await sleeper.fetch_favsleepnumber()
+        except SleepIQAPIException as err:
+            if err.code != HTTPStatus.NOT_FOUND:
+                raise
+            # Repeated calls to an unsupported endpoint can trigger a new login.
+            self._unsupported_favorite_sleepers.add(sleeper)
+
     @override
     async def _async_update_data(self) -> None:
         try:
             await asyncio.gather(
                 *[bed.fetch_pause_mode() for bed in self.client.beds.values()],
                 *[
-                    sleeper.fetch_favsleepnumber()
+                    self._async_fetch_favorite_firmness(sleeper)
                     for bed in self.client.beds.values()
                     for sleeper in bed.sleepers
+                    if self.supports_favorite_firmness(sleeper)
                 ],
                 *[
                     sleeper.fetch_responsive_air()

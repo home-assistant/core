@@ -234,6 +234,7 @@ async def async_setup_entry(
                 NUMBER_DESCRIPTIONS[FAVORITE_FIRMNESS],
             )
             for sleeper in bed.sleepers
+            if data.pause_coordinator.supports_favorite_firmness(sleeper)
         )
         entities.extend(
             SleepIQNumberEntity(
@@ -292,6 +293,16 @@ class SleepIQNumberEntity(
             self._attr_icon = description.icon
 
         super().__init__(coordinator, bed)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the number can be used."""
+        return super().available and (
+            self.entity_description.key != FAVORITE_FIRMNESS
+            or not isinstance(self.coordinator, SleepIQPauseUpdateCoordinator)
+            or self.coordinator.supports_favorite_firmness(self.device)
+        )
 
     @callback
     @override
