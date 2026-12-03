@@ -1,0 +1,103 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::single_instance_allowed%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "interval_seconds": "Discovery interval",
+          "track_new_devices": "Track new devices"
+        },
+        "data_description": {
+          "interval_seconds": "Time between checks for newly discovered devices.",
+          "track_new_devices": "Automatically track devices seen repeatedly. Devices with changing Bluetooth addresses can create many entries."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "abort": {
+        "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      },
+      "entry_type": "Bluetooth device",
+      "error": {
+        "invalid_address": "Enter a valid Bluetooth MAC address or UUID."
+      },
+      "initiate_flow": {
+        "reconfigure": "Configure device",
+        "user": "Add device"
+      },
+      "step": {
+        "battery": {
+          "data": {
+            "track_battery": "Track battery",
+            "track_battery_interval": "Battery check interval"
+          },
+          "data_description": {
+            "track_battery": "Read the standard Bluetooth battery level characteristic.",
+            "track_battery_interval": "Minimum number of hours between battery checks."
+          }
+        },
+        "reconfigure": {
+          "data": {
+            "track_battery": "Track battery",
+            "track_battery_interval": "Battery check interval"
+          },
+          "data_description": {
+            "track_battery": "Read the standard Bluetooth battery level characteristic.",
+            "track_battery_interval": "Minimum number of hours between battery checks."
+          }
+        },
+        "reconfigure_unadvertised": {
+          "data": {
+            "track_battery": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data::track_battery%]",
+            "track_battery_interval": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data::track_battery_interval%]"
+          },
+          "data_description": {
+            "track_battery": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data_description::track_battery%]",
+            "track_battery_interval": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data_description::track_battery_interval%]"
+          },
+          "description": "The device has not advertised the Bluetooth Battery Service. Enable battery tracking if you know it supports the standard Battery Level characteristic."
+        },
+        "user": {
+          "data": {
+            "address": "Bluetooth device or address"
+          },
+          "description": "Select a discovered Bluetooth device or enter its address. Devices that change their Bluetooth address cannot be reliably tracked."
+        }
+      }
+    }
+  },
+  "issues": {
+    "deprecated_yaml": {
+      "fix_flow": {
+        "abort": {
+          "migration_actions": "1. Remove the `bluetooth_le_tracker` platform from the `device_tracker` section of `configuration.yaml`. While it is set up, it keeps adding devices to `known_devices.yaml`.\n2. Remove the tracked device entries from `known_devices.yaml`, then restart Home Assistant. The legacy entity IDs stay in use until the restart.\n3. Set up Bluetooth LE Tracker from the UI, configure the scanner options, and add each device with its battery settings.\n4. If needed, change the new tracker entity IDs to the old ones and update automations using battery attributes."
+        },
+        "step": {
+          "prepare": {
+            "description": "Bluetooth LE Tracker YAML configuration is deprecated and will stop working. Devices and settings are not migrated automatically.\n\nBefore starting, record the Bluetooth addresses and entity IDs in `known_devices.yaml`, and the `track_new_devices`, `interval_seconds`, `track_battery`, and `track_battery_interval` settings in `configuration.yaml`.",
+            "title": "Prepare to migrate Bluetooth LE trackers"
+          }
+        }
+      },
+      "title": "Bluetooth LE Tracker YAML configuration is being removed"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "interval_seconds": "Discovery interval",
+          "track_new_devices": "Track new devices"
+        },
+        "data_description": {
+          "interval_seconds": "Time between checks for newly discovered devices.",
+          "track_new_devices": "Automatically track devices seen repeatedly. Devices with changing Bluetooth addresses can create many entries."
+        }
+      }
+    }
+  }
+}

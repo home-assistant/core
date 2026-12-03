@@ -27,6 +27,7 @@ from homeassistant.components.device_tracker import (
 )
 from homeassistant.const import CONF_PLATFORM
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util, slugify
 
@@ -70,7 +71,9 @@ class MockBleakClientBattery5(MockBleakClient):
 
 
 @pytest.mark.usefixtures("mock_device_tracker_conf")
-async def test_do_not_see_device_if_time_not_updated(hass: HomeAssistant) -> None:
+async def test_do_not_see_device_if_time_not_updated(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
     """Test device goes not_home after consider_home threshold.
 
     Subsequent scans have not incremented last seen time.
@@ -111,6 +114,12 @@ async def test_do_not_see_device_if_time_not_updated(hass: HomeAssistant) -> Non
         )
         await hass.async_block_till_done()
         assert result
+        issue = issue_registry.async_get_issue(
+            "bluetooth_le_tracker", "deprecated_yaml"
+        )
+        assert issue
+        assert issue.breaks_in_ha_version == "2027.5.0"
+        assert issue.is_fixable
 
         # Tick until device seen enough times for to be registered for tracking
         for _ in range(device_tracker.MIN_SEEN_NEW):

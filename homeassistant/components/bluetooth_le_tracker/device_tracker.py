@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 import logging
-from uuid import UUID
+from typing import override
 
 from bleak import BleakClient, BleakError
 import probatio
@@ -12,6 +12,7 @@ from homeassistant.components.bluetooth.match import BluetoothCallbackMatcher
 from homeassistant.components.device_tracker import (
     CONF_TRACK_NEW,
     PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
+    BaseScannerEntity,
     SourceType,
 )
 from homeassistant.components.device_tracker.legacy import (
@@ -19,26 +20,39 @@ from homeassistant.components.device_tracker.legacy import (
     AsyncSeeCallback,
     async_load_config,
 )
-from homeassistant.const import CONF_SCAN_INTERVAL, EVENT_HOMEASSISTANT_STOP
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.const import (
+    CONF_ADDRESS,
+    CONF_SCAN_INTERVAL,
+    EVENT_HOMEASSISTANT_STOP,
+)
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
+
+from .const import (
+    BATTERY_CHARACTERISTIC_UUID,
+    CONF_TRACK_BATTERY,
+    CONF_TRACK_BATTERY_INTERVAL,
+    DOMAIN,
+    MIN_SEEN_NEW,
+    SIGNAL_DEVICE_ADDED,
+    SUBENTRY_DEVICE,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-# Base UUID: 00000000-0000-1000-8000-00805F9B34FB
-# Battery characteristic: 0x2a19 (https://www.bluetooth.com/specifications/gatt/characteristics/)
-BATTERY_CHARACTERISTIC_UUID = UUID("00002a19-0000-1000-8000-00805f9b34fb")
-CONF_TRACK_BATTERY = "track_battery"
-CONF_TRACK_BATTERY_INTERVAL = "track_battery_interval"
 DEFAULT_TRACK_BATTERY_INTERVAL = timedelta(days=1)
 DATA_BLE = "BLE"
 DATA_BLE_ADAPTER = "ADAPTER"
 BLE_PREFIX = "BLE_"
 SCAN_INTERVAL = timedelta(seconds=12)
-MIN_SEEN_NEW = 5
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
@@ -57,6 +71,19 @@ async def async_setup_scanner(  # noqa: C901
     discovery_info: DiscoveryInfoType | None = None,
 ) -> bool:
     """Set up the Bluetooth LE Scanner."""
+
+    if not await async_setup_component(hass, DOMAIN, {}):
+        return False
+
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "deprecated_yaml",
+        breaks_in_ha_version="2027.5.0",
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+    )
 
     new_devices: dict[str, dict] = {}
 
@@ -234,3 +261,88 @@ async def async_setup_scanner(  # noqa: C901
     _async_refresh_ble(dt_util.now())
 
     return True
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up a tracker for a configured Bluetooth device."""
+
+    @callback
+    def _async_add_device(subentry: ConfigSubentry) -> None:
+        async_add_entities(
+            [BluetoothLETracker(subentry)], config_subentry_id=subentry.subentry_id
+        )
+
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_DEVICE_ADDED, _async_add_device)
+    )
+    for subentry in entry.get_subentries_of_type(SUBENTRY_DEVICE):
+        _async_add_device(subentry)
+
+
+class BluetoothLETracker(BaseScannerEntity):
+    """Track a configured Bluetooth device."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
+    _attr_should_poll = False
+    _attr_source_type = SourceType.BLUETOOTH_LE
+    _attr_device_info: DeviceInfo  # type: ignore[assignment]
+
+    def __init__(self, subentry: ConfigSubentry) -> None:
+        """Initialize the tracker."""
+        self._address = subentry.data[CONF_ADDRESS]
+        self._attr_unique_id = self._address
+        self._attr_device_info = DeviceInfo(
+            connections={(CONNECTION_BLUETOOTH, self._address)}, name=subentry.title
+        )
+        self._connected = False
+
+    @property
+    @override
+    def is_connected(self) -> bool:
+        """Return whether the device is in range."""
+        return self._connected
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to Bluetooth events."""
+        await super().async_added_to_hass()
+        self._connected = bluetooth.async_address_present(
+            self.hass, self._address, connectable=False
+        )
+        self.async_on_remove(
+            bluetooth.async_register_callback(
+                self.hass,
+                self._async_seen,
+                BluetoothCallbackMatcher(address=self._address, connectable=False),
+                bluetooth.BluetoothScanningMode.PASSIVE,
+            )
+        )
+        self.async_on_remove(
+            bluetooth.async_track_unavailable(
+                self.hass, self._async_unavailable, self._address, connectable=False
+            )
+        )
+
+    @callback
+    def _async_seen(
+        self,
+        service_info: bluetooth.BluetoothServiceInfoBleak,
+        change: bluetooth.BluetoothChange,
+    ) -> None:
+        """Mark the device present."""
+        if not self._connected:
+            self._connected = True
+            self.async_write_ha_state()
+
+    @callback
+    def _async_unavailable(
+        self, service_info: bluetooth.BluetoothServiceInfoBleak
+    ) -> None:
+        """Mark the device away."""
+        self._connected = False
+        self.async_write_ha_state()
