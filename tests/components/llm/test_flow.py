@@ -1,15 +1,32 @@
 """Tests for the shared LLM DataEntryFlow helpers."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock
 
 import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockModule,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
 
-from homeassistant import data_entry_flow
+from homeassistant import config_entries as ce, data_entry_flow
+
+# pylint: disable=home-assistant-component-root-import
+from homeassistant.components.config.llm import (
+    SHORT_ID_MIN_LENGTH,
+    ConfigureFlowTool,
+    StartFlowTool,
+)
+
+# pylint enable=home-assistant-component-root-import
 from homeassistant.components.llm import flow as llm_flow
-from homeassistant.config_entries import FlowType
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.llm import ToolResult
+from homeassistant.helpers import llm
 
 
 def test_format_result_form_sections_and_errors() -> None:
@@ -158,126 +175,145 @@ def test_format_result_variants(
     )
 
 
+@contextmanager
+def mock_config_flow_next_flow(hass: HomeAssistant) -> Generator[None]:
+    """Mock a config flow that continues in other flows."""
+
+    class MockConfigSubentryFlowHandler(ce.ConfigSubentryFlow):
+        """Config subentry flow."""
+
+        async def async_step_user(self, user_input=None) -> ce.SubentryFlowResult:
+            return self.async_show_form(step_id="user")
+
+    class MockOptionsFlowHandler(ce.OptionsFlow):
+        """Options flow."""
+
+        async def async_step_init(self, user_input=None) -> ce.ConfigFlowResult:
+            return self.async_show_form(step_id="init")
+
+    class MockConfigFlow(ce.ConfigFlow, domain="fake_integration"):
+        """Config flow that continues in other flows."""
+
+        _flow_type: str
+
+        async def async_on_create_entry(
+            self, result: ce.ConfigFlowResult
+        ) -> ce.ConfigFlowResult:
+            if self._flow_type == ce.FlowType.CONFIG_FLOW:
+                next_flow = await self.hass.config_entries.flow.async_init(
+                    "random", context={"source": ce.SOURCE_USER}
+                )
+            elif self._flow_type == ce.FlowType.CONFIG_SUBENTRIES_FLOW:
+                next_flow = await self.hass.config_entries.subentries.async_init(
+                    (result["result"].entry_id, "fake_subentry"),
+                    context={"source": ce.SOURCE_USER},
+                )
+            elif self._flow_type == ce.FlowType.OPTIONS_FLOW:
+                next_flow = await self.hass.config_entries.options.async_init(
+                    result["result"].entry_id
+                )
+            if next_flow is not None:
+                result["next_flow"] = (
+                    self._flow_type,
+                    next_flow["flow_id"],
+                )
+
+            return result
+
+        async def async_step_user(self, user_input: dict[str, str] | None = None):
+            if user_input is not None:
+                self._flow_type = user_input["flow_type"]
+                return self.async_create_entry(
+                    title="Fake Integration",
+                    data={},
+                )
+            return self.async_show_form(
+                step_id="user",
+                data_schema=probatio.Schema({probatio.Required("flow_type"): str}),
+            )
+
+        @classmethod
+        @callback
+        def async_get_supported_subentry_types(
+            cls, config_entry
+        ) -> dict[str, type[ce.ConfigSubentryFlow]]:
+            return {"fake_subentry": MockConfigSubentryFlowHandler}
+
+        @staticmethod
+        @callback
+        def async_get_options_flow(
+            config_entry,
+        ) -> MockOptionsFlowHandler:
+            return MockOptionsFlowHandler()
+
+    mock_integration(hass, MockModule("fake_integration"))
+    mock_platform(hass, "fake_integration.config_flow")
+    with mock_config_flow(hass, MockConfigFlow):
+        yield
+
+
+@pytest.fixture
+def llm_context() -> llm.LLMContext:
+    """Return an LLM context."""
+    return llm.LLMContext(
+        platform="fake_integration",
+        context=None,
+        language="en",
+        assistant="conversation",
+        device_id=None,
+    )
+
+
 @pytest.mark.parametrize(
-    ("result", "translations", "kwargs", "expected"),
+    ("flow_type", "expected_domain"),
     [
+        pytest.param(ce.FlowType.CONFIG_FLOW, "random", id="config_flow"),
         pytest.param(
-            {
-                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
-                "flow_id": "flow1234",
-                "handler": "test",
-                "title": "Done",
-                "next_flow": (FlowType.CONFIG_FLOW, "flow2345"),
-            },
-            {"component.test.flow.create_entry.default": "Created entry."},
-            {},
-            {
-                "flow_id": "flow1234",
-                "type": "create_entry",
-                "title": "Done",
-                "description": "Created entry.",
-                "next_flow": {
-                    "next_flow_type": "config_flow",
-                    "next_flow_id": "fake_integration:2345",
-                },
-            },
-            id="config_flow",
-        ),
-        pytest.param(
-            {
-                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
-                "flow_id": "flow1234",
-                "handler": "test",
-                "title": "Done",
-                "next_flow": (FlowType.OPTIONS_FLOW, "flow2345"),
-            },
-            {"component.test.flow.create_entry.default": "Created entry."},
-            {},
-            {
-                "flow_id": "flow1234",
-                "type": "create_entry",
-                "title": "Done",
-                "description": "Created entry.",
-                "next_flow": {
-                    "next_flow_type": "options_flow",
-                    "next_flow_id": "fake_integration:2345",
-                },
-            },
+            ce.FlowType.OPTIONS_FLOW,
+            "fake_integration",
             id="options_flow",
         ),
         pytest.param(
-            {
-                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
-                "flow_id": "flow1234",
-                "handler": "test",
-                "title": "Done",
-                "next_flow": (FlowType.CONFIG_SUBENTRIES_FLOW, "flow2345"),
-            },
-            {"component.test.flow.create_entry.default": "Created entry."},
-            {},
-            {
-                "flow_id": "flow1234",
-                "type": "create_entry",
-                "title": "Done",
-                "description": "Created entry.",
-                "next_flow": {
-                    "next_flow_type": "config_subentries_flow",
-                    "next_flow_id": "fake_integration:2345",
-                },
-            },
-            id="subentries_flow",
-        ),
-        pytest.param(
-            {
-                "type": data_entry_flow.FlowResultType.CREATE_ENTRY,
-                "flow_id": "flow1234",
-                "handler": "test",
-                "title": "Done",
-                "next_flow": ("repair_flow", "flow2345"),
-            },
-            {"component.test.flow.create_entry.default": "Created entry."},
-            {},
-            {
-                "flow_id": "flow1234",
-                "type": "create_entry",
-                "title": "Done",
-                "description": "Created entry.",
-                "next_flow": {
-                    "next_flow_type": "repair_flow",
-                    "next_flow_id": "flow2345",
-                },
-            },
-            id="repair_flow",
+            ce.FlowType.CONFIG_SUBENTRIES_FLOW,
+            "fake_integration",
+            id="config_subentries_flow",
         ),
     ],
 )
-def test_format_result_next_flow(
-    result: data_entry_flow.FlowResult[data_entry_flow.FlowContext, str],
-    translations: dict[str, str],
-    kwargs: dict[str, str],
-    expected: dict[str, object],
+async def test_flow_with_next_flow(
+    hass: HomeAssistant, llm_context: llm.LLMContext, flow_type: str, expected_domain
 ) -> None:
     """Test next_flow formatting."""
 
-    assert "next_flow" in result
-    hass_mock = MagicMock()
-    hass_mock.config_entries.flow.async_get.return_value = {
-        "handler": "fake_integration"
-    }
-    hass_mock.config_entries.options.async_get.return_value = {"handler": "entry_1234"}
-    hass_mock.config_entries.subentries.async_get.return_value = {
-        "handler": {"entry_1234", "fake_subentry_type"}
-    }
-    hass_mock.config_entries.async_get_entry.return_value = MagicMock(
-        domain="fake_integration"
-    )
+    start_tool = StartFlowTool()
+    configure_tool = ConfigureFlowTool()
 
-    assert (
-        llm_flow.format_result(
-            hass_mock, result, translations, "component.test.flow", **kwargs
+    with mock_config_flow_next_flow(hass):
+        result = await start_tool.async_call(
+            hass,
+            llm.ToolInput(start_tool.name, {"domain": "fake_integration"}),
+            llm_context,
         )
-        == expected
-    )
+        assert result.data["result"]["type"] == data_entry_flow.FlowResultType.FORM
+
+        result = await configure_tool.async_call(
+            hass,
+            llm.ToolInput(
+                configure_tool.name,
+                {
+                    "flow_id": result.data["result"]["flow_id"],
+                    "user_input": {"flow_type": flow_type},
+                },
+            ),
+            llm_context,
+        )
+        formatted_result = result.data["result"]
+        assert formatted_result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+        assert formatted_result["next_flow"]["next_flow_type"] == flow_type
+        next_flow_id: str = formatted_result["next_flow"]["next_flow_id"]
+        flow_domain, _, short_id = next_flow_id.partition(":")
+        assert len(short_id) == SHORT_ID_MIN_LENGTH
+        assert flow_domain == expected_domain
 
 
 def test_format_result_next_flow_unknown_flow() -> None:
@@ -293,7 +329,7 @@ def test_format_result_next_flow_unknown_flow() -> None:
                 "flow_id": "flow1234",
                 "handler": "test",
                 "title": "Done",
-                "next_flow": (FlowType.CONFIG_FLOW, "flow2345"),
+                "next_flow": (ce.FlowType.CONFIG_FLOW, "flow2345"),
             },
             {"component.test.flow.create_entry.default": "Created entry."},
             "component.test.flow",
@@ -350,7 +386,7 @@ async def test_configure_step_input_validation(
     flow_mgr.async_configure = AsyncMock()
 
     result = await llm_flow.async_configure_step(flow_mgr, "flow1234", **kwargs)
-    assert result == ToolResult(data={"error": expected_error}, error=True)
+    assert result == llm.ToolResult(data={"error": expected_error}, error=True)
     flow_mgr.async_configure.assert_not_awaited()
 
 
@@ -387,7 +423,7 @@ async def test_configure_step_abort_and_progress() -> None:
         flow_mgr, "flow1234", display_flow_id="test:1234", abort=True
     )
     flow_mgr.async_abort.assert_called_once_with("flow1234")
-    assert aborted == ToolResult(
+    assert aborted == llm.ToolResult(
         data={
             "result": {
                 "flow_id": "test:1234",
@@ -401,7 +437,7 @@ async def test_configure_step_abort_and_progress() -> None:
 async def test_configure_step_errors_and_menu_forwarding() -> None:
     """Test missing flow, InvalidData, UnknownFlow, and menu option forwarding."""
     flow_mgr = MagicMock(_progress={})
-    assert await llm_flow.async_configure_step(flow_mgr, "flow1234") == ToolResult(
+    assert await llm_flow.async_configure_step(flow_mgr, "flow1234") == llm.ToolResult(
         data={"error": "Flow 'flow1234' not found."}, error=True
     )
 
@@ -426,13 +462,13 @@ async def test_configure_step_errors_and_menu_forwarding() -> None:
     invalid = await llm_flow.async_configure_step(
         flow_mgr, "flow1234", next_step_id="opt_a"
     )
-    assert invalid == ToolResult(
+    assert invalid == llm.ToolResult(
         data={"error": "Invalid input: {'host': 'required'}"}, error=True
     )
 
     unknown = await llm_flow.async_configure_step(
         flow_mgr, "flow1234", display_flow_id="test:1234", next_step_id="opt_a"
     )
-    assert unknown == ToolResult(
+    assert unknown == llm.ToolResult(
         data={"error": "Flow 'test:1234' not found."}, error=True
     )

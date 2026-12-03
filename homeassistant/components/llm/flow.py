@@ -196,7 +196,7 @@ def format_result(
         #        next_flow_id: str
         #        next_flow_type: str
         next_flow_type, next_flow_id = result["next_flow"]  # type: ignore[typeddict-item]
-        if next_flow_type != "repair_flow":
+        if next_flow_type in FlowType:
             domain: str | None = None
             try:
                 if next_flow_type == FlowType.CONFIG_FLOW:
