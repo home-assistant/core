@@ -44,7 +44,7 @@ from tesla_fleet_api.tesla.powerwall import (
 )
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.repairs import ConfirmRepairFlow, FlowType
+from homeassistant.components.repairs import ConfirmRepairFlow, FlowType, RepairsFlow
 from homeassistant.components.teslemetry.const import (
     CONF_LEGACY_GATEWAY,
     CONF_SITE_ID,
@@ -59,10 +59,7 @@ from homeassistant.components.teslemetry.coordinator import (
     METADATA_INTERVAL,
     VEHICLE_INTERVAL,
 )
-from homeassistant.components.teslemetry.repairs import (
-    BluetoothKeyRepairFlow,
-    async_create_fix_flow,
-)
+from homeassistant.components.teslemetry.repairs import async_create_fix_flow
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigEntryState,
@@ -1245,19 +1242,37 @@ async def test_ble_key_fix_flow_aborts_when_issue_clears_mid_flow(
     bluetooth_vehicles[VEHICLE_VIN].handshakeVehicleSecurity.assert_not_awaited()
 
 
-async def test_ble_key_fix_flow_aborts_when_issue_already_gone(
+@pytest.mark.usefixtures("enable_bluetooth")
+async def test_ble_key_fix_flow_aborts_when_issue_clears_while_starting(
     hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """The flow aborts at the first step when the issue no longer exists."""
-    flow = BluetoothKeyRepairFlow("entry_id", "subentry_id")
-    flow.hass = hass
-    flow.handler = DOMAIN
-    flow.context = {"issue_id": BLE_KEY_ISSUE_ID}
+    """A Bluetooth success that clears the issue while the flow starts aborts the flow."""
+    _, bluetooth_vehicles = await _raise_ble_key_issue(hass)
+    bluetooth_vehicles[VEHICLE_VIN].flash_lights.side_effect = None
+    bluetooth_vehicles[VEHICLE_VIN].flash_lights.return_value = COMMAND_OK
 
-    result = await flow.async_step_init()
+    async def _clear_issue_then_create_fix_flow(
+        hass: HomeAssistant,
+        issue_id: str,
+        data: dict[str, str | int | float | None] | None,
+    ) -> RepairsFlow:
+        # The repairs manager has looked up the issue, the first step has not run yet
+        await _press_flash_lights(hass, MagicMock())
+        return await async_create_fix_flow(hass, issue_id, data)
 
+    client = await hass_client()
+    with patch(
+        "homeassistant.components.teslemetry.repairs.async_create_fix_flow",
+        _clear_issue_then_create_fix_flow,
+    ):
+        result = await start_repair_fix_flow(client, DOMAIN, BLE_KEY_ISSUE_ID)
+
+    assert issue_registry.async_get_issue(DOMAIN, BLE_KEY_ISSUE_ID) is None
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "issue_resolved"
+    bluetooth_vehicles[VEHICLE_VIN].handshakeVehicleSecurity.assert_not_awaited()
 
 
 async def _unload_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:

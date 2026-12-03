@@ -5,8 +5,12 @@ from typing import Any
 import pytest
 
 from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
+from homeassistant.components.knx.storage.entity_suggestions.const import (
+    ProviderSuggestion,
+)
 from homeassistant.components.knx.storage.entity_suggestions.existing_config import (
     _apply,
+    _disambiguate_names,
     _matched_group_addresses,
     _source_addresses,
 )
@@ -901,4 +905,35 @@ def test_matched_group_addresses() -> None:
     assert _matched_group_addresses(_project(), knx_config, template) == [
         {"address": "3/1/1", "name": "GA 3/1/1"},
         {"address": "3/1/2", "name": "GA 3/1/2"},
+    ]
+
+
+def _named_suggestion(name: str, device: str, platform: str) -> ProviderSuggestion:
+    return ProviderSuggestion(
+        id=f"{device}_{name}_{platform}",
+        suggested_name=name,
+        group_id=device,
+        group_name=f"Device {device}",
+        secondary_info="",
+        platform_options=[platform],
+        suggestions={},
+        metadata={},
+    )
+
+
+def test_disambiguate_names() -> None:
+    """Test only names shared between devices get the device name."""
+    suggestions = [
+        # a channel suggested for two platforms
+        _named_suggestion("Socket", "1.0.1", "switch"),
+        _named_suggestion("Socket", "1.0.1", "light"),
+        _named_suggestion("Output A", "1.0.2", "switch"),
+        _named_suggestion("Output A", "1.0.3", "switch"),
+    ]
+    _disambiguate_names(suggestions)
+    assert [suggestion["suggested_name"] for suggestion in suggestions] == [
+        "Socket",
+        "Socket",
+        "Device 1.0.2 Output A",
+        "Device 1.0.3 Output A",
     ]

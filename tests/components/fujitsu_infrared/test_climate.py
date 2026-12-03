@@ -18,6 +18,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     mock_restore_cache,
+    mock_restore_cache_with_extra_data,
     snapshot_platform,
 )
 from pytest_homeassistant.components.common import (
@@ -917,6 +918,44 @@ async def test_restore_temperature_unit(
     assert (
         _sent_timings(mock_infrared_emitter_entity)
         == FujitsuAcCommand(mode=FujitsuAcMode.COOL, temperature=24).get_raw_timings()
+    )
+
+
+async def test_restore_native_temperature(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    platforms: list[Platform],
+) -> None:
+    """Test the stored native temperature wins over the converted state attribute."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(_CLIMATE_ENTITY_ID, HVACMode.COOL, {ATTR_TEMPERATURE: 75}),
+                {
+                    "native_current_temperature": None,
+                    "native_target_temperature": 23.0,
+                    "native_target_temperature_high": None,
+                    "native_target_temperature_low": None,
+                    "native_temperature_unit": UnitOfTemperature.CELSIUS,
+                },
+            )
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.fujitsu_infrared.PLATFORMS", platforms):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    mock_infrared_emitter_entity.send_command_calls.clear()
+    await _set_hvac_mode(hass, HVACMode.COOL)
+
+    assert (
+        _sent_timings(mock_infrared_emitter_entity)
+        == FujitsuAcCommand(mode=FujitsuAcMode.COOL, temperature=23).get_raw_timings()
     )
 
 
