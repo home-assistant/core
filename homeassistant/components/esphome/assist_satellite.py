@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import AsyncIterable, Callable
-from contextlib import suppress
 from functools import partial
 import hashlib
 from itertools import chain
@@ -591,8 +590,7 @@ class EsphomeAssistSatellite(
     ) -> int | None:
         """Handle pipeline run request."""
         self._forward_pipeline_events = False
-        if self._run_pipeline_task is not None:
-            self._run_pipeline_task.cancel()
+        self._cancel_pipeline_request()
         self._stop_udp_server()
         audio_queue = self._audio_queue = asyncio.Queue()
 
@@ -923,24 +921,36 @@ class EsphomeAssistSatellite(
         self._audio_queue.put_nowait(None)
         _LOGGER.debug("Requested pipeline stop")
 
+    def _cancel_pipeline_request(self, reason: str | None = None) -> None:
+        """Let a cancelled request finish its cleanup."""
+        if (task := self._run_pipeline_task) is not None and not task.cancelling():
+            task.cancel(reason)
+
     @override
     async def _cancel_running_pipeline(self) -> None:
-        """Cancel a queued satellite request before starting an announcement."""
-        task = self._run_pipeline_task
+        """Finish outstanding requests before starting a satellite action."""
+        request = self._run_pipeline_task
         # Accepting a pipeline also calls this hook from inside the request task.
-        if task is not None and not task.done() and task is not asyncio.current_task():
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+        if request is None or request is asyncio.current_task():
+            await super()._cancel_running_pipeline()
             return
-        await super()._cancel_running_pipeline()
+
+        self._cancel_pipeline_request()
+        # A queued request and the pipeline still delivering its final events
+        # can belong to different runs. Wait only for those two tasks.
+        pending = [
+            task
+            for task in (request, self._pipeline_task)
+            if task is not None and not task.done()
+        ]
+        if pending:
+            await asyncio.wait(pending)
 
     def _abort_pipeline(self) -> None:
         """Request pipeline to be aborted (no further processing)."""
         _LOGGER.debug("Requested pipeline abort")
         self._audio_queue.put_nowait(None)
-        if self._run_pipeline_task is not None:
-            self._run_pipeline_task.cancel(SATELLITE_ABORT)
+        self._cancel_pipeline_request(SATELLITE_ABORT)
 
     async def _start_udp_server(self, audio_queue: asyncio.Queue[bytes | None]) -> int:
         """Start a UDP server on a random free port."""

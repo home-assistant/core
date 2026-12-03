@@ -664,6 +664,23 @@ async def test_superseded_udp_start(
         await resume_setup.wait()
         return transport, protocol
 
+    release_previous = asyncio.Event()
+    previous_finished = asyncio.Event()
+
+    async def previous_run(**kwargs: Any) -> None:
+        try:
+            await asyncio.Future[None]()
+        finally:
+            await release_previous.wait()
+            previous_finished.set()
+
+    with patch.object(
+        satellite, "async_accept_pipeline_from_satellite", new=previous_run
+    ):
+        await satellite.handle_pipeline_start(
+            "", 0, VoiceAssistantAudioSettings(), None
+        )
+
     finish = asyncio.Event()
 
     async def wait_for_finish(**kwargs: Any) -> None:
@@ -685,9 +702,11 @@ async def test_superseded_udp_start(
                 "", 0, VoiceAssistantAudioSettings(), None
             )
             try:
+                release_previous.set()
                 resume_setup.set()
                 with pytest.raises(asyncio.CancelledError):
                     await first
+                await previous_finished.wait()
 
                 assert first_transport.is_closing()
                 assert (receiver := satellite._udp_server) is not None
@@ -2982,15 +3001,83 @@ async def test_cancel_queued_pipeline(
         )
         assert (receiver := satellite._udp_server) is not None
         assert (transport := receiver.transport) is not None
-        try:
-            async with asyncio.timeout(1):
-                await cancel(satellite)
-        finally:
-            release_previous.set()
+        async with asyncio.timeout(1):
+            asyncio.get_running_loop().call_soon(release_previous.set)
+            await cancel(satellite)
         await hass.async_block_till_done()
 
     replacement.assert_not_awaited()
     assert transport.is_closing()
+
+
+async def test_ask_question_during_pipeline_replacement(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Cleanup of a replaced run cannot answer the next question."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    release_previous = asyncio.Event()
+    announced = asyncio.Event()
+
+    async def previous_run(
+        *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
+    ) -> None:
+        try:
+            await asyncio.Future[None]()
+        finally:
+            await release_previous.wait()
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+
+    async def answer_run(
+        *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
+    ) -> None:
+        event_callback(
+            PipelineEvent(PipelineEventType.STT_END, {"stt_output": {"text": "yes"}})
+        )
+        event_callback(PipelineEvent(PipelineEventType.RUN_END))
+
+    pipeline = "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    mock_client.send_voice_assistant_announcement_await_response.side_effect = (
+        lambda *args, **kwargs: announced.set()
+    )
+    async with asyncio.timeout(1):
+        with patch(pipeline, new=previous_run):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            assert (queued := satellite._run_pipeline_task) is not None
+            question = create_eager_task(
+                satellite.async_internal_ask_question(
+                    question_media_id="https://example.com/question.mp3",
+                    preannounce=False,
+                )
+            )
+            await asyncio.wait((queued,))
+            release_previous.set()
+
+        await announced.wait()
+        with patch(pipeline, new=answer_run):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            answer = await question
+    assert answer is not None
+    assert answer.sentence == "yes"
 
 
 async def test_empty_audio_frame_does_not_end_stream(
