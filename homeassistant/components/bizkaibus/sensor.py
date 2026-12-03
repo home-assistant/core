@@ -186,7 +186,7 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
             return None
 
         self._attr_extra_state_attributes = {
-            "next_arrival": self.coordinator.data[index].next_arrival
+            "next_arrival": self.coordinator.data[index].next_arrival or None
         }
         return self.entity_description.value_fn(self.coordinator.data[index])
 
