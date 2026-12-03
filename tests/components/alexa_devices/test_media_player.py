@@ -27,18 +27,13 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.alexa_devices.coordinator import SCAN_INTERVAL
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
     MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -528,20 +523,24 @@ async def test_service_unmute_volume_restores_level(
 @pytest.mark.parametrize(
     ("service", "media_controls_attr", "media_state"),
     [
-        (SERVICE_MEDIA_STOP, "Stop", _make_media_state()),
+        (MediaPlayerService.MEDIA_STOP, "Stop", _make_media_state()),
         (
-            SERVICE_MEDIA_PAUSE,
+            MediaPlayerService.MEDIA_PAUSE,
             "Pause",
             _make_media_state(player_state="PLAYING", pause_enabled=True),
         ),
         (
-            SERVICE_MEDIA_PLAY,
+            MediaPlayerService.MEDIA_PLAY,
             "Play",
             _make_media_state(player_state="PAUSED", pause_enabled=True),
         ),
-        (SERVICE_MEDIA_NEXT_TRACK, "Next", _make_media_state(next_enabled=True)),
         (
-            SERVICE_MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            "Next",
+            _make_media_state(next_enabled=True),
+        ),
+        (
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
             "Previous",
             _make_media_state(previous_enabled=True),
         ),
@@ -568,7 +567,7 @@ async def test_media_transport_commands(
     await hass.services.async_call(
         MP_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
