@@ -127,7 +127,7 @@
         "name": "Inflow alarm"
       },
       "door": {
-        "name": "Door"
+        "name": "[%key:component::binary_sensor::entity_component::door::name%]"
       },
       "end_of_service": {
         "name": "End of service"
