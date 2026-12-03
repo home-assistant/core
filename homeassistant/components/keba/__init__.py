@@ -8,7 +8,7 @@ from keba_kecontact.connection import KebaKeContact
 import probatio
 
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, discovery
 from homeassistant.helpers.typing import ConfigType
 
@@ -106,7 +106,7 @@ class KebaHandler(KebaKeContact):
         # Ensure at least MAX_POLLING_INTERVAL seconds delay
         self._refresh_interval = max(MAX_POLLING_INTERVAL, refresh_interval)
         self._fast_polling_count = MAX_FAST_POLLING_COUNT
-        self._polling_task = None
+        self._polling_task: asyncio.Task[None] | None = None
 
     def start_periodic_request(self):
         """Start periodic data polling."""
@@ -161,12 +161,19 @@ class KebaHandler(KebaKeContact):
         self._polling_task.cancel()
         self._polling_task = self._hass.loop.create_task(self._periodic_request())
 
-    def add_update_listener(self, listener):
-        """Add a listener for update notifications."""
+    @callback
+    def add_update_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Add a listener for update notifications, and return its remover."""
         self._update_listeners.append(listener)
 
         # initial data is already loaded, thus update the component
         listener()
+
+        @callback
+        def remove_listener() -> None:
+            self._update_listeners.remove(listener)
+
+        return remove_listener
 
     async def async_request_data(self, param):
         """Request new data in async way."""
