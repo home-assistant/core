@@ -1,5 +1,6 @@
 """Support for the Electra climate."""
 
+from dataclasses import dataclass
 import logging
 from typing import Any, override
 
@@ -18,17 +19,18 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .const import DOMAIN, PRESET_NONE, PRESET_SHABAT, UNAVAILABLE_THRESH_SEC
+from .const import PRESET_NONE, PRESET_SHABAT
 from .coordinator import ElectraSmartConfigEntry, ElectraSmartCoordinator
+from .entity import ElectraEntity
 
 FAN_ELECTRA_TO_HASS = {
     OperationMode.FAN_SPEED_AUTO: FAN_AUTO,
@@ -70,6 +72,22 @@ ELECTRA_MODES = [
     HVACMode.AUTO,
 ]
 
+# The mode the unit will resume to, exposed while it is off.
+ATTR_LAST_MODE = "last_mode"
+
+
+@dataclass
+class ElectraRestoreData(ExtraStoredData):
+    """The mode the AC was last running in, kept across restarts."""
+
+    last_mode: HVACMode
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the extra data."""
+        return {ATTR_LAST_MODE: self.last_mode}
+
+
 _LOGGER = logging.getLogger(__name__)
 
 # Coordinator is used to centralize the data updates
@@ -90,7 +108,7 @@ async def async_setup_entry(
     )
 
 
-class ElectraClimateEntity(CoordinatorEntity[ElectraSmartCoordinator], ClimateEntity):
+class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     """Define an Electra climate."""
 
     _attr_fan_modes = ELECTRA_FAN_MODES
@@ -99,15 +117,13 @@ class ElectraClimateEntity(CoordinatorEntity[ElectraSmartCoordinator], ClimateEn
     _attr_min_temp = MIN_TEMP
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = ELECTRA_MODES
-    _attr_has_entity_name = True
     _attr_name = None
 
     def __init__(
         self, coordinator: ElectraSmartCoordinator, device: ElectraAirConditioner
     ) -> None:
         """Initialize Electra climate entity."""
-        super().__init__(coordinator)
-        self._device = device
+        super().__init__(coordinator, device)
         self._attr_unique_id = device.mac
         self._attr_supported_features = (
             ClimateEntityFeature.TARGET_TEMPERATURE
@@ -135,38 +151,38 @@ class ElectraClimateEntity(CoordinatorEntity[ElectraSmartCoordinator], ClimateEn
             PRESET_SHABAT,
         ]
 
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.mac)},
-            connections={(CONNECTION_NETWORK_MAC, device.mac)},
-            name=device.name,
-            model=device.model,
-            manufacturer=device.manufactor,
-        )
-
         self._was_available = True
 
         _LOGGER.debug("Added %s Electra AC device", device.name)
 
-    @property
-    @override
-    def available(self) -> bool:
-        """Return True if the AC is available.
-
-        The coordinator reports a failed poll as a successful refresh, so its
-        availability says nothing about a single AC. Report an AC that has
-        stopped sending telemetry as unavailable instead of serving the state
-        it last reported.
-        """
-        return (
-            not self._device.is_disconnected(UNAVAILABLE_THRESH_SEC)
-            and super().available
-        )
-
     @override
     async def async_added_to_hass(self) -> None:
-        """Set the state from the telemetry fetched during setup."""
+        """Set the state from the telemetry fetched during setup.
+
+        A legacy unit reports the mode it was last running in only while it is
+        running, so the mode this entity last saw is restored and kept until the
+        unit runs again.
+        """
         await super().async_added_to_hass()
+        await self._async_restore_last_mode()
         self._update_device_attrs()
+
+    async def _async_restore_last_mode(self) -> None:
+        """Seed the remembered mode from the stored state.
+
+        Setup fetches telemetry before the entity is added, so a mode the unit
+        has already reported is kept: the stored one is at best as fresh, and a
+        turn-on must not use a mode older than the one the unit is reporting.
+        """
+        if self._device.current_mode is not None:
+            return
+
+        if (extra := await self.async_get_last_extra_data()) is None:
+            return
+
+        last_mode: Any = extra.as_dict().get(ATTR_LAST_MODE)
+        if last_mode in HVAC_MODE_HASS_TO_ELECTRA:
+            self._device.current_mode = HVAC_MODE_HASS_TO_ELECTRA[last_mode]
 
     @callback
     @override
@@ -198,7 +214,13 @@ class ElectraClimateEntity(CoordinatorEntity[ElectraSmartCoordinator], ClimateEn
                 self._device.__dict__,
             )
 
-        self._update_device_attrs()
+        if self.coordinator.last_refresh_confirmed(self._device.mac):
+            # The library keeps the state a command set on the device before
+            # the cloud confirms it, so only a refresh that fetched this AC
+            # may be published: a paused or failed poll leaves the device
+            # carrying the state of a command that was never confirmed.
+            self._update_device_attrs()
+
         super()._handle_coordinator_update()
 
     @override
@@ -238,7 +260,7 @@ class ElectraClimateEntity(CoordinatorEntity[ElectraSmartCoordinator], ClimateEn
         and this entity only supports a target temperature, so the value is
         always there.
         """
-        self._device.set_temperature(int(kwargs[ATTR_TEMPERATURE]))
+        self._device.set_temperature(int(kwargs[ClimateServiceArgument.TEMPERATURE]))
         await self._async_operate_electra_ac()
 
     def _update_device_attrs(self) -> None:
@@ -264,6 +286,31 @@ class ElectraClimateEntity(CoordinatorEntity[ElectraSmartCoordinator], ClimateEn
         self._attr_preset_mode = (
             PRESET_SHABAT if self._device.get_shabat_mode() else PRESET_NONE
         )
+
+        # ``hvac_mode`` is ``off`` while the unit is off, which hides the mode
+        # it will turn back on to. That mode is not in the cloud payload once
+        # the unit is off and idle, so report the one the entity last saw, and
+        # nothing until one has been seen.
+        last_mode = self._device.get_last_mode()
+        self._attr_extra_state_attributes = (
+            {ATTR_LAST_MODE: HVAC_MODE_ELECTRA_TO_HASS[last_mode]}
+            if last_mode is not None
+            else {}
+        )
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> ElectraRestoreData | None:
+        """Store the mode the unit will resume to.
+
+        Its published state is not enough to restore from: ``last_mode`` is a
+        state attribute, and Home Assistant drops state attributes while the
+        entity is unavailable, which is exactly when the unit is off and idle.
+        """
+        if (last_mode := self._device.get_last_mode()) is None:
+            return None
+
+        return ElectraRestoreData(HVAC_MODE_ELECTRA_TO_HASS[last_mode])
 
     @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:

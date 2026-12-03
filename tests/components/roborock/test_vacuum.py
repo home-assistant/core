@@ -22,7 +22,7 @@ from vacuum_map_parser_base.map_data import Point
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.roborock import DOMAIN
 from homeassistant.components.roborock.const import A01_UPDATE_INTERVAL
@@ -39,7 +39,12 @@ from homeassistant.components.vacuum import (
     SERVICE_STOP,
     VacuumService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CommonServiceArgument,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -199,7 +204,7 @@ async def test_resume_cleaning(
 
     fake_vacuum.v1_properties.status.refresh.side_effect = refresh_properties
 
-    await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
     vacuum = hass.states.get(ENTITY_ID)
     assert vacuum
 
@@ -1713,8 +1718,8 @@ async def test_q10_ha_refresh(
     # Trigger an HA-driven update via update_entity service
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: Q10_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: Q10_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()

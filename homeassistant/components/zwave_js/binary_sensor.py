@@ -10,11 +10,19 @@ from zwave_js_server.const.command_class.lock import DOOR_STATUS_PROPERTY
 from zwave_js_server.const.command_class.notification import (
     CC_SPECIFIC_NOTIFICATION_TYPE,
     AccessControlNotificationEvent,
+    Co2AlarmNotificationEvent,
+    CoAlarmNotificationEvent,
+    EmergencyAlarmNotificationEvent,
+    GasAlarmNotificationEvent,
     HeatAlarmNotificationEvent,
+    HomeSecurityNotificationEvent,
     NotificationEvent,
     NotificationType,
     PowerManagementNotificationEvent,
+    SirenNotificationEvent,
     SmokeAlarmNotificationEvent,
+    SystemNotificationEvent,
+    WaterAlarmNotificationEvent,
 )
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value as ZwaveValue
@@ -46,6 +54,7 @@ from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import (
     get_device_id,
     get_opening_state_notification_value,
+    get_unique_id,
     is_opening_state_notification_value,
 )
 from .models import (
@@ -209,30 +218,24 @@ LEGACY_DOOR_STATE_REPAIR_ISSUE_KEYS = frozenset(
     }
 )
 
+DEPRECATED_MAINS_DISCONNECTED_ISSUE_KEY = "deprecated_mains_disconnected"
+
+# DEPRECATED: duplicate of the AC mains re-connected PLUG sensor with the
+# opposite state. To be removed in 2027.7.
+DEPRECATED_MAINS_DISCONNECTED_DESCRIPTION = NotificationZWaveJSEntityDescription(
+    # NotificationType 8: Power Management - State Id 2 (Mains disconnected)
+    key=NOTIFICATION_POWER_MANAGEMENT,
+    states={PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_DISCONNECTED},
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+)
+
 
 # Mappings for Notification sensors
 # https://github.com/zwave-js/specs/blob/master/Registries/Notification%20Command%20Class%2C%20list%20of%20assigned%20Notifications.xlsx
 #
 # Mapping rules:
 # The catch all description should not have a device class and be marked as diagnostic.
-#
-# The following notifications have been moved to diagnostic:
-# CO Alarm
-# - Carbon monoxide test
-# - Replacement required
-# - Replacement required, End-of-life
-# - Alarm silenced
-# - Maintenance required, planned periodic inspection
-# CO2 Alarm
-# - Carbon dioxide test
-# - Replacement required
-# - Replacement required, End-of-life
-# - Alarm silenced
-# - Maintenance required, planned periodic inspection
-
-# Water Alarm
-# - Replace water filter
-# - Sump pump failure
 
 
 # This set can be removed once all notification sensors have been migrated
@@ -243,170 +246,14 @@ MIGRATED_NOTIFICATION_TYPES = {
     NotificationType.HEAT_ALARM,
     NotificationType.POWER_MANAGEMENT,
     NotificationType.WATER_VALVE,
-}
-
-NOTIFICATION_SENSOR_MAPPINGS: tuple[NotificationZWaveJSEntityDescription, ...] = (
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 2: Carbon Monoxide - State Id's 1 and 2
-        key=NOTIFICATION_CARBON_MONOOXIDE,
-        states={1, 2},
-        device_class=BinarySensorDeviceClass.CO,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 2: Carbon Monoxide - State Id 4, 5, 7
-        key=NOTIFICATION_CARBON_MONOOXIDE,
-        states={4, 5, 7},
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 2: Carbon Monoxide - All other State Id's
-        key=NOTIFICATION_CARBON_MONOOXIDE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 3: Carbon Dioxide - State Id's 1 and 2
-        key=NOTIFICATION_CARBON_DIOXIDE,
-        states={1, 2},
-        device_class=BinarySensorDeviceClass.GAS,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 3: Carbon Dioxide - State Id's 4, 5, 7
-        key=NOTIFICATION_CARBON_DIOXIDE,
-        states={4, 5, 7},
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 3: Carbon Dioxide - All other State Id's
-        key=NOTIFICATION_CARBON_DIOXIDE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 5: Water - State Id's 1, 2, 3, 4, 6, 7, 8, 9, 0A
-        key=NOTIFICATION_WATER,
-        states={1, 2, 3, 4, 6, 7, 8, 9, 10},
-        device_class=BinarySensorDeviceClass.MOISTURE,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 5: Water - State Id's B
-        key=NOTIFICATION_WATER,
-        states={11},
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 5: Water - All other State Id's
-        key=NOTIFICATION_WATER,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 7: Home Security - State Id's 1, 2 (intrusion)
-        key=NOTIFICATION_HOME_SECURITY,
-        states={1, 2},
-        device_class=BinarySensorDeviceClass.SAFETY,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 7: Home Security - State Id's 3, 4, 9 (tampering)
-        key=NOTIFICATION_HOME_SECURITY,
-        states={3, 4, 9},
-        device_class=BinarySensorDeviceClass.TAMPER,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 7: Home Security - State Id's 5, 6 (glass breakage)
-        key=NOTIFICATION_HOME_SECURITY,
-        states={5, 6},
-        device_class=BinarySensorDeviceClass.GLASS_BREAK,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 7: Home Security - State Id's 7, 8 (motion)
-        key=NOTIFICATION_HOME_SECURITY,
-        states={7, 8},
-        device_class=BinarySensorDeviceClass.MOTION,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 9: System - State Id's 1, 2, 3, 4, 6, 7
-        key=NOTIFICATION_SYSTEM,
-        states={1, 2, 3, 4, 6, 7},
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 10: Emergency - State Id's 1, 2, 3
-        key=NOTIFICATION_EMERGENCY,
-        states={1, 2, 3},
-        device_class=BinarySensorDeviceClass.PROBLEM,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 14: Siren
-        key=NOTIFICATION_SIREN,
-        states={1},
-        device_class=BinarySensorDeviceClass.SOUND,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 18: Gas - State Id's 1, 2, 3, 4
-        key=NOTIFICATION_GAS,
-        states={1, 2, 3, 4},
-        device_class=BinarySensorDeviceClass.GAS,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 18: Gas - State Id 6
-        key=NOTIFICATION_GAS,
-        states={6},
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    NotificationZWaveJSEntityDescription(
-        # NotificationType 18: Gas - All other State Id's
-        key=NOTIFICATION_GAS,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-)
-
-
-# Mappings for property sensors
-PROPERTY_SENSOR_MAPPINGS: dict[str, PropertyZWaveJSEntityDescription] = {
-    DOOR_STATUS_PROPERTY: PropertyZWaveJSEntityDescription(
-        key=DOOR_STATUS_PROPERTY,
-        on_states=("open",),
-        device_class=BinarySensorDeviceClass.DOOR,
-    ),
-}
-
-
-# Mappings for boolean sensors
-BOOLEAN_SENSOR_MAPPINGS: dict[tuple[int, int | str], BinarySensorEntityDescription] = {
-    (CommandClass.BATTERY, "backup"): BinarySensorEntityDescription(
-        key="battery_backup",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    (CommandClass.BATTERY, "disconnected"): BinarySensorEntityDescription(
-        key="battery_disconnected",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    (CommandClass.BATTERY, "isLow"): BinarySensorEntityDescription(
-        key="battery_is_low",
-        device_class=BinarySensorDeviceClass.BATTERY,
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    (CommandClass.BATTERY, "lowFluid"): BinarySensorEntityDescription(
-        key="battery_low_fluid",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    (CommandClass.BATTERY, "overheating"): BinarySensorEntityDescription(
-        key="battery_overheating",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
-    (CommandClass.BATTERY, "rechargeable"): BinarySensorEntityDescription(
-        key="battery_rechargeable",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-    ),
+    NotificationType.CO_ALARM,
+    NotificationType.CO2_ALARM,
+    NotificationType.GAS_ALARM,
+    NotificationType.WATER_ALARM,
+    NotificationType.HOME_SECURITY,
+    NotificationType.SYSTEM,
+    NotificationType.EMERGENCY_ALARM,
+    NotificationType.SIREN,
 }
 
 
@@ -424,6 +271,30 @@ def is_valid_notification_binary_sensor(
     if is_opening_state_notification_value(info.primary_value):
         return False
     return len(info.primary_value.metadata.states) > 1
+
+
+@callback
+def _async_format_automation_script_items(
+    ent_reg: er.EntityRegistry,
+    entity_automations: list[str],
+    entity_scripts: list[str],
+) -> str:
+    """Return a Markdown list of links to the automations and scripts."""
+    items = []
+    for domain, entity_ids in (
+        ("automation", entity_automations),
+        ("script", entity_scripts),
+    ):
+        for eid in entity_ids:
+            item = ent_reg.async_get(eid)
+            if item:
+                items.append(
+                    f"- [{item.name or item.original_name or eid}]"
+                    f"(/config/{domain}/edit/{item.unique_id})"
+                )
+            else:
+                items.append(f"- {eid}")
+    return "\n".join(items)
 
 
 @callback
@@ -489,21 +360,6 @@ def _async_check_legacy_entity_repair(
             _async_delete_legacy_entity_repairs(hass, entity_id)
             return
 
-        items = []
-        for domain, entity_ids in (
-            ("automation", entity_automations),
-            ("script", entity_scripts),
-        ):
-            for eid in entity_ids:
-                item = ent_reg.async_get(eid)
-                if item:
-                    items.append(
-                        f"- [{item.name or item.original_name or eid}]"
-                        f"(/config/{domain}/edit/{item.unique_id})"
-                    )
-                else:
-                    items.append(f"- {eid}")
-
         async_create_issue(
             hass,
             DOMAIN,
@@ -519,7 +375,77 @@ def _async_check_legacy_entity_repair(
                     entity_entry.name or entity_entry.original_name or entity_id
                 ),
                 "replacement_entity_id": replacement_entity_id,
-                "items": "\n".join(items),
+                "items": _async_format_automation_script_items(
+                    ent_reg, entity_automations, entity_scripts
+                ),
+            },
+        )
+
+    async_at_started(hass, _async_do_check)
+
+
+@callback
+def _async_check_deprecated_mains_disconnected_repair(
+    hass: HomeAssistant,
+    driver: Driver,
+    entity: ZWaveNotificationBinarySensor,
+) -> None:
+    """Schedule a repair issue check once HA has fully started."""
+
+    @callback
+    def _async_do_check(hass: HomeAssistant) -> None:
+        """Create or delete a repair issue for a deprecated mains disconnected entity."""
+        ent_reg = er.async_get(hass)
+        if TYPE_CHECKING:
+            assert entity.unique_id is not None
+        entity_id = ent_reg.async_get_entity_id(
+            BINARY_SENSOR_DOMAIN, DOMAIN, entity.unique_id
+        )
+        if entity_id is None:
+            return
+        issue_id = f"{DEPRECATED_MAINS_DISCONNECTED_ISSUE_KEY}.{entity_id}"
+
+        entity_entry = ent_reg.async_get(entity_id)
+        if entity_entry is None or entity_entry.disabled:
+            async_delete_issue(hass, DOMAIN, issue_id)
+            return
+
+        entity_automations = automations_with_entity(hass, entity_id)
+        entity_scripts = scripts_with_entity(hass, entity_id)
+        if not entity_automations and not entity_scripts:
+            async_delete_issue(hass, DOMAIN, issue_id)
+            return
+
+        replacement_unique_id = (
+            f"{get_unique_id(driver, entity.info.primary_value.value_id)}."
+            f"{PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_RE_CONNECTED}"
+        )
+        replacement_entity_id = ent_reg.async_get_entity_id(
+            BINARY_SENSOR_DOMAIN, DOMAIN, replacement_unique_id
+        )
+        if replacement_entity_id is None:
+            async_delete_issue(hass, DOMAIN, issue_id)
+            return
+
+        async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            breaks_in_ha_version="2027.7.0",
+            config_entry_id=entity_entry.config_entry_id,
+            is_fixable=False,
+            is_persistent=False,
+            severity=IssueSeverity.WARNING,
+            translation_key=DEPRECATED_MAINS_DISCONNECTED_ISSUE_KEY,
+            translation_placeholders={
+                "entity_id": entity_id,
+                "entity_name": (
+                    entity_entry.name or entity_entry.original_name or entity_id
+                ),
+                "replacement_entity_id": replacement_entity_id,
+                "items": _async_format_automation_script_items(
+                    ent_reg, entity_automations, entity_scripts
+                ),
             },
         )
 
@@ -551,7 +477,7 @@ async def async_setup_entry(
             )
             and is_valid_notification_binary_sensor(info)
         ):
-            entities.extend(
+            notification_entities = [
                 ZWaveNotificationBinarySensor(config_entry, driver, info, state_key)
                 for state_key in info.primary_value.metadata.states
                 if int(state_key) not in info.entity_description.not_states
@@ -559,7 +485,13 @@ async def async_setup_entry(
                     not info.entity_description.states
                     or int(state_key) in info.entity_description.states
                 )
-            )
+            ]
+            entities.extend(notification_entities)
+            if info.entity_description is DEPRECATED_MAINS_DISCONNECTED_DESCRIPTION:
+                for notification_entity in notification_entities:
+                    _async_check_deprecated_mains_disconnected_repair(
+                        hass, driver, notification_entity
+                    )
         elif (
             isinstance(info, NewZwaveDiscoveryInfo)
             and info.entity_class is ZWaveBooleanBinarySensor
@@ -580,6 +512,12 @@ async def async_setup_entry(
             entity = ZWaveLegacyDoorStateBinarySensor(config_entry, driver, info)
             entities.append(entity)
             _async_check_legacy_entity_repair(hass, driver, entity)
+        elif (
+            isinstance(info, NewZwaveDiscoveryInfo)
+            and info.entity_class is ZWavePropertyBinarySensor
+            and isinstance(info.entity_description, PropertyZWaveJSEntityDescription)
+        ):
+            entities.append(ZWavePropertyBinarySensor(config_entry, driver, info))
         elif isinstance(info, NewZwaveDiscoveryInfo):
             pass  # other entity classes are not migrated yet
         elif info.platform_hint == "notification":
@@ -587,10 +525,9 @@ async def async_setup_entry(
             if not is_valid_notification_binary_sensor(info):
                 return
             if (
-                notification_type := info.primary_value.metadata.cc_specific[
-                    CC_SPECIFIC_NOTIFICATION_TYPE
-                ]
-            ) in MIGRATED_NOTIFICATION_TYPES:
+                info.primary_value.metadata.cc_specific[CC_SPECIFIC_NOTIFICATION_TYPE]
+                in MIGRATED_NOTIFICATION_TYPES
+            ):
                 return
             # Get all sensors from Notification CC states
             for state_key in info.primary_value.metadata.states:
@@ -599,48 +536,13 @@ async def async_setup_entry(
                 # ignore idle key (0)
                 if state_key == "0":
                     continue
-                # get (optional) description for this state
-                notification_description: (
-                    NotificationZWaveJSEntityDescription | None
-                ) = None
-                for description in NOTIFICATION_SENSOR_MAPPINGS:
-                    if (int(description.key) == notification_type) and (
-                        not description.states or int(state_key) in description.states
-                    ):
-                        notification_description = description
-                        break
-
-                if (
-                    notification_description
-                    and int(state_key) in notification_description.not_states
-                ):
-                    continue
                 entities.append(
-                    ZWaveNotificationBinarySensor(
-                        config_entry, driver, info, state_key, notification_description
-                    )
+                    ZWaveNotificationBinarySensor(config_entry, driver, info, state_key)
                 )
-        elif (
-            info.platform_hint == "property"
-            and info.primary_value.property_name
-            and (
-                property_description := PROPERTY_SENSOR_MAPPINGS.get(
-                    info.primary_value.property_name
-                )
-            )
-        ):
-            entities.append(
-                ZWavePropertyBinarySensor(
-                    config_entry, driver, info, property_description
-                )
-            )
         elif info.platform_hint == "config_parameter":
             entities.append(
                 ZWaveConfigParameterBinarySensor(config_entry, driver, info)
             )
-        else:
-            # boolean sensor
-            entities.append(ZWaveBooleanBinarySensor(config_entry, driver, info))
 
         async_add_entities(entities)
 
@@ -665,17 +567,11 @@ class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         """Initialize a ZWaveBooleanBinarySensor entity."""
         super().__init__(config_entry, driver, info)
 
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            # Entity name and description are set from the discovery schema.
-            return
-
-        # Entity class attributes for old-style discovery.
-        self._attr_name = self.generate_name(include_value_name=True)
-        primary_value = self.info.primary_value
-        if description := BOOLEAN_SENSOR_MAPPINGS.get(
-            (primary_value.command_class, primary_value.property_)
+        if (
+            isinstance(info, NewZwaveDiscoveryInfo)
+            and info.entity_description.name is Undefined
         ):
-            self.entity_description = description
+            self._attr_name = self.generate_name(include_value_name=True)
 
     @property
     @override
@@ -695,13 +591,10 @@ class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         driver: Driver,
         info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
         state_key: str,
-        description: NotificationZWaveJSEntityDescription | None = None,
     ) -> None:
         """Initialize a ZWaveNotificationBinarySensor entity."""
         super().__init__(config_entry, driver, info)
         self.state_key = state_key
-        if description:
-            self.entity_description = description
 
         # Notification sensors are named after their notification state. A
         # description may set its own name to override that.
@@ -851,12 +744,10 @@ class ZWavePropertyBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo,
-        description: PropertyZWaveJSEntityDescription,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWavePropertyBinarySensor entity."""
         super().__init__(config_entry, driver, info)
-        self.entity_description = description
         self._attr_name = self.generate_name(include_value_name=True)
 
     @property
@@ -1192,8 +1083,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     ),
     # -------------------------------------------------------------------
     # Access Control door/window binary sensors for devices that do NOT have the
-    # new "Opening state" notification value. These replace the old-style discovery
-    # that used NOTIFICATION_SENSOR_MAPPINGS.
+    # new "Opening state" notification value.
     #
     # Each property_key uses two schemas so that only the "open" state entity gets
     # device_class=DOOR, while the other state entities (e.g. "closed") do not.
@@ -1394,9 +1284,161 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_description=BinarySensorEntityDescription(
             key="motion",
+            name=None,
             device_class=BinarySensorDeviceClass.MOTION,
         ),
         entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"backup"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_backup",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"disconnected"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_disconnected",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"isLow"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_is_low",
+            device_class=BinarySensorDeviceClass.BATTERY,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"lowFluid"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_low_fluid",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"overheating"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_overheating",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BATTERY},
+            property={"rechargeable"},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="battery_rechargeable",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={
+                CommandClass.BATTERY,
+                CommandClass.SENSOR_ALARM,
+            },
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(key="boolean"),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
+    # be enabled by default
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        device_class_generic={"Binary Sensor"},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_BINARY},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(key="sensor_binary"),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    # Legacy binary sensors are phased out (replaced by notification sensors)
+    # Disable by default to not confuse users
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_BINARY},
+            type={ValueType.BOOLEAN},
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="sensor_binary_legacy",
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.INDICATOR},
+            type={ValueType.BOOLEAN},
+            readable=True,
+            writeable=False,
+        ),
+        entity_description=BinarySensorEntityDescription(
+            key="indicator",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        ),
+        entity_class=ZWaveBooleanBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.LOCK, CommandClass.DOOR_LOCK},
+            property={DOOR_STATUS_PROPERTY},
+            type={ValueType.ANY},
+        ),
+        entity_description=PropertyZWaveJSEntityDescription(
+            key=DOOR_STATUS_PROPERTY,
+            on_states=("open",),
+            device_class=BinarySensorDeviceClass.DOOR,
+        ),
+        entity_class=ZWavePropertyBinarySensor,
     ),
     NewZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
@@ -1520,6 +1562,49 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             command_class={CommandClass.NOTIFICATION},
             type={ValueType.NUMBER},
             any_available_states_keys={
+                PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_RE_CONNECTED
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.POWER_MANAGEMENT)
+            },
+        ),
+        allow_multi=True,
+        entity_description=DEPRECATED_MAINS_DISCONNECTED_DESCRIPTION,
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_DISCONNECTED
+            },
+            not_available_states_keys={
+                PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_RE_CONNECTED
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.POWER_MANAGEMENT)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 8: Power Management - State Id 2 (Mains disconnected)
+            # without State Id 3, so there is no PLUG sensor to replace it
+            key=NOTIFICATION_POWER_MANAGEMENT,
+            states={
+                PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_DISCONNECTED
+            },
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
                 PowerManagementNotificationEvent.OVER_CURRENT_STATUS_OVER_CURRENT_DETECTED,
                 PowerManagementNotificationEvent.OVER_VOLTAGE_STATUS_OVER_VOLTAGE_DETECTED,
                 PowerManagementNotificationEvent.OVER_LOAD_STATUS_OVER_LOAD_DETECTED,
@@ -1617,6 +1702,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             entity_category=EntityCategory.DIAGNOSTIC,
             not_states={
                 PowerManagementNotificationEvent.IDLE,
+                PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_DISCONNECTED,
                 PowerManagementNotificationEvent.MAINS_STATUS_AC_MAINS_RE_CONNECTED,
                 PowerManagementNotificationEvent.OVER_CURRENT_STATUS_OVER_CURRENT_DETECTED,
                 PowerManagementNotificationEvent.OVER_VOLTAGE_STATUS_OVER_VOLTAGE_DETECTED,
@@ -1812,6 +1898,617 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             # NotificationType 15: Water Valve - All other notification values
             key=NOTIFICATION_WATER_VALVE,
             entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                CoAlarmNotificationEvent.SENSOR_STATUS_CARBON_MONOXIDE_DETECTED_LOCATION_PROVIDED,
+                CoAlarmNotificationEvent.SENSOR_STATUS_CARBON_MONOXIDE_DETECTED,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.CO_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 2: Carbon Monoxide - State Id's 1 and 2
+            key=NOTIFICATION_CARBON_MONOOXIDE,
+            states={
+                CoAlarmNotificationEvent.SENSOR_STATUS_CARBON_MONOXIDE_DETECTED_LOCATION_PROVIDED,
+                CoAlarmNotificationEvent.SENSOR_STATUS_CARBON_MONOXIDE_DETECTED,
+            },
+            device_class=BinarySensorDeviceClass.CO,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                CoAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+                CoAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED_END_OF_LIFE,
+                CoAlarmNotificationEvent.PERIODIC_INSPECTION_STATUS_MAINTENANCE_REQUIRED_PLANNED_PERIODIC_INSPECTION,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.CO_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 2: Carbon Monoxide - State Id's 4, 5, 7
+            key=NOTIFICATION_CARBON_MONOOXIDE,
+            states={
+                CoAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+                CoAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED_END_OF_LIFE,
+                CoAlarmNotificationEvent.PERIODIC_INSPECTION_STATUS_MAINTENANCE_REQUIRED_PLANNED_PERIODIC_INSPECTION,
+            },
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.CO_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 2: Carbon Monoxide - All other State Id's
+            key=NOTIFICATION_CARBON_MONOOXIDE,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            not_states={
+                CoAlarmNotificationEvent.IDLE,
+                CoAlarmNotificationEvent.SENSOR_STATUS_CARBON_MONOXIDE_DETECTED_LOCATION_PROVIDED,
+                CoAlarmNotificationEvent.SENSOR_STATUS_CARBON_MONOXIDE_DETECTED,
+                CoAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+                CoAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED_END_OF_LIFE,
+                CoAlarmNotificationEvent.PERIODIC_INSPECTION_STATUS_MAINTENANCE_REQUIRED_PLANNED_PERIODIC_INSPECTION,
+            },
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                Co2AlarmNotificationEvent.SENSOR_STATUS_CARBON_DIOXIDE_DETECTED_LOCATION_PROVIDED,
+                Co2AlarmNotificationEvent.SENSOR_STATUS_CARBON_DIOXIDE_DETECTED,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.CO2_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 3: Carbon Dioxide - State Id's 1 and 2
+            key=NOTIFICATION_CARBON_DIOXIDE,
+            states={
+                Co2AlarmNotificationEvent.SENSOR_STATUS_CARBON_DIOXIDE_DETECTED_LOCATION_PROVIDED,
+                Co2AlarmNotificationEvent.SENSOR_STATUS_CARBON_DIOXIDE_DETECTED,
+            },
+            device_class=BinarySensorDeviceClass.GAS,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                Co2AlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+                Co2AlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED_END_OF_LIFE,
+                Co2AlarmNotificationEvent.PERIODIC_INSPECTION_STATUS_MAINTENANCE_REQUIRED_PLANNED_PERIODIC_INSPECTION,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.CO2_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 3: Carbon Dioxide - State Id's 4, 5, 7
+            key=NOTIFICATION_CARBON_DIOXIDE,
+            states={
+                Co2AlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+                Co2AlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED_END_OF_LIFE,
+                Co2AlarmNotificationEvent.PERIODIC_INSPECTION_STATUS_MAINTENANCE_REQUIRED_PLANNED_PERIODIC_INSPECTION,
+            },
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.CO2_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 3: Carbon Dioxide - All other State Id's
+            key=NOTIFICATION_CARBON_DIOXIDE,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            not_states={
+                Co2AlarmNotificationEvent.IDLE,
+                Co2AlarmNotificationEvent.SENSOR_STATUS_CARBON_DIOXIDE_DETECTED_LOCATION_PROVIDED,
+                Co2AlarmNotificationEvent.SENSOR_STATUS_CARBON_DIOXIDE_DETECTED,
+                Co2AlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+                Co2AlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED_END_OF_LIFE,
+                Co2AlarmNotificationEvent.PERIODIC_INSPECTION_STATUS_MAINTENANCE_REQUIRED_PLANNED_PERIODIC_INSPECTION,
+            },
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                GasAlarmNotificationEvent.COMBUSTIBLE_GAS_STATUS_COMBUSTIBLE_GAS_DETECTED_LOCATION_PROVIDED,
+                GasAlarmNotificationEvent.COMBUSTIBLE_GAS_STATUS_COMBUSTIBLE_GAS_DETECTED,
+                GasAlarmNotificationEvent.TOXIC_GAS_STATUS_TOXIC_GAS_DETECTED_LOCATION_PROVIDED,
+                GasAlarmNotificationEvent.TOXIC_GAS_STATUS_TOXIC_GAS_DETECTED,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.GAS_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 18: Gas - State Id's 1, 2, 3, 4
+            key=NOTIFICATION_GAS,
+            states={
+                GasAlarmNotificationEvent.COMBUSTIBLE_GAS_STATUS_COMBUSTIBLE_GAS_DETECTED_LOCATION_PROVIDED,
+                GasAlarmNotificationEvent.COMBUSTIBLE_GAS_STATUS_COMBUSTIBLE_GAS_DETECTED,
+                GasAlarmNotificationEvent.TOXIC_GAS_STATUS_TOXIC_GAS_DETECTED_LOCATION_PROVIDED,
+                GasAlarmNotificationEvent.TOXIC_GAS_STATUS_TOXIC_GAS_DETECTED,
+            },
+            device_class=BinarySensorDeviceClass.GAS,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                GasAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.GAS_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 18: Gas - State Id 6
+            key=NOTIFICATION_GAS,
+            states={
+                GasAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+            },
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.GAS_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 18: Gas - All other State Id's
+            key=NOTIFICATION_GAS,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            not_states={
+                GasAlarmNotificationEvent.IDLE,
+                GasAlarmNotificationEvent.COMBUSTIBLE_GAS_STATUS_COMBUSTIBLE_GAS_DETECTED_LOCATION_PROVIDED,
+                GasAlarmNotificationEvent.COMBUSTIBLE_GAS_STATUS_COMBUSTIBLE_GAS_DETECTED,
+                GasAlarmNotificationEvent.TOXIC_GAS_STATUS_TOXIC_GAS_DETECTED_LOCATION_PROVIDED,
+                GasAlarmNotificationEvent.TOXIC_GAS_STATUS_TOXIC_GAS_DETECTED,
+                GasAlarmNotificationEvent.MAINTENANCE_STATUS_REPLACEMENT_REQUIRED,
+            },
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                WaterAlarmNotificationEvent.SENSOR_STATUS_WATER_LEAK_DETECTED_LOCATION_PROVIDED,
+                WaterAlarmNotificationEvent.SENSOR_STATUS_WATER_LEAK_DETECTED,
+                WaterAlarmNotificationEvent.WATER_LEVEL_DROPPED_LOCATION_PROVIDED,
+                WaterAlarmNotificationEvent.WATER_LEVEL_DROPPED,
+                WaterAlarmNotificationEvent.WATER_FLOW_ALARM,
+                WaterAlarmNotificationEvent.WATER_PRESSURE_ALARM,
+                WaterAlarmNotificationEvent.WATER_TEMPERATURE_ALARM,
+                WaterAlarmNotificationEvent.WATER_LEVEL_ALARM,
+                WaterAlarmNotificationEvent.PUMP_STATUS_SUMP_PUMP_ACTIVE,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.WATER_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 5: Water - State Id's 1, 2, 3, 4, 6, 7, 8, 9, 0A
+            key=NOTIFICATION_WATER,
+            states={
+                WaterAlarmNotificationEvent.SENSOR_STATUS_WATER_LEAK_DETECTED_LOCATION_PROVIDED,
+                WaterAlarmNotificationEvent.SENSOR_STATUS_WATER_LEAK_DETECTED,
+                WaterAlarmNotificationEvent.WATER_LEVEL_DROPPED_LOCATION_PROVIDED,
+                WaterAlarmNotificationEvent.WATER_LEVEL_DROPPED,
+                WaterAlarmNotificationEvent.WATER_FLOW_ALARM,
+                WaterAlarmNotificationEvent.WATER_PRESSURE_ALARM,
+                WaterAlarmNotificationEvent.WATER_TEMPERATURE_ALARM,
+                WaterAlarmNotificationEvent.WATER_LEVEL_ALARM,
+                WaterAlarmNotificationEvent.PUMP_STATUS_SUMP_PUMP_ACTIVE,
+            },
+            device_class=BinarySensorDeviceClass.MOISTURE,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                WaterAlarmNotificationEvent.PUMP_STATUS_SUMP_PUMP_FAILURE,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.WATER_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 5: Water - State Id's B
+            key=NOTIFICATION_WATER,
+            states={
+                WaterAlarmNotificationEvent.PUMP_STATUS_SUMP_PUMP_FAILURE,
+            },
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.WATER_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 5: Water - All other State Id's
+            key=NOTIFICATION_WATER,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            not_states={
+                WaterAlarmNotificationEvent.IDLE,
+                WaterAlarmNotificationEvent.SENSOR_STATUS_WATER_LEAK_DETECTED_LOCATION_PROVIDED,
+                WaterAlarmNotificationEvent.SENSOR_STATUS_WATER_LEAK_DETECTED,
+                WaterAlarmNotificationEvent.WATER_LEVEL_DROPPED_LOCATION_PROVIDED,
+                WaterAlarmNotificationEvent.WATER_LEVEL_DROPPED,
+                WaterAlarmNotificationEvent.WATER_FLOW_ALARM,
+                WaterAlarmNotificationEvent.WATER_PRESSURE_ALARM,
+                WaterAlarmNotificationEvent.WATER_TEMPERATURE_ALARM,
+                WaterAlarmNotificationEvent.WATER_LEVEL_ALARM,
+                WaterAlarmNotificationEvent.PUMP_STATUS_SUMP_PUMP_ACTIVE,
+                WaterAlarmNotificationEvent.PUMP_STATUS_SUMP_PUMP_FAILURE,
+            },
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                HomeSecurityNotificationEvent.SENSOR_STATUS_INTRUSION_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.SENSOR_STATUS_INTRUSION,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.HOME_SECURITY)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 7: Home Security - State Id's 1, 2 (intrusion)
+            key=NOTIFICATION_HOME_SECURITY,
+            states={
+                HomeSecurityNotificationEvent.SENSOR_STATUS_INTRUSION_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.SENSOR_STATUS_INTRUSION,
+            },
+            device_class=BinarySensorDeviceClass.SAFETY,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                HomeSecurityNotificationEvent.COVER_STATUS_TAMPERING_PRODUCT_COVER_REMOVED,
+                HomeSecurityNotificationEvent.TAMPERING_INVALID_CODE,
+                HomeSecurityNotificationEvent.TAMPERING_PRODUCT_MOVED,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.HOME_SECURITY)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 7: Home Security - State Id's 3, 4, 9 (tampering)
+            key=NOTIFICATION_HOME_SECURITY,
+            states={
+                HomeSecurityNotificationEvent.COVER_STATUS_TAMPERING_PRODUCT_COVER_REMOVED,
+                HomeSecurityNotificationEvent.TAMPERING_INVALID_CODE,
+                HomeSecurityNotificationEvent.TAMPERING_PRODUCT_MOVED,
+            },
+            device_class=BinarySensorDeviceClass.TAMPER,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                HomeSecurityNotificationEvent.GLASS_BREAKAGE_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.GLASS_BREAKAGE,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.HOME_SECURITY)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 7: Home Security - State Id's 5, 6 (glass breakage)
+            key=NOTIFICATION_HOME_SECURITY,
+            states={
+                HomeSecurityNotificationEvent.GLASS_BREAKAGE_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.GLASS_BREAKAGE,
+            },
+            device_class=BinarySensorDeviceClass.GLASS_BREAK,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                HomeSecurityNotificationEvent.MOTION_SENSOR_STATUS_MOTION_DETECTION_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.MOTION_SENSOR_STATUS_MOTION_DETECTION,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.HOME_SECURITY)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 7: Home Security - State Id's 7, 8 (motion)
+            key=NOTIFICATION_HOME_SECURITY,
+            states={
+                HomeSecurityNotificationEvent.MOTION_SENSOR_STATUS_MOTION_DETECTION_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.MOTION_SENSOR_STATUS_MOTION_DETECTION,
+            },
+            device_class=BinarySensorDeviceClass.MOTION,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.HOME_SECURITY)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 7: Home Security - All other State Id's
+            # Not diagnostic, unlike other catch-alls, to not move existing entities.
+            key=NOTIFICATION_HOME_SECURITY,
+            not_states={
+                HomeSecurityNotificationEvent.IDLE,
+                HomeSecurityNotificationEvent.SENSOR_STATUS_INTRUSION_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.SENSOR_STATUS_INTRUSION,
+                HomeSecurityNotificationEvent.COVER_STATUS_TAMPERING_PRODUCT_COVER_REMOVED,
+                HomeSecurityNotificationEvent.TAMPERING_INVALID_CODE,
+                HomeSecurityNotificationEvent.TAMPERING_PRODUCT_MOVED,
+                HomeSecurityNotificationEvent.GLASS_BREAKAGE_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.GLASS_BREAKAGE,
+                HomeSecurityNotificationEvent.MOTION_SENSOR_STATUS_MOTION_DETECTION_LOCATION_PROVIDED,
+                HomeSecurityNotificationEvent.MOTION_SENSOR_STATUS_MOTION_DETECTION,
+            },
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                SystemNotificationEvent.HARDWARE_STATUS_SYSTEM_HARDWARE_FAILURE,
+                SystemNotificationEvent.SOFTWARE_STATUS_SYSTEM_SOFTWARE_FAILURE,
+                SystemNotificationEvent.HARDWARE_STATUS_SYSTEM_HARDWARE_FAILURE_WITH_FAILURE_CODE,
+                SystemNotificationEvent.SOFTWARE_STATUS_SYSTEM_SOFTWARE_FAILURE_WITH_FAILURE_CODE,
+                SystemNotificationEvent.COVER_STATUS_TAMPERING_PRODUCT_COVER_REMOVED,
+                SystemNotificationEvent.EMERGENCY_SHUTOFF,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.SYSTEM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 9: System - State Id's 1, 2, 3, 4, 6, 7
+            key=NOTIFICATION_SYSTEM,
+            states={
+                SystemNotificationEvent.HARDWARE_STATUS_SYSTEM_HARDWARE_FAILURE,
+                SystemNotificationEvent.SOFTWARE_STATUS_SYSTEM_SOFTWARE_FAILURE,
+                SystemNotificationEvent.HARDWARE_STATUS_SYSTEM_HARDWARE_FAILURE_WITH_FAILURE_CODE,
+                SystemNotificationEvent.SOFTWARE_STATUS_SYSTEM_SOFTWARE_FAILURE_WITH_FAILURE_CODE,
+                SystemNotificationEvent.COVER_STATUS_TAMPERING_PRODUCT_COVER_REMOVED,
+                SystemNotificationEvent.EMERGENCY_SHUTOFF,
+            },
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.SYSTEM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 9: System - All other State Id's
+            # Not diagnostic, unlike other catch-alls, to not move existing entities.
+            key=NOTIFICATION_SYSTEM,
+            not_states={
+                SystemNotificationEvent.IDLE,
+                SystemNotificationEvent.HARDWARE_STATUS_SYSTEM_HARDWARE_FAILURE,
+                SystemNotificationEvent.SOFTWARE_STATUS_SYSTEM_SOFTWARE_FAILURE,
+                SystemNotificationEvent.HARDWARE_STATUS_SYSTEM_HARDWARE_FAILURE_WITH_FAILURE_CODE,
+                SystemNotificationEvent.SOFTWARE_STATUS_SYSTEM_SOFTWARE_FAILURE_WITH_FAILURE_CODE,
+                SystemNotificationEvent.COVER_STATUS_TAMPERING_PRODUCT_COVER_REMOVED,
+                SystemNotificationEvent.EMERGENCY_SHUTOFF,
+            },
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                EmergencyAlarmNotificationEvent.CONTACT_POLICE,
+                EmergencyAlarmNotificationEvent.CONTACT_FIRE_SERVICE,
+                EmergencyAlarmNotificationEvent.CONTACT_MEDICAL_SERVICE,
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.EMERGENCY_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 10: Emergency - State Id's 1, 2, 3
+            key=NOTIFICATION_EMERGENCY,
+            states={
+                EmergencyAlarmNotificationEvent.CONTACT_POLICE,
+                EmergencyAlarmNotificationEvent.CONTACT_FIRE_SERVICE,
+                EmergencyAlarmNotificationEvent.CONTACT_MEDICAL_SERVICE,
+            },
+            device_class=BinarySensorDeviceClass.PROBLEM,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.EMERGENCY_ALARM)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 10: Emergency - All other State Id's
+            # Not diagnostic, unlike other catch-alls, to not move existing entities.
+            key=NOTIFICATION_EMERGENCY,
+            not_states={
+                EmergencyAlarmNotificationEvent.IDLE,
+                EmergencyAlarmNotificationEvent.CONTACT_POLICE,
+                EmergencyAlarmNotificationEvent.CONTACT_FIRE_SERVICE,
+                EmergencyAlarmNotificationEvent.CONTACT_MEDICAL_SERVICE,
+            },
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_states_keys={
+                SirenNotificationEvent.SIREN_STATUS_SIREN_ACTIVE
+            },
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.SIREN)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 14: Siren - State Id 1
+            key=NOTIFICATION_SIREN,
+            states={SirenNotificationEvent.SIREN_STATUS_SIREN_ACTIVE},
+            device_class=BinarySensorDeviceClass.SOUND,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.SIREN)
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # NotificationType 14: Siren - All other State Id's
+            # Not diagnostic, unlike other catch-alls, to not move existing entities.
+            key=NOTIFICATION_SIREN,
+            not_states={
+                SirenNotificationEvent.IDLE,
+                SirenNotificationEvent.SIREN_STATUS_SIREN_ACTIVE,
+            },
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
