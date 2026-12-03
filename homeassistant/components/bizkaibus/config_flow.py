@@ -318,7 +318,26 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
             route_ids = [
                 route_id for route_id in route_ids if route_id not in existing_line_ids
             ]
-            if not route_ids:
+
+            existing_legacy_entity_ids = existing_entry.options.get(
+                CONF_LEGACY_ENTITY_IDS, {}
+            )
+            merged_legacy_entity_ids = dict(existing_legacy_entity_ids)
+            legacy_entity_ids_updated = False
+            for route_id, entity_id in legacy_entity_ids.items():
+                existing_entity_ids = merged_legacy_entity_ids.get(route_id)
+                if isinstance(existing_entity_ids, str):
+                    entity_ids = [existing_entity_ids]
+                else:
+                    entity_ids = list(existing_entity_ids or [])
+                if entity_id not in entity_ids:
+                    entity_ids.append(entity_id)
+                    merged_legacy_entity_ids[route_id] = (
+                        entity_ids[0] if len(entity_ids) == 1 else entity_ids
+                    )
+                    legacy_entity_ids_updated = True
+
+            if not route_ids and not legacy_entity_ids_updated:
                 return self.async_abort(reason="already_configured")
 
             return self.async_update_reload_and_abort(
@@ -331,12 +350,7 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
                         **imported_options[CONF_LINES],
                     },
                     CONF_LEGACY_ENTITY_IDS: {
-                        **existing_entry.options.get(CONF_LEGACY_ENTITY_IDS, {}),
-                        **{
-                            route_id: entity_id
-                            for route_id, entity_id in legacy_entity_ids.items()
-                            if route_id in route_ids
-                        },
+                        **merged_legacy_entity_ids,
                     },
                 },
                 reason="import_updated",
