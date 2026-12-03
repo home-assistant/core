@@ -49,7 +49,7 @@ rules:
       data or the connection is lost, and once when data arrives again. Failed
       reconnects are logged at debug level.
   parallel-updates: done
-  reauthentication-flow: done
+  reauthentication-flow: todo
   test-coverage: done
 
   # Gold
@@ -88,7 +88,7 @@ rules:
     status: done
     comment: |
       A changed hostname of the edge raises an issue, the setup is refused until
-      it is resolved. A rejected login starts the reauthentication flow.
+      it is resolved.
   stale-devices:
     status: done
     comment: |

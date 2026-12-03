@@ -17,11 +17,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.openems.const import DOMAIN
-from homeassistant.config_entries import (
-    RELOAD_AFTER_UPDATE_DELAY,
-    SOURCE_REAUTH,
-    ConfigEntryState,
-)
+from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -237,20 +233,6 @@ async def test_setup_login_errors(
     assert mock_config_entry.error_reason_translation_key == translation_key
 
 
-async def test_setup_rejected_login_starts_reauth(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_openems_client: MagicMock,
-) -> None:
-    """A rejected login starts the reauthentication."""
-    mock_openems_client.connect.side_effect = OpenEMSAuthError("rejected")
-
-    await setup_integration(hass, mock_config_entry)
-
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
-
-
 async def test_setup_configuration_error_closes_connection(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -458,16 +440,19 @@ async def test_stale_component_devices_are_removed(
     )
 
 
-@pytest.mark.usefixtures("init_integration")
-async def test_rejected_reconnect_login_starts_reauth(
-    hass: HomeAssistant, mock_openems_client: MagicMock
+async def test_rejected_reconnect_login_fails_setup(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_openems_client: MagicMock,
 ) -> None:
-    """A login rejected during a reconnect starts the reauthentication."""
+    """A login rejected during a reconnect reloads the entry, the setup fails."""
+    mock_openems_client.connect.side_effect = OpenEMSAuthError("rejected")
+
     fake_connection(mock_openems_client).reject_login()
     await hass.async_block_till_done()
 
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+    assert init_integration.state is ConfigEntryState.SETUP_ERROR
+    assert init_integration.error_reason_translation_key == "invalid_auth"
 
 
 async def _remove_device(

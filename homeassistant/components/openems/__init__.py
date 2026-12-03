@@ -15,11 +15,7 @@ from openems_client.openems import OpenEMSBackend, OpenEMSComponent
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import (
-    ConfigEntryAuthFailed,
-    ConfigEntryError,
-    ConfigEntryNotReady,
-)
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -59,7 +55,7 @@ async def async_setup_entry(
     try:
         await client.connect()
     except OpenEMSAuthError as ex:
-        raise ConfigEntryAuthFailed(
+        raise ConfigEntryError(
             translation_domain=c.DOMAIN,
             translation_key="invalid_auth",
             translation_placeholders=placeholders,
@@ -200,8 +196,13 @@ async def async_setup_entry(
         )
     )
 
-    # the library stops reconnecting when the login is rejected, e.g. after a password change
-    backend.start(auth_failed_callback=partial(config_entry.async_start_reauth, hass))
+    # the library stops reconnecting when the login is rejected, e.g. after a password
+    # change; the reload then fails the setup with the rejected login
+    backend.start(
+        auth_failed_callback=partial(
+            hass.config_entries.async_schedule_reload, config_entry.entry_id
+        )
+    )
 
     if cached:
         config_entry.async_create_background_task(

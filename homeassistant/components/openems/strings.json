@@ -2,8 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "hostname_in_use": "A system with the hostname {hostname} is already configured ({title}). If it is the same system at a new address, remove that entry and add the system again. If it is another OpenEMS edge, give each edge its own hostname.",
-      "unique_id_mismatch": "The connection leads to a different system than the one of this entry."
+      "hostname_in_use": "A system with the hostname {hostname} is already configured ({title}). If it is the same system at a new address, remove that entry and add the system again. If it is another OpenEMS edge, give each edge its own hostname."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -26,18 +25,6 @@
         "data_description": {
           "edges": "The edge of the account to set up. Only edges which are online are offered."
         }
-      },
-      "reauth_confirm": {
-        "data": {
-          "password": "[%key:common::config_flow::data::password%]",
-          "username": "[%key:common::config_flow::data::username%]"
-        },
-        "data_description": {
-          "password": "[%key:component::openems::config::step::user::data_description::password%]",
-          "username": "[%key:component::openems::config::step::user::data_description::username%]"
-        },
-        "description": "The login to {name} was rejected. Enter the current username and password.",
-        "title": "[%key:common::config_flow::title::reauth%]"
       },
       "user": {
         "data": {
