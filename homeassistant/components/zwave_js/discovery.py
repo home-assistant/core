@@ -19,10 +19,6 @@ from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPE
 from zwave_js_server.const.command_class.humidity_control import (
     HUMIDITY_CONTROL_MODE_PROPERTY,
 )
-from zwave_js_server.const.command_class.lock import (
-    CURRENT_MODE_PROPERTY,
-    LOCKED_PROPERTY,
-)
 from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
 )
@@ -51,7 +47,12 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
-from .const import COVER_POSITION_PROPERTY_KEYS, COVER_TILT_PROPERTY_KEYS, LOGGER
+from .const import (
+    COVER_POSITION_PROPERTY_KEYS,
+    COVER_TILT_PROPERTY_KEYS,
+    DOOR_LOCK_CURRENT_MODE_SCHEMA,
+    LOGGER,
+)
 from .discovery_data_template import (
     ConfigurableFanValueMappingDataTemplate,
     CoverTiltDataTemplate,
@@ -62,6 +63,7 @@ from .discovery_data_template import (
 )
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
+from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import (
     BaseDiscoverySchemaDataTemplate,
     FirmwareVersionRange,
@@ -76,6 +78,7 @@ from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
+    Platform.LOCK: LOCK_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
 }
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
@@ -132,12 +135,6 @@ class ZWaveDiscoverySchema:
     # entity (used to suppress redundant endpoint values while blocking fallthrough)
     discovery_suppressed: bool = False
 
-
-DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.DOOR_LOCK},
-    property={CURRENT_MODE_PROPERTY},
-    type={ValueType.NUMBER},
-)
 
 SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_MULTILEVEL},
@@ -864,27 +861,11 @@ DISCOVERY_SCHEMAS = [
         entity_category=EntityCategory.CONFIG,
     ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # locks
-    # Door Lock CC
-    ZWaveDiscoverySchema(
-        platform=Platform.LOCK,
-        primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
-        allow_multi=True,
-    ),
+    # Door Lock CC current lock mode select
     ZWaveDiscoverySchema(
         platform=Platform.SELECT,
         primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
         hint="door_lock",
-    ),
-    # Only discover the Lock CC if the Door Lock CC isn't also present on the node
-    ZWaveDiscoverySchema(
-        platform=Platform.LOCK,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.LOCK},
-            property={LOCKED_PROPERTY},
-            type={ValueType.BOOLEAN},
-        ),
-        absent_values=[DOOR_LOCK_CURRENT_MODE_SCHEMA],
     ),
     # thermostat fan
     ZWaveDiscoverySchema(
