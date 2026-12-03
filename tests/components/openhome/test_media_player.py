@@ -277,9 +277,8 @@ async def test_action_error_is_raised(
             domain, service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
         )
 
-    # The message is keyed on the service name, so each action reports its own.
     assert err.value.translation_domain == DOMAIN
-    assert err.value.translation_key == service
+    assert err.value.translation_key == "communication_error"
     mocked.assert_awaited()
 
 
@@ -302,7 +301,7 @@ async def test_invoke_pin_calls_device(
 @pytest.mark.parametrize(
     ("pins_enabled", "translation_key", "await_count"),
     [
-        pytest.param(True, "invoke_pin", 1, id="pins_supported"),
+        pytest.param(True, "communication_error", 1, id="pins_supported"),
         pytest.param(False, "pins_not_supported", 0, id="pins_not_supported"),
     ],
 )

@@ -74,6 +74,7 @@ from .const import (
     MqttService,
     MqttServiceArgument,
 )
+from .explorer import websocket_explorer_details, websocket_explorer_structure
 from .models import (
     DATA_MQTT,
     DATA_MQTT_AVAILABLE,
@@ -265,6 +266,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_mqtt_info)
+    websocket_api.async_register_command(hass, websocket_explorer_details)
+    websocket_api.async_register_command(hass, websocket_explorer_structure)
 
     async_setup_services(hass)
 
