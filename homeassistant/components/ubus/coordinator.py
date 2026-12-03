@@ -765,6 +765,9 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         slowest wave, and once more, reconciled and pruned, when every
         poll has come back, as a subentry added, removed or rehosted
         mid-tick must not leave a stale or orphaned outcome behind.
+        The settle of a subentry which outlived its change is
+        discarded, as its late result would feed a repair or a
+        publication for a host the subentry no longer polls.
         """
         # Two seconds short of the interval, so the drain's overrun
         # margin ends the round before the next tick's nominal start.
@@ -788,6 +791,16 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         queue = _PollQueue(self.hass, poll_order, MAX_CONCURRENT_POLLS, deadline)
 
         async for outcome in queue:
+            # A subentry may have been removed or rehosted while the
+            # tick polled; skip the settle of a subentry which is gone
+            # or no longer polls the host it did, so no gone or
+            # reconfigured host feeds a repair or a publication.
+            subentry = self.config_entry.subentries.get(outcome.host.subentry_id)
+            if (
+                subentry is None
+                or subentry_signature(subentry) != outcome.host.signature
+            ):
+                continue
             old_outcome = self._outcome_by_subentry.get(outcome.host.subentry_id)
             if isinstance(outcome, _UbusHostFailed):
                 if (
