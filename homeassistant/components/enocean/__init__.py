@@ -19,6 +19,7 @@ from .const import (
     DOMAIN,
     PLATFORMS,
     SIGNAL_DEVICE_ADDED,
+    SIGNAL_DEVICE_UPDATED,
     SIGNAL_RECEIVE_MESSAGE,
     SIGNAL_SEND_MESSAGE,
     SUBENTRY_TYPE_DEVICE,
@@ -99,6 +100,9 @@ async def _async_update_listener(
     """
     for subentry in config_entry.get_subentries_of_type(SUBENTRY_TYPE_DEVICE):
         async_dispatcher_send(hass, SIGNAL_DEVICE_ADDED, subentry)
+        async_dispatcher_send(
+            hass, SIGNAL_DEVICE_UPDATED.format(subentry.subentry_id), subentry
+        )
 
 
 async def async_unload_entry(

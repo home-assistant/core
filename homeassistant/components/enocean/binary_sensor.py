@@ -28,6 +28,7 @@ from .const import (
     CONF_DEVICE_TYPE_ID,
     DEVICE_TYPE_ROCKER_SWITCH,
     SIGNAL_DEVICE_ADDED,
+    SIGNAL_DEVICE_UPDATED,
     SUBENTRY_TYPE_DEVICE,
 )
 from .entity import EnOceanEntity, combine_hex
@@ -134,17 +135,16 @@ class EnOceanBinarySensor(EnOceanEntity, BinarySensorEntity):
         await super().async_added_to_hass()
         self.async_on_remove(
             async_dispatcher_connect(
-                self.hass, SIGNAL_DEVICE_ADDED, self._async_device_updated
+                self.hass,
+                SIGNAL_DEVICE_UPDATED.format(self._subentry_id),
+                self._async_device_updated,
             )
         )
 
     @callback
     def _async_device_updated(self, subentry: ConfigSubentry) -> None:
         """Take the new title of the device, after it was renamed."""
-        if (
-            subentry.subentry_id == self._subentry_id
-            and subentry.title != self._attr_name
-        ):
+        if subentry.title != self._attr_name:
             self._attr_name = subentry.title
             self.async_write_ha_state()
 

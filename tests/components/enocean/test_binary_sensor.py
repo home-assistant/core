@@ -350,6 +350,41 @@ async def test_renaming_a_device_renames_its_binary_sensor(
 
 
 @pytest.mark.usefixtures("mock_gateway")
+async def test_renaming_a_device_leaves_the_other_devices(hass: HomeAssistant) -> None:
+    """Test that a rename reaches only the binary sensor of the renamed device."""
+    config_entry = _config_entry(
+        _stored_device(DEVICE_TYPE_ROCKER_SWITCH),
+        ConfigSubentryData(
+            data={
+                CONF_ID: "DE:AD:BE:00",
+                CONF_DEVICE_TYPE_ID: DEVICE_TYPE_ROCKER_SWITCH,
+            },
+            subentry_type=SUBENTRY_TYPE_DEVICE,
+            title="other button",
+            unique_id="DE:AD:BE:00",
+        ),
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    subentry = next(
+        subentry
+        for subentry in config_entry.subentries.values()
+        if subentry.unique_id == DEVICE_ADDRESS
+    )
+    hass.config_entries.async_update_subentry(
+        config_entry, subentry, title="hall button"
+    )
+    await hass.async_block_till_done()
+
+    assert sorted(
+        state.attributes[ATTR_FRIENDLY_NAME]
+        for state in hass.states.async_all(BINARY_SENSOR_DOMAIN)
+    ) == ["hall button", "other button"]
+
+
+@pytest.mark.usefixtures("mock_gateway")
 async def test_renaming_a_device_with_a_disabled_binary_sensor(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
