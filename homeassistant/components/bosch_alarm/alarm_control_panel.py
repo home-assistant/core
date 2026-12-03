@@ -60,7 +60,13 @@ class AreaAlarmControlPanel(BoschAlarmAreaEntity, AlarmControlPanelEntity):
     ) -> None:
         """Initialise a Bosch Alarm control panel entity."""
         super().__init__(
-            hass, panel, area_id, unique_id, config_entry_id, True, False, True
+            hass,
+            panel,
+            area_id,
+            unique_id,
+            config_entry_id,
+            observe_alarms=True,
+            observe_status=True,
         )
         self._attr_unique_id = self._area_unique_id
 

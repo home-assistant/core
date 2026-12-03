@@ -44,20 +44,23 @@ from .conftest import KNXTestKit
 _BUS_TOOLS = {"read_group_value", "send_group_value_read", "send_group_value_write"}
 # The complete set, asserted exactly: a subset check cannot notice a tool that
 # silently stops being registered. `list_locations` is deliberately absent - it
-# is the one library tool with no adapter-side bound, because nesting depth
-# drives its size, and it needs depth/space_id in xknxproject first.
+# returns the whole nested tree at once; `list_spaces` is its paginated form.
 _EXPECTED_TOOLS = {
     "count_telegrams",
     "create_device",
     "create_entity",
     "decode_payload",
+    "delete_device",
+    "delete_entity",
     "describe_dpt",
     "describe_channel",
     "describe_function",
     "describe_group_address",
+    "describe_space",
     "encode_value",
     "find_similar_channels",
     "get_connection_status",
+    "get_entity_config",
     "get_entity_schema",
     "get_last_values",
     "get_project_info",
@@ -68,10 +71,13 @@ _EXPECTED_TOOLS = {
     "list_communication_objects",
     "list_devices",
     "list_dpts",
+    "list_entities",
     "list_entity_suggestions",
     "list_functions",
+    "list_spaces",
     "list_group_addresses",
     "query_telegrams",
+    "update_entity",
     "validate_entity",
     *_BUS_TOOLS,
 }
@@ -164,6 +170,8 @@ async def test_llm_api_requires_admin(
         pytest.param("query_telegrams", True, False, True, False, id="store_read"),
         pytest.param("list_dpts", True, False, True, False, id="dpt_lookup"),
         pytest.param("get_topology", True, False, True, False, id="project_read"),
+        pytest.param("list_spaces", True, False, True, False, id="spaces_read"),
+        pytest.param("describe_space", True, False, True, False, id="space_read"),
         pytest.param(
             "find_similar_channels", True, False, True, False, id="channel_read"
         ),
@@ -180,6 +188,10 @@ async def test_llm_api_requires_admin(
         pytest.param("validate_entity", True, False, True, False, id="validate"),
         pytest.param("create_entity", False, False, False, False, id="create_entity"),
         pytest.param("create_device", False, False, False, False, id="create_device"),
+        pytest.param("list_entities", True, False, True, False, id="list_entities"),
+        pytest.param("update_entity", False, True, True, False, id="update_entity"),
+        pytest.param("delete_entity", False, True, False, False, id="delete_entity"),
+        pytest.param("delete_device", False, True, False, False, id="delete_device"),
     ],
 )
 async def test_tools_declare_their_safety_hints(
@@ -399,6 +411,8 @@ def test_serialize_normalizes_nested_containers(
         pytest.param(
             "list_channels", {"limit": 1001}, id="channels_limit_above_maximum"
         ),
+        pytest.param("list_spaces", {"limit": 1001}, id="spaces_limit_above_maximum"),
+        pytest.param("list_spaces", {"offset": -1}, id="spaces_negative_offset"),
         pytest.param(
             "find_similar_channels",
             {"device_address": "1.1.1", "channel_identifier": "CH-1", "limit": 1001},
@@ -781,6 +795,210 @@ async def test_describe_channel_unknown_channel(hass: HomeAssistant) -> None:
     assert result["communication_objects"] == []
 
 
+def _space(
+    identifier: str,
+    space_type: str,
+    name: str,
+    *,
+    devices: list[str] | None = None,
+    functions: list[str] | None = None,
+    spaces: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "type": space_type,
+        "identifier": identifier,
+        "name": name,
+        "usage_id": None,
+        "usage_text": "",
+        "number": "",
+        "description": "",
+        "project_uid": None,
+        "devices": devices or [],
+        "functions": functions or [],
+        "spaces": {space["name"]: space for space in spaces or []},
+    }
+
+
+def _space_project() -> dict[str, Any]:
+    """A building with one floor of two rooms, each with a device and a function."""
+    rooms = [
+        _space("BP-3", "Room", "Kitchen", devices=["1.1.1"], functions=["F-1"]),
+        _space("BP-4", "Room", "Office", devices=["1.1.2"], functions=["F-2"]),
+    ]
+    floor = _space("BP-2", "Floor", "Ground floor", spaces=rooms)
+    building = _space("BP-1", "Building", "House", devices=["1.1.0"], spaces=[floor])
+    return {
+        "locations": {"House": building},
+        "devices": {
+            address: {
+                "individual_address": address,
+                "name": f"Device {address}",
+                "hardware_name": "",
+                "manufacturer_name": "",
+                "order_number": "",
+                "description": "",
+                "communication_object_ids": [],
+                "application": None,
+                "channels": {},
+                "space_id": space_id,
+            }
+            for address, space_id in (
+                ("1.1.0", "BP-1"),
+                ("1.1.1", "BP-3"),
+                ("1.1.2", "BP-4"),
+            )
+        },
+        "functions": {
+            identifier: {
+                "identifier": identifier,
+                "name": f"Light {identifier}",
+                "function_type": "FT-1",
+                "space_id": space_id,
+                "usage_text": "",
+                "group_addresses": {},
+            }
+            for identifier, space_id in (("F-1", "BP-3"), ("F-2", "BP-4"))
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("tool_args", "expected", "expected_total", "expected_next_offset"),
+    [
+        pytest.param({}, ["BP-1", "BP-2", "BP-3", "BP-4"], 4, None, id="all"),
+        pytest.param({"limit": 3}, ["BP-1", "BP-2", "BP-3"], 4, 3, id="first_page"),
+        pytest.param({"limit": 3, "offset": 3}, ["BP-4"], 4, None, id="last_page"),
+        pytest.param({"type": "Room"}, ["BP-3", "BP-4"], 2, None, id="type"),
+        pytest.param({"text": "office"}, ["BP-4"], 1, None, id="text"),
+        pytest.param({"recursive": False}, ["BP-1"], 1, None, id="top_level"),
+        pytest.param(
+            {"parent_id": "BP-1", "recursive": False}, ["BP-2"], 1, None, id="children"
+        ),
+        pytest.param(
+            {"parent_id": "BP-1"}, ["BP-2", "BP-3", "BP-4"], 3, None, id="subtree"
+        ),
+        pytest.param({"parent_id": "BP-9"}, [], 0, None, id="unknown_parent"),
+    ],
+)
+async def test_list_spaces_tool_call(
+    hass: HomeAssistant,
+    tool_args: dict[str, Any],
+    expected: list[str],
+    expected_total: int,
+    expected_next_offset: int | None,
+) -> None:
+    """Spaces are listed flat and paginated by the library."""
+    result = await _call(hass, _space_project(), "list_spaces", tool_args)
+
+    assert [space["identifier"] for space in result["spaces"]] == expected
+    assert result["total_count"] == expected_total
+    assert result["next_offset"] == expected_next_offset
+
+
+async def test_list_spaces_entry(hass: HomeAssistant) -> None:
+    """A space names where it is and what is placed in it."""
+    result = await _call(hass, _space_project(), "list_spaces", {"text": "kitchen"})
+
+    assert result["spaces"] == [
+        {
+            "identifier": "BP-3",
+            "type": "Room",
+            "name": "Kitchen",
+            "number": "",
+            "description": "",
+            "usage_text": "",
+            "parent_id": "BP-2",
+            "path": ["House", "Ground floor"],
+            "devices": ["1.1.1"],
+            "functions": ["F-1"],
+            "child_count": 0,
+        }
+    ]
+
+
+async def test_describe_space_tool_call(hass: HomeAssistant) -> None:
+    """A space identifier resolves to its place in the building structure."""
+    result = await _call(
+        hass, _space_project(), "describe_space", {"identifier": "BP-2"}
+    )
+
+    assert result["found"] is True
+    assert result["space"]["name"] == "Ground floor"
+    assert result["ancestors"] == [
+        {"identifier": "BP-1", "type": "Building", "name": "House"}
+    ]
+    assert [child["name"] for child in result["children"]] == ["Kitchen", "Office"]
+
+
+async def test_describe_space_unknown_space(hass: HomeAssistant) -> None:
+    """An unknown space is reported as not found rather than raised."""
+    result = await _call(
+        hass, _space_project(), "describe_space", {"identifier": "BP-9"}
+    )
+
+    assert result == {"found": False, "space": None, "ancestors": [], "children": []}
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "key", "id_key", "tool_args", "expected"),
+    [
+        pytest.param(
+            "list_devices",
+            "devices",
+            "individual_address",
+            {"space_id": "BP-3"},
+            ["1.1.1"],
+            id="devices_of_space",
+        ),
+        pytest.param(
+            "list_devices",
+            "devices",
+            "individual_address",
+            {"space_id": "BP-2"},
+            [],
+            id="devices_of_floor_itself",
+        ),
+        pytest.param(
+            "list_devices",
+            "devices",
+            "individual_address",
+            {"space_id": "BP-2", "include_subspaces": True},
+            ["1.1.1", "1.1.2"],
+            id="devices_below_floor",
+        ),
+        pytest.param(
+            "list_functions",
+            "functions",
+            "identifier",
+            {"space_id": "BP-4"},
+            ["F-2"],
+            id="functions_of_space",
+        ),
+        pytest.param(
+            "list_functions",
+            "functions",
+            "identifier",
+            {"space_id": "BP-1", "include_subspaces": True},
+            ["F-1", "F-2"],
+            id="functions_below_building",
+        ),
+    ],
+)
+async def test_devices_and_functions_filter_by_space(
+    hass: HomeAssistant,
+    tool_name: str,
+    key: str,
+    id_key: str,
+    tool_args: dict[str, Any],
+    expected: list[str],
+) -> None:
+    """Devices and functions are found by the space they are placed in."""
+    result = await _call(hass, _space_project(), tool_name, tool_args)
+
+    assert [item[id_key] for item in result[key]] == expected
+    assert all(item["space_id"] is not None for item in result[key])
+
+
 def test_describe_channel_requires_both_arguments() -> None:
     """A channel identifier is only unique within its device."""
     tool = _tool(llm_api._build_tools(_mock_knx()), "describe_channel")
@@ -1138,3 +1356,212 @@ async def test_create_device(
             "create_device",
             {"name": "Other", "area_id": "garage"},
         )
+
+
+async def _create_switch(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    name: str,
+    write: str,
+    device_info: str | None = None,
+) -> str:
+    """Create a switch and return its entity id."""
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        "create_entity",
+        {
+            "platform": "switch",
+            "entity": {"name": name, "device_info": device_info},
+            "knx": {"ga_switch": {"write": write}},
+        },
+    )
+    assert result["success"] is True
+    return result["entity_id"]
+
+
+async def test_list_entities(
+    hass: HomeAssistant, knx: KNXTestKit, hass_admin_user: MockUser
+) -> None:
+    """Entities are listed with their group addresses, filtered and paginated."""
+    await knx.setup_integration()
+    device = await _call_api(
+        hass, hass_admin_user, "create_device", {"name": "Actuator"}
+    )
+    await _create_switch(hass, hass_admin_user, "B", "1/2/4", device["device_info"])
+    await _create_switch(hass, hass_admin_user, "A", "1/2/3")
+
+    result = await _call_api(hass, hass_admin_user, "list_entities", {})
+    assert result["total_count"] == 2
+    assert result["entities"] == [
+        {
+            "entity_id": "switch.a",
+            "platform": "switch",
+            "name": "A",
+            "device_id": None,
+            "disabled": False,
+            "group_addresses": ["1/2/3"],
+        },
+        {
+            "entity_id": "switch.actuator_b",
+            "platform": "switch",
+            "name": "B",
+            "device_id": device["device_id"],
+            "disabled": False,
+            "group_addresses": ["1/2/4"],
+        },
+    ]
+
+    result = await _call_api(hass, hass_admin_user, "list_entities", {"limit": 1})
+    assert [entity["entity_id"] for entity in result["entities"]] == ["switch.a"]
+    assert result["next_offset"] == 1
+
+    result = await _call_api(
+        hass, hass_admin_user, "list_entities", {"platform": "light"}
+    )
+    assert result["entities"] == []
+
+
+async def test_update_entity(
+    hass: HomeAssistant, knx: KNXTestKit, hass_admin_user: MockUser
+) -> None:
+    """The configuration read back can be changed and written again."""
+    await knx.setup_integration()
+    entity_id = await _create_switch(hass, hass_admin_user, "Socket", "1/2/3")
+
+    config = await _call_api(
+        hass, hass_admin_user, "get_entity_config", {"entity_id": entity_id}
+    )
+    assert config["platform"] == "switch"
+    assert config["data"]["entity"]["name"] == "Socket"
+    assert config["data"]["knx"]["ga_switch"]["write"] == "1/2/3"
+
+    config["data"]["knx"]["ga_switch"]["write"] = "1/2/9"
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        "update_entity",
+        {"entity_id": entity_id, **config["data"]},
+    )
+    assert result == {"success": True, "entity_id": entity_id}
+
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+    )
+    await knx.assert_write("1/2/9", True)
+    config = await _call_api(
+        hass, hass_admin_user, "get_entity_config", {"entity_id": entity_id}
+    )
+    assert config["data"]["knx"]["ga_switch"]["write"] == "1/2/9"
+
+
+async def test_update_entity_invalid_configuration_is_a_result(
+    hass: HomeAssistant, knx: KNXTestKit, hass_admin_user: MockUser
+) -> None:
+    """An invalid configuration tells what to correct and changes nothing."""
+    await knx.setup_integration()
+    entity_id = await _create_switch(hass, hass_admin_user, "Socket", "1/2/3")
+
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        "update_entity",
+        {"entity_id": entity_id, "entity": {"name": "Socket"}, "knx": {}},
+    )
+
+    assert result["success"] is False
+    assert result["errors"][0]["path"][:3] == ["data", "knx", "ga_switch"]
+    config = await _call_api(
+        hass, hass_admin_user, "get_entity_config", {"entity_id": entity_id}
+    )
+    assert config["data"]["knx"]["ga_switch"]["write"] == "1/2/3"
+
+
+async def test_delete_entity(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    entity_registry: er.EntityRegistry,
+    hass_admin_user: MockUser,
+) -> None:
+    """An entity is removed with its configuration."""
+    await knx.setup_integration()
+    entity_id = await _create_switch(hass, hass_admin_user, "Socket", "1/2/3")
+
+    assert await _call_api(
+        hass, hass_admin_user, "delete_entity", {"entity_id": entity_id}
+    ) == {"success": True}
+
+    assert entity_registry.async_get(entity_id) is None
+    assert not hass.data[KNX_MODULE_KEY].config_store.get_entity_uids()
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args"),
+    [
+        pytest.param("get_entity_config", {}, id="get_entity_config"),
+        pytest.param("delete_entity", {}, id="delete_entity"),
+        pytest.param("update_entity", {"entity": {}, "knx": {}}, id="update_entity"),
+    ],
+)
+async def test_unknown_entity_is_a_tool_error(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    tool_name: str,
+    args: dict[str, Any],
+    hass_admin_user: MockUser,
+) -> None:
+    """An entity that is not a KNX UI entity is reported as a tool error."""
+    await knx.setup_integration()
+
+    with pytest.raises(HomeAssistantError, match="Entity not found") as err:
+        await _call_api(
+            hass, hass_admin_user, tool_name, {"entity_id": "switch.unknown", **args}
+        )
+    assert err.value.translation_key == "llm_tool_failed"
+
+
+async def test_delete_device(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_admin_user: MockUser,
+) -> None:
+    """A device is removed together with its entities; others stay."""
+    await knx.setup_integration()
+    device = await _call_api(
+        hass, hass_admin_user, "create_device", {"name": "Actuator"}
+    )
+    in_device = await _create_switch(
+        hass, hass_admin_user, "A", "1/2/3", device["device_info"]
+    )
+    standalone = await _create_switch(hass, hass_admin_user, "B", "1/2/4")
+
+    assert await _call_api(
+        hass, hass_admin_user, "delete_device", {"device_id": device["device_id"]}
+    ) == {"success": True}
+
+    assert device_registry.async_get(device["device_id"]) is None
+    assert entity_registry.async_get(in_device) is None
+    assert entity_registry.async_get(standalone) is not None
+
+
+async def test_delete_device_refuses_other_devices(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    device_registry: dr.DeviceRegistry,
+    hass_admin_user: MockUser,
+) -> None:
+    """The interface device and devices of other integrations are left alone."""
+    await knx.setup_integration()
+    interface = hass.data[KNX_MODULE_KEY].interface_device.device
+
+    with pytest.raises(HomeAssistantError, match="can not be removed"):
+        await _call_api(
+            hass, hass_admin_user, "delete_device", {"device_id": interface.id}
+        )
+    with pytest.raises(HomeAssistantError, match="KNX device not found"):
+        await _call_api(
+            hass, hass_admin_user, "delete_device", {"device_id": "unknown"}
+        )
+    assert device_registry.async_get(interface.id) is not None

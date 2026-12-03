@@ -1481,6 +1481,18 @@
       "config_flow": true,
       "iot_class": "local_push"
     },
+    "bambu_lab": {
+      "name": "Bambu Lab",
+      "integration_type": "device",
+      "categories": [
+        "computers_network.printers"
+      ],
+      "connectivity": [
+        "network"
+      ],
+      "config_flow": true,
+      "iot_class": "local_push"
+    },
     "bang_olufsen": {
       "name": "Bang & Olufsen",
       "integration_type": "device",
@@ -1644,7 +1656,7 @@
       "iot_class": "local_polling"
     },
     "blebox": {
-      "name": "BleBox devices",
+      "name": "BleBox",
       "integration_type": "device",
       "categories": [
         "plugs_switches",
@@ -2337,14 +2349,11 @@
         },
         "meraki": {
           "integration_type": "hub",
-          "config_flow": false,
+          "config_flow": true,
           "iot_class": "cloud_polling",
           "categories": [
             "presence_location.network_presence",
             "computers_network.routers_network"
-          ],
-          "connectivity": [
-            "cloud"
           ],
           "name": "Meraki"
         }
@@ -2480,15 +2489,6 @@
       ],
       "config_flow": true,
       "iot_class": "cloud_polling"
-    },
-    "collection_image": {
-      "integration_type": "service",
-      "categories": [
-        "helpers",
-        "productivity_information.documents_photos"
-      ],
-      "config_flow": true,
-      "iot_class": "calculated"
     },
     "colmo": {
       "name": "Colmo",
@@ -3023,7 +3023,7 @@
         "network"
       ],
       "config_flow": true,
-      "iot_class": "local_polling"
+      "iot_class": "local_push"
     },
     "device_sun_light_trigger": {
       "name": "Presence-based lights",
@@ -3408,6 +3408,15 @@
         "cloud"
       ],
       "supported_by": "opower"
+    },
+    "dvla": {
+      "name": "DVLA Vehicle Enquiry Service",
+      "integration_type": "service",
+      "categories": [
+        "vehicles_transport.cars_evs"
+      ],
+      "config_flow": true,
+      "iot_class": "cloud_polling"
     },
     "dwd_weather_warnings": {
       "name": "Deutscher Wetterdienst (DWD) Weather Warnings",
@@ -4792,7 +4801,7 @@
       "iot_class": "cloud_polling"
     },
     "foreca": {
-      "name": "Foreca",
+      "name": "Foreca Weather",
       "integration_type": "service",
       "categories": [
         "weather_alerts.forecasts"
@@ -5081,6 +5090,9 @@
           "iot_class": "assumed_state",
           "categories": [
             "climate.heat_pumps_air_conditioning"
+          ],
+          "connectivity": [
+            "infrared"
           ],
           "name": "Fujitsu Infrared"
         }
@@ -9965,6 +9977,9 @@
           "categories": [
             "media_entertainment.speakers_audio"
           ],
+          "connectivity": [
+            "infrared"
+          ],
           "name": "NAD Infrared"
         }
       }
@@ -10753,6 +10768,9 @@
           "supported_by": "fujitsu_infrared",
           "categories": [
             "climate.heat_pumps_air_conditioning"
+          ],
+          "connectivity": [
+            "infrared"
           ],
           "name": "O General Infrared"
         }
@@ -14496,6 +14514,18 @@
             "infrared"
           ],
           "name": "Sony Infrared"
+        },
+        "sony_tv_rs232": {
+          "integration_type": "device",
+          "config_flow": true,
+          "iot_class": "local_polling",
+          "categories": [
+            "media_entertainment.tv_streaming"
+          ],
+          "connectivity": [
+            "serial"
+          ],
+          "name": "Sony TV RS-232"
         }
       }
     },
@@ -15564,7 +15594,7 @@
         "cloud"
       ],
       "config_flow": true,
-      "iot_class": "cloud_push"
+      "iot_class": "cloud_polling"
     },
     "tibber": {
       "name": "Tibber",
@@ -17825,6 +17855,15 @@
     }
   },
   "helper": {
+    "collection_image": {
+      "integration_type": "helper",
+      "categories": [
+        "helpers",
+        "productivity_information.documents_photos"
+      ],
+      "config_flow": true,
+      "iot_class": "calculated"
+    },
     "compensation": {
       "name": "Compensation",
       "integration_type": "helper",

@@ -20,7 +20,10 @@ from aioshelly.rpc_device.models import ShellyLedStripEffect
 from aioshelly.rpc_device.utils import bluetooth_mac_from_primary_mac
 from propcache.api import cached_property
 
-from homeassistant.components.bluetooth import async_remove_scanner
+from homeassistant.components.bluetooth import (
+    async_remote_scanner_enabled,
+    async_remove_scanner,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_ID,
@@ -74,6 +77,7 @@ from .const import (
 )
 from .repairs import async_create_issue_unsupported_firmware
 from .utils import (
+    async_get_stale_rpc_ircode_entries,
     async_manage_coiot_issues_task,
     get_block_device_sleep_period,
     get_device_entry_gen,
@@ -123,6 +127,7 @@ RPC_CONFIG_STATE_KEYS: dict[str, frozenset[str] | None] = {
     "ui": None,
     "switch": frozenset({"in_locked"}),
     "cover": frozenset({"in_locked"}),
+    "thermostat": frozenset({"enable", "target_C"}),
 }
 
 
@@ -841,11 +846,20 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             self.connected = True
             try:
                 await self._async_run_connected_events()
-            except DeviceConnectionError as err:
+            except (DeviceConnectionError, RpcCallError) as err:
                 LOGGER.error(
                     "Error running connected events for device %s: %s", self.name, err
                 )
                 self.last_update_success = False
+        if (
+            not self.sleep_period
+            and self.device.firmware_supported
+            and self.config_entry.state is ConfigEntryState.LOADED
+            and async_get_stale_rpc_ircode_entries(
+                self.hass, self.config_entry.entry_id, self.mac, self.device.status
+            )
+        ):
+            self._async_schedule_reload()
 
     async def _async_run_connected_events(self) -> None:
         """Run connected events.
@@ -881,6 +895,10 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             if ble_scanner_mode == BLEScannerMode.DISABLED and self.connected:
                 await async_stop_scanner(self.device)
                 async_remove_scanner(self.hass, self.bluetooth_source)
+                return
+            if not async_remote_scanner_enabled(
+                self.hass, self.bluetooth_source, self.config_entry.entry_id
+            ):
                 return
             if await async_ensure_ble_enabled(self.device):
                 # BLE enable required a reboot, don't bother connecting
@@ -970,7 +988,15 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
                 if not self.sleep_period and is_rpc_ble_scanner_supported(
                     self.config_entry
                 ):
-                    await async_stop_scanner(self.device)
+                    try:
+                        await async_stop_scanner(self.device)
+                    except RpcCallError as err:
+                        # The device rejects calls while it is rebooting
+                        LOGGER.debug(
+                            "Error stopping BLE scanner for device %s: %s",
+                            self.name,
+                            err,
+                        )
                 await super().shutdown()
             except InvalidAuthError:
                 self.config_entry.async_start_reauth(self.hass)

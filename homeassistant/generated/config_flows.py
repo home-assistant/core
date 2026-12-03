@@ -5,6 +5,7 @@ To update, run python3 -m script.hassfest
 
 FLOWS = {
     "helper": [
+        "collection_image",
         "compensation",
         "derivative",
         "filter",
@@ -105,6 +106,7 @@ FLOWS = {
         "backblaze_b2",
         "baf",
         "balboa",
+        "bambu_lab",
         "bang_olufsen",
         "bayesian",
         "benq_projector_infrared",
@@ -150,7 +152,6 @@ FLOWS = {
         "cloudflare_r2",
         "co2signal",
         "coinbase",
-        "collection_image",
         "color_extractor",
         "comelit",
         "compit",
@@ -196,6 +197,7 @@ FLOWS = {
         "duco",
         "dunehd",
         "duotecno",
+        "dvla",
         "dwd_weather_warnings",
         "dynalite",
         "dyson_infrared",
@@ -514,6 +516,7 @@ FLOWS = {
         "melcloud",
         "melcloud_home",
         "melnor",
+        "meraki",
         "met",
         "met_eireann",
         "meteo_france",
@@ -806,6 +809,7 @@ FLOWS = {
         "songpal",
         "sonos",
         "sony_infrared",
+        "sony_tv_rs232",
         "soundtouch",
         "specialized_turbo",
         "speedtestdotnet",

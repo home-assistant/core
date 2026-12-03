@@ -1,6 +1,6 @@
 """Button for Shelly."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, override
 
@@ -39,6 +39,7 @@ from .entity import (
     rpc_call,
 )
 from .utils import (
+    async_get_stale_rpc_ircode_entries,
     async_remove_orphaned_entities,
     async_remove_shelly_entity,
     format_ble_addr,
@@ -59,8 +60,7 @@ class ShellyButtonDescription[
 ](ButtonEntityDescription):
     """Class to describe a Button entity."""
 
-    press_action: str
-    params: dict[str, Any] | None = None
+    press_action: Callable[[_ShellyCoordinatorT], Awaitable[None]]
 
     supported: Callable[[_ShellyCoordinatorT], bool] = lambda _: True
 
@@ -75,35 +75,38 @@ BUTTONS: Final[list[ShellyButtonDescription[Any]]] = [
         key="reboot",
         device_class=ButtonDeviceClass.RESTART,
         entity_category=EntityCategory.CONFIG,
-        press_action="trigger_reboot",
+        press_action=lambda coordinator: coordinator.device.trigger_reboot(),
         supported=lambda coordinator: coordinator.sleep_period == 0,
     ),
     ShellyButtonDescription[ShellyBlockCoordinator](
         key="self_test",
         translation_key="self_test",
         entity_category=EntityCategory.DIAGNOSTIC,
-        press_action="trigger_shelly_gas_self_test",
+        press_action=lambda coordinator: (
+            coordinator.device.trigger_shelly_gas_self_test()
+        ),
         supported=lambda coordinator: coordinator.model in SHELLY_GAS_MODELS,
     ),
     ShellyButtonDescription[ShellyBlockCoordinator](
         key="mute",
         translation_key="mute_alarm",
         entity_category=EntityCategory.CONFIG,
-        press_action="trigger_shelly_gas_mute",
+        press_action=lambda coordinator: coordinator.device.trigger_shelly_gas_mute(),
         supported=lambda coordinator: coordinator.model in SHELLY_GAS_MODELS,
     ),
     ShellyButtonDescription[ShellyBlockCoordinator](
         key="unmute",
         translation_key="unmute_alarm",
         entity_category=EntityCategory.CONFIG,
-        press_action="trigger_shelly_gas_unmute",
+        press_action=lambda coordinator: coordinator.device.trigger_shelly_gas_unmute(),
         supported=lambda coordinator: coordinator.model in SHELLY_GAS_MODELS,
     ),
     ShellyButtonDescription[ShellyRpcCoordinator](
         key="turn_on_screen",
         translation_key="turn_on_the_screen",
-        press_action="wall_display_set_screen",
-        params={"value": True},
+        press_action=lambda coordinator: coordinator.device.wall_display_set_screen(
+            value=True
+        ),
         supported=lambda coordinator: coordinator.model.startswith(
             SHELLY_WALL_DISPLAY_MODEL_PREFIX
         ),
@@ -111,8 +114,9 @@ BUTTONS: Final[list[ShellyButtonDescription[Any]]] = [
     ShellyButtonDescription[ShellyRpcCoordinator](
         key="turn_off_screen",
         translation_key="turn_off_the_screen",
-        press_action="wall_display_set_screen",
-        params={"value": False},
+        press_action=lambda coordinator: coordinator.device.wall_display_set_screen(
+            value=False
+        ),
         supported=lambda coordinator: coordinator.model.startswith(
             SHELLY_WALL_DISPLAY_MODEL_PREFIX
         ),
@@ -166,6 +170,14 @@ async def async_setup_entry(
             RpcSleepingSmokeMuteButton,
         )
     else:
+        # A deleted IR code's id can be given to a new code. If that happens
+        # while Home Assistant is not connected, there is no reload to remove
+        # the old entity, so remove entities whose uid is no longer on the device.
+        for entry in async_get_stale_rpc_ircode_entries(
+            hass, config_entry.entry_id, coordinator.mac, coordinator.device.status
+        ):
+            async_remove_shelly_entity(hass, BUTTON_DOMAIN, entry.unique_id)
+
         async_setup_entry_rpc(
             hass, config_entry, async_add_entities, RPC_BUTTONS, RpcVirtualButton
         )
@@ -263,12 +275,7 @@ class ShellyButton(ShellyBaseButton):
     @override
     async def _press_method(self) -> None:
         """Press method."""
-        method = getattr(self.coordinator.device, self.entity_description.press_action)
-
-        if TYPE_CHECKING:
-            assert method is not None
-
-        await method(**(self.entity_description.params or {}))
+        await self.entity_description.press_action(self.coordinator)
 
 
 class ShellyBluTrvButton(ShellyRpcAttributeEntity, ButtonEntity):
@@ -330,6 +337,11 @@ class RpcIrCodeButton(ShellyRpcAttributeEntity, ButtonEntity):
         """Initialize IRCode button."""
         super().__init__(coordinator, key, attribute, description)
 
+        # uid is null for IR codes stored by firmware older than 2.2.2
+        self._uid: str | None = self.status["uid"]
+        if self._uid is not None:
+            self._attr_unique_id = f"{super().unique_id}-{self._uid}"
+
         if (custom_name := get_rpc_custom_name(coordinator.device, key)) is not None:
             self._attr_name = custom_name
         else:
@@ -342,6 +354,13 @@ class RpcIrCodeButton(ShellyRpcAttributeEntity, ButtonEntity):
             coordinator.mac,
             key,
         )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return False while the device holds a different code under this id."""
+        status = self.coordinator.device.status.get(self.key)
+        return super().available and (status is None or status["uid"] == self._uid)
 
     @rpc_call
     @override
