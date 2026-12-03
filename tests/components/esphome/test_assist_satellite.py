@@ -437,13 +437,13 @@ async def test_pipeline_api_audio(
 
 
 @pytest.mark.usefixtures("socket_enabled")
-@pytest.mark.parametrize("abort_reply", [False, True])
+@pytest.mark.parametrize("abort_reply", [None, "current", "replacement"])
 async def test_pipeline_udp_audio(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
     mock_wav: bytes,
-    abort_reply: bool,
+    abort_reply: str | None,
 ) -> None:
     """Test a complete pipeline run with legacy UDP audio.
 
@@ -620,13 +620,25 @@ async def test_pipeline_udp_audio(
             await satellite.handle_pipeline_stop(abort=False)
             await run_ended.wait()
             try:
-                if abort_reply:
+                if abort_reply == "replacement":
+                    assert (previous := satellite._run_pipeline_task) is not None
+                    replacement = create_eager_task(
+                        satellite.handle_pipeline_start(
+                            "", 0, VoiceAssistantAudioSettings(), None
+                        )
+                    )
+                    await satellite.handle_pipeline_stop(abort=True)
+                    with pytest.raises(asyncio.CancelledError):
+                        await replacement
+                    await asyncio.wait((previous,))
+                elif abort_reply:
                     assert satellite.state == AssistSatelliteState.RESPONDING
                     await satellite.handle_pipeline_stop(abort=True)
                 else:
                     wav_ready.set()
                     await received.wait()
-                await pipeline_finished.wait()
+                if abort_reply != "replacement":
+                    await pipeline_finished.wait()
                 assert satellite.state == AssistSatelliteState.IDLE
                 assert tts_finished.is_set()
                 assert not satellite._entry_data.assist_pipeline_state
@@ -3009,6 +3021,9 @@ async def test_cancel_queued_pipeline(
         *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
     ) -> None:
         event_callback(PipelineEvent(PipelineEventType.STT_START, {}))
+        event_callback(
+            PipelineEvent(PipelineEventType.TTS_START, {"tts_input": "Hello"})
+        )
         try:
             await asyncio.Future[None]()
         finally:
@@ -3036,6 +3051,7 @@ async def test_cancel_queued_pipeline(
 
     replacement.assert_not_awaited()
     assert transport.is_closing()
+    assert satellite.state == AssistSatelliteState.IDLE
     assert not satellite._entry_data.assist_pipeline_state
 
 

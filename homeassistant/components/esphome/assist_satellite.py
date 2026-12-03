@@ -154,6 +154,7 @@ class EsphomeAssistSatellite(
 
         self._is_running: bool = True
         self._run_pipeline_task: asyncio.Task[None] | None = None
+        self._active_request_task: asyncio.Task[None] | None = None
         self._pipeline_lock = asyncio.Lock()
         self._forward_pipeline_events = True
         self._audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
@@ -398,9 +399,6 @@ class EsphomeAssistSatellite(
     @override
     def on_pipeline_event(self, event: PipelineEvent) -> None:
         """Handle pipeline events."""
-        if event.type is PipelineEventType.RUN_END and self._tts_streaming_task is None:
-            self._entry_data.async_set_assist_pipeline_state(False)
-
         # ESPHome applies events to the microphone stream it has open now.
         if not self._forward_pipeline_events:
             return
@@ -498,6 +496,9 @@ class EsphomeAssistSatellite(
                 path = tts_output["url"]
                 url = async_process_play_media_url(self.hass, path)
                 data_to_send = {"url": url}
+        elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
+            if self._tts_streaming_task is None:
+                self._entry_data.async_set_assist_pipeline_state(False)
 
         self.cli.send_voice_assistant_event(event_type, data_to_send)
 
@@ -688,8 +689,10 @@ class EsphomeAssistSatellite(
         )
 
         async def run_pipeline() -> None:
+            task = asyncio.current_task()
             try:
                 async with self._pipeline_lock:
+                    self._active_request_task = task
                     self._forward_pipeline_events = True
                     await self.async_accept_pipeline_from_satellite(
                         audio_stream=self._wrap_audio_stream(audio_queue),
@@ -710,6 +713,12 @@ class EsphomeAssistSatellite(
                     ):
                         await self._tts_streaming_task
             finally:
+                if self._active_request_task is task:
+                    self._active_request_task = None
+                    if audio_queue is not self._audio_queue:
+                        # Playback from the replaced run can no longer report completion.
+                        self.tts_response_finished()
+                        self._entry_data.async_set_assist_pipeline_state(False)
                 if audio_queue is self._audio_queue:
                     self.handle_pipeline_finished()
 
@@ -934,16 +943,15 @@ class EsphomeAssistSatellite(
         """Finish outstanding requests before starting a satellite action."""
         request = self._run_pipeline_task
         # Accepting a pipeline also calls this hook from inside the request task.
-        if request is None or request is asyncio.current_task():
+        if request is None or self._active_request_task is asyncio.current_task():
             await super()._cancel_running_pipeline()
             return
 
         self._cancel_pipeline_request()
-        # A queued request and the pipeline still delivering its final events
-        # can belong to different runs. Wait only for those two tasks.
+        # A queued request can finish before the active request releases its playback state.
         pending = [
             task
-            for task in (request, self._pipeline_task)
+            for task in (request, self._active_request_task)
             if task is not None and not task.done()
         ]
         if pending:
