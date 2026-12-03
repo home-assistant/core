@@ -36,6 +36,12 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util.dt import utcnow
 from homeassistant.util.json import JsonValueType
+from homeassistant.util.unit_conversion import (
+    DistanceConverter,
+    PressureConverter,
+    SpeedConverter,
+    TemperatureConverter,
+)
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .const import (
@@ -57,14 +63,8 @@ from .const import (
     ATTR_FORECAST_TEMP_LOW,
     ATTR_FORECAST_WIND_GUST_SPEED,
     ATTR_FORECAST_WIND_SPEED,
-    ATTR_WEATHER_PRECIPITATION_UNIT,
-    ATTR_WEATHER_PRESSURE_UNIT,
-    ATTR_WEATHER_TEMPERATURE_UNIT,
-    ATTR_WEATHER_VISIBILITY_UNIT,
-    ATTR_WEATHER_WIND_SPEED_UNIT,
     DOMAIN,
     ROUNDING_PRECISION,
-    UNIT_CONVERSIONS,
     VALID_UNITS,
     WeatherEntityCapabilityAttribute,
     WeatherEntityStateAttribute,
@@ -499,7 +499,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             to_unit = self._temperature_unit
             try:
                 temperature_f = float(temperature)
-                value_temp = UNIT_CONVERSIONS[ATTR_WEATHER_TEMPERATURE_UNIT](
+                value_temp = TemperatureConverter.convert(
                     temperature_f, from_unit, to_unit
                 )
                 data[WeatherEntityStateAttribute.TEMPERATURE] = round_temperature(
@@ -513,7 +513,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             to_unit = self._temperature_unit
             try:
                 apparent_temperature_f = float(apparent_temperature)
-                value_apparent_temp = UNIT_CONVERSIONS[ATTR_WEATHER_TEMPERATURE_UNIT](
+                value_apparent_temp = TemperatureConverter.convert(
                     apparent_temperature_f, from_unit, to_unit
                 )
                 data[WeatherEntityStateAttribute.APPARENT_TEMPERATURE] = (
@@ -529,7 +529,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             to_unit = self._temperature_unit
             try:
                 dew_point_f = float(dew_point)
-                value_dew_point = UNIT_CONVERSIONS[ATTR_WEATHER_TEMPERATURE_UNIT](
+                value_dew_point = TemperatureConverter.convert(
                     dew_point_f, from_unit, to_unit
                 )
                 data[WeatherEntityStateAttribute.DEW_POINT] = round_temperature(
@@ -555,7 +555,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             to_unit = self._pressure_unit
             try:
                 pressure_f = float(pressure)
-                value_pressure = UNIT_CONVERSIONS[ATTR_WEATHER_PRESSURE_UNIT](
+                value_pressure = PressureConverter.convert(
                     pressure_f, from_unit, to_unit
                 )
                 data[WeatherEntityStateAttribute.PRESSURE] = round(
@@ -572,7 +572,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             to_unit = self._wind_speed_unit
             try:
                 wind_gust_speed_f = float(wind_gust_speed)
-                value_wind_gust_speed = UNIT_CONVERSIONS[ATTR_WEATHER_WIND_SPEED_UNIT](
+                value_wind_gust_speed = SpeedConverter.convert(
                     wind_gust_speed_f, from_unit, to_unit
                 )
                 data[WeatherEntityStateAttribute.WIND_GUST_SPEED] = round(
@@ -586,7 +586,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             to_unit = self._wind_speed_unit
             try:
                 wind_speed_f = float(wind_speed)
-                value_wind_speed = UNIT_CONVERSIONS[ATTR_WEATHER_WIND_SPEED_UNIT](
+                value_wind_speed = SpeedConverter.convert(
                     wind_speed_f, from_unit, to_unit
                 )
                 data[WeatherEntityStateAttribute.WIND_SPEED] = round(
@@ -600,7 +600,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             to_unit = self._visibility_unit
             try:
                 visibility_f = float(visibility)
-                value_visibility = UNIT_CONVERSIONS[ATTR_WEATHER_VISIBILITY_UNIT](
+                value_visibility = DistanceConverter.convert(
                     visibility_f, from_unit, to_unit
                 )
                 data[WeatherEntityStateAttribute.VISIBILITY] = round(
@@ -634,7 +634,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             else:
                 with suppress(TypeError, ValueError):
                     temperature_f = float(temperature)
-                    value_temp = UNIT_CONVERSIONS[ATTR_WEATHER_TEMPERATURE_UNIT](
+                    value_temp = TemperatureConverter.convert(
                         temperature_f,
                         from_temp_unit,
                         to_temp_unit,
@@ -651,9 +651,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             ) is not None:
                 with suppress(TypeError, ValueError):
                     forecast_apparent_temp = float(forecast_apparent_temp)
-                    value_apparent_temp = UNIT_CONVERSIONS[
-                        ATTR_WEATHER_TEMPERATURE_UNIT
-                    ](
+                    value_apparent_temp = TemperatureConverter.convert(
                         forecast_apparent_temp,
                         from_temp_unit,
                         to_temp_unit,
@@ -671,7 +669,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             ) is not None:
                 with suppress(TypeError, ValueError):
                     forecast_temp_low_f = float(forecast_temp_low)
-                    value_temp_low = UNIT_CONVERSIONS[ATTR_WEATHER_TEMPERATURE_UNIT](
+                    value_temp_low = TemperatureConverter.convert(
                         forecast_temp_low_f,
                         from_temp_unit,
                         to_temp_unit,
@@ -689,7 +687,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
             ) is not None:
                 with suppress(TypeError, ValueError):
                     forecast_dew_point_f = float(forecast_dew_point)
-                    value_dew_point = UNIT_CONVERSIONS[ATTR_WEATHER_TEMPERATURE_UNIT](
+                    value_dew_point = TemperatureConverter.convert(
                         forecast_dew_point_f,
                         from_temp_unit,
                         to_temp_unit,
@@ -712,7 +710,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
                 with suppress(TypeError, ValueError):
                     forecast_pressure_f = float(forecast_pressure)
                     forecast_entry[ATTR_FORECAST_PRESSURE] = round(
-                        UNIT_CONVERSIONS[ATTR_WEATHER_PRESSURE_UNIT](
+                        PressureConverter.convert(
                             forecast_pressure_f,
                             from_pressure_unit,
                             to_pressure_unit,
@@ -733,7 +731,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
                 with suppress(TypeError, ValueError):
                     forecast_wind_gust_speed_f = float(forecast_wind_gust_speed)
                     forecast_entry[ATTR_FORECAST_WIND_GUST_SPEED] = round(
-                        UNIT_CONVERSIONS[ATTR_WEATHER_WIND_SPEED_UNIT](
+                        SpeedConverter.convert(
                             forecast_wind_gust_speed_f,
                             from_wind_speed_unit,
                             to_wind_speed_unit,
@@ -754,7 +752,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
                 with suppress(TypeError, ValueError):
                     forecast_wind_speed_f = float(forecast_wind_speed)
                     forecast_entry[ATTR_FORECAST_WIND_SPEED] = round(
-                        UNIT_CONVERSIONS[ATTR_WEATHER_WIND_SPEED_UNIT](
+                        SpeedConverter.convert(
                             forecast_wind_speed_f,
                             from_wind_speed_unit,
                             to_wind_speed_unit,
@@ -775,7 +773,7 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
                 with suppress(TypeError, ValueError):
                     forecast_precipitation_f = float(forecast_precipitation)
                     forecast_entry[ATTR_FORECAST_PRECIPITATION] = round(
-                        UNIT_CONVERSIONS[ATTR_WEATHER_PRECIPITATION_UNIT](
+                        DistanceConverter.convert(
                             forecast_precipitation_f,
                             from_precipitation_unit,
                             to_precipitation_unit,
@@ -822,33 +820,43 @@ class WeatherEntity(Entity, PostInit, cached_properties=CACHED_PROPERTIES_WITH_A
         if weather_options := self.registry_entry.options.get(DOMAIN):
             if (
                 custom_unit_temperature := weather_options.get(
-                    ATTR_WEATHER_TEMPERATURE_UNIT
+                    WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT
                 )
-            ) and custom_unit_temperature in VALID_UNITS[ATTR_WEATHER_TEMPERATURE_UNIT]:
+            ) and custom_unit_temperature in VALID_UNITS[
+                WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT
+            ]:
                 self._weather_option_temperature_unit = custom_unit_temperature
             if (
-                custom_unit_pressure := weather_options.get(ATTR_WEATHER_PRESSURE_UNIT)
-            ) and custom_unit_pressure in VALID_UNITS[ATTR_WEATHER_PRESSURE_UNIT]:
+                custom_unit_pressure := weather_options.get(
+                    WeatherEntityCapabilityAttribute.PRESSURE_UNIT
+                )
+            ) and custom_unit_pressure in VALID_UNITS[
+                WeatherEntityCapabilityAttribute.PRESSURE_UNIT
+            ]:
                 self._weather_option_pressure_unit = custom_unit_pressure
             if (
                 custom_unit_precipitation := weather_options.get(
-                    ATTR_WEATHER_PRECIPITATION_UNIT
+                    WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT
                 )
             ) and custom_unit_precipitation in VALID_UNITS[
-                ATTR_WEATHER_PRECIPITATION_UNIT
+                WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT
             ]:
                 self._weather_option_precipitation_unit = custom_unit_precipitation
             if (
                 custom_unit_wind_speed := weather_options.get(
-                    ATTR_WEATHER_WIND_SPEED_UNIT
+                    WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT
                 )
-            ) and custom_unit_wind_speed in VALID_UNITS[ATTR_WEATHER_WIND_SPEED_UNIT]:
+            ) and custom_unit_wind_speed in VALID_UNITS[
+                WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT
+            ]:
                 self._weather_option_wind_speed_unit = custom_unit_wind_speed
             if (
                 custom_unit_visibility := weather_options.get(
-                    ATTR_WEATHER_VISIBILITY_UNIT
+                    WeatherEntityCapabilityAttribute.VISIBILITY_UNIT
                 )
-            ) and custom_unit_visibility in VALID_UNITS[ATTR_WEATHER_VISIBILITY_UNIT]:
+            ) and custom_unit_visibility in VALID_UNITS[
+                WeatherEntityCapabilityAttribute.VISIBILITY_UNIT
+            ]:
                 self._weather_option_visibility_unit = custom_unit_visibility
 
     @callback
