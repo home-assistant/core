@@ -74,6 +74,7 @@ from homeassistant.components.water_heater import (
     ATTR_OPERATION_LIST,
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -83,6 +84,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
@@ -1871,8 +1873,8 @@ async def test_water_heater(
     acc.char_target_temp.client_update_value(52.0)
     await hass.async_block_till_done()
     assert call_set_temperature
-    assert call_set_temperature[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_temperature[0].data[ATTR_TEMPERATURE] == 52.0
+    assert call_set_temperature[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_temperature[0].data[WaterHeaterServiceArgument.TEMPERATURE] == 52.0
     assert acc.char_target_temp.value == 52.0
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == f"52.0{UnitOfTemperature.CELSIUS}"
@@ -1913,7 +1915,7 @@ async def test_water_heater_off_mode_on_off(
     acc.char_target_heat_cool.client_update_value(0)
     await hass.async_block_till_done()
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "off"
 
@@ -1923,7 +1925,7 @@ async def test_water_heater_off_mode_on_off(
     acc.char_target_heat_cool.client_update_value(1)
     await hass.async_block_till_done()
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "on"
 
@@ -1977,7 +1979,7 @@ async def test_water_heater_off_mode_operation_mode(
     acc.char_target_heat_cool.client_update_value(0)
     await hass.async_block_till_done()
     assert call_set_op
-    assert call_set_op[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_op[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_op[0].data["operation_mode"] == "off"
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "off"
@@ -1988,7 +1990,7 @@ async def test_water_heater_off_mode_operation_mode(
     acc.char_target_heat_cool.client_update_value(1)
     await hass.async_block_till_done()
     assert call_set_op
-    assert call_set_op[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_set_op[0].data[TargetKey.ENTITY_ID] == entity_id
     assert call_set_op[0].data["operation_mode"] == "electric"
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "electric"
@@ -2038,8 +2040,8 @@ async def test_water_heater_fahrenheit(
     acc.char_target_temp.client_update_value(60)
     await hass.async_block_till_done()
     assert call_set_temperature
-    assert call_set_temperature[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_temperature[0].data[ATTR_TEMPERATURE] == 140.0
+    assert call_set_temperature[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_temperature[0].data[WaterHeaterServiceArgument.TEMPERATURE] == 140.0
     assert acc.char_target_temp.value == 60.0
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "140.0°F"
