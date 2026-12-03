@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from bleak import BleakError
 from freezegun import freeze_time
@@ -68,6 +68,15 @@ class MockBleakClientBattery5(MockBleakClient):
     async def read_gatt_char(self, *args, **kwargs):
         """Mock BleakClient.read_gatt_char."""
         return b"\x05"
+
+
+async def test_setup_fails_when_integration_setup_fails(hass: HomeAssistant) -> None:
+    """Stop scanner setup when the integration cannot be set up."""
+    with patch(
+        "homeassistant.components.bluetooth_le_tracker.device_tracker.async_setup_component",
+        return_value=False,
+    ):
+        assert not await device_tracker.async_setup_scanner(hass, {}, AsyncMock())
 
 
 @pytest.mark.usefixtures("mock_device_tracker_conf")

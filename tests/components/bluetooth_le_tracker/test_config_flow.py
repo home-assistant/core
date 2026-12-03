@@ -13,7 +13,7 @@ from homeassistant.components.bluetooth_le_tracker.const import (
     SUBENTRY_DEVICE,
 )
 from homeassistant.components.device_tracker import CONF_TRACK_NEW
-from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
+from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER, ConfigSubentry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -173,6 +173,51 @@ async def test_duplicate_device(
     assert result["reason"] == "already_configured"
 
 
+async def test_duplicate_device_added_during_battery_setup(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Reject a duplicate added after the battery setup form is shown."""
+    address = "AA:BB:CC:DD:EE:11"
+    mock_config_entry.add_to_hass(hass)
+    inject_bluetooth_service_info(
+        hass,
+        BluetoothServiceInfo(
+            name="Other device",
+            address=address,
+            rssi=-60,
+            manufacturer_data={},
+            service_data={},
+            service_uuids=[str(BATTERY_SERVICE_UUID)],
+            source="local",
+        ),
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, SUBENTRY_DEVICE), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ADDRESS: address}
+    )
+    assert result["step_id"] == "battery"
+
+    hass.config_entries.async_add_subentry(
+        mock_config_entry,
+        ConfigSubentry(
+            data={CONF_ADDRESS: address, CONF_TRACK_BATTERY: False},
+            subentry_type=SUBENTRY_DEVICE,
+            title="Other device",
+            unique_id=address,
+        ),
+    )
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_BATTERY: True}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 async def test_device_list_excludes_configured(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
@@ -270,6 +315,18 @@ async def test_reconfigure_disable_battery(
 ) -> None:
     """Disable battery tracking."""
     mock_config_entry.add_to_hass(hass)
+    inject_bluetooth_service_info(
+        hass,
+        BluetoothServiceInfo(
+            name="Test device",
+            address=ADDRESS,
+            rssi=-60,
+            manufacturer_data={},
+            service_data={},
+            service_uuids=[str(BATTERY_SERVICE_UUID)],
+            source="local",
+        ),
+    )
     subentry = next(iter(mock_config_entry.subentries.values()))
     hass.config_entries.async_update_subentry(
         mock_config_entry,

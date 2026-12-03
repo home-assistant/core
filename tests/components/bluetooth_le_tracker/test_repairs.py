@@ -8,6 +8,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.bluetooth_le_tracker.const import DOMAIN
+from homeassistant.components.bluetooth_le_tracker.repairs import async_create_fix_flow
 from homeassistant.components.device_tracker import (
     CONF_TRACK_NEW,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
@@ -16,6 +17,12 @@ from homeassistant.const import CONF_PLATFORM
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
+
+
+async def test_unknown_issue(hass: HomeAssistant) -> None:
+    """Reject repair issues that are not supported."""
+    with pytest.raises(ValueError, match="Unknown repair issue: unknown"):
+        await async_create_fix_flow(hass, "unknown", None)
 
 
 @pytest.mark.usefixtures("mock_device_tracker_conf")
