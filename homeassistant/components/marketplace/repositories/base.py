@@ -25,6 +25,7 @@ from aiogithubapi import (
     GitHubRatelimitException,
 )
 from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
+from aiogithubapi.models.repository import GitHubRepositoryModel
 import probatio
 
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
@@ -74,7 +75,6 @@ from ..utils.version import is_newer_version, is_same_or_newer_version
 
 if TYPE_CHECKING:
     from aiogithubapi.models.release import GitHubReleaseAssetModel, GitHubReleaseModel
-    from aiogithubapi.models.repository import GitHubRepositoryModel
 
     from ..base import MarketplaceManager
 
@@ -1649,7 +1649,8 @@ class Repository:
         knows owner/repo and an id that is unique on that forge alone.
         """
         try:
-            response = await self.api.repos.get(self.api_name, etag=etag)
+            # the untyped answer: Forgejo and Gitea name some fields differently
+            response = await self.api.generic(f"/repos/{self.api_name}", etag=etag)
         except GitHubNotModifiedException as exception:
             raise NotModifiedError(
                 translation_domain=DOMAIN, translation_key="not_modified"
@@ -1659,24 +1660,35 @@ class Repository:
         except GitHubException as exception:
             raise self._forge_error(exception) from exception
 
-        repository_object = response.data
+        raw = response.data
         # The answer becomes a name and a folder here: it must be a plain
         # owner/repo with a numeric id, or a forge could point anywhere
-        if not valid_forge_name(repository_object.full_name) or not isinstance(
-            repository_object.id, int
+        if (
+            not isinstance(raw, dict)
+            or not valid_forge_name(raw.get("full_name"))
+            or not isinstance(raw.get("id"), int)
         ):
             raise MarketplaceError(
                 translation_domain=DOMAIN,
                 translation_key="forge_invalid_repository",
                 translation_placeholders={"host": host},
             )
-        # Forgejo and Gitea name these differently from GitHub
-        raw = getattr(repository_object, "_raw_data", None) or {}
-        repository_object.stargazers_count = raw.get("stars_count", 0) or 0
-        repository_object.open_issues = raw.get("open_issues_count", 0) or 0
-        repository_object.pushed_at = (
-            raw.get("updated_at") or repository_object.pushed_at
-        )
+        # Forgejo and Gitea name these differently from GitHub; an answer
+        # without them is not one of theirs, and is refused rather than shown
+        # as a repository with no stars or issues
+        try:
+            renamed = {
+                "stargazers_count": int(raw["stars_count"]),
+                "open_issues": int(raw["open_issues_count"]),
+                "pushed_at": raw["updated_at"],
+            }
+        except KeyError, TypeError, ValueError:
+            raise MarketplaceError(
+                translation_domain=DOMAIN,
+                translation_key="forge_invalid_repository",
+                translation_placeholders={"host": host},
+            ) from None
+        repository_object = GitHubRepositoryModel({**raw, **renamed})
         repository_object.full_name = f"{host}/{repository_object.full_name}"
         repository_object.id = forge_repository_id(host, repository_object.id)
         return repository_object, response.etag
@@ -1729,7 +1741,7 @@ class Repository:
                 },
             )
             tree.extend(response.data.tree)
-            if not (getattr(response.data, "_raw_data", None) or {}).get("truncated"):
+            if not response.data.truncated:
                 return tree
         raise MarketplaceError(
             translation_domain=DOMAIN,

@@ -1,6 +1,7 @@
 """Tests for the Marketplace WebSocket API."""
 
 import asyncio
+import base64
 from datetime import timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -1603,6 +1604,131 @@ async def test_forge_repository_needs_no_github(
     response = await client.receive_json()
 
     assert response.get("error", {}).get("code") != "github_not_connected"
+
+
+FORGE_API = "https://codeberg.org/api/v1/repos/owner/repo"
+FORGE_WEB = "https://codeberg.org/owner/repo"
+FORGE_COMMIT = "4a5b6c7d8e9f00112233445566778899aabbccdd"
+FORGE_FILES = {
+    "hacs.json": b'{"name": "Forge example"}',
+    "custom_components/forge_example/manifest.json": (
+        b'{"domain": "forge_example", "name": "Forge example", "version": "1.0.0",'
+        b' "documentation": "https://codeberg.org/owner/repo", "codeowners": [],'
+        b' "requirements": [], "dependencies": [], "iot_class": "local_polling"}'
+    ),
+    "custom_components/forge_example/__init__.py": b'"""Forge example."""\n',
+}
+
+
+def _forge_answers() -> dict[str, Any]:
+    """Return what Forgejo answers for a small integration, in its own shapes.
+
+    Forgejo names stars and open issues differently from GitHub, answers a
+    branch's commit with an id instead of a sha, and pages its trees.
+    """
+    tree = [
+        {"path": path, "type": kind, "mode": mode, "sha": f"s{index}", "size": 1}
+        for index, (path, kind, mode) in enumerate(
+            (
+                ("hacs.json", "blob", "100644"),
+                ("custom_components", "tree", "040000"),
+                ("custom_components/forge_example", "tree", "040000"),
+                ("custom_components/forge_example/manifest.json", "blob", "100644"),
+                ("custom_components/forge_example/__init__.py", "blob", "100644"),
+            )
+        )
+    ]
+    answers: dict[str, Any] = {
+        FORGE_API: {
+            "id": 42,
+            "full_name": "owner/repo",
+            "name": "repo",
+            "owner": {"login": "owner"},
+            "description": "An example on a forge",
+            "default_branch": "main",
+            "stars_count": 5,
+            "open_issues_count": 1,
+            "updated_at": "2026-12-01T10:00:00Z",
+            "archived": False,
+            "fork": False,
+            "private": False,
+            "topics": [],
+            "html_url": FORGE_WEB,
+        },
+        f"{FORGE_API}/releases": [],
+        f"{FORGE_API}/branches/main": {
+            "name": "main",
+            "commit": {"id": FORGE_COMMIT, "message": "First"},
+        },
+        f"{FORGE_API}/git/trees/main?recursive=true&page=1&per_page=1000": {
+            "sha": FORGE_COMMIT,
+            "truncated": False,
+            "page": 1,
+            "total_count": len(tree),
+            "tree": tree,
+        },
+    }
+    for path, body in FORGE_FILES.items():
+        answers[f"{FORGE_API}/contents/{path}?ref=main"] = {
+            "type": "file",
+            "encoding": "base64",
+            "name": path.rsplit("/", 1)[-1],
+            "path": path,
+            "sha": "x",
+            "size": len(body),
+            "content": base64.b64encode(body).decode(),
+        }
+    return answers
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("init_integration", "warning_accepted")
+async def test_forge_repository_add_and_install(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    response_mocker: MarketplaceResponses,
+    config_dir: Path,
+) -> None:
+    """Test a forge repository is added and installed from the forge's answers."""
+    for url, body in _forge_answers().items():
+        response_mocker.add(url, mocked_response(url, json_content=body), keep=True)
+    for path, body in FORGE_FILES.items():
+        url = f"{FORGE_WEB}/raw/main/{path}"
+        response_mocker.add(url, mocked_response(url, content=body), keep=True)
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repositories/add",
+            "repository": FORGE_WEB,
+            "category": "integration",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_full_name("codeberg.org/owner/repo")
+    assert repository is not None
+    assert repository.data.id == "codeberg.org:42"
+    assert repository.data.stargazers_count == 5
+
+    await client.send_json_auto_id(
+        {"type": "marketplace/repository/install", "repository": repository.data.id}
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    installed = config_dir / "custom_components" / "forge_example"
+    assert (installed / "__init__.py").read_bytes() == FORGE_FILES[
+        "custom_components/forge_example/__init__.py"
+    ]
+    assert (installed / "manifest.json").is_file()
+    assert repository.data.installed
+    assert repository.data.last_commit == FORGE_COMMIT[:7]
+    # Everything came from the forge, nothing from GitHub
+    assert not github_api_calls(aioclient_mock)
 
 
 @pytest.mark.parametrize("github_token", [None])

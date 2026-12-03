@@ -1,7 +1,7 @@
 """Tests for repositories on Forgejo and Gitea forges."""
 
 from http import HTTPStatus
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from aiogithubapi import (
     GitHubException,
@@ -23,6 +23,7 @@ from homeassistant.components.marketplace.utils.forge import (
     forge_api_base,
     forge_repository_id,
     split_full_name,
+    valid_forge_name,
 )
 from homeassistant.components.marketplace.utils.regex import extract_repository_from_url
 from homeassistant.components.marketplace.utils.url import (
@@ -118,6 +119,17 @@ def test_github_downloads_unchanged() -> None:
     )
 
 
+def forge_repository(**changes: object) -> dict[str, object]:
+    """Return a repository as Forgejo answers it, with any field changed."""
+    return {
+        "full_name": "owner/repo",
+        "id": 42,
+        "stars_count": 0,
+        "open_issues_count": 0,
+        "updated_at": "2026-12-01T10:00:00Z",
+    } | changes
+
+
 async def test_one_api_client_per_forge(marketplace: MarketplaceManager) -> None:
     """Each forge gets its own client, made once; GitHub keeps its own."""
     codeberg = marketplace.api_for("codeberg.org")
@@ -129,20 +141,20 @@ async def test_one_api_client_per_forge(marketplace: MarketplaceManager) -> None
 async def test_forge_repository_object(mock_repository: Repository) -> None:
     """A forge repository keeps its host in its name and its id."""
     mock_repository.data.full_name = "codeberg.org/owner/repo"
-    response = MagicMock(data=MagicMock(full_name="owner/repo", id=42), etag="abc")
+    response = MagicMock(data=forge_repository(), etag="abc")
     with patch.object(
-        mock_repository.api.repos, "get", AsyncMock(return_value=response)
-    ) as get:
+        mock_repository.api, "generic", AsyncMock(return_value=response)
+    ) as generic:
         repository_object, etag = await mock_repository.async_get_repository_object()
-    get.assert_awaited_once_with("owner/repo", etag=None)
+    generic.assert_awaited_once_with("/repos/owner/repo", etag=None)
     assert repository_object.full_name == "codeberg.org/owner/repo"
     assert repository_object.id == "codeberg.org:42"
     assert etag == "abc"
 
     with (
         patch.object(
-            mock_repository.api.repos,
-            "get",
+            mock_repository.api,
+            "generic",
             AsyncMock(side_effect=GitHubNotModifiedException("not modified")),
         ),
         pytest.raises(NotModifiedError),
@@ -151,8 +163,8 @@ async def test_forge_repository_object(mock_repository: Repository) -> None:
 
     with (
         patch.object(
-            mock_repository.api.repos,
-            "get",
+            mock_repository.api,
+            "generic",
             AsyncMock(side_effect=GitHubException("forge down")),
         ),
         pytest.raises(MarketplaceError),
@@ -195,34 +207,47 @@ async def test_forge_file_downloads_from_the_forge(
 async def test_forge_repository_name_is_checked(mock_repository: Repository) -> None:
     """A name or id a forge answers that cannot be used is refused."""
     mock_repository.data.full_name = "codeberg.org/owner/repo"
-    for full_name, repository_id in (("x", 1), ("owner/..", 1), ("owner/repo", "7")):
-        response = MagicMock(
-            data=MagicMock(full_name=full_name, id=repository_id, _raw_data={}),
-            etag=None,
+    answers = [
+        forge_repository(full_name=full_name, id=repository_id)
+        for full_name, repository_id in (
+            ("x", 1),
+            ("owner/..", 1),
+            ("owner/repo\n", 1),
+            ("owner/repo", "7"),
         )
+    ]
+    # Not a Forgejo or Gitea answer: without their own names it is refused,
+    # never shown as a repository with no stars
+    missing = forge_repository()
+    del missing["stars_count"]
+    answers += [missing, ["not", "a", "repository"]]
+    for answer in answers:
         with (
             patch.object(
-                mock_repository.api.repos, "get", AsyncMock(return_value=response)
+                mock_repository.api,
+                "generic",
+                AsyncMock(return_value=MagicMock(data=answer, etag=None)),
             ),
             pytest.raises(MarketplaceError),
         ):
             await mock_repository.async_get_repository_object()
 
 
+def test_forge_name_is_matched_whole() -> None:
+    """A name with anything after owner/repo, a newline included, is refused."""
+    assert valid_forge_name("owner/repo")
+    assert valid_forge_name("owner/..repo")
+    for name in ("owner/repo\n", "owner/repo/extra", "../repo", "owner/..", None):
+        assert not valid_forge_name(name)
+
+
 async def test_forge_repository_details(mock_repository: Repository) -> None:
     """Stars, open issues and the last change come from the forge's own names."""
     mock_repository.data.full_name = "codeberg.org/owner/repo"
-    raw = {
-        "stars_count": 12,
-        "open_issues_count": 3,
-        "updated_at": "2026-12-01T10:00:00Z",
-    }
     response = MagicMock(
-        data=MagicMock(full_name="owner/repo", id=42, _raw_data=raw), etag=None
+        data=forge_repository(stars_count=12, open_issues_count=3), etag=None
     )
-    with patch.object(
-        mock_repository.api.repos, "get", AsyncMock(return_value=response)
-    ):
+    with patch.object(mock_repository.api, "generic", AsyncMock(return_value=response)):
         repository_object, _ = await mock_repository.async_get_repository_object()
     assert repository_object.stargazers_count == 12
     assert repository_object.open_issues == 3
@@ -246,8 +271,8 @@ async def test_forge_tree_is_read_page_by_page(mock_repository: Repository) -> N
     """A forge answers a large tree a page at a time, every page is read."""
     mock_repository.data.full_name = "codeberg.org/owner/repo"
     pages = [
-        MagicMock(data=MagicMock(tree=["a", "b"], _raw_data={"truncated": True})),
-        MagicMock(data=MagicMock(tree=["c"], _raw_data={"truncated": False})),
+        MagicMock(data=MagicMock(tree=["a", "b"], truncated=True)),
+        MagicMock(data=MagicMock(tree=["c"], truncated=False)),
     ]
     get_tree = AsyncMock(side_effect=pages)
     with patch.object(mock_repository.api.repos.git, "get_tree", get_tree):
@@ -295,3 +320,70 @@ async def test_forge_download_stays_on_the_forge(
         )
         is None
     )
+
+
+async def test_forge_download_rate_limit_is_retried(
+    marketplace: MarketplaceManager, response_mocker: MarketplaceResponses
+) -> None:
+    """A forge answering 429 is waited for and asked again, like GitHub."""
+    base = "https://codeberg.org"
+    url = f"{base}/owner/repo/raw/main/hacs.json"
+    response_mocker.add(
+        url,
+        mocked_response(
+            url, status=HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": "1"}
+        ),
+    )
+
+    async def wait(_: float) -> None:
+        # by the time the wait is over, the forge answers
+        response_mocker.add(url, mocked_response(url, content=b"{}"))
+
+    with patch(
+        "homeassistant.components.marketplace.base.asyncio.sleep",
+        AsyncMock(side_effect=wait),
+    ) as sleep:
+        assert (
+            await marketplace._async_download_url(
+                url,
+                final=True,
+                nolog=False,
+                handle_rate_limit=True,
+                limit=None,
+                same_site=base,
+            )
+            == b"{}"
+        )
+    sleep.assert_awaited_once_with(1)
+
+
+async def test_forge_updates_need_no_github(
+    marketplace: MarketplaceManager, mock_repository: Repository
+) -> None:
+    """Installed forge repositories are checked for updates without GitHub."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    mock_repository.data.installed = True
+    marketplace.githubapi = None
+    with (
+        patch.object(
+            type(marketplace),
+            "github_connected",
+            new_callable=PropertyMock,
+            return_value=False,
+        ),
+        patch.object(
+            type(marketplace.repositories),
+            "list_installed",
+            new_callable=PropertyMock,
+            return_value=[mock_repository],
+        ),
+        patch.object(marketplace.repositories, "is_default", return_value=False),
+        patch.object(
+            mock_repository, "update_repository", AsyncMock()
+        ) as update_repository,
+    ):
+        mock_repository.data.category = next(iter(marketplace.common.categories))
+        await marketplace.async_update_installed_custom_repositories()
+        await marketplace.hass.async_block_till_done()
+    update_repository.assert_awaited_once_with(ignore_issues=True)
+    assert not marketplace.queue.has_pending_tasks

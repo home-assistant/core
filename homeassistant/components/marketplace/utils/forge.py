@@ -11,8 +11,9 @@ from typing import NamedTuple
 
 FORGE_API_PATH = "/api/v1"
 
-# owner/repo as a forge answers it: two parts, neither "." nor ".."
-VALID_FORGE_NAME = re.compile(r"^(?!\.\.?/)[\w.-]+/(?!\.\.?$)[\w.-]+$")
+# owner/repo as a forge answers it: two parts, neither "." nor "..";
+# matched whole (fullmatch), so a trailing newline is refused too
+VALID_FORGE_NAME = re.compile(r"(?!\.\.?/)[\w.-]+/(?!\.\.?\Z)[\w.-]+")
 
 
 class ForgeName(NamedTuple):
@@ -45,7 +46,7 @@ def forge_web_base(host: str) -> str:
 
 def valid_forge_name(name: object) -> bool:
     """Return if a name a forge answers is a safe owner/repo."""
-    return isinstance(name, str) and VALID_FORGE_NAME.match(name) is not None
+    return isinstance(name, str) and VALID_FORGE_NAME.fullmatch(name) is not None
 
 
 def forge_repository_id(host: str, repository_id: int | str) -> str:
