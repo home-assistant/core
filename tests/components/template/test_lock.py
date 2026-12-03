@@ -12,17 +12,18 @@ from homeassistant.components import lock, template
 from homeassistant.components.lock import (
     LockEntityFeature,
     LockEntityStateAttribute,
+    LockService,
+    LockServiceArgument,
     LockState,
 )
 from homeassistant.components.template.lock import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_CODE,
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_OPEN,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er
@@ -194,8 +195,8 @@ async def test_open_lock_optimistic(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_OPEN,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.OPEN,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -385,8 +386,8 @@ async def test_lock_action(hass: HomeAssistant, calls: list[ServiceCall]) -> Non
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -412,8 +413,8 @@ async def test_unlock_action(hass: HomeAssistant, calls: list[ServiceCall]) -> N
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -440,8 +441,8 @@ async def test_open_action(hass: HomeAssistant, calls: list[ServiceCall]) -> Non
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_OPEN,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.OPEN,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -479,8 +480,11 @@ async def test_lock_action_with_code(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "LOCK_CODE"},
+        LockService.LOCK,
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "LOCK_CODE",
+        },
     )
     await hass.async_block_till_done()
 
@@ -520,8 +524,11 @@ async def test_unlock_action_with_code(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "UNLOCK_CODE"},
+        LockService.UNLOCK,
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "UNLOCK_CODE",
+        },
     )
     await hass.async_block_till_done()
 
@@ -551,8 +558,8 @@ async def test_unlock_action_with_code(
 @pytest.mark.parametrize(
     "test_action",
     [
-        lock.SERVICE_LOCK,
-        lock.SERVICE_UNLOCK,
+        LockService.LOCK,
+        LockService.UNLOCK,
     ],
 )
 @pytest.mark.usefixtures("setup_state_lock_with_attribute")
@@ -566,12 +573,15 @@ async def test_lock_actions_fail_with_invalid_code(
     await hass.services.async_call(
         lock.DOMAIN,
         test_action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "non-number-value"},
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "non-number-value",
+        },
     )
     await hass.services.async_call(
         lock.DOMAIN,
         test_action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -606,13 +616,16 @@ async def test_lock_actions_dont_execute_with_code_template_rendering_error(
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "any-value"},
+        LockService.UNLOCK,
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "any-value",
+        },
     )
     await hass.async_block_till_done()
 
@@ -636,7 +649,7 @@ async def test_lock_actions_dont_execute_with_code_template_rendering_error(
         (ConfigurationStyle.TRIGGER, "code_format"),
     ],
 )
-@pytest.mark.parametrize("action", [lock.SERVICE_LOCK, lock.SERVICE_UNLOCK])
+@pytest.mark.parametrize("action", [LockService.LOCK, LockService.UNLOCK])
 @pytest.mark.usefixtures("setup_state_lock_with_attribute")
 async def test_actions_with_none_as_codeformat_ignores_code(
     hass: HomeAssistant, action, calls: list[ServiceCall]
@@ -650,7 +663,10 @@ async def test_actions_with_none_as_codeformat_ignores_code(
     await hass.services.async_call(
         lock.DOMAIN,
         action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "any code"},
+        {
+            TargetKey.ENTITY_ID: TEST_LOCK.entity_id,
+            LockServiceArgument.CODE: "any code",
+        },
     )
     await hass.async_block_till_done()
 
@@ -677,7 +693,7 @@ async def test_actions_with_none_as_codeformat_ignores_code(
         (ConfigurationStyle.TRIGGER, "code_format"),
     ],
 )
-@pytest.mark.parametrize("action", [lock.SERVICE_LOCK, lock.SERVICE_UNLOCK])
+@pytest.mark.parametrize("action", [LockService.LOCK, LockService.UNLOCK])
 @pytest.mark.usefixtures("setup_state_lock_with_attribute")
 async def test_actions_with_invalid_regexp_as_codeformat_never_execute(
     hass: HomeAssistant, action, calls: list[ServiceCall]
@@ -691,17 +707,17 @@ async def test_actions_with_invalid_regexp_as_codeformat_never_execute(
     await hass.services.async_call(
         lock.DOMAIN,
         action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "1"},
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id, LockServiceArgument.CODE: "1"},
     )
     await hass.services.async_call(
         lock.DOMAIN,
         action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id, ATTR_CODE: "x"},
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id, LockServiceArgument.CODE: "x"},
     )
     await hass.services.async_call(
         lock.DOMAIN,
         action,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
     )
     await hass.async_block_till_done()
 
@@ -854,8 +870,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: "lock.test_template_lock"},
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.test_template_lock"},
     )
     await hass.async_block_till_done()
 
@@ -864,8 +880,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: "lock.test_template_lock"},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: "lock.test_template_lock"},
     )
     await hass.async_block_till_done()
 
@@ -901,8 +917,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
         blocking=True,
     )
 
@@ -911,8 +927,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
         blocking=True,
     )
 
@@ -943,8 +959,8 @@ async def test_not_optimistic(hass: HomeAssistant) -> None:
     """Test optimistic yaml option set to false."""
     await hass.services.async_call(
         lock.DOMAIN,
-        lock.SERVICE_LOCK,
-        {ATTR_ENTITY_ID: TEST_LOCK.entity_id},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: TEST_LOCK.entity_id},
         blocking=True,
     )
 

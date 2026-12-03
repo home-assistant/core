@@ -41,6 +41,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
+from homeassistant.util.file import WriteError
 
 CONFIG_FILE = "file.conf"
 
@@ -197,6 +198,7 @@ async def test_registering_new_device_fails_view(
     hass_client: ClientSessionGenerator,
     config_entry: MockConfigEntry,
     mock_save: MagicMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test subs. are not altered when registering a new device fails."""
     await async_setup_component(hass, "http", {})
@@ -208,11 +210,12 @@ async def test_registering_new_device_fails_view(
     assert config_entry.state is ConfigEntryState.LOADED
 
     client = await hass_client()
-    mock_save.side_effect = (HomeAssistantError(),)
+    mock_save.side_effect = (WriteError("Disk full"),)
 
     resp = await client.post(REGISTER_URL, data=json.dumps(SUBSCRIPTION_4))
 
     assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert "Error saving registration: Disk full" in caplog.text
 
 
 @pytest.mark.usefixtures("load_config")
@@ -279,6 +282,7 @@ async def test_registering_existing_device_fails_view(
     hass_client: ClientSessionGenerator,
     config_entry: MockConfigEntry,
     mock_save: MagicMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test sub. is not updated when registering existing device fails."""
     await async_setup_component(hass, "http", {})
@@ -292,10 +296,11 @@ async def test_registering_existing_device_fails_view(
     client = await hass_client()
 
     await client.post(REGISTER_URL, data=json.dumps(SUBSCRIPTION_1))
-    mock_save.side_effect = HomeAssistantError
+    mock_save.side_effect = WriteError("Disk full")
     resp = await client.post(REGISTER_URL, data=json.dumps(SUBSCRIPTION_4))
 
     assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert "Error saving registration: Disk full" in caplog.text
 
 
 @pytest.mark.usefixtures("load_config")
@@ -400,6 +405,7 @@ async def test_unregistering_device_view_handles_save_error(
     config_entry: MockConfigEntry,
     load_config: MagicMock,
     mock_save: MagicMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that the HTML unregister view handles save errors."""
     load_config.return_value = {
@@ -416,7 +422,7 @@ async def test_unregistering_device_view_handles_save_error(
 
     client = await hass_client()
 
-    mock_save.side_effect = HomeAssistantError()
+    mock_save.side_effect = WriteError("Disk full")
 
     resp = await client.delete(
         REGISTER_URL,
@@ -424,6 +430,7 @@ async def test_unregistering_device_view_handles_save_error(
     )
 
     assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR, resp.response
+    assert "Error saving registration: Disk full" in caplog.text
 
 
 @pytest.mark.usefixtures("load_config")
@@ -627,7 +634,7 @@ async def test_send_message_save_fails(
     webpush_async.side_effect = (
         WebPushException("", response=Mock(status=HTTPStatus.GONE)),
     )
-    mock_save.side_effect = HomeAssistantError
+    mock_save.side_effect = WriteError("Disk full")
     with pytest.raises(HomeAssistantError) as e:
         await hass.services.async_call(
             NOTIFY_DOMAIN,
@@ -641,7 +648,7 @@ async def test_send_message_save_fails(
         )
     assert e.value.translation_key == "channel_expired"
 
-    assert "Error saving registration" in caplog.text
+    assert "Error saving registration: Disk full" in caplog.text
 
 
 @pytest.mark.usefixtures("mock_jwt", "mock_uuid", "mock_save")

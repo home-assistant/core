@@ -105,14 +105,14 @@ class LgIrReceivedCommandEvent(LgIrEntity, InfraredReceiverConsumerEntity, Event
 
     @callback
     @override
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Handle a received IR signal."""
         nec_command = NECCommand.from_raw_timings(signal.timings)
         if nec_command is None:
-            return
+            return False
 
         if nec_command.address != LG_ADDRESS:
-            return
+            return False
 
         try:
             command_code = LGTVCode(nec_command.command)
@@ -131,3 +131,4 @@ class LgIrReceivedCommandEvent(LgIrEntity, InfraredReceiverConsumerEntity, Event
 
         self._trigger_event(event_type)
         self.async_write_ha_state()
+        return True

@@ -302,24 +302,26 @@ class FujitsuAcClimateWithReceiver(
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update state from a physical remote signal."""
         command = FujitsuAcCommand.from_raw_timings(signal.timings)
         if command is None:
+            fixed = FujitsuAcFixedCommand.from_raw_timings(signal.timings)
+            if fixed is None or fixed.code not in FujitsuACCode:
+                return False
             # The other message a remote sends that changes this entity's state is
             # power off, which carries nothing but its own type.
-            fixed = FujitsuAcFixedCommand.from_raw_timings(signal.timings)
-            if fixed is not None and fixed.code == FujitsuACCode.POWER_OFF:
+            if fixed.code == FujitsuACCode.POWER_OFF:
                 self._attr_hvac_mode = HVACMode.OFF
                 self.async_write_ha_state()
-            return
+            return True
 
         if command.protocol is not self._protocol:
-            return
+            return False
 
         hvac_mode = _LIB_MODE_TO_HA[command.mode]
         if hvac_mode not in self._attr_hvac_modes:
-            return
+            return True
 
         self._attr_hvac_mode = hvac_mode
         # A remote set to Fahrenheit sends its own scale, and this entity is Celsius.
@@ -336,3 +338,4 @@ class FujitsuAcClimateWithReceiver(
         self._attr_swing_mode = _LIB_SWING_TO_HA[command.swing]
 
         self.async_write_ha_state()
+        return True
