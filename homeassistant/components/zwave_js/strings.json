@@ -498,6 +498,9 @@
     "no_nodes_found": {
       "message": "No Z-Wave devices found for the given targets."
     },
+    "server_version_too_new": {
+      "message": "Z-Wave JS Server version {server_version} is too new for this version of Home Assistant. Update Home Assistant to fix this."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: {error}"
     },
@@ -567,6 +570,10 @@
         }
       },
       "title": "An unknown adapter was detected"
+    },
+    "server_version_too_new": {
+      "description": "The Z-Wave JS Server version you are currently running ({server_version}) is too new for this version of Home Assistant. Please update Home Assistant to the latest version to fix this issue. If no update is available yet, go back to the previous version of the Z-Wave JS Server, or restore a backup of the Z-Wave JS app from before its update if you use the app.",
+      "title": "Newer version of Home Assistant needed"
     }
   },
   "selector": {
