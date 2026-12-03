@@ -342,7 +342,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         scene.DOMAIN,
         DEFAULT_CONFIG,
-        scene.SERVICE_TURN_ON,
+        scene.SceneService.TURN_ON,
         command_payload="test-payload-on",
         state_topic=None,
     )
@@ -351,7 +351,7 @@ async def test_entity_debug_info_message(
 @pytest.mark.parametrize(
     ("service", "topic", "parameters", "payload", "template"),
     [
-        (scene.SERVICE_TURN_ON, "command_topic", None, "test-payload-on", None),
+        (scene.SceneService.TURN_ON, "command_topic", None, "test-payload-on", None),
     ],
 )
 async def test_publishing_with_custom_encoding(
