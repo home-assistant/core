@@ -2994,10 +2994,17 @@ async def test_vehicle_stream_disconnect_marks_unavailable_and_recovers(
     await setup_platform(hass, [Platform.SENSOR])
     assert hass.states.get(BATTERY_LEVEL_ENTITY_ID).state != STATE_UNAVAILABLE
 
+    caplog.set_level(logging.INFO)
     mock_add_connection_listener.send(False)
     await _tick(hass, freezer, STREAM_GRACE)
 
     assert hass.states.get(BATTERY_LEVEL_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.getMessage()
+        == "Teslemetry Vehicle is unavailable: Disconnected from the Teslemetry stream"
+    ] == [logging.INFO]
 
     assert "Fetching Teslemetry Vehicle data recovered" not in caplog.text
 

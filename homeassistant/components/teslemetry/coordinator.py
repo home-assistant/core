@@ -233,6 +233,16 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.logger.info("Fetching %s data recovered", self.name)
         super().async_set_updated_data(data)
 
+    @override
+    @callback
+    def async_set_update_error(self, err: Exception) -> None:
+        """Log the stream disconnect at info, as the stream recovers on its own."""
+        self.last_exception = err
+        if self.last_update_success:
+            self.logger.info("%s is unavailable: %s", self.name, err)
+            self.last_update_success = False
+            self.async_update_listeners()
+
     @callback
     def async_update_sw_version(self, data: dict[str, Any]) -> None:
         """Update the device firmware from vehicle data."""
