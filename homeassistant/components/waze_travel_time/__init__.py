@@ -130,3 +130,25 @@ async def async_migrate_entry(
             config_entry.version,
             config_entry.minor_version,
         )
+
+    if config_entry.version == 2 and config_entry.minor_version == 3:
+        _LOGGER.debug(
+            "Migrating from version %s.%s",
+            config_entry.version,
+            config_entry.minor_version,
+        )
+        options = dict(config_entry.options)
+        for filter_key in (CONF_INCL_FILTER, CONF_EXCL_FILTER):
+            options[filter_key] = [
+                street_name
+                for street_name in options.get(filter_key, [])
+                if street_name
+            ]
+        hass.config_entries.async_update_entry(
+            config_entry, options=options, minor_version=4
+        )
+        _LOGGER.debug(
+            "Migration to version %s.%s successful",
+            config_entry.version,
+            config_entry.minor_version,
+        )
