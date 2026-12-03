@@ -8,14 +8,11 @@ from typing import TYPE_CHECKING, Any, cast, override
 from kasa import Device, Module
 
 from homeassistant.components.siren import (
-    ATTR_DURATION,
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
     DOMAIN as SIREN_DOMAIN,
     SirenEntity,
     SirenEntityDescription,
     SirenEntityFeature,
-    SirenTurnOnServiceParameters,
+    SirenServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -127,12 +124,11 @@ class TPLinkSirenEntity(CoordinatedTPLinkModuleEntity, SirenEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the siren on."""
-        turn_on_params = cast(SirenTurnOnServiceParameters, kwargs)
-        if (volume := kwargs.get(ATTR_VOLUME_LEVEL)) is not None:
+        if (volume := kwargs.get(SirenServiceArgument.VOLUME_LEVEL)) is not None:
             # service parameter is a % so we round up to the nearest int
             volume = math.ceil(volume * self._alarm_volume_max)
 
-        if (duration := kwargs.get(ATTR_DURATION)) is not None:
+        if (duration := kwargs.get(SirenServiceArgument.DURATION)) is not None:
             if duration < 1 or duration > self._alarm_duration_max:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -144,9 +140,9 @@ class TPLinkSirenEntity(CoordinatedTPLinkModuleEntity, SirenEntity):
                 )
 
         await self._alarm_module.play(
-            duration=turn_on_params.get(ATTR_DURATION),
+            duration=duration,
             volume=volume,
-            sound=kwargs.get(ATTR_TONE),
+            sound=kwargs.get(SirenServiceArgument.TONE),
         )
 
     @async_refresh_after
