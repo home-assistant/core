@@ -138,16 +138,10 @@ class CollectionImageOptionsFlow(OptionsFlowWithReload):
                     title="", data={**self.config_entry.options, **user_input}
                 )
 
-        suggested_values = user_input or self.config_entry.options
-        if CONF_MEDIA not in suggested_values:
-            suggested_values = {
-                CONF_MEDIA: probatio.EnsureList()(self.config_entry.data[CONF_MEDIA])
-            }
-
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                OPTIONS_SCHEMA, suggested_values
+                OPTIONS_SCHEMA, user_input or self.config_entry.options
             ),
             errors=errors,
             description_placeholders=placeholders,

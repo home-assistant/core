@@ -244,37 +244,3 @@ async def test_options_flow_migrated_entry(
 
     state = hass.states.get("image.test_collection")
     assert state and state.state == TEST_TIME_NEXT
-
-
-@pytest.mark.usefixtures("mock_media_source")
-async def test_options_flow_disabled_entry(hass: HomeAssistant) -> None:
-    """Keep media edits made before a disabled entry migrates."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        disabled_by=config_entries.ConfigEntryDisabler.USER,
-        data=data_from_uri(MOCK_MEDIA_DIR_URI_1),
-    )
-    entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    media_key = next(key for key in result["data_schema"].schema if key == CONF_MEDIA)
-    assert (
-        media_key.description["suggested_value"]
-        == data_from_uri([MOCK_MEDIA_DIR_URI_1])[CONF_MEDIA]
-    )
-
-    options = data_from_uri([MOCK_MEDIA_DIR_URI_2])
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], options
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
-    assert entry.version == 1
-    assert entry.options == options
-
-    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
-    await hass.async_block_till_done()
-    assert entry.version == 2
-    assert entry.data == {}
-    assert entry.options == options

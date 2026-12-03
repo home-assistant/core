@@ -71,11 +71,7 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    if CONF_MEDIA in entry.options:
-        items = entry.options[CONF_MEDIA]
-    else:
-        media = entry.data[CONF_MEDIA]
-        items = [media] if isinstance(media, dict) else media
+    items = entry.options[CONF_MEDIA]
 
     current_image: dict[str, Any] | None = None
     entity_registry = er.async_get(hass)
@@ -97,10 +93,7 @@ async def async_get_config_entry_diagnostics(
         }
 
     return {
-        "entry": {
-            "title": entry.title,
-            "options": {**entry.options, CONF_MEDIA: items},
-        },
+        "entry": {"title": entry.title, "options": dict(entry.options)},
         "current_image": current_image,
         "media_sources": [
             await _async_browse_source(hass, item["media_content_id"]) for item in items

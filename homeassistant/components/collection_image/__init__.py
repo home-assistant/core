@@ -36,11 +36,12 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if entry.version == 1:
         data = dict(entry.data)
         media = data.pop(CONF_MEDIA)
-        options = dict(entry.options)
-        options.setdefault(CONF_MEDIA, [media] if isinstance(media, dict) else media)
         hass.config_entries.async_update_entry(
             entry,
             data=data,
-            options=options,
+            options={
+                **entry.options,
+                CONF_MEDIA: [media] if isinstance(media, dict) else media,
+            },
             version=2,
         )
