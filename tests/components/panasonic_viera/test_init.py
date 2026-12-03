@@ -1,20 +1,33 @@
 """Test the Panasonic Viera setup process."""
 
-from unittest.mock import Mock, patch
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 
+import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_mock_service,
+    flush_store,
+    mock_platform,
+)
 
+from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerService,
+)
 from homeassistant.components.panasonic_viera.const import (
     ATTR_DEVICE_INFO,
     ATTR_UDN,
+    CONF_ON_ACTION,
     DEFAULT_NAME,
     DOMAIN,
 )
+from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_MAC, STATE_UNAVAILABLE
+from homeassistant.const import CONF_HOST, CONF_MAC, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
@@ -333,3 +346,238 @@ async def test_setup_entry_device_connections(
     )
     assert device is not None
     assert device.connections == expected_connections
+
+
+REMOTE_ENTITY_ID = "remote.panasonic_viera_tv"
+MEDIA_PLAYER_ENTITY_ID = "media_player.panasonic_viera_tv"
+YAML_ON_ACTION = [
+    {"action": "test.turn_on", "data": {"value": "{{ 1 + 1 }}"}},
+    {"delay": "00:00:00"},
+]
+STORED_ON_ACTION = [{"action": "test.turn_on", "data": {"value": "stored"}}]
+
+
+async def _setup_yaml(hass: HomeAssistant, on_action: list[dict[str, Any]]) -> None:
+    """Set up the integration from YAML with a turn on action."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {CONF_HOST: "0.0.0.0", CONF_ON_ACTION: on_action}}
+    )
+    await hass.async_block_till_done()
+
+
+def _add_entry(
+    hass: HomeAssistant, minor_version: int = 2, **data: Any
+) -> MockConfigEntry:
+    """Add a config entry of the TV the YAML configuration refers to."""
+    mock_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MOCK_DEVICE_INFO[ATTR_UDN],
+        minor_version=minor_version,
+        data={**MOCK_CONFIG_DATA, ATTR_DEVICE_INFO: MOCK_DEVICE_INFO, **data},
+    )
+    mock_entry.add_to_hass(hass)
+    return mock_entry
+
+
+async def _turn_on(hass: HomeAssistant) -> None:
+    """Turn on the TV with its remote entity."""
+    await hass.services.async_call(
+        REMOTE_DOMAIN,
+        RemoteService.TURN_ON,
+        {TargetKey.ENTITY_ID: REMOTE_ENTITY_ID},
+        blocking=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("domain", "service", "entity_id"),
+    [
+        pytest.param(
+            REMOTE_DOMAIN, RemoteService.TURN_ON, REMOTE_ENTITY_ID, id="remote"
+        ),
+        pytest.param(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.TURN_ON,
+            MEDIA_PLAYER_ENTITY_ID,
+            id="media_player",
+        ),
+    ],
+)
+async def test_import_turn_on_action_not_stored(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_remote: Mock,
+    domain: str,
+    service: str,
+    entity_id: str,
+) -> None:
+    """Test a converted turn on action from YAML is run but not stored."""
+    calls = async_mock_service(hass, "test", "turn_on")
+    with patch(
+        "homeassistant.components.panasonic_viera.config_flow.RemoteControl",
+        return_value=mock_remote,
+    ):
+        await _setup_yaml(hass, YAML_ON_ACTION)
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert entry.state is ConfigEntryState.LOADED
+    assert CONF_ON_ACTION not in entry.data
+    await flush_store(hass.config_entries._store)
+    stored_entries = hass_storage["core.config_entries"]["data"]["entries"]
+    assert [stored["data"] for stored in stored_entries] == [dict(entry.data)]
+
+    await hass.services.async_call(
+        domain, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
+    )
+
+    assert [call.data for call in calls] == [{"value": 2}]
+
+
+@pytest.mark.usefixtures("mock_remote")
+async def test_turn_on_action_from_yaml_existing_entry(hass: HomeAssistant) -> None:
+    """Test the turn on action of an existing entry is taken from YAML."""
+    calls = async_mock_service(hass, "test", "turn_on")
+    entry = _add_entry(hass)
+
+    await _setup_yaml(hass, YAML_ON_ACTION)
+
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.state is ConfigEntryState.LOADED
+    await _turn_on(hass)
+
+    assert [call.data for call in calls] == [{"value": 2}]
+
+
+@pytest.mark.parametrize(
+    ("stored_action", "config", "expected_calls"),
+    [
+        pytest.param(
+            STORED_ON_ACTION,
+            {DOMAIN: {CONF_HOST: "0.0.0.0", CONF_ON_ACTION: YAML_ON_ACTION}},
+            [{"value": 2}],
+            id="stored_action_with_yaml_action",
+        ),
+        pytest.param(
+            STORED_ON_ACTION,
+            {DOMAIN: {CONF_HOST: "0.0.0.0"}},
+            [],
+            id="stored_action_yaml_without_action",
+        ),
+        pytest.param(STORED_ON_ACTION, {}, [], id="stored_action_no_yaml"),
+        pytest.param(None, {}, [], id="no_stored_action"),
+    ],
+)
+@pytest.mark.usefixtures("mock_remote")
+async def test_migrate_turn_on_action(
+    hass: HomeAssistant,
+    stored_action: list[dict[str, Any]] | None,
+    config: dict[str, Any],
+    expected_calls: list[dict[str, Any]],
+) -> None:
+    """Test the turn on action stored by older versions is removed."""
+    calls = async_mock_service(hass, "test", "turn_on")
+    entry = _add_entry(hass, minor_version=1, **{CONF_ON_ACTION: stored_action})
+
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == 1
+    assert entry.minor_version == 2
+    assert entry.data == {**MOCK_CONFIG_DATA, ATTR_DEVICE_INFO: MOCK_DEVICE_INFO}
+
+    await _turn_on(hass)
+
+    assert [call.data for call in calls] == expected_calls
+
+
+FAKE_DOMAIN = "fake_integration"
+
+
+@pytest.fixture
+def call_device_action(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> tuple[AsyncMock, str]:
+    """Mock a device action platform whose schema converts the config."""
+    hass.config.components.add(FAKE_DOMAIN)
+    fake_entry = MockConfigEntry(domain=FAKE_DOMAIN)
+    fake_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=fake_entry.entry_id, identifiers={(FAKE_DOMAIN, "power")}
+    )
+    call_action = AsyncMock()
+    mock_platform(
+        hass,
+        f"{FAKE_DOMAIN}.device_action",
+        Mock(
+            ACTION_SCHEMA=cv.DEVICE_ACTION_BASE_SCHEMA.extend(
+                {
+                    probatio.Required("type"): "wake",
+                    probatio.Required("level"): probatio.Coerce(int),
+                }
+            ),
+            async_call_action_from_config=call_action,
+            spec=["ACTION_SCHEMA", "async_call_action_from_config"],
+        ),
+    )
+    return call_action, device.id
+
+
+@pytest.mark.usefixtures("mock_remote")
+async def test_turn_on_action_device_action_validated(
+    hass: HomeAssistant, call_device_action: tuple[AsyncMock, str]
+) -> None:
+    """Test the turn on action runs the device action as validated by its platform."""
+    call_action, device_id = call_device_action
+    _add_entry(hass)
+    await _setup_yaml(
+        hass,
+        [{"domain": FAKE_DOMAIN, "device_id": device_id, "type": "wake", "level": "5"}],
+    )
+
+    await _turn_on(hass)
+
+    call_action.assert_awaited_once()
+    assert call_action.call_args.args[1] == {
+        "domain": FAKE_DOMAIN,
+        "device_id": device_id,
+        "type": "wake",
+        "level": 5,
+    }
+
+
+@pytest.mark.parametrize(
+    ("action", "error"),
+    [
+        pytest.param(
+            {"device_id": "unknown", "type": "wake", "level": "5"},
+            "Unknown device 'unknown'",
+            id="unknown_device",
+        ),
+        pytest.param(
+            {"type": "wake", "level": "high"},
+            "expected int at '[0].level'. Got 'high'",
+            id="invalid_platform_schema",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_remote")
+async def test_turn_on_action_invalid(
+    hass: HomeAssistant,
+    call_device_action: tuple[AsyncMock, str],
+    caplog: pytest.LogCaptureFixture,
+    action: dict[str, str],
+    error: str,
+) -> None:
+    """Test an invalid turn on action is reported at setup and not used."""
+    call_action, device_id = call_device_action
+    entry = _add_entry(hass)
+    await _setup_yaml(hass, [{"domain": FAKE_DOMAIN, "device_id": device_id, **action}])
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert "Invalid turn_on_action for 0.0.0.0" in caplog.text
+    assert error in caplog.text
+
+    await _turn_on(hass)
+
+    call_action.assert_not_called()

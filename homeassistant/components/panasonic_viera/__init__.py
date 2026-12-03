@@ -9,15 +9,18 @@ from uuid import UUID
 
 from panasonic_viera import EncryptionRequired, Keys, RemoteControl, SOAPError
 import probatio
+from probatio.humanize import humanize_error
 
 from homeassistant.components.media_player import MediaPlayerState, MediaType
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME, CONF_PORT, Platform
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import format_mac
-from homeassistant.helpers.script import Script
+from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     ATTR_DEVICE_INFO,
@@ -57,6 +60,9 @@ CONFIG_SCHEMA = probatio.Schema(
 
 PLATFORMS = [Platform.MEDIA_PLAYER, Platform.REMOTE]
 
+# The validated turn on actions from configuration.yaml, by host
+DATA_TURN_ON_ACTIONS: HassKey[dict[str, list[ConfigType]]] = HassKey(DOMAIN)
+
 
 def mac_from_udn(udn: str) -> str | None:
     """Return the MAC address a UDN is built from, if any.
@@ -77,17 +83,46 @@ def mac_from_udn(udn: str) -> str | None:
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Panasonic Viera from configuration.yaml."""
+    turn_on_actions: dict[str, list[ConfigType]] = {}
+    hass.data[DATA_TURN_ON_ACTIONS] = turn_on_actions
+
     if DOMAIN not in config:
         return True
 
     for conf in config[DOMAIN]:
+        import_data = dict(conf)
+        # The action holds objects that cannot be stored, it is never imported
+        if (actions := import_data.pop(CONF_ON_ACTION, None)) is not None:
+            try:
+                validated_actions = await async_validate_actions_config(hass, actions)
+            except (probatio.Invalid, HomeAssistantError) as err:
+                _LOGGER.error(
+                    "Invalid %s for %s: %s",
+                    CONF_ON_ACTION,
+                    conf[CONF_HOST],
+                    humanize_error(actions, err)
+                    if isinstance(err, probatio.Invalid)
+                    else err,
+                )
+            else:
+                turn_on_actions[conf[CONF_HOST]] = validated_actions
         hass.async_create_task(
             hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": SOURCE_IMPORT}, data=conf
+                DOMAIN, context={"source": SOURCE_IMPORT}, data=import_data
             )
         )
 
     return True
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, config_entry: PanasonicVieraConfigEntry
+) -> None:
+    """Migrate an old config entry."""
+    if config_entry.version == 1 and config_entry.minor_version < 2:
+        data = dict(config_entry.data)
+        data.pop(CONF_ON_ACTION, None)
+        hass.config_entries.async_update_entry(config_entry, data=data, minor_version=2)
 
 
 async def async_setup_entry(
@@ -99,8 +134,9 @@ async def async_setup_entry(
     host = config[CONF_HOST]
     port = config[CONF_PORT]
 
-    if (on_action := config[CONF_ON_ACTION]) is not None:
-        on_action = Script(hass, on_action, config[CONF_NAME], DOMAIN)
+    on_action: Script | None = None
+    if (actions := hass.data[DATA_TURN_ON_ACTIONS].get(host)) is not None:
+        on_action = Script(hass, actions, config[CONF_NAME], DOMAIN)
 
     params = {}
     if CONF_APP_ID in config and CONF_ENCRYPTION_KEY in config:

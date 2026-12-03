@@ -16,12 +16,13 @@ from homeassistant.components.panasonic_viera.const import (
     CONF_ON_ACTION,
     DOMAIN,
 )
-from homeassistant.const import CONF_MAC
+from homeassistant.const import CONF_HOST, CONF_MAC
 from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 
 from .conftest import MOCK_CONFIG_DATA, MOCK_DEVICE_INFO, MOCK_ENCRYPTION_DATA, MOCK_MAC
 
-# A turn-on action as imported from YAML, which may carry a SecureOn password
+# A turn-on action from YAML, which keeps the TV available while it is off
 MOCK_ON_ACTION = [
     {
         "action": "wake_on_lan.send_magic_packet",
@@ -84,11 +85,11 @@ async def test_diagnostics(
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=MOCK_DEVICE_INFO[ATTR_UDN],
+        minor_version=2,
         data={
             **MOCK_CONFIG_DATA,
             **MOCK_ENCRYPTION_DATA,
             CONF_MAC: MOCK_MAC,
-            CONF_ON_ACTION: MOCK_ON_ACTION,
             ATTR_DEVICE_INFO: MOCK_DEVICE_INFO,
         },
     )
@@ -98,7 +99,16 @@ async def test_diagnostics(
         side_effect=setup_error,
         return_value=mock_remote,
     ):
-        await hass.config_entries.async_setup(mock_entry.entry_id)
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                DOMAIN: {
+                    CONF_HOST: MOCK_CONFIG_DATA[CONF_HOST],
+                    CONF_ON_ACTION: MOCK_ON_ACTION,
+                }
+            },
+        )
         await hass.async_block_till_done()
 
     # The setup is done, the diagnostics fetch the description served now

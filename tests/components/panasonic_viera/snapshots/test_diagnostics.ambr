@@ -16,13 +16,12 @@
         'mac': '**REDACTED**',
         'name': 'Panasonic Viera TV',
         'port': 55000,
-        'turn_on_action': '**REDACTED**',
       }),
       'disabled_by': None,
       'discovery_keys': dict({
       }),
       'domain': 'panasonic_viera',
-      'minor_version': 1,
+      'minor_version': 2,
       'options': dict({
       }),
       'pref_disable_new_entities': False,
@@ -87,13 +86,12 @@
         'mac': '**REDACTED**',
         'name': 'Panasonic Viera TV',
         'port': 55000,
-        'turn_on_action': '**REDACTED**',
       }),
       'disabled_by': None,
       'discovery_keys': dict({
       }),
       'domain': 'panasonic_viera',
-      'minor_version': 1,
+      'minor_version': 2,
       'options': dict({
       }),
       'pref_disable_new_entities': False,
@@ -154,13 +152,12 @@
         'mac': '**REDACTED**',
         'name': 'Panasonic Viera TV',
         'port': 55000,
-        'turn_on_action': '**REDACTED**',
       }),
       'disabled_by': None,
       'discovery_keys': dict({
       }),
       'domain': 'panasonic_viera',
-      'minor_version': 1,
+      'minor_version': 2,
       'options': dict({
       }),
       'pref_disable_new_entities': False,
