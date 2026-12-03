@@ -184,11 +184,3 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
         if (arrival := self._arrival) is None:
             return {}
         return {"next_arrival": arrival.next_arrival}
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Return if sensor is available."""
-        return (
-            self.coordinator.last_update_success and self.coordinator.data is not None
-        )
