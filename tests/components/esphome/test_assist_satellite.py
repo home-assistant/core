@@ -437,11 +437,13 @@ async def test_pipeline_api_audio(
 
 
 @pytest.mark.usefixtures("socket_enabled")
+@pytest.mark.parametrize("abort_reply", [False, True])
 async def test_pipeline_udp_audio(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
     mock_wav: bytes,
+    abort_reply: bool,
 ) -> None:
     """Test a complete pipeline run with legacy UDP audio.
 
@@ -464,6 +466,7 @@ async def test_pipeline_udp_audio(
 
     mic_audio_event = asyncio.Event()
     wav_ready = asyncio.Event()
+    run_ended = asyncio.Event()
 
     async def stream_wav_result(_stream: MockResultStream) -> AsyncIterable[bytes]:
         await wav_ready.wait()
@@ -552,7 +555,7 @@ async def test_pipeline_udp_audio(
         )
 
         event_callback(PipelineEvent(type=PipelineEventType.RUN_END))
-        asyncio.get_running_loop().call_soon(wav_ready.set)
+        asyncio.get_running_loop().call_soon(run_ended.set)
 
     pipeline_finished = asyncio.Event()
     original_handle_pipeline_finished = satellite.handle_pipeline_finished
@@ -615,16 +618,23 @@ async def test_pipeline_udp_audio(
             await mic_audio_event.wait()
 
             await satellite.handle_pipeline_stop(abort=False)
-            await pipeline_finished.wait()
-
-            await tts_finished.wait()
+            await run_ended.wait()
             try:
-                await received.wait()
+                if abort_reply:
+                    assert satellite.state == AssistSatelliteState.RESPONDING
+                    await satellite.handle_pipeline_stop(abort=True)
+                else:
+                    wav_ready.set()
+                    await received.wait()
+                await pipeline_finished.wait()
+                assert satellite.state == AssistSatelliteState.IDLE
+                assert tts_finished.is_set()
+                assert not satellite._entry_data.assist_pipeline_state
             finally:
                 transport.close()
 
     # Verify TTS audio (from UDP)
-    assert protocol.data_received == [b"test-wav"]
+    assert protocol.data_received == ([] if abort_reply else [b"test-wav"])
 
     # Check that UDP server was stopped
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

@@ -883,7 +883,9 @@ class EsphomeAssistSatellite(
         except ValueError as err:
             _LOGGER.error("Error streaming WAV: %s", err)
         except asyncio.CancelledError:
-            return  # Don't trigger state change
+            # A replacement request owns the satellite state once it starts.
+            if self._tts_streaming_task is not asyncio.current_task():
+                return
         finally:
             self.cli.send_voice_assistant_event(
                 VoiceAssistantEventType.VOICE_ASSISTANT_TTS_STREAM_END, {}
