@@ -1,11 +1,11 @@
 {
   "domain": "discovergy",
   "name": "inexogy",
-  "after_dependencies": ["recorder"],
   "categories": ["energy.meters_monitoring"],
   "codeowners": ["@jpbede"],
   "config_flow": true,
   "connectivity": ["cloud"],
+  "dependencies": ["recorder"],
   "documentation": "https://www.home-assistant.io/integrations/discovergy",
   "integration_type": "service",
   "iot_class": "cloud_polling",

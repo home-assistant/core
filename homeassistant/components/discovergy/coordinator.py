@@ -18,6 +18,7 @@ from homeassistant.components.recorder.models import (
     StatisticMetaData,
 )
 from homeassistant.components.recorder.statistics import (
+    StatisticsRow,
     async_add_external_statistics,
     get_last_statistics,
 )
@@ -77,6 +78,16 @@ _BACKFILL_GAP_THRESHOLD = timedelta(days=_BACKFILL_BATCH_DAYS)
 _BACKFILL_DELAY_MIN_SECONDS = 5
 _BACKFILL_DELAY_MAX_SECONDS = 30
 _BACKFILL_MAX_EMPTY_BATCHES = 3
+
+
+def _get_last_statistics(
+    hass: HomeAssistant, statistic_ids: list[str]
+) -> dict[str, list[StatisticsRow]]:
+    """Return the last statistic row of each statistic id."""
+    last_stats: dict[str, list[StatisticsRow]] = {}
+    for statistic_id in statistic_ids:
+        last_stats |= get_last_statistics(hass, 1, statistic_id, True, {"sum"})
+    return last_stats
 
 
 class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
@@ -174,16 +185,16 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
         self, sensors: list[_StatisticSensor]
     ) -> tuple[dict[str, _KeyState], datetime]:
         """Return the last-recorded sum/timestamp per key and the time to resume from."""
+        statistic_ids = [self._make_statistic_id(sensor[1]) for sensor in sensors]
+        last_stats = await get_instance(self.hass).async_add_executor_job(
+            _get_last_statistics, self.hass, statistic_ids
+        )
         last_stats_per_key: dict[str, _KeyState] = {}
         earliest_from_time = dt_util.utcnow()
 
-        for api_key, suffix, _scale, _unit_class, _unit in sensors:
-            statistic_id = self._make_statistic_id(suffix)
-            last_stats = await get_instance(self.hass).async_add_executor_job(
-                get_last_statistics, self.hass, 1, statistic_id, True, {"sum"}
-            )
-            if last_stats:
-                last_stat = last_stats[statistic_id][0]
+        for (api_key, *_), statistic_id in zip(sensors, statistic_ids, strict=True):
+            if rows := last_stats.get(statistic_id):
+                last_stat = rows[0]
                 last_sum = last_stat["sum"] or 0.0
                 last_stat_time = dt_util.utc_from_timestamp(last_stat["start"])
                 last_stats_per_key[api_key] = (last_sum, last_stat_time, None)
