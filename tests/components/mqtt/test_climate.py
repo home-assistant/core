@@ -62,7 +62,7 @@ from homeassistant.components.mqtt.const import (
     DEFAULT_CLIMATE_INITIAL_TEMPERATURE as DEFAULT_INITIAL_TEMPERATURE,
     DOMAIN,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNKNOWN
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util.unit_system import (
@@ -2443,7 +2443,12 @@ async def test_unique_id(
             ClimateEntityStateAttribute.TARGET_TEMP_HIGH,
             22.9,
         ),
-        ("temperature_state_topic", "19.9", ATTR_TEMPERATURE, 19.9),
+        (
+            "temperature_state_topic",
+            "19.9",
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE,
+            19.9,
+        ),
         (
             "target_humidity_state_topic",
             "82.6",
