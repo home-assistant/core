@@ -235,7 +235,12 @@ async def test_infrared_received_signal(
     entity_id, zha_entity = _get_entity(hass, zha_device_proxy, FakeReceiver)
 
     received_signals: list[InfraredReceivedSignal] = []
-    unsub = infrared.async_subscribe_receiver(hass, entity_id, received_signals.append)
+
+    def signal_callback(signal: InfraredReceivedSignal) -> bool:
+        received_signals.append(signal)
+        return True
+
+    unsub = infrared.async_subscribe_receiver(hass, entity_id, signal_callback)
 
     zha_entity.receive(InfraredSignal(timings=[9000, -4500], modulation=38000))
     zha_entity.receive(InfraredSignal(timings=[560, -1690]))

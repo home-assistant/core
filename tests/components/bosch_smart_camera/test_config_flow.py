@@ -3,7 +3,6 @@
 import base64
 from http import HTTPStatus
 import json
-import logging
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
@@ -297,7 +296,6 @@ async def test_camera_list_failure_is_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test the reason of a failed camera list request is logged."""
-    caplog.set_level(logging.DEBUG)
     mock_list_cameras.side_effect = BoschCameraConnectionError(
         "Camera list returned HTTP 503", status=503, body="maintenance"
     )
