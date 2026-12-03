@@ -3003,12 +3003,18 @@ async def test_cancel_queued_pipeline(
     assert satellite is not None
 
     release_previous = asyncio.Event()
+    previous_finished = asyncio.Event()
 
-    async def previous_run(*args: Any, **kwargs: Any) -> None:
+    async def previous_run(
+        *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
+    ) -> None:
+        event_callback(PipelineEvent(PipelineEventType.STT_START, {}))
         try:
             await asyncio.Future[None]()
         finally:
             await release_previous.wait()
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+            previous_finished.set()
 
     pipeline = "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
     with patch(pipeline, new=previous_run):
@@ -3025,10 +3031,12 @@ async def test_cancel_queued_pipeline(
         async with asyncio.timeout(1):
             asyncio.get_running_loop().call_soon(release_previous.set)
             await cancel(satellite)
+            await previous_finished.wait()
         await hass.async_block_till_done()
 
     replacement.assert_not_awaited()
     assert transport.is_closing()
+    assert not satellite._entry_data.assist_pipeline_state
 
 
 async def test_ask_question_during_pipeline_replacement(

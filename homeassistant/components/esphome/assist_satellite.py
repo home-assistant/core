@@ -398,6 +398,9 @@ class EsphomeAssistSatellite(
     @override
     def on_pipeline_event(self, event: PipelineEvent) -> None:
         """Handle pipeline events."""
+        if event.type is PipelineEventType.RUN_END and self._tts_streaming_task is None:
+            self._entry_data.async_set_assist_pipeline_state(False)
+
         # ESPHome applies events to the microphone stream it has open now.
         if not self._forward_pipeline_events:
             return
@@ -495,10 +498,6 @@ class EsphomeAssistSatellite(
                 path = tts_output["url"]
                 url = async_process_play_media_url(self.hass, path)
                 data_to_send = {"url": url}
-        elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
-            if self._tts_streaming_task is None:
-                # No TTS
-                self._entry_data.async_set_assist_pipeline_state(False)
 
         self.cli.send_voice_assistant_event(event_type, data_to_send)
 
