@@ -19,8 +19,10 @@ from homeassistant.components.cover import (
     CoverService,
     CoverState,
 )
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er

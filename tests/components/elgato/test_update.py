@@ -24,8 +24,10 @@ from homeassistant.components.elgato.const import (
     SCAN_INTERVAL,
 )
 from homeassistant.components.elgato.update import REBOOT_TIMEOUT
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
 from homeassistant.components.update import (
     ATTR_IN_PROGRESS,

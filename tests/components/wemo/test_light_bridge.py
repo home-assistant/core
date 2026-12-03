@@ -5,8 +5,10 @@ from unittest.mock import create_autospec
 import pytest
 import pywemo
 
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,

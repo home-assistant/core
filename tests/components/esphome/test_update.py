@@ -15,8 +15,10 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from homeassistant.components.esphome import dashboard
 from homeassistant.components.esphome.coordinator import REFRESH_INTERVAL
 from homeassistant.components.esphome.update import KEY_UPDATE_LOCK
-from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.update import (
     ATTR_IN_PROGRESS,
     ATTR_UPDATE_PERCENTAGE,

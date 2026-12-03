@@ -17,8 +17,10 @@ from homeassistant.components.forecast_solar.const import (
     DOMAIN,
     SUBENTRY_TYPE_PLANE,
 )
-from homeassistant.components.homeassistant import DOMAIN as HOME_ASSISTANT_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOME_ASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
 from homeassistant.const import (
     CONF_API_KEY,

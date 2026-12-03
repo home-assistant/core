@@ -14,8 +14,10 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 from tenacity import RetryError
 
-from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.nam.const import DEFAULT_UPDATE_INTERVAL, DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
 from homeassistant.const import (

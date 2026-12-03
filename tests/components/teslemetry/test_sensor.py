@@ -16,8 +16,10 @@ from tesla_fleet_api.tesla.powerwall import PowerwallConnectionError
 from teslemetry_stream import Signal
 from teslemetry_stream.const import EnergyHistoryTotals
 
-from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.teslemetry.const import (
     DOMAIN,
     ENERGY_HISTORY_FIELDS,

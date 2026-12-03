@@ -12,8 +12,10 @@ from pytest_homeassistant.common import async_fire_time_changed
 from homeassistant import setup
 from homeassistant.components.command_line.binary_sensor import CommandBinarySensor
 from homeassistant.components.command_line.const import DOMAIN
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,

@@ -5,8 +5,10 @@ from unittest.mock import Mock
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.motionblinds_ble.const import (
     ATTR_CONNECT,
     ATTR_DISCONNECT,

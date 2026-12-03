@@ -20,8 +20,10 @@ from roborock.roborock_typing import RoborockCommand
 from syrupy.assertion import SnapshotAssertion
 from vacuum_map_parser_base.map_data import Point
 
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.roborock import DOMAIN
 from homeassistant.components.roborock.const import A01_UPDATE_INTERVAL
 from homeassistant.components.roborock.services import RoborockService

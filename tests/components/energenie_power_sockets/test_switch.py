@@ -10,8 +10,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.homeassistant import (
     DOMAIN as HOME_ASSISTANT_DOMAIN,
     SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
-from homeassistant.components.homeassistant.const import HomeAssistantService
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON

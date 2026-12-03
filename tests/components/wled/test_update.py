@@ -14,8 +14,10 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 from wled import Releases, WLEDError, WLEDUpgradeError
 
-from homeassistant.components.homeassistant import DOMAIN as HOME_ASSISTANT_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOME_ASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.update import (
     ATTR_INSTALLED_VERSION,
     ATTR_LATEST_VERSION,

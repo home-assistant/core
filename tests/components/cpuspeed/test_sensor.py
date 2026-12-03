@@ -6,8 +6,10 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cpuspeed.const import DOMAIN
 from homeassistant.components.cpuspeed.sensor import ATTR_ARCH, ATTR_BRAND, ATTR_HZ
-from homeassistant.components.homeassistant import DOMAIN as HOME_ASSISTANT_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOME_ASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,

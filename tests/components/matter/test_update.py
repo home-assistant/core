@@ -17,8 +17,10 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.matter.update import SCAN_INTERVAL
 from homeassistant.components.update import (
     DOMAIN as UPDATE_DOMAIN,

@@ -10,7 +10,7 @@ from pytest_homeassistant.common import get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant import config as hass_config
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.rest import DOMAIN
 from homeassistant.components.rest.services import RestService
 from homeassistant.components.sensor import (

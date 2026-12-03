@@ -31,7 +31,7 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.modbus.const import (
     CONF_CLIMATES,
     CONF_CURRENT_TEMP_OFFSET,

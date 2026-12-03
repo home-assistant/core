@@ -21,8 +21,10 @@ from syrupy.assertion import SnapshotAssertion
 from syrupy.extensions.amber import AmberDataSerializer
 from syrupy.types import PropertyFilter, PropertyMatcher, PropertyPath, SerializableData
 
-from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.image import async_get_image
 from homeassistant.components.irm_kmi.const import CONF_DARK_MODE, CONF_RADAR_STYLE
 from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument, Platform

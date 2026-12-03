@@ -4,8 +4,10 @@ import pytest
 import pywemo
 from pywemo import StandbyState
 
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.wemo.binary_sensor import (
     InsightBinarySensor,
     MakerBinarySensor,

@@ -6,7 +6,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.wmspro.const import DOMAIN
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant

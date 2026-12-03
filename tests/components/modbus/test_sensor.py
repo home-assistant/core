@@ -6,7 +6,7 @@ import struct
 import pytest
 from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.modbus.const import (
     CALL_TYPE_REGISTER_HOLDING,
     CALL_TYPE_REGISTER_INPUT,

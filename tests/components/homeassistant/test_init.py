@@ -21,12 +21,12 @@ from homeassistant.components.homeassistant import (
     SERVICE_CHECK_CONFIG,
     SERVICE_HOMEASSISTANT_RESTART,
     SERVICE_HOMEASSISTANT_STOP,
+    SERVICE_RELOAD_ALL,
     SERVICE_RELOAD_CORE_CONFIG,
+    SERVICE_RELOAD_CUSTOM_TEMPLATES,
+    SERVICE_SET_LOCATION,
 )
-from homeassistant.components.homeassistant.const import (
-    HomeAssistantService,
-    HomeAssistantServiceArgument,
-)
+from homeassistant.components.homeassistant.const import HomeAssistantServiceArgument
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_EXCLUDE,
@@ -34,6 +34,7 @@ from homeassistant.const import (
     ENTITY_MATCH_NONE,
     EVENT_CORE_CONFIG_UPDATE,
     EVENT_HOMEASSISTANT_STARTED,
+    SERVICE_SAVE_PERSISTENT_STATES,
     SERVICE_TOGGLE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
@@ -52,9 +53,7 @@ async def test_turn_on_without_entities(hass: HomeAssistant) -> None:
     """Test turn_on method without entities."""
     await async_setup_component(hass, ha.DOMAIN, {})
     calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
-    await hass.services.async_call(
-        ha.DOMAIN, HomeAssistantService.TURN_ON, blocking=True
-    )
+    await hass.services.async_call(ha.DOMAIN, SERVICE_TURN_ON, blocking=True)
     assert len(calls) == 0
 
 
@@ -64,8 +63,8 @@ async def test_turn_on(hass: HomeAssistant) -> None:
     calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
     await hass.services.async_call(
         ha.DOMAIN,
-        HomeAssistantService.TURN_ON,
-        {TargetKey.ENTITY_ID: "light.Ceiling"},
+        SERVICE_TURN_ON,
+        {CommonServiceArgument.ENTITY_ID: "light.Ceiling"},
         blocking=True,
     )
     assert len(calls) == 1
@@ -77,8 +76,8 @@ async def test_turn_off(hass: HomeAssistant) -> None:
     calls = async_mock_service(hass, "light", SERVICE_TURN_OFF)
     await hass.services.async_call(
         ha.DOMAIN,
-        HomeAssistantService.TURN_OFF,
-        {TargetKey.ENTITY_ID: "light.Bowl"},
+        SERVICE_TURN_OFF,
+        {CommonServiceArgument.ENTITY_ID: "light.Bowl"},
         blocking=True,
     )
     assert len(calls) == 1
@@ -90,8 +89,8 @@ async def test_toggle(hass: HomeAssistant) -> None:
     calls = async_mock_service(hass, "light", SERVICE_TOGGLE)
     await hass.services.async_call(
         ha.DOMAIN,
-        HomeAssistantService.TOGGLE,
-        {TargetKey.ENTITY_ID: "light.Bowl"},
+        SERVICE_TOGGLE,
+        {CommonServiceArgument.ENTITY_ID: "light.Bowl"},
         blocking=True,
     )
     assert len(calls) == 1
@@ -127,7 +126,7 @@ async def test_reload_core_conf(hass: HomeAssistant) -> None:
     }
     with patch_yaml_files(files, True):
         await hass.services.async_call(
-            ha.DOMAIN, HomeAssistantService.RELOAD_CORE_CONFIG, blocking=True
+            ha.DOMAIN, SERVICE_RELOAD_CORE_CONFIG, blocking=True
         )
 
     assert hass.config.latitude == 10
@@ -174,7 +173,7 @@ async def test_reload_core_with_wrong_conf(
         ),
     ):
         await hass.services.async_call(
-            ha.DOMAIN, HomeAssistantService.RELOAD_CORE_CONFIG, blocking=True
+            ha.DOMAIN, SERVICE_RELOAD_CORE_CONFIG, blocking=True
         )
 
     assert mock_error.called is False
@@ -193,7 +192,7 @@ async def test_restart_homeassistant_wrong_conf(
     await async_setup_component(hass, ha.DOMAIN, {})
     with pytest.raises(HomeAssistantError, match="Test error"):
         await hass.services.async_call(
-            ha.DOMAIN, HomeAssistantService.RESTART, blocking=True
+            ha.DOMAIN, SERVICE_HOMEASSISTANT_RESTART, blocking=True
         )
     assert mock_check.called
     assert not mock_restart.called
@@ -204,9 +203,7 @@ async def test_restart_homeassistant_wrong_conf(
 async def test_check_config(mock_check, mock_stop, hass: HomeAssistant) -> None:
     """Test stop service."""
     await async_setup_component(hass, ha.DOMAIN, {})
-    await hass.services.async_call(
-        ha.DOMAIN, HomeAssistantService.CHECK_CONFIG, blocking=True
-    )
+    await hass.services.async_call(ha.DOMAIN, SERVICE_CHECK_CONFIG, blocking=True)
     assert mock_check.called
     assert not mock_stop.called
 
@@ -283,7 +280,7 @@ async def test_setting_location(hass: HomeAssistant) -> None:
     assert elevation != 50
     await hass.services.async_call(
         DOMAIN,
-        HomeAssistantService.SET_LOCATION,
+        SERVICE_SET_LOCATION,
         {
             HomeAssistantServiceArgument.LATITUDE: 30,
             HomeAssistantServiceArgument.LONGITUDE: 40,
@@ -297,7 +294,7 @@ async def test_setting_location(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         DOMAIN,
-        HomeAssistantService.SET_LOCATION,
+        SERVICE_SET_LOCATION,
         {
             HomeAssistantServiceArgument.LATITUDE: 30,
             HomeAssistantServiceArgument.LONGITUDE: 40,
@@ -311,7 +308,7 @@ async def test_setting_location(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         DOMAIN,
-        HomeAssistantService.SET_LOCATION,
+        SERVICE_SET_LOCATION,
         {
             HomeAssistantServiceArgument.LATITUDE: 30,
             HomeAssistantServiceArgument.LONGITUDE: 40,
@@ -348,7 +345,7 @@ async def test_require_admin(
     with pytest.raises(Unauthorized):
         await hass.services.async_call(
             ha.DOMAIN,
-            HomeAssistantService.SET_LOCATION,
+            SERVICE_SET_LOCATION,
             {
                 HomeAssistantServiceArgument.LATITUDE: 0,
                 HomeAssistantServiceArgument.LONGITUDE: 0,
@@ -383,7 +380,7 @@ async def test_turn_on_exclude(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         ha.DOMAIN,
-        HomeAssistantService.TURN_ON,
+        SERVICE_TURN_ON,
         {
             TargetKey.ENTITY_ID: ["light.ceiling", "light.kitchen"],
             CONF_EXCLUDE: {TargetKey.ENTITY_ID: "light.kitchen"},
@@ -706,7 +703,7 @@ async def test_raises_when_config_is_invalid(
     ):
         await hass.services.async_call(
             DOMAIN,
-            HomeAssistantService.RESTART,
+            SERVICE_HOMEASSISTANT_RESTART,
             blocking=True,
         )
     assert "The system cannot" in caplog.text
@@ -727,7 +724,7 @@ async def test_raises_when_config_is_invalid(
     ):
         await hass.services.async_call(
             DOMAIN,
-            HomeAssistantService.RESTART,
+            SERVICE_HOMEASSISTANT_RESTART,
             blocking=True,
         )
 
@@ -758,7 +755,7 @@ async def test_restart_homeassistant(
     ):
         await hass.services.async_call(
             DOMAIN,
-            HomeAssistantService.RESTART,
+            SERVICE_HOMEASSISTANT_RESTART,
             service_data,
             blocking=True,
         )
@@ -781,7 +778,7 @@ async def test_stop_homeassistant(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             DOMAIN,
-            HomeAssistantService.STOP,
+            SERVICE_HOMEASSISTANT_STOP,
             blocking=True,
         )
         assert not mock_check.called
@@ -798,7 +795,7 @@ async def test_save_persistent_states(hass: HomeAssistant) -> None:
     ) as mock_save:
         await hass.services.async_call(
             DOMAIN,
-            HomeAssistantService.SAVE_PERSISTENT_STATES,
+            SERVICE_SAVE_PERSISTENT_STATES,
             blocking=True,
         )
         assert mock_save.called
@@ -813,7 +810,7 @@ async def test_reload_custom_templates(hass: HomeAssistant) -> None:
     ) as mock_load_custom_templates:
         await hass.services.async_call(
             DOMAIN,
-            HomeAssistantService.RELOAD_CUSTOM_TEMPLATES,
+            SERVICE_RELOAD_CUSTOM_TEMPLATES,
             blocking=True,
         )
         assert mock_load_custom_templates.called
@@ -836,7 +833,7 @@ async def test_reload_all(hass: HomeAssistant) -> None:
     ) as mock_async_check_ha_config_file:
         await hass.services.async_call(
             DOMAIN,
-            HomeAssistantService.RELOAD_ALL,
+            SERVICE_RELOAD_ALL,
             blocking=True,
         )
 
@@ -864,7 +861,7 @@ async def test_reload_all(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             DOMAIN,
-            HomeAssistantService.RELOAD_ALL,
+            SERVICE_RELOAD_ALL,
             blocking=True,
         )
 

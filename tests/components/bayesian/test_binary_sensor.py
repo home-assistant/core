@@ -14,8 +14,10 @@ from homeassistant.components.bayesian.const import (
     DEFAULT_PROBABILITY_THRESHOLD,
     DOMAIN,
 )
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import (
     SERVICE_RELOAD,

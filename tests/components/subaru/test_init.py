@@ -5,8 +5,10 @@ from unittest.mock import patch
 from pytest_homeassistant.common import MockConfigEntry
 from subarulink import InvalidCredentials, SubaruException
 
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.subaru.const import DOMAIN
 from homeassistant.components.subaru.services import SubaruService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState

@@ -7,7 +7,7 @@ from pymodbus.exceptions import ModbusException
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.modbus.const import (
     CALL_TYPE_COIL,
     CALL_TYPE_DISCRETE,

@@ -18,8 +18,10 @@ from roborock import (
 from roborock.exceptions import RoborockException
 from roborock.mqtt.session import MqttSessionUnauthorized
 
-from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
-from homeassistant.components.homeassistant.const import HomeAssistantService
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.roborock.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CommonServiceArgument, Platform
