@@ -51,7 +51,7 @@ class HikvisionEntity(Entity):
             )
         else:
             # Single camera device
-            self._attr_device_info = DeviceInfo(
+            device_info = DeviceInfo(
                 identifiers={(DOMAIN, self._data.device_id)},
                 connections=(
                     {(dr.CONNECTION_NETWORK_MAC, self._data.mac_address)}
@@ -61,9 +61,11 @@ class HikvisionEntity(Entity):
                 name=self._data.device_name,
                 manufacturer="Hikvision",
                 model=self._data.model,
-                serial_number=self._data.serial_number,
                 sw_version=self._data.firmware_version,
             )
+            if self._data.serial_number is not None:
+                device_info.serial_number = self._data.serial_number
+            self._attr_device_info = device_info
 
     @property
     @override
