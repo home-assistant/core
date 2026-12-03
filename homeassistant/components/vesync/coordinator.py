@@ -32,12 +32,9 @@ type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
 
 
 async def async_add_new_devices(
-    hass: HomeAssistant, config_entry: VesyncConfigEntry, *, remove_stale: bool = False
+    hass: HomeAssistant, config_entry: VesyncConfigEntry
 ) -> None:
-    """Fetch the device list from the account and add devices that are new.
-
-    With remove_stale, devices that are gone from the account are removed too.
-    """
+    """Fetch the device list, add new devices and remove gone ones."""
     coordinator = config_entry.runtime_data
     manager = coordinator.manager
     # One check at a time, so the action and the timer never add a device twice
@@ -46,9 +43,8 @@ async def async_add_new_devices(
         new_devices: list[VeSyncBaseDevice] = []
         try:
             await manager.get_devices()
-            if remove_stale:
-                # The list is current now, whatever happens to new devices below
-                async_remove_stale_devices(hass, config_entry)
+            # The list is current now, whatever happens to new devices below
+            async_remove_stale_devices(hass, config_entry)
             new_devices = [
                 device for device in manager.devices if device not in known_devices
             ]
@@ -79,9 +75,12 @@ def async_remove_stale_devices(
     hass: HomeAssistant, config_entry: VesyncConfigEntry
 ) -> None:
     """Remove devices that are no longer in the VeSync account."""
-    known_ids = {
-        device_id(device) for device in config_entry.runtime_data.manager.devices
-    }
+    manager = config_entry.runtime_data.manager
+    if not manager.devices:
+        # An empty list is more likely a cloud hiccup than an empty account;
+        # keep the devices rather than losing their names and settings
+        return
+    known_ids = {device_id(device) for device in manager.devices}
     device_registry = dr.async_get(hass)
     for device_entry in dr.async_entries_for_config_entry(
         device_registry, config_entry.entry_id

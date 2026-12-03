@@ -107,7 +107,7 @@ async def async_setup_entry(
     async def _async_check_devices() -> None:
         """Add devices that are new in the VeSync account and remove gone ones."""
         try:
-            await async_add_new_devices(hass, config_entry, remove_stale=True)
+            await async_add_new_devices(hass, config_entry)
         except VeSyncLoginError:
             if config_entry.state is ConfigEntryState.LOADED:
                 config_entry.async_start_reauth(hass)

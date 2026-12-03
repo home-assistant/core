@@ -632,3 +632,62 @@ async def test_removed_device_is_deleted_when_new_device_fails(
         is None
     )
     assert _fan_entity(entity_registry, new_fan)
+
+
+async def test_update_devices_action_removes_gone_device(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    bulb: Mock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the update_devices action also removes a device gone from the account."""
+    manager._dev_list["fans"].append(fan)
+    manager._dev_list["bulbs"].append(bulb)
+    device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, bulb.cid)}
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    manager.get_devices = AsyncMock(
+        side_effect=lambda: manager._dev_list["fans"].remove(fan)
+    )
+    await hass.services.async_call(DOMAIN, "update_devices", {}, blocking=True)
+    await hass.async_block_till_done()
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, fan.cid), config_entry.entry_id
+        )
+        is None
+    )
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, bulb.cid), config_entry.entry_id
+    )
+
+
+async def test_empty_device_list_removes_nothing(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an empty device list keeps the devices instead of removing all."""
+    manager._dev_list["fans"].append(fan)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    manager.get_devices = AsyncMock(
+        side_effect=lambda: manager._dev_list["fans"].remove(fan)
+    )
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, fan.cid), config_entry.entry_id
+    )
