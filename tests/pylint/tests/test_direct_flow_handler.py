@@ -28,10 +28,16 @@ def integration_module() -> Generator[None]:
     previous = cache.get(INTEGRATION_MODULE)
     cache[INTEGRATION_MODULE] = astroid.parse(
         """
+from collections.abc import Awaitable
+
 from homeassistant.components.repairs import RepairsFlow
 from homeassistant.config_entries import ConfigFlow, ConfigSubentryFlow, OptionsFlow
+from homeassistant.helpers.config_entry_flow import DiscoveryFlowHandler
 
 class PylintTestConfigFlow(ConfigFlow):
+    pass
+
+class PylintTestDiscoveryFlow(DiscoveryFlowHandler[Awaitable[bool]]):
     pass
 
 class PylintTestOptionsFlow(OptionsFlow):
@@ -147,6 +153,7 @@ def test_no_warning(
     "class_name",
     [
         "PylintTestConfigFlow",
+        "PylintTestDiscoveryFlow",
         "PylintTestOptionsFlow",
         "PylintTestSubentryFlow",
         "PylintTestRepairFlow",

@@ -15,6 +15,7 @@ from astroid import AstroidError, nodes
 from pylint.checkers import BaseChecker, utils
 from pylint.lint import PyLinter
 
+from pylint_home_assistant.helpers.ast_utils import extended_ancestors
 from pylint_home_assistant.helpers.module_info import (
     is_integration_module,
     parse_module,
@@ -32,7 +33,8 @@ def _flow_handler_name(call: nodes.Call) -> str | None:
         return None
     try:
         if not any(
-            ancestor.qname() == _FLOW_HANDLER for ancestor in inferred.ancestors()
+            ancestor.qname() == _FLOW_HANDLER
+            for ancestor in extended_ancestors(inferred)
         ):
             return None
     except AstroidError:
