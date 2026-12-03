@@ -30,7 +30,7 @@
       'Force1PhaseAllowed': True,
       'PhaseCount': 3,
       'ProductPn': '6004-2300-8002',
-      'ProductSn': '23-45-A4O-MOF',
+      'ProductSn': '**REDACTED**',
       'Uptime': 322094,
     }),
     'system_information': dict({
@@ -40,16 +40,11 @@
       'CanChangeChargingPhases': False,
       'CanChargeSinglePhase': True,
       'CanChargeThreePhases': False,
-      'CustomerId': 'PBLR-0000645',
-      'CustomerUpdatePackagePubKey': '''
-        -----BEGIN PUBLIC KEY-----
-        lorem ipsum
-        -----END PUBLIC KEY-----
-  
-      ''',
-      'EthMacAddr': '00:0F:11:58:86:97',
+      'CustomerId': '**REDACTED**',
+      'CustomerUpdatePackagePubKey': '**REDACTED**',
+      'EthMacAddr': '**REDACTED**',
       'FwIdent': '1.6.1+1+WL-1',
-      'Hostname': 'PBLR-0000645',
+      'Hostname': '**REDACTED**',
       'HwFixedCableRating': 20,
       'HwFwCompat': 'wlac-2',
       'HwHas4pRelay': False,
@@ -73,7 +68,7 @@
       'HwOneOrThreePhase': 3,
       'HwUKCompliant': False,
       'MainboardPn': '6004-2300-7600',
-      'MainboardSn': '23-38-A4E-2MC',
+      'MainboardSn': '**REDACTED**',
       'MeterCalIGainA': 267369,
       'MeterCalIGainB': 228286,
       'MeterCalIGainC': 246455,
@@ -90,14 +85,14 @@
       'NorFlash': True,
       'ProductModelName': 'WLAC1-H11R0WE0ICR00',
       'ProductPn': '6004-2300-8002',
-      'ProductSn': '23-45-A4O-MOF',
+      'ProductSn': '**REDACTED**',
       'ProductVendorName': 'Peblar',
-      'WlanApMacAddr': '00:0F:11:58:86:98',
-      'WlanStaMacAddr': '00:0F:11:58:86:99',
+      'WlanApMacAddr': '**REDACTED**',
+      'WlanStaMacAddr': '**REDACTED**',
     }),
     'user_configuration': dict({
       'BopFallbackCurrent': 6000,
-      'BopHomeWizardAddress': 'p1meter-093586',
+      'BopHomeWizardAddress': '**REDACTED**',
       'BopSource': 'homewizard',
       'BopSourceParameters': dict({
       }),
@@ -144,9 +139,7 @@
       'SolarChargingEnable': True,
       'SolarChargingMode': 'PureSolar',
       'SolarChargingSource': 'homewizard',
-      'SolarChargingSourceParameters': dict({
-        'address': 'p1meter-093586',
-      }),
+      'SolarChargingSourceParameters': '**REDACTED**',
       'TimeZone': 'Europe/Amsterdam',
       'UserDefinedChargeLimitCurrent': 16,
       'UserDefinedChargeLimitCurrentAllowed': True,
@@ -154,9 +147,7 @@
       'UserDefinedHouseholdPowerLimitAllowed': True,
       'UserDefinedHouseholdPowerLimitEnable': False,
       'UserDefinedHouseholdPowerLimitSource': 'homewizard',
-      'UserDefinedHouseholdPowerLimitSourceParameters': dict({
-        'address': 'p1meter-093586',
-      }),
+      'UserDefinedHouseholdPowerLimitSourceParameters': '**REDACTED**',
       'UserKeepSocketLocked': False,
       'VDEPhaseImbalanceEnable': False,
       'VDEPhaseImbalanceLimit': 20,
