@@ -5,7 +5,6 @@ import logging
 
 from pywaze.route_calculator import WazeRouteCalculator
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_REGION, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
@@ -22,7 +21,7 @@ from .const import (
     DOMAIN,
     SEMAPHORE_KEY,
 )
-from .coordinator import WazeTravelTimeCoordinator
+from .coordinator import WazeTravelTimeConfigEntry, WazeTravelTimeCoordinator
 from .helpers import default_base_coordinates_for_region
 from .services import async_setup_services
 
@@ -40,7 +39,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+async def async_setup_entry(
+    hass: HomeAssistant, config_entry: WazeTravelTimeConfigEntry
+) -> None:
     """Load the saved entities."""
     if SEMAPHORE_KEY not in hass.data:
         hass.data[SEMAPHORE_KEY] = asyncio.Semaphore(1)
@@ -59,12 +60,16 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
 
-async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+async def async_unload_entry(
+    hass: HomeAssistant, config_entry: WazeTravelTimeConfigEntry
+) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
 
 
-async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+async def async_migrate_entry(
+    hass: HomeAssistant, config_entry: WazeTravelTimeConfigEntry
+) -> None:
     """Migrate an old config entry."""
 
     if config_entry.version == 1:
@@ -119,6 +124,28 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
         )
         hass.config_entries.async_update_entry(
             config_entry, options=options, minor_version=3
+        )
+        _LOGGER.debug(
+            "Migration to version %s.%s successful",
+            config_entry.version,
+            config_entry.minor_version,
+        )
+
+    if config_entry.version == 2 and config_entry.minor_version == 3:
+        _LOGGER.debug(
+            "Migrating from version %s.%s",
+            config_entry.version,
+            config_entry.minor_version,
+        )
+        options = dict(config_entry.options)
+        for filter_key in (CONF_INCL_FILTER, CONF_EXCL_FILTER):
+            options[filter_key] = [
+                street_name
+                for street_name in options.get(filter_key, [])
+                if street_name
+            ]
+        hass.config_entries.async_update_entry(
+            config_entry, options=options, minor_version=4
         )
         _LOGGER.debug(
             "Migration to version %s.%s successful",

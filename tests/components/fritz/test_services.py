@@ -12,26 +12,26 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.fritz.const import DOMAIN
-from homeassistant.components.fritz.services import (
-    SERVICE_DIAL,
-    SERVICE_SET_GUEST_WIFI_PW,
-)
+from homeassistant.components.fritz.services import FritzService
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 
 from .const import MOCK_SERIAL_NUMBER, MOCK_USER_DATA
 
 
-async def test_setup_services(hass: HomeAssistant) -> None:
+async def test_setup_services(
+    hass: HomeAssistant, fc_class_mock, fh_class_mock
+) -> None:
     """Test setup of Fritz!Tools services."""
-    assert await async_setup_component(hass, DOMAIN, {})
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     services = hass.services.async_services_for_domain(DOMAIN)
     assert services
-    assert SERVICE_SET_GUEST_WIFI_PW in services
-    assert SERVICE_DIAL in services
+    assert FritzService.SET_GUEST_WIFI_PASSWORD in services
+    assert FritzService.DIAL in services
 
 
 async def test_service_set_guest_wifi_password(
@@ -42,7 +42,6 @@ async def test_service_set_guest_wifi_password(
     fh_class_mock,
 ) -> None:
     """Test service set_guest_wifi_password."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -56,7 +55,7 @@ async def test_service_set_guest_wifi_password(
         "homeassistant.components.fritz.coordinator.AvmWrapper.async_trigger_set_guest_password"
     ) as mock_async_trigger_set_guest_password:
         await hass.services.async_call(
-            DOMAIN, SERVICE_SET_GUEST_WIFI_PW, {"device_id": device.id}
+            DOMAIN, FritzService.SET_GUEST_WIFI_PASSWORD, {"device_id": device.id}
         )
         assert mock_async_trigger_set_guest_password.called
 
@@ -70,7 +69,6 @@ async def test_service_set_guest_wifi_password_unknown_parameter(
     fs_class_mock,
 ) -> None:
     """Test service set_guest_wifi_password with unknown parameter."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -86,7 +84,7 @@ async def test_service_set_guest_wifi_password_unknown_parameter(
         side_effect=FritzServiceError("boom"),
     ) as mock_async_trigger_set_guest_password:
         await hass.services.async_call(
-            DOMAIN, SERVICE_SET_GUEST_WIFI_PW, {"device_id": device.id}
+            DOMAIN, FritzService.SET_GUEST_WIFI_PASSWORD, {"device_id": device.id}
         )
         assert mock_async_trigger_set_guest_password.called
         assert "HomeAssistantError: Action or parameter unknown" in caplog.text
@@ -101,7 +99,6 @@ async def test_service_set_guest_wifi_password_service_not_supported(
     fs_class_mock,
 ) -> None:
     """Test service set_guest_wifi_password with connection error."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -117,7 +114,7 @@ async def test_service_set_guest_wifi_password_service_not_supported(
         side_effect=FritzConnectionException("boom"),
     ) as mock_async_trigger_set_guest_password:
         await hass.services.async_call(
-            DOMAIN, SERVICE_SET_GUEST_WIFI_PW, {"device_id": device.id}
+            DOMAIN, FritzService.SET_GUEST_WIFI_PASSWORD, {"device_id": device.id}
         )
         assert mock_async_trigger_set_guest_password.called
         assert "HomeAssistantError: Action not supported" in caplog.text
@@ -125,17 +122,27 @@ async def test_service_set_guest_wifi_password_service_not_supported(
 
 async def test_service_set_guest_wifi_password_unloaded(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
     caplog: pytest.LogCaptureFixture,
+    fc_class_mock,
+    fh_class_mock,
 ) -> None:
     """Test service set_guest_wifi_password."""
-    assert await async_setup_component(hass, DOMAIN, {})
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_SERIAL_NUMBER), entry.entry_id
+    )
+    assert device
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
     with patch(
         "homeassistant.components.fritz.coordinator.AvmWrapper.async_trigger_set_guest_password"
     ) as mock_async_trigger_set_guest_password:
         await hass.services.async_call(
-            DOMAIN, SERVICE_SET_GUEST_WIFI_PW, {"device_id": "12345678"}
+            DOMAIN, FritzService.SET_GUEST_WIFI_PASSWORD, {"device_id": device.id}
         )
         assert not mock_async_trigger_set_guest_password.called
         assert (
@@ -154,7 +161,6 @@ async def test_service_dial(
     fs_class_mock,
 ) -> None:
     """Test service dial."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -169,7 +175,7 @@ async def test_service_dial(
     ) as mock_async_trigger_dial:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_DIAL,
+            FritzService.DIAL,
             {"device_id": device.id, "number": "1234567890", "max_ring_seconds": 10},
         )
         assert mock_async_trigger_dial.called
@@ -186,7 +192,6 @@ async def test_service_dial_unknown_parameter(
     fs_class_mock,
 ) -> None:
     """Test service dial with unknown parameters."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -203,7 +208,7 @@ async def test_service_dial_unknown_parameter(
     ) as mock_async_trigger_dial:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_DIAL,
+            FritzService.DIAL,
             {"device_id": device.id, "number": "1234567890", "max_ring_seconds": 10},
         )
         assert mock_async_trigger_dial.called
@@ -219,7 +224,6 @@ async def test_service_dial_wrong_parameter(
     fs_class_mock,
 ) -> None:
     """Test service dial with unknown parameters."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -236,7 +240,7 @@ async def test_service_dial_wrong_parameter(
         with pytest.raises(MultipleInvalid):
             await hass.services.async_call(
                 DOMAIN,
-                SERVICE_DIAL,
+                FritzService.DIAL,
                 {
                     "device_id": device.id,
                     "number": "1234567890",
@@ -250,7 +254,7 @@ async def test_service_dial_wrong_parameter(
         with pytest.raises(MultipleInvalid):
             await hass.services.async_call(
                 DOMAIN,
-                SERVICE_DIAL,
+                FritzService.DIAL,
                 {
                     "device_id": device.id,
                     "number": "1234567890",
@@ -269,7 +273,6 @@ async def test_service_dial_service_not_supported(
     fs_class_mock,
 ) -> None:
     """Test service dial with connection error."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -286,7 +289,7 @@ async def test_service_dial_service_not_supported(
     ) as mock_async_trigger_dial:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_DIAL,
+            FritzService.DIAL,
             {"device_id": device.id, "number": "1234567890", "max_ring_seconds": 10},
         )
         assert mock_async_trigger_dial.called
@@ -302,7 +305,6 @@ async def test_service_dial_failed(
     fs_class_mock,
 ) -> None:
     """Test dial service when the dial help is disabled."""
-    assert await async_setup_component(hass, DOMAIN, {})
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -319,7 +321,7 @@ async def test_service_dial_failed(
     ) as mock_async_trigger_dial:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_DIAL,
+            FritzService.DIAL,
             {"device_id": device.id, "number": "1234567890", "max_ring_seconds": 10},
         )
         assert mock_async_trigger_dial.called
@@ -331,24 +333,34 @@ async def test_service_dial_failed(
 
 async def test_service_dial_unloaded(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
     caplog: pytest.LogCaptureFixture,
+    fc_class_mock,
+    fh_class_mock,
     fs_class_mock,
 ) -> None:
     """Test service dial."""
-    assert await async_setup_component(hass, DOMAIN, {})
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_SERIAL_NUMBER), entry.entry_id
+    )
+    assert device
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
     with patch(
         "homeassistant.components.fritz.coordinator.AvmWrapper.async_trigger_dial"
     ) as mock_async_trigger_dial:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_DIAL,
-            {"device_id": "12345678", "number": "1234567890", "max_ring_seconds": 10},
+            FritzService.DIAL,
+            {"device_id": device.id, "number": "1234567890", "max_ring_seconds": 10},
         )
         assert not mock_async_trigger_dial.called
         assert (
             "ServiceValidationError: Failed to perform action"
-            f' "{SERVICE_DIAL}".'
+            f' "{FritzService.DIAL}".'
             " Config entry for target not found" in caplog.text
         )

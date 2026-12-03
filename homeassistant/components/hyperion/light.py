@@ -8,12 +8,10 @@ from typing import Any, override
 from hyperion import client, const
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -221,19 +219,24 @@ class HyperionLight(LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
         # == Get key parameters ==
-        if ATTR_EFFECT not in kwargs and ATTR_HS_COLOR in kwargs:
+        if (
+            LightServiceArgument.EFFECT not in kwargs
+            and LightServiceArgument.HS_COLOR in kwargs
+        ):
             effect = KEY_EFFECT_SOLID
         else:
-            effect = kwargs.get(ATTR_EFFECT, self._effect)
+            effect = kwargs.get(LightServiceArgument.EFFECT, self._effect)
         rgb_color: Sequence[int]
-        if ATTR_HS_COLOR in kwargs:
-            rgb_color = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
+        if LightServiceArgument.HS_COLOR in kwargs:
+            rgb_color = color_util.color_hs_to_RGB(
+                *kwargs[LightServiceArgument.HS_COLOR]
+            )
         else:
             rgb_color = self._rgb_color
 
         # == Set brightness ==
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             for item in self._client.adjustment or []:
                 if (
                     const.KEY_ID in item

@@ -5,15 +5,18 @@ from typing import Any, override
 from velbusaio.channels import Blind as VelbusBlind
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
+    CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VelbusConfigEntry
 from .entity import VelbusEntity, api_call
+from .entity_discovery import async_setup_platform_discovery, discover_cover_entities
 
 PARALLEL_UPDATES = 0
 
@@ -23,11 +26,9 @@ async def async_setup_entry(
     entry: VelbusConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Velbus switch based on config_entry."""
-    await entry.runtime_data.scan_task
-    async_add_entities(
-        VelbusCover(channel)
-        for channel in entry.runtime_data.controller.get_all_cover()
+    """Set up Velbus cover based on config_entry."""
+    await async_setup_platform_discovery(
+        hass, entry, async_add_entities, discover_cover_entities, Platform.COVER
     )
 
 
@@ -35,6 +36,7 @@ class VelbusCover(VelbusEntity, CoverEntity):
     """Representation a Velbus cover."""
 
     _channel: VelbusBlind
+    _attr_device_class = CoverDeviceClass.BLIND
     _assumed_closed: bool
 
     def __init__(self, channel: VelbusBlind) -> None:
@@ -116,4 +118,4 @@ class VelbusCover(VelbusEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        await self._channel.set_position(100 - kwargs[ATTR_POSITION])
+        await self._channel.set_position(100 - kwargs[CoverServiceArgument.POSITION])

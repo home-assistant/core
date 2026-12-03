@@ -5,9 +5,7 @@ rules:
     status: exempt
     comment: Integration does not poll.
   brands: done
-  common-modules:
-    status: exempt
-    comment: No common modules exist, only a single platform.
+  common-modules: done
   config-flow-test-coverage: done
   config-flow: done
   dependency-transparency:
