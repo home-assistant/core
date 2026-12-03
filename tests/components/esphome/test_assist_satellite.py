@@ -463,6 +463,11 @@ async def test_pipeline_udp_audio(
     assert satellite is not None
 
     mic_audio_event = asyncio.Event()
+    wav_ready = asyncio.Event()
+
+    async def stream_wav_result(_stream: MockResultStream) -> AsyncIterable[bytes]:
+        await wav_ready.wait()
+        yield mock_wav
 
     async def async_pipeline_from_audio_stream(*args, device_id, **kwargs):
         stt_stream = kwargs["stt_stream"]
@@ -547,6 +552,7 @@ async def test_pipeline_udp_audio(
         )
 
         event_callback(PipelineEvent(type=PipelineEventType.RUN_END))
+        asyncio.get_running_loop().call_soon(wav_ready.set)
 
     pipeline_finished = asyncio.Event()
     original_handle_pipeline_finished = satellite.handle_pipeline_finished
@@ -562,6 +568,8 @@ async def test_pipeline_udp_audio(
         original_tts_response_finished()
         tts_finished.set()
 
+    received = asyncio.Event()
+
     class TestProtocol(asyncio.DatagramProtocol):
         def __init__(self) -> None:
             self.transport = None
@@ -572,12 +580,14 @@ async def test_pipeline_udp_audio(
 
         def datagram_received(self, data: bytes, addr):
             self.data_received.append(data)
+            received.set()
 
     with (
         patch(
             "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
             new=async_pipeline_from_audio_stream,
         ),
+        patch.object(MockResultStream, "async_stream_result", stream_wav_result),
         patch.object(satellite, "handle_pipeline_finished", handle_pipeline_finished),
         patch.object(satellite, "tts_response_finished", tts_response_finished),
     ):
@@ -608,7 +618,10 @@ async def test_pipeline_udp_audio(
             await pipeline_finished.wait()
 
             await tts_finished.wait()
-            transport.close()
+            try:
+                await received.wait()
+            finally:
+                transport.close()
 
     # Verify TTS audio (from UDP)
     assert protocol.data_received == [b"test-wav"]
@@ -618,6 +631,73 @@ async def test_pipeline_udp_audio(
     sock.setblocking(False)
     sock.bind(("", port))  # will fail if UDP server is still running
     sock.close()
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_superseded_udp_start(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Only the latest UDP start can publish its port and start a pipeline."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.SPEAKER
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    loop = asyncio.get_running_loop()
+    create_endpoint = loop.create_datagram_endpoint
+    first_socket: asyncio.Future[asyncio.DatagramTransport] = loop.create_future()
+    resume_setup = asyncio.Event()
+
+    async def pause_after_bind(
+        *args: Any, **kwargs: Any
+    ) -> tuple[asyncio.DatagramTransport, asyncio.DatagramProtocol]:
+        transport, protocol = await create_endpoint(*args, **kwargs)
+        first_socket.set_result(transport)
+        await resume_setup.wait()
+        return transport, protocol
+
+    finish = asyncio.Event()
+
+    async def wait_for_finish(**kwargs: Any) -> None:
+        await finish.wait()
+
+    with patch.object(
+        satellite, "async_accept_pipeline_from_satellite", side_effect=wait_for_finish
+    ) as pipeline:
+        async with asyncio.timeout(1):
+            with patch.object(loop, "create_datagram_endpoint", new=pause_after_bind):
+                first = create_eager_task(
+                    satellite.handle_pipeline_start(
+                        "", 0, VoiceAssistantAudioSettings(), None
+                    )
+                )
+                first_transport = await first_socket
+
+            port = await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            try:
+                resume_setup.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+
+                assert first_transport.is_closing()
+                assert (receiver := satellite._udp_server) is not None
+                assert (transport := receiver.transport) is not None
+                assert not transport.is_closing()
+                assert transport.get_extra_info("sockname")[1] == port
+                pipeline.assert_awaited_once()
+            finally:
+                finish.set()
+                await hass.async_block_till_done()
 
 
 async def test_udp_errors() -> None:
@@ -2773,12 +2853,13 @@ async def test_wake_word_audio(
     assert stt_audio == expected_stt_audio
 
 
-@pytest.mark.parametrize("starts", [2, 3])
+@pytest.mark.parametrize(("starts", "announce"), [(2, False), (3, False), (2, True)])
 async def test_replaced_pipeline_events(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
     starts: int,
+    announce: bool,
 ) -> None:
     """A previous run ending must not stop the microphone for its replacement."""
     device = await mock_esphome_device(
@@ -2786,6 +2867,7 @@ async def test_replaced_pipeline_events(
         device_info={
             "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
             | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.ANNOUNCE
         },
     )
     await hass.async_block_till_done()
@@ -2813,13 +2895,22 @@ async def test_replaced_pipeline_events(
         new=run_pipeline,
     ):
         async with asyncio.timeout(1):
-            for _ in range(starts):
+            announcement = None
+            for index in range(starts):
+                if announce and index == 1:
+                    announcement = create_eager_task(
+                        satellite.async_internal_announce(
+                            media_id="https://example.com/test.mp3", preannounce=False
+                        )
+                    )
                 await satellite.handle_pipeline_start(
                     conversation_id="",
                     flags=0,
                     audio_settings=VoiceAssistantAudioSettings(),
                     wake_word_phrase=None,
                 )
+            if announcement is not None:
+                await announcement
             await satellite.handle_audio(b"new command")
             await satellite.handle_pipeline_stop(abort=False)
             await finished.wait()

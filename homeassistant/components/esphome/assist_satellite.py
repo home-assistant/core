@@ -705,6 +705,12 @@ class EsphomeAssistSatellite(
                             volume_multiplier=audio_settings.volume_multiplier,
                         ),
                     )
+                    # A legacy speaker receives the reply on the microphone's UDP socket.
+                    if (
+                        self._udp_server is not None
+                        and self._tts_streaming_task is not None
+                    ):
+                        await self._tts_streaming_task
             finally:
                 if audio_queue is self._audio_queue:
                     self.handle_pipeline_finished()
@@ -926,6 +932,7 @@ class EsphomeAssistSatellite(
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+            return
         await super()._cancel_running_pipeline()
 
     def _abort_pipeline(self) -> None:
