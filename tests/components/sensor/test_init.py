@@ -792,6 +792,32 @@ async def test_original_unit_of_measurement(
     assert entry.original_unit_of_measurement == original_unit
 
 
+async def test_original_unit_of_measurement_updated(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the original unit in the entity registry follows the native unit."""
+
+    class LateUnitSensor(MockSensor):
+        async def async_added_to_hass(self) -> None:
+            await super().async_added_to_hass()
+            self._values["native_unit_of_measurement"] = UnitOfEnergy.KILO_WATT_HOUR
+
+    entity0 = LateUnitSensor(name="Test", native_value="1", unique_id="very_unique")
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.original_unit_of_measurement == UnitOfEnergy.KILO_WATT_HOUR
+
+    entity0._values["native_unit_of_measurement"] = UnitOfEnergy.WATT_HOUR
+    entity0.async_write_ha_state()
+
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.original_unit_of_measurement == UnitOfEnergy.WATT_HOUR
+
+
 async def test_unit_translation_key_without_platform_raises(
     hass: HomeAssistant,
 ) -> None:

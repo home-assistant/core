@@ -3190,6 +3190,7 @@ async def test_update_entity(
         ("disabled_by", er.RegistryEntryDisabler.USER),
         ("icon", "new icon"),
         ("name", "new name"),
+        ("original_unit_of_measurement", "new unit"),
     ):
         changes = {attr_name: new_value}
         updated_entry = entity_registry.async_update_entity(entry.entity_id, **changes)
