@@ -16,7 +16,7 @@ from homeassistant.components.sonos.const import (
     SUB_FAIL_ISSUE_ID,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
@@ -184,5 +184,31 @@ async def test_repair_issue_cleared_by_event_without_poll_timer(
         soco, soco.zoneGroupTopology, {"ZoneGroupState": zgs_discovery}
     )
     soco.zoneGroupTopology.subscribe.return_value.callback(event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+async def test_repair_issue_deleted_when_device_disabled(
+    hass: HomeAssistant,
+    async_setup_sonos: Callable[[], Coroutine[Any, Any, None]],
+    soco: SoCo,
+    config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test disabling a speaker's device deletes its repair issue."""
+    await async_setup_sonos()
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    issue_id = f"{SUB_FAIL_ISSUE_ID}_{soco.uid}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, soco.uid), config_entry.entry_id
+    )
+    assert device is not None
+    device_registry.async_update_device(
+        device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
     await hass.async_block_till_done(wait_background_tasks=True)
     assert not issue_registry.async_get_issue(DOMAIN, issue_id)

@@ -501,6 +501,12 @@ class SonosSpeaker:
         await self.async_unsubscribe()
 
     @callback
+    def async_clear_subscriptions_failed(self) -> None:
+        """Reset the subscription failure state and its repair issue."""
+        self.subscriptions_failed = False
+        async_delete_subscriptions_failed_issue(self.hass, self.uid)
+
+    @callback
     def async_dispatch_event(self, event: SonosEvent) -> None:
         """Handle callback event and route as needed."""
         if self._poll_timer:
@@ -511,8 +517,7 @@ class SonosSpeaker:
             self._poll_timer = None
 
         if self.subscriptions_failed:
-            self.subscriptions_failed = False
-            async_delete_subscriptions_failed_issue(self.hass, self.uid)
+            self.async_clear_subscriptions_failed()
 
         self.speaker_activity(f"{event.service.service_type} subscription")
         self.event_stats.receive(event)

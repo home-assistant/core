@@ -227,6 +227,7 @@ class SonosDiscoveryManager:
             return
 
         _LOGGER.debug("%s disabled, taking speaker offline", speaker.zone_name)
+        speaker.async_clear_subscriptions_failed()
         self.entry.async_create_background_task(
             self.hass,
             speaker.async_offline(),
