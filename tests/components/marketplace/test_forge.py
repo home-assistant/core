@@ -1,5 +1,7 @@
 """Tests for repositories on Forgejo and Gitea forges."""
 
+import asyncio
+import copy
 from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
@@ -11,6 +13,7 @@ from aiogithubapi import (
 import pytest
 
 from homeassistant.components.marketplace.base import MarketplaceManager
+from homeassistant.components.marketplace.enums import DisabledReason
 from homeassistant.components.marketplace.exceptions import (
     GitHubRateLimitError,
     MarketplaceError,
@@ -357,13 +360,41 @@ async def test_forge_download_rate_limit_is_retried(
     sleep.assert_awaited_once_with(1)
 
 
+@pytest.mark.parametrize(
+    "disabled_reason", [None, DisabledReason.INVALID_TOKEN, DisabledReason.RATE_LIMIT]
+)
 async def test_forge_updates_need_no_github(
-    marketplace: MarketplaceManager, mock_repository: Repository
+    marketplace: MarketplaceManager,
+    mock_repository: Repository,
+    disabled_reason: DisabledReason | None,
 ) -> None:
-    """Installed forge repositories are checked for updates without GitHub."""
-    mock_repository.data.full_name = "codeberg.org/owner/repo"
-    mock_repository.data.installed = True
-    marketplace.githubapi = None
+    """Installed forge repositories are checked for updates without GitHub.
+
+    Not even a GitHub token that stopped working, or GitHub's rate limit,
+    holds them up: their forge is asked, anonymously.
+    """
+    first = mock_repository
+    second = copy.copy(mock_repository)
+    second.data = copy.copy(mock_repository.data)
+    for repository, name in ((first, "one"), (second, "two")):
+        repository.data.full_name = f"codeberg.org/owner/{name}"
+        repository.data.installed = True
+        repository.data.category = next(iter(marketplace.common.categories))
+    marketplace.system.disabled_reason = disabled_reason
+    calls: list[str] = []
+
+    def checker(repository: Repository) -> AsyncMock:
+        async def update_repository(**_: object) -> None:
+            calls.append(repository.data.full_name)
+            if repository is first:
+                # an answer nobody expected, for the first one only
+                raise KeyError("commit")
+
+        return AsyncMock(side_effect=update_repository)
+
+    first.update_repository = checker(first)
+    second.update_repository = checker(second)
+
     with (
         patch.object(
             type(marketplace),
@@ -375,15 +406,35 @@ async def test_forge_updates_need_no_github(
             type(marketplace.repositories),
             "list_installed",
             new_callable=PropertyMock,
-            return_value=[mock_repository],
+            return_value=[first, second],
         ),
         patch.object(marketplace.repositories, "is_default", return_value=False),
-        patch.object(
-            mock_repository, "update_repository", AsyncMock()
-        ) as update_repository,
+        patch.object(marketplace.data, "async_write", AsyncMock()) as write,
     ):
-        mock_repository.data.category = next(iter(marketplace.common.categories))
         await marketplace.async_update_installed_custom_repositories()
-        await marketplace.hass.async_block_till_done()
-    update_repository.assert_awaited_once_with(ignore_issues=True)
+        # tracked, so an unload cancels it before its last save
+        assert len(marketplace.recurring_runs) == 1
+        await asyncio.gather(*marketplace.recurring_runs)
+
+    # the first failing does not stop the second on the same forge
+    assert calls == ["codeberg.org/owner/one", "codeberg.org/owner/two"]
+    write.assert_awaited_once()
+    assert not marketplace.recurring_runs
     assert not marketplace.queue.has_pending_tasks
+
+
+async def test_forge_updates_stop_on_removal(
+    marketplace: MarketplaceManager, mock_repository: Repository
+) -> None:
+    """A Marketplace being removed checks nothing, on a forge or anywhere."""
+    mock_repository.data.full_name = "codeberg.org/owner/repo"
+    mock_repository.data.installed = True
+    marketplace.system.disabled_reason = DisabledReason.REMOVED
+    with patch.object(
+        type(marketplace.repositories),
+        "list_installed",
+        new_callable=PropertyMock,
+        return_value=[mock_repository],
+    ):
+        await marketplace.async_update_installed_custom_repositories()
+    assert not marketplace.recurring_runs

@@ -470,15 +470,21 @@ class MarketplaceManager:
 
         @callback
         def _async_run(now: datetime) -> None:
-            run = self.hass.async_create_background_task(
-                action(now), f"marketplace {action.__name__}"
-            )
-            self.recurring_runs.add(run)
-            run.add_done_callback(self.recurring_runs.discard)
+            self._async_track_run(action(now), f"marketplace {action.__name__}")
 
         self.recurring_tasks.append(
             async_track_time_interval(self.hass, _async_run, interval)
         )
+
+    @callback
+    def _async_track_run(
+        self, target: Coroutine[Any, Any, None], name: str
+    ) -> asyncio.Task[None]:
+        """Start background work that an unload cancels before its last save."""
+        run = self.hass.async_create_background_task(target, name)
+        self.recurring_runs.add(run)
+        run.add_done_callback(self.recurring_runs.discard)
+        return run
 
     @property
     def github_connected(self) -> bool:
@@ -1445,6 +1451,7 @@ class MarketplaceManager:
 
         async def update_host(host: str, on_host: list[Repository]) -> None:
             for repository in on_host:
+                # Each repository on its own: one odd answer leaves the rest
                 try:
                     await repository.update_repository(ignore_issues=True)
                 except MarketplaceError as err:
@@ -1454,10 +1461,18 @@ class MarketplaceManager:
                         host,
                         err,
                     )
+                except Exception:  # noqa: BLE001
+                    LOGGER.exception(
+                        "Checking %s on %s for updates failed",
+                        repository.data.full_name,
+                        host,
+                    )
 
         await asyncio.gather(
             *(update_host(host, on_host) for host, on_host in by_host.items())
         )
+        # Saved now: the queue's write is GitHub's, and a restart would lose it
+        await self.data.async_write()
         for coordinator in self.coordinators.values():
             coordinator.async_update_listeners()
 
@@ -1553,10 +1568,9 @@ class MarketplaceManager:
         with a connected account. Those on a forge are checked apart from it:
         GitHub's limit is not theirs to wait for or to spend.
         """
-        if (
-            self.system.disabled
-            and self.system.disabled_reason != DisabledReason.RATE_LIMIT
-        ):
+        # The reasons the Marketplace is disabled are GitHub's (its rate limit,
+        # its token), except a removal: only that stops the forge checks
+        if self.system.removed:
             return
         custom = [
             repository
@@ -1565,10 +1579,9 @@ class MarketplaceManager:
             and not self.repositories.is_default(repository.data.id)
         ]
         if forge := [r for r in custom if r.forge_host is not None]:
-            self.configuration.config_entry.async_create_background_task(
-                self.hass,
+            self._async_track_run(
                 self._async_update_forge_repositories(forge),
-                "update_forge_repositories",
+                "marketplace update forge repositories",
             )
         if self.system.disabled or not self.github_connected:
             return

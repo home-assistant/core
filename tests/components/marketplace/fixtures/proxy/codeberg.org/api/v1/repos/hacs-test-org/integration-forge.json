@@ -1,0 +1,20 @@
+{
+  "id": 42,
+  "owner": {
+    "id": 7,
+    "login": "hacs-test-org"
+  },
+  "name": "integration-forge",
+  "full_name": "hacs-test-org/integration-forge",
+  "description": "An integration on a forge",
+  "private": false,
+  "fork": false,
+  "archived": false,
+  "html_url": "https://codeberg.org/hacs-test-org/integration-forge",
+  "default_branch": "main",
+  "stars_count": 5,
+  "forks_count": 0,
+  "open_issues_count": 1,
+  "updated_at": "2026-12-01T10:00:00Z",
+  "topics": []
+}
