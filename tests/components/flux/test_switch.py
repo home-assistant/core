@@ -14,12 +14,14 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components import light, switch
+from homeassistant.components.light import LightService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_PLATFORM,
     SERVICE_TURN_ON,
     STATE_ON,
     SUN_EVENT_SUNRISE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
@@ -1105,10 +1107,16 @@ async def test_flux_with_multiple_lights(
     ent1, ent2, ent3 = mock_light_entities
 
     await hass.services.async_call(
-        light.DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ent2.entity_id}, blocking=True
+        light.DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ent2.entity_id},
+        blocking=True,
     )
     await hass.services.async_call(
-        light.DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ent3.entity_id}, blocking=True
+        light.DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ent3.entity_id},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
