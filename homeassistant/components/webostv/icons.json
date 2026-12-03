@@ -4,8 +4,8 @@
       "screen_state": {
         "default": "mdi:television",
         "state": {
-          "screen_saver": "mdi:television-pause",
-          "screen_off": "mdi:television-off"
+          "screen_off": "mdi:television-off",
+          "screen_saver": "mdi:television-pause"
         }
       }
     },

@@ -49,8 +49,8 @@
         "name": "Screen state",
         "state": {
           "active": "Active",
-          "screen_saver": "Screen saver",
-          "screen_off": "Screen off"
+          "screen_off": "Screen off",
+          "screen_saver": "Screen saver"
         }
       }
     },
