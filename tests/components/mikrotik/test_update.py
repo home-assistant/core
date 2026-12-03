@@ -2,8 +2,9 @@
 
 from copy import deepcopy
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
+from librouteros.exceptions import LibRouterosError
 import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -11,6 +12,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, UpdateService
 from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_mikrotik_entry
@@ -42,18 +44,18 @@ async def test_update_entities(
 
 
 @pytest.mark.parametrize(
-    ("setup_kwargs", "entity_id", "expected_command"),
+    ("setup_kwargs", "entity_id", "expected_commands"),
     [
         pytest.param(
             UPDATE_DATA[0],
             FW_UPDATE_ENTITY_ID,
-            "/system/package/update/install",
+            ["/system/package/update/install"],
             id="firmware",
         ),
         pytest.param(
             ROUTERBOARD_DATA[0],
             ROUTERBOARD_UPDATE_ENTITY_ID,
-            "/system/routerboard/upgrade",
+            ["/system/routerboard/upgrade", "/system/reboot"],
             id="routerboard",
         ),
     ],
@@ -63,10 +65,11 @@ async def test_update_install(
     mock_api: MagicMock,
     setup_kwargs: dict[str, Any],
     entity_id: str,
-    expected_command: str,
+    expected_commands: list[str],
 ) -> None:
     """Test installing a Mikrotik firmware update."""
     await setup_mikrotik_entry(hass, **setup_kwargs)
+    mock_api.reset_mock()
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
@@ -75,7 +78,26 @@ async def test_update_install(
         blocking=True,
     )
 
-    mock_api.assert_called_with(expected_command)
+    assert mock_api.call_args_list == [call(command) for command in expected_commands]
+
+
+async def test_routerboard_upgrade_failure_does_not_reboot(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Test a failed RouterBOARD upgrade does not reboot the router."""
+    await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
+    mock_api.reset_mock()
+    mock_api.side_effect = LibRouterosError("upgrade failed")
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: ROUTERBOARD_UPDATE_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert mock_api.call_args_list == [call("/system/routerboard/upgrade")]
 
 
 async def test_firmware_update_install_with_backup(
