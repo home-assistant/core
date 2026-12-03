@@ -31,6 +31,7 @@ from homeassistant.components.light import (
     LightEntityCapabilityAttribute,
     LightEntityFeature,
     LightEntityStateAttribute,
+    LightService,
 )
 from homeassistant.components.template.config import async_validate_config
 from homeassistant.components.template.const import (
@@ -53,6 +54,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -2428,8 +2430,8 @@ async def test_empty_color_mode_action_config(
 
     await hass.services.async_call(
         light.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_LIGHT.entity_id},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: TEST_LIGHT.entity_id},
         blocking=True,
     )
 
@@ -2438,8 +2440,8 @@ async def test_empty_color_mode_action_config(
 
     await hass.services.async_call(
         light.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: TEST_LIGHT.entity_id},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: TEST_LIGHT.entity_id},
         blocking=True,
     )
 
