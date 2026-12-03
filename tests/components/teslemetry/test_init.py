@@ -73,7 +73,7 @@ from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SERVICE_SELECT_OPTION,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.teslemetry import (
     STREAM_TOPICS,
     _async_get_rsa_key_pem,
@@ -113,8 +113,6 @@ from homeassistant.const import (
     CONF_ADDRESS,
     CONF_HOST,
     CONF_PASSWORD,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -4554,8 +4552,8 @@ async def _refresh_site_info(
             "storm_mode",
             (
                 SWITCH_DOMAIN,
-                SERVICE_TURN_OFF,
-                {ATTR_ENTITY_ID: "switch.energy_site_storm_watch"},
+                SwitchService.TURN_OFF,
+                {TargetKey.ENTITY_ID: "switch.energy_site_storm_watch"},
             ),
             "switch.energy_site_storm_watch",
             STATE_OFF,
@@ -4567,8 +4565,8 @@ async def _refresh_site_info(
             "grid_import_export",
             (
                 SWITCH_DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: "switch.energy_site_allow_charging_from_grid"},
+                SwitchService.TURN_ON,
+                {TargetKey.ENTITY_ID: "switch.energy_site_allow_charging_from_grid"},
             ),
             "switch.energy_site_allow_charging_from_grid",
             STATE_ON,
