@@ -6,6 +6,7 @@ import logging
 import PyTado
 import PyTado.exceptions
 from PyTado.interface import Tado
+from requests import HTTPError
 
 from homeassistant.const import (
     APPLICATION_NAME,
@@ -22,6 +23,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_FALLBACK,
@@ -33,7 +35,11 @@ from .const import (
     DOMAIN,
     TADO_BRIDGE_MODELS,
 )
-from .coordinator import TadoConfigEntry, TadoDataUpdateCoordinator
+from .coordinator import (
+    TadoConfigEntry,
+    TadoDataUpdateCoordinator,
+    rate_limit_retry_after,
+)
 from .services import async_setup_services
 
 PLATFORMS = [
@@ -96,6 +102,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> None
         tado, device_status = await hass.async_add_executor_job(create_tado_instance)
     except PyTado.exceptions.TadoWrongCredentialsException as err:
         raise ConfigEntryError(f"Invalid Tado credentials. Error: {err}") from err
+    except HTTPError as err:
+        if err.response is None or err.response.status_code != 429:
+            raise
+        raise ConfigEntryNotReady(
+            "Tado API rate limit reached",
+            retry_after=rate_limit_retry_after(
+                dt_util.now(), SCAN_INTERVAL.total_seconds()
+            ),
+        ) from err
     except PyTado.exceptions.TadoException as err:
         raise ConfigEntryNotReady(f"Error during Tado setup: {err}") from err
     if device_status != "COMPLETED":

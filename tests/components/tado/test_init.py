@@ -13,6 +13,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    async_load_fixture,
     async_load_json_array_fixture,
 )
 from requests import HTTPError
@@ -134,6 +135,52 @@ async def test_exhausted_quota_is_retried_after_reset(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert len(mock_call.mock_calls) == 1
+    _, retry_after, _ = mock_call.mock_calls[0][1]
+    assert (
+        timedelta(hours=5).total_seconds()
+        <= retry_after
+        < timedelta(hours=5, milliseconds=500).total_seconds()
+    )
+
+
+async def test_constructor_rate_limit_is_retried_after_reset(
+    hass: HomeAssistant,
+) -> None:
+    """Test that an HTTP 429 during Tado construction retries at the next reset."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_REFRESH_TOKEN: "mock-token"},
+        unique_id="1",
+        version=2,
+    )
+    entry.add_to_hass(hass)
+    token = await async_load_fixture(hass, "token.json", DOMAIN)
+
+    with (
+        requests_mock.mock() as mock,
+        patch(
+            "homeassistant.components.tado.coordinator.dt_util.now",
+            return_value=datetime(2025, 1, 1, 7, 0, tzinfo=ZoneInfo("Europe/Berlin")),
+        ),
+        patch("homeassistant.config_entries.async_call_later") as mock_call,
+    ):
+        mock.post("https://auth.tado.com/oauth/token", text=token)
+        mock.post("https://login.tado.com/oauth2/token", text=token)
+        mock.get(
+            "https://my.tado.com/api/v2/me",
+            status_code=429,
+            text="",
+            headers={
+                "RateLimit-Policy": '"perday";q=1000;w=86400',
+                "RateLimit": '"perday";r=0',
+            },
+        )
+        await hass.config_entries.async_setup(entry.entry_id)
+
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert len(mock_call.mock_calls) == 1
     _, retry_after, _ = mock_call.mock_calls[0][1]
     assert (

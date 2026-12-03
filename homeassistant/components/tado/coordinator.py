@@ -34,6 +34,27 @@ SCAN_INTERVAL = timedelta(minutes=5)
 type TadoConfigEntry = ConfigEntry[TadoDataUpdateCoordinator]
 
 
+def rate_limit_retry_after(reset_time: datetime, min_interval: float) -> float:
+    """Return the delay before retrying an exhausted rate limit."""
+    reset_time = reset_time.astimezone(ZoneInfo("Europe/Berlin"))
+    today_reset = datetime.combine(
+        reset_time.date(),
+        time(hour=12, minute=0),
+        tzinfo=ZoneInfo("Europe/Berlin"),
+    )
+    if today_reset <= reset_time < today_reset + timedelta(hours=1):
+        return min_interval
+
+    next_reset = today_reset
+    if reset_time >= today_reset:
+        next_reset = today_reset + timedelta(days=1)
+
+    return max(
+        min_interval,
+        (next_reset.astimezone(UTC) - reset_time.astimezone(UTC)).total_seconds(),
+    )
+
+
 class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Class to manage API calls from and to Tado via PyTado."""
 
@@ -221,10 +242,7 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # to the default interval keeps polling every five minutes, which
             # spends the next budget as soon as it is handed out, so wait for the
             # reset instead.
-            if today_reset <= reset_time < today_reset + timedelta(hours=1):
-                self._current_interval = min_interval
-            else:
-                self._current_interval = max(min_interval, self._time_until_reset)
+            self._current_interval = rate_limit_retry_after(reset_time, min_interval)
             self.update_interval = timedelta(seconds=self._current_interval)
             self._next_update = reset_time + timedelta(seconds=self._current_interval)
             _LOGGER.debug(
