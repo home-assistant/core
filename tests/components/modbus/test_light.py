@@ -9,6 +9,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
     LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.modbus.const import (
     CALL_TYPE_COIL,
@@ -372,7 +373,10 @@ async def test_light_service_turn(
                     }
                 ]
             },
-            {ATTR_BRIGHTNESS: 128, ATTR_COLOR_TEMP_KELVIN: 2000},
+            {
+                LightServiceArgument.BRIGHTNESS: 128,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 2000,
+            },
             [(1, 50), (2, 0)],
         ),
         (
@@ -387,7 +391,7 @@ async def test_light_service_turn(
                     }
                 ]
             },
-            {ATTR_BRIGHTNESS: 256},
+            {LightServiceArgument.BRIGHTNESS: 256},
             [(1, 100)],
         ),
         (
@@ -402,7 +406,10 @@ async def test_light_service_turn(
                     }
                 ]
             },
-            {ATTR_BRIGHTNESS: 128, ATTR_COLOR_TEMP_KELVIN: 3000},
+            {
+                LightServiceArgument.BRIGHTNESS: 128,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+            },
             [(2, 20)],
         ),
     ],
