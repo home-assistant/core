@@ -511,7 +511,7 @@ async def test_via_device_id_chain(
 ) -> None:
     """Test the host -> camera -> chime devices are linked via via_device_id."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID":
             return support_uid
         return True
