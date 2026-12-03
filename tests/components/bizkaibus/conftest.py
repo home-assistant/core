@@ -13,6 +13,7 @@ from homeassistant.components.bizkaibus.const import (
     CONF_STOP_ID,
     DOMAIN,
 )
+from homeassistant.core import HomeAssistant
 
 STOP_ID = "1234"
 LINES = {"A": "Route A", "B": "Route B"}
@@ -82,3 +83,16 @@ def mock_bizkaibus_api_class() -> Generator[MagicMock]:
 def mock_bizkaibus_api(mock_bizkaibus_api_class: MagicMock) -> MagicMock:
     """Return the mocked Bizkaibus API client."""
     return mock_bizkaibus_api_class.create.return_value
+
+
+@pytest.fixture
+async def init_integration(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_bizkaibus_api: MagicMock,
+) -> MockConfigEntry:
+    """Set up the Bizkaibus integration for testing."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    return mock_config_entry

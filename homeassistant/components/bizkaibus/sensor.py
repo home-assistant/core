@@ -123,10 +123,6 @@ async def async_setup_entry(
     lines_ids = config_entry.options.get(CONF_LINE_IDS, [])
     lines = config_entry.options.get(CONF_LINES, {})
 
-    if not lines:
-        async_add_entities([])
-        return
-
     sensors = [
         BizkaibusSensor(
             coordinator=coordinator,
