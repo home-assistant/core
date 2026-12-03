@@ -402,6 +402,36 @@ async def test_vlan_filter(
     assert entity_registry.async_get(NAS) is None
 
 
+@pytest.mark.parametrize(
+    ("vlan", "options", "tracked"),
+    [
+        (10, {CONF_NETWORKS: [], CONF_VLANS: ["10"]}, True),
+        (None, {CONF_NETWORKS: [], CONF_VLANS: ["10"]}, False),
+        ("", {CONF_NETWORKS: [], CONF_VLANS: ["10"]}, False),
+        (None, {CONF_NETWORKS: [], CONF_VLANS: []}, True),
+        ("", {CONF_NETWORKS: [], CONF_VLANS: []}, True),
+    ],
+    ids=["number", "null", "empty", "null_unfiltered", "empty_unfiltered"],
+)
+@pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_vlan_filter_values(
+    hass: HomeAssistant,
+    mock_meraki_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    vlan: int | str | None,
+    tracked: bool,
+) -> None:
+    """Test VLANs reported as numbers match, and clients without one only unfiltered."""
+    clients = await async_load_json_array_fixture(hass, "clients.json", DOMAIN)
+    clients[0]["vlan"] = vlan
+    mock_meraki_client.networks.getNetworkClients.return_value = clients
+    await setup_integration(hass, mock_config_entry)
+
+    assert (entity_registry.async_get(PHONE) is not None) is tracked
+
+
 @pytest.mark.parametrize("options", [{CONF_NETWORKS: ["L_111"], CONF_VLANS: []}])
 @pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
