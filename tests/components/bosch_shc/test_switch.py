@@ -16,15 +16,17 @@ from boschshcpy import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.bosch_shc.const import DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import (
     camera_360_device,
     camera_eyes_device,
     camera_outdoor_gen2_device,
+    light_attached_device,
     light_switch_bsm_device,
     micromodule_relay_device,
     motion_detector2_device,
@@ -192,6 +194,91 @@ async def test_light_switch_bsm_child_lock_unique_id(
     assert lightswitch_entry is not None
     assert child_lock_entry is not None
     assert lightswitch_entry.unique_id != child_lock_entry.unique_id
+
+
+_TWO_CHANNELS = {
+    "micromodule_light_attached": [
+        light_attached_device(device_id="hdm:ZigBee:lightcontrol1#2", name="Kitchen"),
+        light_attached_device(device_id="hdm:ZigBee:lightcontrol1#3", name="Lounge"),
+    ]
+}
+
+
+@pytest.mark.parametrize("device_buckets", [_TWO_CHANNELS], indirect=True)
+@pytest.mark.usefixtures("mock_session")
+async def test_light_attached_child_lock_per_channel(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Both channels of a two-channel Light Control II get their own child lock."""
+    await setup_integration(hass, mock_config_entry)
+    kitchen, lounge = mock_session.device_helper.micromodule_light_attached
+
+    kitchen_entry = entity_registry.async_get("switch.kitchen_child_lock")
+    lounge_entry = entity_registry.async_get("switch.lounge_child_lock")
+    assert kitchen_entry is not None
+    assert lounge_entry is not None
+    assert kitchen_entry.unique_id == "serial-lightcontrol1_child_lock"
+    assert lounge_entry.unique_id == "serial-lightcontrol1_3_child_lock"
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.lounge_child_lock"},
+        blocking=True,
+    )
+    assert lounge.child_lock is True
+    assert kitchen.child_lock is False
+
+
+@pytest.mark.parametrize("device_buckets", [_TWO_CHANNELS], indirect=True)
+@pytest.mark.parametrize(
+    ("registered_channel", "expected_unique_id"),
+    [
+        ("hdm:ZigBee:lightcontrol1#2", "serial-lightcontrol1_child_lock"),
+        ("hdm:ZigBee:lightcontrol1#3", "serial-lightcontrol1_3_child_lock"),
+    ],
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_light_attached_child_lock_migration(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    registered_channel: str,
+    expected_unique_id: str,
+) -> None:
+    """A child lock registered under the shared unique ID stays with its channel."""
+    mock_config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, registered_channel)},
+    )
+    entity_registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        DOMAIN,
+        "serial-lightcontrol1_child_lock",
+        config_entry=mock_config_entry,
+        device_id=device.id,
+        suggested_object_id="old_child_lock",
+    )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entry = entity_registry.async_get("switch.old_child_lock")
+    assert entry is not None
+    assert entry.unique_id == expected_unique_id
+    assert entry.device_id == device.id
+    assert {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entity.domain == SWITCH_DOMAIN
+    } == {"serial-lightcontrol1_child_lock", "serial-lightcontrol1_3_child_lock"}
 
 
 @pytest.mark.parametrize(
