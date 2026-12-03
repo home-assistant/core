@@ -1,8 +1,9 @@
 """Test ESPHome voice assistant server."""
 
 import asyncio
-from collections.abc import AsyncIterable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import replace
+from functools import partial
 from http import HTTPStatus
 import io
 import socket
@@ -2831,6 +2832,74 @@ async def test_replaced_pipeline_events(
         VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START,
         VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END,
     ]
+
+
+@pytest.mark.parametrize(
+    "cancel",
+    [
+        pytest.param(
+            partial(EsphomeAssistSatellite.handle_pipeline_stop, abort=True),
+            id="device-abort",
+        ),
+        pytest.param(
+            partial(
+                EsphomeAssistSatellite.async_internal_announce,
+                media_id="https://example.com/test.mp3",
+                preannounce=False,
+            ),
+            id="announcement",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("socket_enabled")
+async def test_cancel_queued_pipeline(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    cancel: Callable[[EsphomeAssistSatellite], Awaitable[None]],
+) -> None:
+    """A cancelled replacement releases its UDP listener without starting Assist."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.SPEAKER
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    release_previous = asyncio.Event()
+
+    async def previous_run(*args: Any, **kwargs: Any) -> None:
+        try:
+            await asyncio.Future[None]()
+        finally:
+            await release_previous.wait()
+
+    pipeline = "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    with patch(pipeline, new=previous_run):
+        await satellite.handle_pipeline_start(
+            "", 0, VoiceAssistantAudioSettings(), None
+        )
+
+    with patch(pipeline) as replacement:
+        await satellite.handle_pipeline_start(
+            "", 0, VoiceAssistantAudioSettings(), None
+        )
+        assert (receiver := satellite._udp_server) is not None
+        assert (transport := receiver.transport) is not None
+        try:
+            async with asyncio.timeout(1):
+                await cancel(satellite)
+        finally:
+            release_previous.set()
+        await hass.async_block_till_done()
+
+    replacement.assert_not_awaited()
+    assert transport.is_closing()
 
 
 async def test_empty_audio_frame_does_not_end_stream(

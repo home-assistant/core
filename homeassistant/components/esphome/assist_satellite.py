@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterable, Callable
+from contextlib import suppress
 from functools import partial
 import hashlib
 from itertools import chain
@@ -689,9 +690,9 @@ class EsphomeAssistSatellite(
         )
 
         async def run_pipeline() -> None:
-            async with self._pipeline_lock:
-                self._forward_pipeline_events = True
-                try:
+            try:
+                async with self._pipeline_lock:
+                    self._forward_pipeline_events = True
                     await self.async_accept_pipeline_from_satellite(
                         audio_stream=self._wrap_audio_stream(audio_queue),
                         start_stage=start_stage,
@@ -704,9 +705,9 @@ class EsphomeAssistSatellite(
                             volume_multiplier=audio_settings.volume_multiplier,
                         ),
                     )
-                finally:
-                    if audio_queue is self._audio_queue:
-                        self.handle_pipeline_finished()
+            finally:
+                if audio_queue is self._audio_queue:
+                    self.handle_pipeline_finished()
 
         self._run_pipeline_task = self.config_entry.async_create_background_task(
             self.hass, run_pipeline(), "esphome_assist_satellite_pipeline"
@@ -915,6 +916,17 @@ class EsphomeAssistSatellite(
         """Request pipeline to be stopped by ending the audio stream."""
         self._audio_queue.put_nowait(None)
         _LOGGER.debug("Requested pipeline stop")
+
+    @override
+    async def _cancel_running_pipeline(self) -> None:
+        """Cancel a queued satellite request before starting an announcement."""
+        task = self._run_pipeline_task
+        # Accepting a pipeline also calls this hook from inside the request task.
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        await super()._cancel_running_pipeline()
 
     def _abort_pipeline(self) -> None:
         """Request pipeline to be aborted (no further processing)."""
