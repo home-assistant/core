@@ -2490,15 +2490,6 @@
       "config_flow": true,
       "iot_class": "cloud_polling"
     },
-    "collection_image": {
-      "integration_type": "service",
-      "categories": [
-        "helpers",
-        "productivity_information.documents_photos"
-      ],
-      "config_flow": true,
-      "iot_class": "calculated"
-    },
     "colmo": {
       "name": "Colmo",
       "integration_type": "virtual",
@@ -17864,6 +17855,15 @@
     }
   },
   "helper": {
+    "collection_image": {
+      "integration_type": "helper",
+      "categories": [
+        "helpers",
+        "productivity_information.documents_photos"
+      ],
+      "config_flow": true,
+      "iot_class": "calculated"
+    },
     "compensation": {
       "name": "Compensation",
       "integration_type": "helper",
