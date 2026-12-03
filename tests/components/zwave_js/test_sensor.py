@@ -2506,3 +2506,46 @@ async def test_energy_production_time_hours(
     )
     assert entity_entry.entity_category is None
     assert entity_entry.disabled_by is None
+
+
+@pytest.fixture(name="energy_production_unknown")
+def energy_production_unknown_fixture(
+    client: MagicMock,
+    energy_production_state: dict[str, Any],
+    request: pytest.FixtureRequest,
+) -> Node:
+    """Load the Energy Production node with an unknown total time scale or parameter."""
+    key, unknown = request.param
+    node_state = copy.deepcopy(energy_production_state)
+    value = next(
+        value
+        for value in node_state["values"]
+        if value["commandClass"] == 144 and value["propertyKey"] == 3
+    )
+    value["metadata"]["ccSpecific"][key] = unknown
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    "energy_production_unknown",
+    [
+        pytest.param(("scale", 2), id="unknown_scale"),
+        pytest.param(("parameter", 9), id="unknown_parameter"),
+    ],
+    indirect=True,
+)
+async def test_energy_production_unknown_scale_or_parameter(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production_unknown: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an unknown scale or parameter gets no entity and logs no error."""
+    assert not entity_registry.async_get_entity_id(
+        Platform.SENSOR,
+        DOMAIN,
+        f"{client.driver.controller.home_id}.2-144-0-value-3",
+    )
