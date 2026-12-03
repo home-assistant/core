@@ -485,9 +485,6 @@
       "fuel_level": {
         "name": "Fuel level"
       },
-      "fuel_level_percentage": {
-        "name": "Fuel level percentage"
-      },
       "fuel_minimum": {
         "name": "Fuel minimum"
       },
