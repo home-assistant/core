@@ -58,12 +58,7 @@ from homeassistant.components.water_heater import (
     WaterHeaterService,
     WaterHeaterStateAttribute,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    STATE_OFF,
-    STATE_UNKNOWN,
-    UnitOfTemperature,
-)
+from homeassistant.const import STATE_OFF, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.util.unit_conversion import TemperatureConverter
 from homeassistant.util.unit_system import (
@@ -900,7 +895,12 @@ async def test_unique_id(
             22.1,
         ),
         ("mode_state_topic", "eco", WaterHeaterStateAttribute.OPERATION_MODE, None),
-        ("temperature_state_topic", "19.9", ATTR_TEMPERATURE, 19.9),
+        (
+            "temperature_state_topic",
+            "19.9",
+            WaterHeaterStateAttribute.TARGET_TEMPERATURE,
+            19.9,
+        ),
     ],
 )
 async def test_encoding_subscribable_topics(
