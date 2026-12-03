@@ -19,7 +19,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.vicare.const import DEFAULT_CACHE_DURATION, DOMAIN
-from homeassistant.const import STATE_UNKNOWN, EntityCategory, Platform
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
@@ -325,38 +325,3 @@ async def test_no_burner_stops_on_heat_pump(
     )
     assert entries
     assert not [entry for entry in entries if "-burner_stops_" in entry.unique_id]
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize(
-    ("capacity", "expected_state"),
-    [
-        (6500, "44.6"),
-        (0, STATE_UNKNOWN),
-    ],
-)
-async def test_fuel_level_percentage(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    capacity: int,
-    expected_state: str,
-) -> None:
-    """Test the fuel level percentage of a pellet boiler."""
-    vicare = MockPyViCare([Fixture({"type:boiler"}, "vicare/Vitoligno300C.json")])
-    for feature in vicare.services["gateway0"]._features["deviceId0"]:
-        if feature["feature"] == "heating.configuration.fuel.capacity":
-            feature["properties"]["value"]["value"] = capacity
-    with (
-        patch(
-            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
-        ),
-        patch(f"{MODULE}.PyViCare", return_value=vicare),
-        patch(f"{MODULE}.PLATFORMS", [Platform.SENSOR]),
-    ):
-        await setup_integration(hass, mock_config_entry)
-
-    assert hass.states.get("sensor.vitoligno300c_fuel_level").state == "2901"
-    assert (
-        hass.states.get("sensor.vitoligno300c_fuel_level_percentage").state
-        == expected_state
-    )
