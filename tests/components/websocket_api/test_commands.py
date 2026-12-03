@@ -3119,8 +3119,7 @@ async def test_test_condition_template_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -3586,8 +3585,7 @@ async def test_subscribe_condition_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -4305,6 +4303,13 @@ _VALID_ACTION = {"delay": 1}
                 "actions": [_VALID_ACTION],
             },
             id="errors_in_two_keys",
+        ),
+        pytest.param(
+            {
+                "triggers": [{"trigger": 5}, {"triggers": [{"trigger": 5}]}],
+                "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
+            },
+            id="trigger_not_string",
         ),
     ],
 )
