@@ -353,6 +353,9 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
             self._card_node(card) for card in client.library.values()
         ]
         children.extend(self._group_node(group) for group in client.groups.values())
+        for child in children:
+            if not child.thumbnail:
+                child.thumbnail = "/api/brands/integration/yoto/logo.png"
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
             media_content_id="",
