@@ -3119,8 +3119,7 @@ async def test_test_condition_template_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -3586,8 +3585,7 @@ async def test_subscribe_condition_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
