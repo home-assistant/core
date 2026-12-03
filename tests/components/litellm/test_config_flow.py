@@ -626,6 +626,8 @@ async def test_subentry_model_options_without_modes(
         {"data": "not-a-list"},
         {"data": [{"id": "gpt-4o"}]},
         {"data": [{"model_name": "gpt-4o", "model_info": "not-a-dict"}]},
+        {"data": [{"model_name": "gpt-4o", "model_info": {"mode": []}}]},
+        {"data": [{"model_name": "gpt-4o", "model_info": {"mode": 1}}]},
     ],
 )
 async def test_subentry_model_options_with_unreadable_model_info(

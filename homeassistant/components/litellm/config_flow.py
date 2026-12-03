@@ -85,6 +85,32 @@ def _normalize_url(url: str) -> str:
     return str(parsed.with_path(path))
 
 
+def _model_modes_from_info(info: Any) -> dict[str, set[str | None]] | None:
+    """Return model names mapped to their modes from `/model/info`.
+
+    Returns None when the response is not a LiteLLM deployment list or an entry
+    is malformed, so the caller can fall back to all models.
+    """
+    if not isinstance(info, dict):
+        return None
+    deployments = info.get("data")
+    if not isinstance(deployments, list):
+        return None
+    model_modes: dict[str, set[str | None]] = {}
+    for deployment in deployments:
+        if not isinstance(deployment, dict):
+            return None
+        model_name = deployment.get("model_name")
+        model_info = deployment.get("model_info")
+        if not isinstance(model_name, str) or not isinstance(model_info, dict):
+            return None
+        mode = model_info.get("mode")
+        if mode is not None and not isinstance(mode, str):
+            return None
+        model_modes.setdefault(model_name, set()).add(mode)
+    return model_modes
+
+
 async def _get_models(
     hass: HomeAssistant,
     url: str,
@@ -119,24 +145,13 @@ async def _get_models(
         _LOGGER.debug("Could not fetch model modes from the proxy: %s", err)
         return models
 
-    deployments = info.get("data") if isinstance(info, dict) else None
-    if not isinstance(deployments, list) or not all(
-        isinstance(deployment, dict)
-        and isinstance(deployment.get("model_name"), str)
-        and isinstance(deployment.get("model_info"), dict)
-        for deployment in deployments
-    ):
+    model_modes = _model_modes_from_info(info)
+    if model_modes is None:
         # A backend that is not a LiteLLM proxy may answer `/model/info` with
         # something else, such as its own web page. Without modes to filter by,
         # every model stays selectable.
         _LOGGER.debug("Could not read the model modes from the proxy: %s", info)
         return models
-
-    model_modes: dict[str, set[str | None]] = {}
-    for deployment in deployments:
-        model_modes.setdefault(deployment["model_name"], set()).add(
-            deployment["model_info"].get("mode")
-        )
     # Custom backends often have no mode, so they stay selectable
     allowed = {None, *modes}
     return [
