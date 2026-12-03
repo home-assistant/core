@@ -133,7 +133,7 @@ def async_remove_entry() -> AsyncMock:
 @pytest.fixture
 def async_unload_entry() -> AsyncMock:
     """Fixture to mock async_unload_entry."""
-    return AsyncMock(return_value=True)
+    return AsyncMock(return_value=None)
 
 
 @pytest.fixture

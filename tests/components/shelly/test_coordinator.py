@@ -692,6 +692,26 @@ async def test_rpc_connection_error_during_unload(
     assert entry.state is ConfigEntryState.NOT_LOADED
 
 
+async def test_rpc_call_error_stopping_scanner_during_unload(
+    hass: HomeAssistant, mock_rpc_device: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test RPC call error stopping the BLE scanner does not fail the unload."""
+    entry = await init_integration(hass, 2)
+
+    assert entry.state is ConfigEntryState.LOADED
+
+    with patch(
+        "homeassistant.components.shelly.coordinator.async_stop_scanner",
+        side_effect=RpcCallError(-109, "shutting down in 935 ms"),
+    ):
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert "Error stopping BLE scanner for device" in caplog.text
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    mock_rpc_device.shutdown.assert_called_once()
+
+
 async def test_block_shutdown_on_ha_stop(
     hass: HomeAssistant,
     mock_block_device: Mock,
@@ -1090,12 +1110,20 @@ async def test_rpc_reconnect_error_after_ota_reboot_completed(
     assert RECONNECT_ERROR in caplog.text
 
 
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(DeviceConnectionError, id="device_connection_error"),
+        pytest.param(RpcCallError(-109, "shutting down"), id="rpc_call_error"),
+    ],
+)
 async def test_rpc_error_running_connected_events(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_rpc_device: Mock,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    exc: Exception,
 ) -> None:
     """Test RPC error while running connected events."""
     entity_id = "switch.test_name_test_switch_0"
@@ -1103,7 +1131,7 @@ async def test_rpc_error_running_connected_events(
     monkeypatch.setitem(mock_rpc_device.status["sys"], "relay_in_thermostat", False)
     with patch(
         "homeassistant.components.shelly.coordinator.async_ensure_ble_enabled",
-        side_effect=DeviceConnectionError,
+        side_effect=exc,
     ):
         await init_integration(
             hass, 2, options={CONF_BLE_SCANNER_MODE: BLEScannerMode.ACTIVE}

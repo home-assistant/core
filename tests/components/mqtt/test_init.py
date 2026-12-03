@@ -36,7 +36,12 @@ from homeassistant import core as ha
 from homeassistant.components import binary_sensor, mqtt, sensor
 from homeassistant.components.mqtt import debug_info
 from homeassistant.components.mqtt.client import MQTT
-from homeassistant.components.mqtt.const import DOMAIN, MqttService, MqttServiceArgument
+from homeassistant.components.mqtt.const import (
+    DOMAIN,
+    INVALID_PLATFORM_CONFIG_ISSUE_PREFIX,
+    MqttService,
+    MqttServiceArgument,
+)
 from homeassistant.components.mqtt.models import (
     MessageCallbackType,
     MqttCommandTemplateException,
@@ -3153,3 +3158,57 @@ async def test_invalid_platform_config_issues_on_entry_disable_or_remove(
     assert {
         key: issue.dismissed_version for key, issue in issue_registry.issues.items()
     } == expected_dismissed_versions
+
+
+async def _reload_config_entry(hass: HomeAssistant) -> None:
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def _call_reload_service(hass: HomeAssistant) -> None:
+    await hass.services.async_call(DOMAIN, MqttService.RELOAD, {}, blocking=True)
+
+
+@pytest.mark.parametrize("hass_config", [{DOMAIN: {"sensor": VALID_SENSOR_2}}])
+@pytest.mark.parametrize(
+    "reload",
+    [
+        pytest.param(_reload_config_entry, id="entry_reload"),
+        pytest.param(_call_reload_service, id="reload_service"),
+    ],
+)
+async def test_yaml_issue_prefixes_are_refreshed(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+    reload: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
+) -> None:
+    """Test issues with a YAML issue prefix are deleted when a reload does not re-create them."""
+    await mqtt_mock_entry()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    _create_other_mqtt_issue(hass)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "test_yaml_issue_stale",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="subentry_migration_yaml",
+        translation_placeholders={"name": "test"},
+    )
+
+    with (
+        patch(
+            "homeassistant.components.mqtt.util.YAML_ISSUE_PREFIXES",
+            (INVALID_PLATFORM_CONFIG_ISSUE_PREFIX, "test_yaml_issue_"),
+        ),
+        patch(
+            "homeassistant.config.load_yaml_config_file",
+            return_value={DOMAIN: {"sensor": [VALID_SENSOR_2]}},
+        ),
+    ):
+        await reload(hass)
+        await hass.async_block_till_done()
+
+    assert set(issue_registry.issues) == {(DOMAIN, OTHER_ISSUE_ID)}

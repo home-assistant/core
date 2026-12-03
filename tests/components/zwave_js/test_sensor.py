@@ -1,5 +1,6 @@
 """Test the Z-Wave JS sensor platform."""
 
+from collections import Counter
 import copy
 from datetime import timedelta
 from typing import Any
@@ -11,7 +12,14 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
 )
-from zwave_js_server.const.command_class.meter import MeterType
+from zwave_js_server.const.command_class.meter import (
+    CoolingScale,
+    ElectricScale,
+    GasScale,
+    HeatingScale,
+    MeterType,
+    WaterScale,
+)
 from zwave_js_server.const.command_class.multilevel_sensor import MultilevelSensorType
 from zwave_js_server.event import Event
 from zwave_js_server.exceptions import FailedZWaveCommand
@@ -57,6 +65,7 @@ from homeassistant.const import (
     UnitOfRatio,
     UnitOfTemperature,
     UnitOfTime,
+    UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -1156,12 +1165,11 @@ async def test_node_status_sensor_not_ready(
         pytest.param(
             "sensor.smart_switch_6_electric_consumed_a", 102, 0, id="current_ampere"
         ),
-        # kVAh still uses the legacy meter sensor class.
         pytest.param(
             "sensor.home_energy_meter_8_clamp_2_electric_consumption_kvah",
             39,
             3,
-            id="legacy_kvah",
+            id="kvah",
         ),
     ],
 )
@@ -1283,7 +1291,7 @@ async def test_reset_meter(
         pytest.param(
             "sensor.home_energy_meter_8_clamp_2_electric_consumption_power_factor",
             "0.04",
-            None,
+            SensorDeviceClass.POWER_FACTOR,
             SensorStateClass.MEASUREMENT,
             None,
             id="home_energy_meter_8_power_factor",
@@ -1366,15 +1374,187 @@ async def test_invalid_meter_scale(
     assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
 
 
+@pytest.mark.parametrize(
+    (
+        "meter_type",
+        "scale",
+        "metadata_unit",
+        "device_class",
+        "state_class",
+        "unit",
+    ),
+    [
+        pytest.param(
+            MeterType.ELECTRIC,
+            ElectricScale.KILOVOLT_AMPERE_HOUR,
+            "kVAh",
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            "kVAh",
+            id="electric_kvah",
+        ),
+        pytest.param(
+            MeterType.ELECTRIC,
+            ElectricScale.KILOVOLT_AMPERE_REACTIVE,
+            "kVar",
+            None,
+            SensorStateClass.MEASUREMENT,
+            "kVar",
+            id="electric_kvar",
+        ),
+        pytest.param(
+            MeterType.ELECTRIC,
+            ElectricScale.KILOVOLT_AMPERE_REACTIVE_HOUR,
+            "kVarh",
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            "kVarh",
+            id="electric_kvarh",
+        ),
+        pytest.param(
+            MeterType.ELECTRIC,
+            ElectricScale.PULSE_COUNT,
+            None,
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            None,
+            id="electric_pulse_count",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            GasScale.PULSE_COUNT,
+            None,
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            None,
+            id="gas_pulse_count",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            WaterScale.PULSE_COUNT,
+            None,
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            None,
+            id="water_pulse_count",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            GasScale.CUBIC_METER,
+            "m³",
+            None,
+            None,
+            UnitOfVolume.CUBIC_METERS,
+            id="gas_cubic_meters",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            WaterScale.CUBIC_METER,
+            "m³",
+            None,
+            None,
+            UnitOfVolume.CUBIC_METERS,
+            id="water_cubic_meters",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            GasScale.CUBIC_FEET,
+            "ft³",
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfVolume.CUBIC_FEET,
+            id="gas_cubic_feet",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            WaterScale.CUBIC_FEET,
+            "ft³",
+            None,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfVolume.CUBIC_FEET,
+            id="water_cubic_feet",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            WaterScale.US_GALLON,
+            "gal",
+            None,
+            None,
+            UnitOfVolume.GALLONS,
+            id="water_gallons",
+        ),
+        pytest.param(
+            MeterType.HEATING,
+            HeatingScale.KILOWATT_HOUR,
+            "kWh",
+            SensorDeviceClass.ENERGY,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            id="heating_kwh",
+        ),
+        pytest.param(
+            MeterType.COOLING,
+            CoolingScale.KILOWATT_HOUR,
+            "kWh",
+            SensorDeviceClass.ENERGY,
+            SensorStateClass.TOTAL_INCREASING,
+            UnitOfEnergy.KILO_WATT_HOUR,
+            id="cooling_kwh",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            2,
+            None,
+            None,
+            None,
+            None,
+            id="gas_unknown_scale",
+        ),
+        pytest.param(
+            MeterType.GAS,
+            7,
+            None,
+            None,
+            None,
+            None,
+            id="gas_unknown_scale_7",
+        ),
+        pytest.param(
+            MeterType.HEATING,
+            8,
+            None,
+            None,
+            None,
+            None,
+            id="heating_unknown_scale_8",
+        ),
+        pytest.param(
+            MeterType.WATER,
+            9,
+            "L",
+            None,
+            None,
+            None,
+            id="water_unknown_scale_with_metadata_unit",
+        ),
+    ],
+)
 async def test_special_meters(
-    hass: HomeAssistant, aeon_smart_switch_6_state, client, integration
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    aeon_smart_switch_6_state: dict[str, Any],
+    client: MagicMock,
+    integration: MockConfigEntry,
+    meter_type: MeterType,
+    scale: int,
+    metadata_unit: str | None,
+    device_class: SensorDeviceClass | None,
+    state_class: SensorStateClass | None,
+    unit: str | None,
 ) -> None:
     """Test meters that have special handling."""
-    node_data = copy.deepcopy(
-        aeon_smart_switch_6_state
-    )  # Copy to allow modification in tests.
-    # Add an ElectricScale.KILOVOLT_AMPERE_HOUR value to the state so we can test that
-    # it is handled differently (no device class)
+    entity_id = "sensor.smart_switch_6_special_meter_10"
+    node_data = copy.deepcopy(aeon_smart_switch_6_state)
     node_data["values"].append(
         {
             "endpoint": 10,
@@ -1383,15 +1563,19 @@ async def test_special_meters(
             "property": "value",
             "propertyKey": 65537,
             "propertyName": "value",
-            "propertyKeyName": "Electric_kVah_Consumed",
+            "propertyKeyName": "Special_Meter",
             "ccVersion": 3,
             "metadata": {
                 "type": "number",
                 "readable": True,
                 "writeable": False,
-                "label": "Electric Consumed [kVah]",
-                "unit": "kVah",
-                "ccSpecific": {"meterType": 1, "rateType": 1, "scale": 1},
+                "label": "Special meter",
+                "unit": metadata_unit,
+                "ccSpecific": {
+                    "meterType": meter_type,
+                    "rateType": 1,
+                    "scale": scale,
+                },
             },
             "value": 659.813,
         },
@@ -1407,54 +1591,95 @@ async def test_special_meters(
             ],
         }
     )
-    # Add an ElectricScale.KILOVOLT_AMPERE_REACTIVE value to test
-    # that it is handled differently (no device class)
-    node_data["values"].append(
-        {
-            "endpoint": 11,
-            "commandClass": 50,
-            "commandClassName": "Meter",
-            "property": "value",
-            "propertyKey": 65537,
-            "propertyName": "value",
-            "propertyKeyName": "Electric_kVa_reactive_Consumed",
-            "ccVersion": 3,
-            "metadata": {
-                "type": "number",
-                "readable": True,
-                "writeable": False,
-                "label": "Electric Consumed [kVa reactive]",
-                "unit": "kVa reactive",
-                "ccSpecific": {"meterType": 1, "rateType": 1, "scale": 7},
-            },
-            "value": 659.813,
-        },
-    )
-    node_data["endpoints"].append(
-        {
-            "nodeId": 102,
-            "index": 11,
-            "installerIcon": 1792,
-            "userIcon": 1792,
-            "commandClasses": [
-                {"id": 50, "name": "Meter", "version": 3, "isSecure": False}
-            ],
-        }
-    )
     node = Node(client, node_data)
     event = {"node": node}
     client.driver.controller.emit("node added", event)
     await hass.async_block_till_done()
 
-    state = hass.states.get("sensor.smart_switch_6_electric_consumed_kvah_10")
+    state = hass.states.get(entity_id)
     assert state
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.TOTAL_INCREASING
+    assert state.state == "659.813"
+    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(ATTR_STATE_CLASS) == state_class
+    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit
+    assert state.attributes[ATTR_METER_TYPE] == meter_type.value
+    assert state.attributes[ATTR_METER_TYPE_NAME] == meter_type.name
 
-    state = hass.states.get("sensor.smart_switch_6_electric_consumed_kva_reactive_11")
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.unique_id == (
+        f"{client.driver.controller.home_id}.102-50-10-value-65537"
+    )
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
+
+async def test_meter_sensor_count(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the number of meter sensors and their units for a node."""
+    unique_id_prefix = f"{client.driver.controller.home_id}.{aeotec_zwa046.node_id}-50-"
+    units = Counter(
+        entry.unit_of_measurement
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+        if entry.domain == Platform.SENSOR
+        and entry.unique_id.startswith(unique_id_prefix)
+    )
+    assert units == {
+        UnitOfEnergy.KILO_WATT_HOUR: 10,
+        UnitOfPower.WATT: 10,
+        UnitOfElectricPotential.VOLT: 8,
+        UnitOfElectricCurrent.AMPERE: 8,
+        None: 8,
+        "kVAh": 8,
+        "kVar": 8,
+        "kVarh": 8,
+    }
+
+
+async def test_meter_sensor_state_update(
+    hass: HomeAssistant,
+    client: MagicMock,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a meter sensor state update."""
+    entity_id = "sensor.home_energy_meter_8_clamp_2_electric_consumption_kvah"
+    state = hass.states.get(entity_id)
     assert state
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
+    assert state.state == "4137.496"
+
+    event = Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": aeotec_zwa046.node_id,
+            "args": {
+                "commandClassName": "Meter",
+                "commandClass": 50,
+                "endpoint": 3,
+                "property": "value",
+                "propertyKey": 65793,
+                "newValue": 4140.5,
+                "prevValue": 4137.496,
+                "propertyName": "value",
+                "propertyKeyName": "Electric_kVAh_Consumed",
+            },
+        },
+    )
+    aeotec_zwa046.receive_event(event)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "4140.5"
 
 
 async def test_unit_change(hass: HomeAssistant, zp3111, client, integration) -> None:

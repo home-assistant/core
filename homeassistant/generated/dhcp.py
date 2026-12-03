@@ -1672,6 +1672,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "hostname": "levoit-*",
     },
     {
+        "domain": "vesync",
+        "hostname": "cosori-*",
+    },
+    {
         "domain": "vicare",
         "macaddress": "B87424*",
     },
