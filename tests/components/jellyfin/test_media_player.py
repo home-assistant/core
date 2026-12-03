@@ -335,6 +335,18 @@ async def test_browse_media(
     """Test Jellyfin browse media."""
     client = await hass_ws_client()
 
+    folders = mock_api.get_media_folders.return_value["Items"]
+    folders.append(
+        {
+            "Id": "music-without-art",
+            "Name": "Music",
+            "Type": "CollectionFolder",
+            "CollectionType": "music",
+            "IsFolder": True,
+            "ImageTags": {},
+        }
+    )
+
     # browse root folder
     await client.send_json(
         {
@@ -361,6 +373,10 @@ async def test_browse_media(
     assert response["result"]["media_content_id"] == ""
     assert response["result"]["media_content_type"] == "root"
     assert response["result"]["title"] == "Jellyfin"
+    assert (
+        response["result"]["children"][1]["thumbnail"]
+        == "/api/brands/integration/jellyfin/logo.png"
+    )
     assert response["result"]["can_search"] is False
     assert response["result"]["children"][0] == expected_child_item
 
