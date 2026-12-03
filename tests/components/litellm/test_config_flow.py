@@ -21,6 +21,7 @@ from homeassistant.components.litellm.const import (
     CONF_STT_PROMPT,
     CONF_TTS_VOICE,
     DOMAIN,
+    REASONING_EFFORT_UNSET,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL, CONF_URL
@@ -640,6 +641,47 @@ async def test_create_conversation_subentry_with_reasoning_effort(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_REASONING_EFFORT] == "none"
+
+
+@pytest.mark.usefixtures("mock_models")
+@pytest.mark.parametrize(
+    "conversation_subentry_data",
+    [
+        {
+            CONF_MODEL: "gpt-3.5-turbo",
+            CONF_PROMPT: "You are a helpful assistant.",
+            CONF_REASONING_EFFORT: "none",
+        }
+    ],
+)
+async def test_reconfigure_conversation_agent_clears_reasoning_effort(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the proxy default removes a saved reasoning effort."""
+    await setup_integration(hass, mock_config_entry)
+
+    subentry_id = get_subentry_id(mock_config_entry, "conversation")
+    assert (
+        mock_config_entry.subentries[subentry_id].data[CONF_REASONING_EFFORT] == "none"
+    )
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_PROMPT: "updated prompt",
+            CONF_REASONING_EFFORT: REASONING_EFFORT_UNSET,
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert CONF_REASONING_EFFORT not in mock_config_entry.subentries[subentry_id].data
 
 
 @pytest.mark.parametrize(
