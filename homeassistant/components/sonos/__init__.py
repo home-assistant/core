@@ -52,8 +52,6 @@ from .const import (
     SONOS_REBOOTED,
     SONOS_SPEAKER_ACTIVITY,
     SONOS_VANISHED,
-    SUB_FAIL_ISSUE_ID,
-    SUB_FAIL_URL,
     SUBSCRIPTION_TIMEOUT,
     UPNP_DOCUMENTATION_URL,
     UPNP_ISSUE_ID,
@@ -61,7 +59,12 @@ from .const import (
 )
 from .exception import SonosUpdateError
 from .favorites import SonosFavorites
-from .helpers import SonosConfigEntry, SonosData, sync_get_visible_zones
+from .helpers import (
+    SonosConfigEntry,
+    SonosData,
+    async_delete_subscriptions_failed_issue,
+    sync_get_visible_zones,
+)
 from .services import async_setup_services
 from .speaker import SonosSpeaker
 
@@ -354,28 +357,9 @@ class SonosDiscoveryManager:
 
         async def async_subscription_failed(now: dt.datetime) -> None:
             """Fallback logic if the subscription callback never arrives."""
-            # The timer outlives an unload, and the issue can't link to a removed entry
+            # The timer outlives an unload
             if self._stop_event.is_set():
                 return
-            addr, port = sub.event_listener.address
-            listener_address = f"{addr}:{port}"
-            if advertise_ip := soco_config.EVENT_ADVERTISE_IP:
-                listener_address += f" (advertising as {advertise_ip})"
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                f"{SUB_FAIL_ISSUE_ID}_{uid}",
-                config_entry_id=self.entry.entry_id,
-                is_fixable=False,
-                severity=ir.IssueSeverity.ERROR,
-                translation_key="subscriptions_failed",
-                translation_placeholders={
-                    "device_ip": ip_address,
-                    "listener_address": listener_address,
-                    "sub_fail_url": SUB_FAIL_URL,
-                },
-            )
-
             _LOGGER.warning(
                 "Subscription to %s failed, attempting to poll directly", ip_address
             )
@@ -405,7 +389,7 @@ class SonosDiscoveryManager:
             """Create SonosSpeakers when subscription callbacks successfully arrive."""
             _LOGGER.debug("Subscription to %s succeeded", ip_address)
             cancel_failure_callback()
-            ir.async_delete_issue(self.hass, DOMAIN, f"{SUB_FAIL_ISSUE_ID}_{uid}")
+            async_delete_subscriptions_failed_issue(self.hass, uid)
             _async_add_visible_zones(subscription_succeeded=True)
 
         sub.callback = _async_subscription_succeeded

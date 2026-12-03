@@ -12,11 +12,12 @@ from soco import SoCo
 from soco.exceptions import SoCoException, SoCoUPnPException
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import dispatcher_send
 
-from .const import DOMAIN, SONOS_SPEAKER_ACTIVITY
+from .const import DOMAIN, SONOS_SPEAKER_ACTIVITY, SUB_FAIL_ISSUE_ID
 from .exception import SonosUpdateError
 
 if TYPE_CHECKING:
@@ -173,3 +174,9 @@ class SonosData:
 
 
 type SonosConfigEntry = ConfigEntry[SonosData]
+
+
+@callback
+def async_delete_subscriptions_failed_issue(hass: HomeAssistant, uid: str) -> None:
+    """Delete the subscription failure repair issue for a speaker."""
+    ir.async_delete_issue(hass, DOMAIN, f"{SUB_FAIL_ISSUE_ID}_{uid}")

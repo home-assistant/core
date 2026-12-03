@@ -10,6 +10,7 @@ import time
 from typing import TYPE_CHECKING, Any, cast
 
 import defusedxml.ElementTree as ET
+import soco.config as soco_config
 from soco.core import SoCo
 from soco.events_base import Event as SonosEvent, SubscriptionBase
 from soco.exceptions import SoCoException, SoCoUPnPException
@@ -22,7 +23,11 @@ from sonos_websocket.exception import SonosWebsocketError
 from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
@@ -59,11 +64,13 @@ from .const import (
     SONOS_STATE_TRANSITIONING,
     SONOS_STATE_UPDATED,
     SONOS_VANISHED,
+    SUB_FAIL_ISSUE_ID,
+    SUB_FAIL_URL,
     SUBSCRIPTION_TIMEOUT,
 )
 from .exception import S1BatteryMissing, SonosSubscriptionsFailed, SonosUpdateError
 from .favorites import SonosFavorites
-from .helpers import soco_error
+from .helpers import async_delete_subscriptions_failed_issue, soco_error
 from .media import SonosMedia
 from .statistics import ActivityStatistics, EventStatistics
 
@@ -480,6 +487,31 @@ class SonosSpeaker:
         self.log_subscription_result(exception, "Subscription renewal", logging.WARNING)
         await self.async_offline()
 
+    async def async_subscriptions_failed(self) -> None:
+        """Fall back to polling and raise a repair issue when events do not arrive."""
+        if self.subscriptions_failed:
+            return
+        self.subscriptions_failed = True
+        if listener_address := self.subscription_address:
+            if advertise_ip := soco_config.EVENT_ADVERTISE_IP:
+                listener_address += f" (advertising as {advertise_ip})"
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"{SUB_FAIL_ISSUE_ID}_{self.uid}",
+                config_entry_id=self.config_entry.entry_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="subscriptions_failed",
+                translation_placeholders={
+                    "speaker_name": self.zone_name,
+                    "device_ip": self.soco.ip_address,
+                    "listener_address": listener_address,
+                    "sub_fail_url": SUB_FAIL_URL,
+                },
+            )
+        await self.async_unsubscribe()
+
     @callback
     def async_dispatch_event(self, event: SonosEvent) -> None:
         """Handle callback event and route as needed."""
@@ -489,6 +521,8 @@ class SonosSpeaker:
             )
             self._poll_timer()
             self._poll_timer = None
+            self.subscriptions_failed = False
+            async_delete_subscriptions_failed_issue(self.hass, self.uid)
 
         self.speaker_activity(f"{event.service.service_type} subscription")
         self.event_stats.receive(event)
