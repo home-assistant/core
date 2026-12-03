@@ -1191,13 +1191,20 @@
         "name": "Status",
         "state": {
           "blocks_everything_till_an_internal_maximum_time_of_default_two_hours": "Lock",
+          "charging": "Charging",
+          "charging_rejected": "Charging rejected",
           "charging_with_ventilation_required_d": "Charging with ventilation required (D)",
           "default_energy-efficient_operation": "Normal",
+          "error": "Error",
           "error_communication_problem_e": "Error – communication problem (E)",
           "error_serious_fault_f": "Error – serious fault (F)",
           "force_all_possible_consumption_of_the_heat_pump": "Switch-on command",
           "no_vehicle_connected_a": "No vehicle connected (A)",
+          "not_ready_for_charging": "Not ready for charging",
+          "ready_for_charging": "Ready for charging",
           "recommendation_to_use_more_available_power": "Switch-on recommendation",
+          "starting": "Starting",
+          "the_charging_limit_reached": "The charging limit reached",
           "vehicle_connected_and_charging_c": "Vehicle connected and charging (C)",
           "vehicle_connected_not_charging_b": "Vehicle connected, not charging (B)"
         }

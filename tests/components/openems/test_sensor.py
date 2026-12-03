@@ -1,11 +1,15 @@
 """Tests for the OpenEMS sensor platform."""
 
+import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
+from openems_client.model import ChannelKind
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import openems
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -44,3 +48,16 @@ async def test_state_follows_channel_data(
     connection.push_current_data({"_sum/GridActivePower": 1600})
     await hass.async_block_till_done()
     assert hass.states.get(GRID_POWER).state == "1600"
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_enum_options_are_translated(mock_openems_client: MagicMock) -> None:
+    """Every option of the enum sensors has a translated state."""
+    strings = json.loads(
+        (Path(openems.__file__).parent / "strings.json").read_text(encoding="utf-8")
+    )
+    sensors = strings["entity"]["sensor"]
+    for component in mock_openems_client.backend.the_edge.components.values():
+        for channel in component.channels_of(ChannelKind.ENUM_SENSOR):
+            missing = set(channel.option_keys) - set(sensors[channel.key]["state"])
+            assert not missing, (channel.unique_id, missing)
