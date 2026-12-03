@@ -22,12 +22,16 @@ PARALLEL_UPDATES = 1
 
 OVEN_COOK_MODES: Final[dict[CookMode, str]] = {
     CookMode.Standby: "standby",
+    CookMode.FastPreheat: "fast_preheating",
     CookMode.Bake: "bake",
     CookMode.ConvectBake: "convection_bake",
     CookMode.Broil: "broil",
     CookMode.ConvectBroil: "convection_broil",
+    CookMode.TrueConvect: "forced_air",
     CookMode.ConvectRoast: "convection_roast",
+    CookMode.ConvenienceFood: "convenience",
     CookMode.KeepWarm: "keep_warm",
+    CookMode.EcoForcedAir: "eco_forced_air",
     CookMode.AirFry: "air_fry",
 }
 OPTION_TO_OVEN_COOK_MODE: Final = {v: k for k, v in OVEN_COOK_MODES.items()}

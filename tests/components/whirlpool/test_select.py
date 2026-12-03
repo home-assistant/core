@@ -131,10 +131,28 @@ def oven_cook_mode_entity(
     return request.param
 
 
+OVEN_COOK_MODE_OPTIONS = [
+    pytest.param(whirlpool.oven.CookMode.Broil, "broil", id="broil"),
+    pytest.param(
+        whirlpool.oven.CookMode.FastPreheat, "fast_preheating", id="fast_preheating"
+    ),
+    pytest.param(whirlpool.oven.CookMode.TrueConvect, "forced_air", id="forced_air"),
+    pytest.param(
+        whirlpool.oven.CookMode.ConvenienceFood, "convenience", id="convenience"
+    ),
+    pytest.param(
+        whirlpool.oven.CookMode.EcoForcedAir, "eco_forced_air", id="eco_forced_air"
+    ),
+]
+
+
+@pytest.mark.parametrize(("mode", "option"), OVEN_COOK_MODE_OPTIONS)
 async def test_oven_cook_mode_current(
     hass: HomeAssistant,
     oven_cook_mode_entity: tuple[str, str, whirlpool.oven.Cavity],
     request: pytest.FixtureRequest,
+    mode: whirlpool.oven.CookMode,
+    option: str,
 ) -> None:
     """Test reading the current cook mode."""
     entity_id, mock_fixture, _ = oven_cook_mode_entity
@@ -142,9 +160,9 @@ async def test_oven_cook_mode_current(
     await init_integration(hass)
 
     assert hass.states.get(entity_id).state == "bake"
-    mock.get_cook_mode.return_value = whirlpool.oven.CookMode.Broil
+    mock.get_cook_mode.return_value = mode
     await trigger_attr_callback(hass, mock)
-    assert hass.states.get(entity_id).state == "broil"
+    assert hass.states.get(entity_id).state == option
 
 
 async def test_oven_cook_mode_supported_options(
@@ -168,10 +186,13 @@ async def test_oven_cook_mode_supported_options(
     ]
 
 
+@pytest.mark.parametrize(("mode", "option"), OVEN_COOK_MODE_OPTIONS)
 async def test_oven_cook_mode_select(
     hass: HomeAssistant,
     oven_cook_mode_entity: tuple[str, str, whirlpool.oven.Cavity],
     request: pytest.FixtureRequest,
+    mode: whirlpool.oven.CookMode,
+    option: str,
 ) -> None:
     """Test selecting a cook mode issues a cook command."""
     entity_id, mock_fixture, cavity = oven_cook_mode_entity
@@ -184,13 +205,11 @@ async def test_oven_cook_mode_select(
         SelectService.SELECT_OPTION,
         {
             TargetKey.ENTITY_ID: entity_id,
-            SelectServiceArgument.OPTION: "broil",
+            SelectServiceArgument.OPTION: option,
         },
         blocking=True,
     )
-    mock.set_cook.assert_called_once_with(
-        target_temp=200, mode=whirlpool.oven.CookMode.Broil, cavity=cavity
-    )
+    mock.set_cook.assert_called_once_with(target_temp=200, mode=mode, cavity=cavity)
 
 
 async def test_oven_cook_mode_select_while_cooking(
