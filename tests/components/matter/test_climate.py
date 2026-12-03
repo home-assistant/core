@@ -2690,7 +2690,6 @@ async def test_empty_presets_during_write_keep_preset_mode(
     """An empty Presets report during an atomic write keeps the preset mode."""
     _mock_preset_write(matter_client)
 
-    # Conserver le résultat avant d'installer le side_effect.
     write_result = matter_client.write_atomic_attribute.return_value
 
     async def write_with_empty_report(*args: Any, **kwargs: Any) -> Any:
