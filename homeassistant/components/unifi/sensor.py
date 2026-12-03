@@ -8,12 +8,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from functools import partial
 from typing import Literal, cast, override
 
 from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.interfaces.clients import Clients
 from aiounifi.interfaces.devices import Devices
+from aiounifi.interfaces.firewall_policies import FirewallPolicies
 from aiounifi.interfaces.outlets import Outlets
 from aiounifi.interfaces.ports import Ports
 from aiounifi.interfaces.wlans import Wlans
@@ -25,6 +27,7 @@ from aiounifi.models.device import (
     TypedDeviceUplink,
     TypedDeviceUptimeStatsWanMonitor,
 )
+from aiounifi.models.firewall_policy import FirewallPolicy
 from aiounifi.models.outlet import Outlet
 from aiounifi.models.port import Port
 from aiounifi.models.wlan import Wlan
@@ -60,9 +63,14 @@ from .entity import (
     UnifiEntity,
     UnifiEntityDescription,
     async_client_device_info_fn,
+    async_client_ssid_allowed_fn,
     async_device_available_fn,
     async_device_device_info_fn,
     async_device_supported_fn,
+    async_firewall_policy_device_info_fn,
+    async_firewall_policy_supported_fn,
+    async_outlet_device_info_fn,
+    async_port_device_info_fn,
     async_wlan_available_fn,
     async_wlan_device_info_fn,
     is_locally_administered_mac,
@@ -80,9 +88,19 @@ TELEMETRY_IMMEDIATE_CHANGE = 10.0
 type WanName = Literal["WAN", "WAN2", "WAN3"]
 
 
+class FirewallPolicyScheduleStatus(StrEnum):
+    """Whether a firewall policy currently applies."""
+
+    DISABLED = "disabled"
+    INACTIVE = "inactive"
+    ACTIVE = "active"
+
+
 @callback
 def async_bandwidth_sensor_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
     """Check if client is allowed."""
+    if not async_client_ssid_allowed_fn(hub, obj_id):
+        return False
     if obj_id in hub.config.option_supported_clients:
         return True
     client = hub.api.clients[obj_id]
@@ -98,6 +116,8 @@ def async_bandwidth_sensor_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
 @callback
 def async_uptime_sensor_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
     """Check if client is allowed."""
+    if not async_client_ssid_allowed_fn(hub, obj_id):
+        return False
     if obj_id in hub.config.option_supported_clients:
         return True
     client = hub.api.clients[obj_id]
@@ -305,7 +325,8 @@ def async_device_wan_latency_discovery_fn(
     obj_id: str,
 ) -> bool:
     """Determine if an device have a latency monitor."""
-    if (device := hub.api.devices[obj_id]) and device.uptime_stats:
+    device = hub.api.devices[obj_id]
+    if device.uptime_stats:
         return _device_wan_latency_monitor(wan, monitor_target, device) is not None
     return False
 
@@ -333,6 +354,27 @@ def _device_wan_latency_monitor(
             if monitor_target in (monitor.get("target") or ""):
                 return monitor
     return None
+
+
+@callback
+def async_firewall_policy_schedule_status_value_fn(
+    hub: UnifiHub, policy: FirewallPolicy
+) -> FirewallPolicyScheduleStatus | None:
+    """Calculate whether a firewall policy currently applies.
+
+    The schedule follows the controller's clock, not Home Assistant's.
+    """
+    if not policy.enabled:
+        return FirewallPolicyScheduleStatus.DISABLED
+    if policy.raw.get("schedule") is None:
+        return None
+    if (active := policy.is_active(dt_util.now(hub.time_zone))) is None:
+        return None
+    return (
+        FirewallPolicyScheduleStatus.ACTIVE
+        if active
+        else FirewallPolicyScheduleStatus.INACTIVE
+    )
 
 
 def make_wan_latency_sensors() -> tuple[UnifiSensorEntityDescription, ...]:
@@ -390,10 +432,9 @@ def async_device_temperatures_discovery_fn(
     temperature_name: str, hub: UnifiHub, obj_id: str
 ) -> bool:
     """Determine if an device have a temperatures."""
-    if (device := hub.api.devices[obj_id]) and device.temperatures:
+    if temperatures := hub.api.devices[obj_id].temperatures:
         return any(
-            temperature_name in temperature["name"]
-            for temperature in device.temperatures
+            temperature_name in temperature["name"] for temperature in temperatures
         )
 
     return False
@@ -531,14 +572,13 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         api_handler_fn=lambda api: api.ports,
         available_fn=async_device_available_fn,
-        device_info_fn=async_device_device_info_fn,
+        device_info_fn=async_port_device_info_fn,
         object_fn=lambda api, obj_id: api.ports[obj_id],
         discovery_fn=lambda hub, obj_id: bool(hub.api.ports[obj_id].port_poe),
         supported_fn=lambda hub, obj_id: (
             async_device_supported_fn(hub, obj_id)
             and hub.api.ports[obj_id].raw.get("port_poe") is not False
         ),
-        translation_placeholders_fn=lambda port: {"port_name": port.name},
         unique_id_fn=lambda hub, obj_id: f"poe_power-{obj_id}",
         value_fn=lambda _, obj: obj.poe_power if obj.poe_mode != "off" else "0",
     ),
@@ -554,10 +594,9 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         allowed_fn=lambda hub, _: hub.config.option_allow_bandwidth_sensors,
         api_handler_fn=lambda api: api.ports,
         available_fn=async_device_available_fn,
-        device_info_fn=async_device_device_info_fn,
+        device_info_fn=async_port_device_info_fn,
         object_fn=lambda api, obj_id: api.ports[obj_id],
         supported_fn=async_device_supported_fn,
-        translation_placeholders_fn=lambda port: {"port_name": port.name},
         unique_id_fn=lambda hub, obj_id: f"port_rx-{obj_id}",
         value_fn=lambda hub, port: port.rx_bytes_r,
     ),
@@ -573,10 +612,9 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         allowed_fn=lambda hub, _: hub.config.option_allow_bandwidth_sensors,
         api_handler_fn=lambda api: api.ports,
         available_fn=async_device_available_fn,
-        device_info_fn=async_device_device_info_fn,
+        device_info_fn=async_port_device_info_fn,
         object_fn=lambda api, obj_id: api.ports[obj_id],
         supported_fn=async_device_supported_fn,
-        translation_placeholders_fn=lambda port: {"port_name": port.name},
         unique_id_fn=lambda hub, obj_id: f"port_tx-{obj_id}",
         value_fn=lambda hub, port: port.tx_bytes_r,
     ),
@@ -590,13 +628,12 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         api_handler_fn=lambda api: api.ports,
         available_fn=async_device_available_fn,
-        device_info_fn=async_device_device_info_fn,
+        device_info_fn=async_port_device_info_fn,
         object_fn=lambda api, obj_id: api.ports[obj_id],
         discovery_fn=lambda hub, obj_id: (
             (hub.api.ports[obj_id].raw.get("speed") or 0) > 0
         ),
         supported_fn=async_device_supported_fn,
-        translation_placeholders_fn=lambda port: {"port_name": port.name},
         unique_id_fn=lambda hub, obj_id: f"port_link_speed-{obj_id}",
         value_fn=lambda hub, port: port.raw.get("speed"),
     ),
@@ -651,7 +688,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.WATT,
         api_handler_fn=lambda api: api.outlets,
         available_fn=async_device_available_fn,
-        device_info_fn=async_device_device_info_fn,
+        device_info_fn=async_outlet_device_info_fn,
         object_fn=lambda api, obj_id: api.outlets[obj_id],
         should_poll=True,
         discovery_fn=async_device_outlet_power_discovery_fn,
@@ -659,7 +696,6 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
             async_device_supported_fn(hub, obj_id)
             and hub.api.outlets[obj_id].has_metering is not False
         ),
-        translation_placeholders_fn=lambda outlet: {"outlet_name": outlet.name},
         unique_id_fn=lambda hub, obj_id: f"outlet_power-{obj_id}",
         value_fn=async_device_outlet_power_value_fn,
     ),
@@ -937,6 +973,19 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         min_update_interval=TELEMETRY_UPDATE_INTERVAL,
         immediate_change=TELEMETRY_IMMEDIATE_CHANGE,
     ),
+    UnifiSensorEntityDescription[FirewallPolicies, FirewallPolicy](
+        key="Firewall policy schedule status",
+        translation_key="firewall_policy_schedule_status",
+        device_class=SensorDeviceClass.ENUM,
+        entity_registry_enabled_default=False,
+        options=list(FirewallPolicyScheduleStatus),
+        api_handler_fn=lambda api: api.firewall_policies,
+        device_info_fn=async_firewall_policy_device_info_fn,
+        object_fn=lambda api, obj_id: api.firewall_policies[obj_id],
+        supported_fn=async_firewall_policy_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"firewall_policy_schedule_status-{obj_id}",
+        value_fn=async_firewall_policy_schedule_status_value_fn,
+    ),
 )
 
 ENTITY_DESCRIPTIONS += make_wan_latency_sensors() + make_device_temperatur_sensors()
@@ -950,7 +999,7 @@ def _async_should_add_sensor(
     if not description.allowed_fn(hub, obj_id):
         return False
     supported = description.supported_fn(hub, obj_id)
-    if (description.key, obj_id) in hub.entity_loader.known_objects and (
+    if hub.entity_loader.is_known(description, obj_id) and (
         supported or description.discovery_fn is None
     ):
         return False
@@ -969,7 +1018,6 @@ def _async_should_add_sensor(
         return False
     if not supported:
         registry.async_remove(entity_id)
-        hub.entity_loader.known_objects.discard((description.key, obj_id))
     return supported
 
 
@@ -1006,11 +1054,13 @@ async def async_setup_entry(
             async_add_entities([UnifiSensorEntity(obj_id, hub, description)])
 
     for description in ENTITY_DESCRIPTIONS:
+        api_handler = description.api_handler_fn(hub.api)
         config_entry.async_on_unload(
-            description.api_handler_fn(hub.api).subscribe(
+            api_handler.subscribe(
                 partial(create_sensor, description),
                 (ItemEvent.ADDED, ItemEvent.CHANGED)
-                if description.discovery_fn is not None
+                if isinstance(api_handler, Clients)
+                or description.discovery_fn is not None
                 else ItemEvent.ADDED,
             )
         )

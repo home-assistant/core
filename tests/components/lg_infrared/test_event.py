@@ -9,7 +9,7 @@ from pytest_homeassistant.components.infrared import RECEIVER_ENTITY_ID
 from pytest_homeassistant.components.infrared.common import MockInfraredReceiverEntity
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.event import ATTR_EVENT_TYPE
+from homeassistant.components.event import EventEntityStateAttribute
 from homeassistant.components.infrared import InfraredReceivedSignal
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
@@ -70,7 +70,11 @@ async def test_event_fires(
     state = hass.states.get(EVENT_ENTITY_ID)
     assert state is not None
     assert state.state == now.isoformat(timespec="milliseconds")
-    assert state.attributes[ATTR_EVENT_TYPE] == expected_event_type
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == expected_event_type
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == now.isoformat(timespec="milliseconds")
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -88,7 +92,11 @@ async def test_event_ignores_other_nec_addresses(
     state = hass.states.get(EVENT_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_EVENT_TYPE) is None
+    assert state.attributes.get(EventEntityStateAttribute.EVENT_TYPE) is None
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -105,7 +113,11 @@ async def test_event_ignores_non_nec_signals(
     state = hass.states.get(EVENT_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_EVENT_TYPE) is None
+    assert state.attributes.get(EventEntityStateAttribute.EVENT_TYPE) is None
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -144,4 +156,4 @@ async def test_event_resubscribes_after_receiver_unavailable(
     state = hass.states.get(EVENT_ENTITY_ID)
     assert state is not None
     assert state.state == now.isoformat(timespec="milliseconds")
-    assert state.attributes[ATTR_EVENT_TYPE] == "power_on"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "power_on"

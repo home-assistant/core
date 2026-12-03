@@ -8,6 +8,7 @@ from infrared_protocols.commands.lg_ac import (
     MIN_TEMP,
     LgAcCommand,
     LgAcFanSpeed,
+    LgAcFixedCommand,
     LgAcMode,
 )
 import pytest
@@ -39,14 +40,9 @@ from homeassistant.components.climate import (
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_SWING_HORIZONTAL_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateEntityFeature,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.infrared import InfraredReceivedSignal
@@ -57,10 +53,10 @@ from homeassistant.components.lg_infrared.climate import (
 )
 from homeassistant.components.lg_infrared.const import LGDeviceType
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, State
@@ -74,6 +70,7 @@ from homeassistant.util.unit_system import (
 )
 
 _CLIMATE_ENTITY_ID = "climate.lg_ac"
+_RECEIVED_AT = "2026-01-01T12:00:00.000+00:00"
 _STORED_CLIMATE_DATA = {
     "native_current_temperature": None,
     "native_target_temperature": 25.0,
@@ -164,8 +161,8 @@ async def test_set_hvac_mode_off(
     """Test setting HVAC mode to off sends power-off timings."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.OFF},
         blocking=True,
     )
 
@@ -182,16 +179,16 @@ async def test_turn_off(
     """Test turning off sends power-off timings."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID},
+        ClimateService.TURN_OFF,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
         blocking=True,
     )
 
@@ -234,16 +231,16 @@ async def test_turn_on(
     for hvac_mode in previous_modes:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": hvac_mode},
+            ClimateService.SET_HVAC_MODE,
+            {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": hvac_mode},
             blocking=True,
         )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
         blocking=True,
     )
 
@@ -263,26 +260,26 @@ async def test_turn_on_after_set_temperature_with_hvac_mode(
     """Test a mode switched to through set_temperature is the one turned back on."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID,
-            ATTR_TEMPERATURE: 25,
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 25,
             "hvac_mode": HVACMode.DRY,
         },
         blocking=True,
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID},
+        ClimateService.TURN_OFF,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
         blocking=True,
     )
 
@@ -339,22 +336,25 @@ async def test_set_hvac_mode_encodes_correctly(
     """Test that set_hvac_mode sends correctly encoded timings."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_TEMPERATURE: temp},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: temp,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "fan_mode": fan},
+        ClimateService.SET_FAN_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "fan_mode": fan},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": hvac_mode},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": hvac_mode},
         blocking=True,
     )
 
@@ -394,8 +394,8 @@ async def test_set_hvac_mode_heat_and_fan_only(
     """Test heat and fan-only modes encode from the entity defaults."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": hvac_mode},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": hvac_mode},
         blocking=True,
     )
 
@@ -412,16 +412,19 @@ async def test_set_temperature_sends_command_when_active(
     """Test set_temperature sends IR when AC is on."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_TEMPERATURE: 26},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 26,
+        },
         blocking=True,
     )
 
@@ -454,16 +457,19 @@ async def test_set_temperature_fahrenheit_rounds(
     hass.config.units = US_CUSTOMARY_SYSTEM
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_TEMPERATURE: fahrenheit},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: fahrenheit,
+        },
         blocking=True,
     )
 
@@ -485,8 +491,11 @@ async def test_set_temperature_no_command_when_off(
     """Test set_temperature updates state but sends no IR when AC is off."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_TEMPERATURE: 22},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 22,
+        },
         blocking=True,
     )
 
@@ -505,16 +514,19 @@ async def test_set_temperature_no_command_in_dry_mode(
     """Test set_temperature sends no IR in dry mode (protocol-fixed temp)."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.DRY},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.DRY},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_TEMPERATURE: 25},
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 25,
+        },
         blocking=True,
     )
 
@@ -529,16 +541,16 @@ async def test_set_fan_mode_sends_command_when_active(
     """Test set_fan_mode sends IR when AC is on."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
         blocking=True,
     )
     mock_infrared_emitter_entity.send_command_calls.clear()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "fan_mode": FAN_HIGH},
+        ClimateService.SET_FAN_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "fan_mode": FAN_HIGH},
         blocking=True,
     )
 
@@ -566,6 +578,7 @@ async def test_set_fan_mode_sends_command_when_active(
         pytest.param(LgAcFanSpeed.AUTO, FAN_AUTO, id="auto"),
     ],
 )
+@pytest.mark.freeze_time(_RECEIVED_AT)
 async def test_receiver_updates_state_on_cool_signal(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
@@ -586,6 +599,10 @@ async def test_receiver_updates_state_on_cool_signal(
     assert state.state == HVACMode.COOL
     assert state.attributes["fan_mode"] == expected_fan_mode
     assert float(state.attributes["temperature"]) == 24.0
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -638,8 +655,8 @@ async def test_turn_on_resumes_the_mode_seen_by_the_receiver(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
         blocking=True,
     )
 
@@ -653,6 +670,7 @@ async def test_turn_on_resumes_the_mode_seen_by_the_receiver(
 
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.freeze_time(_RECEIVED_AT)
 async def test_receiver_ignores_unconfigured_hvac_mode(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
@@ -672,22 +690,41 @@ async def test_receiver_ignores_unconfigured_hvac_mode(
     assert state.state == HVACMode.OFF
     assert state.attributes["fan_mode"] == FAN_AUTO
 
+    # The frame is still from this unit's remote, so it is recognized.
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
+
 
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    "timings",
+    [
+        pytest.param([500, -500, 300, -300], id="noise"),
+        pytest.param(
+            LgAcFixedCommand(code=0x1234).get_raw_timings(), id="unknown_fixed_code"
+        ),
+    ],
+)
 async def test_receiver_ignores_non_lg_ac_signal(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    timings: list[int],
 ) -> None:
     """Test that an unrecognised IR signal does not change state."""
     mock_infrared_receiver_entity._handle_received_signal(
-        InfraredReceivedSignal(timings=[500, -500, 300, -300])
+        InfraredReceivedSignal(timings=timings)
     )
     await hass.async_block_till_done()
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize(
@@ -889,8 +926,8 @@ async def test_restore_temperature_unit(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID, "hvac_mode": HVACMode.COOL},
         blocking=True,
     )
 
@@ -972,8 +1009,8 @@ async def test_last_on_mode_restored_on_restart(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID},
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
         blocking=True,
     )
 
@@ -989,10 +1026,10 @@ async def test_restore_data_saved(
     """Test the native temperatures are stored along with the last on mode."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID,
-            ATTR_TEMPERATURE: 25,
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 25,
             "hvac_mode": HVACMode.DRY,
         },
         blocking=True,
@@ -1018,10 +1055,10 @@ async def test_set_temperature_with_hvac_mode(
     """Test set_temperature switches mode when one is given, even while off."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID,
-            ATTR_TEMPERATURE: 24,
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 24,
             "hvac_mode": HVACMode.COOL,
         },
         blocking=True,
@@ -1051,10 +1088,10 @@ async def test_set_temperature_with_unsupported_hvac_mode(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID,
-                ATTR_TEMPERATURE: 24,
+                TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: 24,
                 "hvac_mode": HVACMode.HEAT,
             },
             blocking=True,
@@ -1086,8 +1123,11 @@ async def test_set_swing_mode(
     """Test setting a vertical swing mode sends that vane's fixed code."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_SWING_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_SWING_MODE: swing_mode},
+        ClimateService.SET_SWING_MODE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.SWING_MODE: swing_mode,
+        },
         blocking=True,
     )
 
@@ -1124,8 +1164,11 @@ async def test_set_swing_horizontal_mode(
     """Test setting a horizontal swing mode sends that vane's fixed code."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_SWING_HORIZONTAL_MODE,
-        {ATTR_ENTITY_ID: _CLIMATE_ENTITY_ID, ATTR_SWING_HORIZONTAL_MODE: swing_mode},
+        ClimateService.SET_SWING_HORIZONTAL_MODE,
+        {
+            TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID,
+            ClimateServiceArgument.SWING_HORIZONTAL_MODE: swing_mode,
+        },
         blocking=True,
     )
 
@@ -1154,6 +1197,7 @@ async def test_set_swing_horizontal_mode(
         ),
     ],
 )
+@pytest.mark.freeze_time(_RECEIVED_AT)
 async def test_receiver_updates_swing_from_fixed_code(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
@@ -1170,3 +1214,32 @@ async def test_receiver_updates_swing_from_fixed_code(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.attributes[attribute] == expected
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.freeze_time(_RECEIVED_AT)
+async def test_receiver_recognizes_fixed_code_without_swing(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Test a known fixed code that maps to no swing is recognized but changes nothing."""
+    initial_state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert initial_state is not None
+
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=LGACCode.JET.to_command().get_raw_timings())
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.attributes == initial_state.attributes
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT

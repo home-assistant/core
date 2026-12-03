@@ -1,6 +1,8 @@
 """Test the Z-Wave JS lock platform."""
 
-from unittest.mock import patch
+import copy
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
@@ -9,30 +11,23 @@ from zwave_js_server.const.command_class.lock import (
     ATTR_CODE_SLOT,
     ATTR_USERCODE,
     CURRENT_MODE_PROPERTY,
+    LOCKED_PROPERTY,
 )
 from zwave_js_server.event import Event
 from zwave_js_server.exceptions import FailedZWaveCommand, NotFoundError
 from zwave_js_server.model.node import Node, NodeStatus
 
-from homeassistant.components.lock import (
-    DOMAIN as LOCK_DOMAIN,
-    SERVICE_LOCK,
-    SERVICE_UNLOCK,
-    LockState,
-)
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.zwave_js.const import (
-    ATTR_LOCK_TIMEOUT,
-    ATTR_OPERATION_TYPE,
     DOMAIN,
-    SERVICE_CLEAR_LOCK_USERCODE,
-    SERVICE_GET_LOCK_USERCODE,
-    SERVICE_SET_LOCK_CONFIGURATION,
-    SERVICE_SET_LOCK_USERCODE,
+    ZWaveJSService,
+    ZWaveJSServiceArgument,
 )
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument, TargetKey
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import entity_registry as er
 
 from .common import SCHLAGE_BE469_LOCK_ENTITY, replace_value_of_zwave_value
 
@@ -54,8 +49,8 @@ async def test_door_lock(
     # Test locking
     await hass.services.async_call(
         LOCK_DOMAIN,
-        SERVICE_LOCK,
-        {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY},
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY},
         blocking=True,
     )
 
@@ -101,8 +96,8 @@ async def test_door_lock(
     # Test unlocking
     await hass.services.async_call(
         LOCK_DOMAIN,
-        SERVICE_UNLOCK,
-        {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY},
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY},
         blocking=True,
     )
 
@@ -122,9 +117,9 @@ async def test_door_lock(
     # Test set usercode service
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_LOCK_USERCODE,
+        ZWaveJSService.SET_LOCK_USERCODE,
         {
-            ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+            TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
             ATTR_CODE_SLOT: 1,
             ATTR_USERCODE: "1234",
         },
@@ -148,8 +143,8 @@ async def test_door_lock(
     # Test clear usercode
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_CLEAR_LOCK_USERCODE,
-        {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY, ATTR_CODE_SLOT: 1},
+        ZWaveJSService.CLEAR_LOCK_USERCODE,
+        {TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY, ATTR_CODE_SLOT: 1},
         blocking=True,
     )
 
@@ -179,8 +174,11 @@ async def test_door_lock(
     ) as mock_get_usercode:
         response = await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_LOCK_USERCODE,
-            {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY, ATTR_CODE_SLOT: 1},
+            ZWaveJSService.GET_LOCK_USERCODE,
+            {
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                ATTR_CODE_SLOT: 1,
+            },
             blocking=True,
             return_response=True,
         )
@@ -204,11 +202,11 @@ async def test_door_lock(
     caplog.clear()
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_LOCK_CONFIGURATION,
+        ZWaveJSService.SET_LOCK_CONFIGURATION,
         {
-            ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
-            ATTR_OPERATION_TYPE: "timed",
-            ATTR_LOCK_TIMEOUT: 1,
+            TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+            ZWaveJSServiceArgument.OPERATION_TYPE: "timed",
+            ZWaveJSServiceArgument.LOCK_TIMEOUT: 1,
         },
         blocking=True,
     )
@@ -249,11 +247,11 @@ async def test_door_lock(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_LOCK_CONFIGURATION,
+        ZWaveJSService.SET_LOCK_CONFIGURATION,
         {
-            ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
-            ATTR_OPERATION_TYPE: "timed",
-            ATTR_LOCK_TIMEOUT: 1,
+            TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+            ZWaveJSServiceArgument.OPERATION_TYPE: "timed",
+            ZWaveJSServiceArgument.LOCK_TIMEOUT: 1,
         },
         blocking=True,
     )
@@ -294,9 +292,9 @@ async def test_door_lock(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_LOCK_USERCODE,
+            ZWaveJSService.SET_LOCK_USERCODE,
             {
-                ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
                 ATTR_CODE_SLOT: 1,
                 ATTR_USERCODE: "1234",
             },
@@ -307,8 +305,11 @@ async def test_door_lock(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_CLEAR_LOCK_USERCODE,
-            {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY, ATTR_CODE_SLOT: 1},
+            ZWaveJSService.CLEAR_LOCK_USERCODE,
+            {
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                ATTR_CODE_SLOT: 1,
+            },
             blocking=True,
         )
 
@@ -322,8 +323,11 @@ async def test_door_lock(
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_LOCK_USERCODE,
-            {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY, ATTR_CODE_SLOT: 1},
+            ZWaveJSService.GET_LOCK_USERCODE,
+            {
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                ATTR_CODE_SLOT: 1,
+            },
             blocking=True,
             return_response=True,
         )
@@ -347,11 +351,180 @@ async def test_door_lock(
     assert state.state == LockState.LOCKED
 
 
-async def test_only_one_lock(
-    hass: HomeAssistant, client, lock_home_connect_620, integration
+LOCK_CC_ONLY_ENTITY = "lock.shed_door_lock"
+
+
+@pytest.fixture(name="lock_node")
+def lock_node_fixture(request: pytest.FixtureRequest) -> Node:
+    """Load the node fixture named by the test parameter."""
+    return request.getfixturevalue(request.param)
+
+
+@pytest.mark.parametrize(
+    ("lock_node", "entity_id", "unique_id_suffix"),
+    [
+        pytest.param(
+            "lock_schlage_be469",
+            SCHLAGE_BE469_LOCK_ENTITY,
+            "98-0-currentMode",
+            id="schlage_be469",
+        ),
+        pytest.param(
+            "lock_august_pro",
+            "lock.august_smart_lock_pro_3rd_gen",
+            "98-0-currentMode",
+            id="august_pro",
+        ),
+        pytest.param(
+            "lock_id_lock_as_id150",
+            "lock.z_wave_module_for_id_lock_150_and_101",
+            "98-0-currentMode",
+            id="id_lock_as_id150",
+        ),
+        pytest.param(
+            "lock_popp_electric_strike_lock_control",
+            "lock.node_62",
+            "98-0-currentMode",
+            id="popp_electric_strike",
+        ),
+        # The node has both Door Lock CC and Lock CC values,
+        # only the Door Lock CC value gets a lock entity.
+        pytest.param(
+            "lock_home_connect_620",
+            "lock.shed_door_lock",
+            "98-0-currentMode",
+            id="home_connect_620",
+        ),
+        pytest.param(
+            "lock_cc_only",
+            LOCK_CC_ONLY_ENTITY,
+            "118-0-locked",
+            id="lock_cc_only",
+        ),
+    ],
+    indirect=["lock_node"],
+)
+async def test_lock_entity_count(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    lock_node: Node,
+    integration: MockConfigEntry,
+    entity_id: str,
+    unique_id_suffix: str,
 ) -> None:
-    """Test node with both Door Lock and Lock CC values only gets one lock entity."""
-    assert len(hass.states.async_entity_ids("lock")) == 1
+    """Test each lock node gets exactly one lock entity."""
+    entries = [
+        entry
+        for entry in entity_registry.entities.values()
+        if entry.domain == LOCK_DOMAIN
+    ]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.entity_id == entity_id
+    assert entry.unique_id.endswith(f".{lock_node.node_id}-{unique_id_suffix}")
+    assert entry.original_name == ""
+    assert entry.entity_category is None
+    assert entry.disabled_by is None
+    assert hass.states.get(entity_id)
+
+
+@pytest.fixture(name="lock_cc_only")
+def lock_cc_only_fixture(
+    client: MagicMock, lock_home_connect_620_state: dict[str, Any]
+) -> Node:
+    """Load the Home Connect 620 lock node with only its Lock CC values."""
+    node_state = copy.deepcopy(lock_home_connect_620_state)
+    node_state["values"] = [
+        value
+        for value in node_state["values"]
+        if value["commandClass"] != CommandClass.DOOR_LOCK
+    ]
+    for endpoint in node_state["endpoints"]:
+        endpoint["commandClasses"] = [
+            command_class
+            for command_class in endpoint["commandClasses"]
+            if command_class["id"] != CommandClass.DOOR_LOCK
+        ]
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+async def test_lock_cc_lock(
+    hass: HomeAssistant,
+    client: MagicMock,
+    lock_cc_only: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a lock entity with lock command class."""
+    node = lock_cc_only
+    state = hass.states.get(LOCK_CC_ONLY_ENTITY)
+    assert state
+    assert state.state == LockState.LOCKED
+
+    # Test unlocking
+    await hass.services.async_call(
+        LOCK_DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: LOCK_CC_ONLY_ENTITY},
+        blocking=True,
+    )
+
+    assert len(client.async_send_command.call_args_list) == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.set_value"
+    assert args["nodeId"] == node.node_id
+    assert args["valueId"] == {
+        "commandClass": CommandClass.LOCK,
+        "endpoint": 0,
+        "property": LOCKED_PROPERTY,
+    }
+    assert args["value"] is False
+
+    client.async_send_command.reset_mock()
+
+    # Test unlocked update from value updated event
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Lock",
+                "commandClass": CommandClass.LOCK,
+                "endpoint": 0,
+                "property": LOCKED_PROPERTY,
+                "newValue": False,
+                "prevValue": True,
+                "propertyName": LOCKED_PROPERTY,
+            },
+        },
+    )
+    node.receive_event(event)
+
+    state = hass.states.get(LOCK_CC_ONLY_ENTITY)
+    assert state
+    assert state.state == LockState.UNLOCKED
+
+    # Test locking
+    await hass.services.async_call(
+        LOCK_DOMAIN,
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: LOCK_CC_ONLY_ENTITY},
+        blocking=True,
+    )
+
+    assert len(client.async_send_command.call_args_list) == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.set_value"
+    assert args["nodeId"] == node.node_id
+    assert args["valueId"] == {
+        "commandClass": CommandClass.LOCK,
+        "endpoint": 0,
+        "property": LOCKED_PROPERTY,
+    }
+    assert args["value"] is True
 
 
 async def test_door_lock_no_value(
@@ -394,9 +567,9 @@ async def test_get_lock_usercode(
     ) as mock_get_usercode:
         response = await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_LOCK_USERCODE,
+            ZWaveJSService.GET_LOCK_USERCODE,
             {
-                ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
                 ATTR_CODE_SLOT: 1,
             },
             blocking=True,
@@ -427,9 +600,9 @@ async def test_set_lock_usercode_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_LOCK_USERCODE,
+            ZWaveJSService.SET_LOCK_USERCODE,
             {
-                ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
                 ATTR_CODE_SLOT: 1,
                 ATTR_USERCODE: "1234",
             },
@@ -453,8 +626,11 @@ async def test_clear_lock_usercode_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_CLEAR_LOCK_USERCODE,
-            {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY, ATTR_CODE_SLOT: 1},
+            ZWaveJSService.CLEAR_LOCK_USERCODE,
+            {
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                ATTR_CODE_SLOT: 1,
+            },
             blocking=True,
         )
 
@@ -480,9 +656,9 @@ async def test_get_lock_usercode_error(
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_LOCK_USERCODE,
+            ZWaveJSService.GET_LOCK_USERCODE,
             {
-                ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
                 ATTR_CODE_SLOT: 1,
             },
             blocking=True,
@@ -506,8 +682,8 @@ async def test_get_all_lock_usercodes(
     ) as mock_get_usercodes:
         response = await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_LOCK_USERCODE,
-            {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY},
+            ZWaveJSService.GET_LOCK_USERCODE,
+            {TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY},
             blocking=True,
             return_response=True,
         )
@@ -524,26 +700,26 @@ async def test_get_all_lock_usercodes(
     ("service", "service_data", "returns_response"),
     [
         pytest.param(
-            SERVICE_GET_LOCK_USERCODE,
+            ZWaveJSService.GET_LOCK_USERCODE,
             {ATTR_CODE_SLOT: 1},
             True,
             id="get_lock_usercode",
         ),
         pytest.param(
-            SERVICE_SET_LOCK_USERCODE,
+            ZWaveJSService.SET_LOCK_USERCODE,
             {ATTR_CODE_SLOT: 1, ATTR_USERCODE: "1234"},
             False,
             id="set_lock_usercode",
         ),
         pytest.param(
-            SERVICE_CLEAR_LOCK_USERCODE,
+            ZWaveJSService.CLEAR_LOCK_USERCODE,
             {ATTR_CODE_SLOT: 1},
             False,
             id="clear_lock_usercode",
         ),
         pytest.param(
-            SERVICE_SET_LOCK_CONFIGURATION,
-            {ATTR_OPERATION_TYPE: "CONSTANT"},
+            ZWaveJSService.SET_LOCK_CONFIGURATION,
+            {ZWaveJSServiceArgument.OPERATION_TYPE: "CONSTANT"},
             False,
             id="set_lock_configuration",
         ),
@@ -565,7 +741,10 @@ async def test_lock_management_services_require_admin(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY, **service_data},
+            {
+                CommonServiceArgument.ENTITY_ID: SCHLAGE_BE469_LOCK_ENTITY,
+                **service_data,
+            },
             blocking=True,
             return_response=returns_response,
             context=Context(user_id=hass_read_only_user.id),

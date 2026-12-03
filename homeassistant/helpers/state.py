@@ -3,6 +3,7 @@
 import asyncio
 from collections import defaultdict
 from collections.abc import Iterable
+from enum import StrEnum
 import logging
 from types import ModuleType
 from typing import Any
@@ -22,6 +23,12 @@ from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class ReproduceStateOption(StrEnum):
+    """Options passed to the reproduce state of the platforms."""
+
+    TRANSITION = "transition"
 
 
 async def async_reproduce_state(

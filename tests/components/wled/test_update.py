@@ -16,14 +16,14 @@ from wled import Releases, WLEDError, WLEDUpgradeError
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOME_ASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.update import (
     ATTR_INSTALLED_VERSION,
     ATTR_LATEST_VERSION,
     ATTR_RELEASE_URL,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
+    UpdateService,
 )
 from homeassistant.components.wled import WLED_KEY
 from homeassistant.components.wled.const import (
@@ -33,12 +33,13 @@ from homeassistant.components.wled.const import (
 )
 from homeassistant.components.wled.coordinator import WLEDReleasesDataUpdateCoordinator
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -120,8 +121,8 @@ async def test_update_error(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: "update.wled_rgb_light_firmware"},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: "update.wled_rgb_light_firmware"},
         blocking=True,
     )
 
@@ -147,8 +148,8 @@ async def test_update_stay_stable(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: "update.wled_rgb_light_firmware"},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: "update.wled_rgb_light_firmware"},
         blocking=True,
     )
     assert mock_wled.upgrade.call_count == 1
@@ -173,8 +174,8 @@ async def test_update_beta_to_stable(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: "update.wled_rgbw_light_firmware"},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: "update.wled_rgbw_light_firmware"},
         blocking=True,
     )
     assert mock_wled.upgrade.call_count == 1
@@ -198,8 +199,8 @@ async def test_update_stay_beta(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: "update.wled_rgb_light_firmware"},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: "update.wled_rgb_light_firmware"},
         blocking=True,
     )
     assert mock_wled.upgrade.call_count == 1
@@ -229,8 +230,8 @@ async def test_update_entities(
 
     await hass.services.async_call(
         HOME_ASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: state.entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: state.entity_id},
         blocking=True,
     )
 
@@ -327,8 +328,8 @@ async def test_update_install_refused(
     ) as exc_info:
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.wled_rgb_light_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.wled_rgb_light_firmware"},
             blocking=True,
         )
 

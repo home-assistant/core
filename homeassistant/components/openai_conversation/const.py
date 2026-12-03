@@ -41,7 +41,7 @@ CONF_WEB_SEARCH_INLINE_CITATIONS = "inline_citations"
 RECOMMENDED_CODE_INTERPRETER = False
 RECOMMENDED_DECISION_MODEL = "gpt-6-luna"
 RECOMMENDED_CHAT_MODEL = "gpt-6-luna"
-RECOMMENDED_IMAGE_MODEL = "gpt-image-2.5-flare"
+RECOMMENDED_IMAGE_MODEL = "gpt-image-2.6-flare"
 RECOMMENDED_MAX_TOKENS = 3000
 RECOMMENDED_PRO_MODE = False
 RECOMMENDED_REASONING_EFFORT = "low"
@@ -161,4 +161,10 @@ UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS: list[str] = [
     "o4-mini-deep-research",
     "o3-mini",
     "codex-mini",
+]
+ULTRAFAST_SERVICE_TIERS_MODELS: list[str] = [
+    "gpt-6-astra",
+    "gpt-6.1-sol",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
 ]
