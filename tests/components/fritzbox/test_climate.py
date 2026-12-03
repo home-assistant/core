@@ -777,7 +777,7 @@ async def test_set_window_open_bad(
             True,
         )
 
-    assert fritz().set_window_open.call_count == 0
+    assert device.set_window_open.call_count == 0
 
 
 async def test_set_window_close(
