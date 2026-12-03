@@ -42,6 +42,7 @@ async def test_reauth_on_intruder_lockout(
         fetch_devices=AsyncMock(
             side_effect=ElectraIntruderLockoutError("Failed to retrieve SID")
         ),
+        settle_pending_writes=AsyncMock(),
     )
     with (
         patch(
@@ -71,6 +72,7 @@ async def test_setup_retries_when_the_api_cannot_be_reached(
     mock_api = Mock(
         devices=[],
         fetch_devices=AsyncMock(side_effect=ElectraApiError("Cannot reach the API")),
+        settle_pending_writes=AsyncMock(),
     )
     with patch(
         "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api

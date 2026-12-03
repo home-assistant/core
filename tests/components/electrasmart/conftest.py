@@ -19,6 +19,8 @@ from homeassistant.components.electrasmart.const import (
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 
+from . import ACCEPTED_ANSWER
+
 MEASUREMENTS = {
     "WI_FI_RSSI": "-53",
     "I_ICT": "21",
@@ -91,6 +93,21 @@ def mock_device_fixture() -> Mock:
     return _mock_device("a8032ab12345", "Living Room")
 
 
+@pytest.fixture(name="temperature")
+def temperature_fixture(mock_device: Mock) -> dict[str, int]:
+    """Return the target temperature the device object carries.
+
+    The device object keeps its own state, so the getter and the setter share
+    one value: a test reads and moves it through the dict.
+    """
+    value = {"value": 22}
+    mock_device.get_temperature = Mock(side_effect=lambda: value["value"])
+    mock_device.set_temperature = Mock(
+        side_effect=lambda new_value: value.update(value=new_value)
+    )
+    return value
+
+
 @pytest.fixture(name="device_factory")
 def device_factory_fixture() -> Callable[[str, str], Mock]:
     """Return a factory for mocked Electra AC devices."""
@@ -105,14 +122,22 @@ def second_device_fixture() -> Mock:
 
 @pytest.fixture(name="mock_api")
 def mock_api_fixture(mock_device: Mock) -> Mock:
-    """Return a mocked Electra API holding a single AC."""
+    """Return a mocked Electra API holding a single AC.
+
+    The library is the one that says what became of a write and whether the
+    state it serves has caught up with it, so the mock answers for both: a test
+    that wants a write outstanding, or the API still serving the state from
+    before one, points ``state_is_settled`` at it, and one that wants the answer
+    a write brings gives ``settle`` its side effect.
+    """
     return Mock(
         devices=[mock_device],
         fetch_devices=AsyncMock(),
         get_last_telemtry=AsyncMock(),
-        set_state=AsyncMock(
-            return_value=WriteResult.from_response({"status": 0, "data": {"res": 0}})
-        ),
+        settle=AsyncMock(return_value=None),
+        settle_pending_writes=AsyncMock(),
+        set_state=AsyncMock(return_value=WriteResult.from_response(ACCEPTED_ANSWER)),
+        state_is_settled=Mock(return_value=True),
     )
 
 

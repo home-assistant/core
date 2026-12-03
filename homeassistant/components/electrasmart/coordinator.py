@@ -1,23 +1,164 @@
 """Coordinator for the Electra Air Conditioner integration."""
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
-import time
 from typing import override
 
-from electrasmart.api import ElectraAPI, ElectraApiError
+from electrasmart.api import ElectraAPI, ElectraApiError, WriteRegistry
 from electrasmart.device import ElectraAirConditioner
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util.hass_dict import HassKey
 
-from .const import API_DELAY, DOMAIN, SCAN_INTERVAL_SEC
+from .const import DOMAIN, SCAN_INTERVAL_SEC
 
 _LOGGER = logging.getLogger(__name__)
 
 type ElectraSmartConfigEntry = ConfigEntry[ElectraSmartCoordinator]
+
+
+@dataclass
+class ElectraWriteState:
+    """What the integration keeps about the commands of a single AC.
+
+    The AC outlives the coordinator that talks to it: an entry reloaded in the
+    middle of a command builds a new coordinator and a new entity while the
+    command of the previous one is still on its way, and both write the whole
+    operation state of the same AC. So the lock a command of that AC queues on
+    is kept here, on ``hass.data``, rather than on the coordinator that happened
+    to be live when the command started.
+
+    What became of a write, and whether the state the API serves has caught up
+    with it, is the library's to say - the ``WriteRegistry`` of the account - so
+    none of that is kept here.
+    """
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Serializes the writes to this AC, and the polls against them."""
+
+    busy: int = 0
+    """How many commands of this AC are queued or running."""
+
+    idle: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set while no command of this AC is queued or running - see ``busy``."""
+
+
+@dataclass
+class ElectraEntryState:
+    """What the integration keeps for one entry, and shares with its reloads.
+
+    Both halves outlive the objects that use them - a command of the coordinator
+    a reload replaced is written through this account's registry and queues on
+    this AC's lock - and both are dropped when the entry is gone for good, so
+    one object holds them.
+    """
+
+    registry: WriteRegistry = field(default_factory=WriteRegistry)
+    """What became of the writes of this account - the library's record."""
+
+    writes: dict[str, ElectraWriteState] = field(default_factory=dict)
+    """The command state of each AC, by MAC."""
+
+    closing: bool = False
+    """Whether the entry is being forgotten, which refuses new commands."""
+
+    live: ElectraSmartCoordinator | None = None
+    """The coordinator the entry is loaded with - the one that holds the devices
+    the entities read, and whose snapshot the marks below are about."""
+
+    def mark_unreconciled(self, mac: str) -> None:
+        """Say the snapshot the live coordinator holds may be missing a write.
+
+        The command that writes is not necessarily one of the coordinator that
+        holds those devices: a coordinator a reload replaced writes through the
+        same account, and what it leaves behind is a write the snapshot the live
+        one fetched can predate. Marking it is what makes its next command read
+        the cloud back before it is built on that snapshot.
+        """
+        if self.live is not None:
+            self.live.mark_unreconciled(mac)
+
+
+ENTRY_STATES: HassKey[dict[str, ElectraEntryState]] = HassKey(f"{DOMAIN}_entry_states")
+
+
+def forget_live(hass: HomeAssistant, entry_id: str) -> None:
+    """Drop the coordinator an entry was loaded with, keeping its state.
+
+    A reload keeps the registry and the command locks - a command of the
+    coordinator that is gone is still on them - but not the coordinator itself:
+    the client, its credentials and the devices it fetched are what an unloaded
+    coordinator holds, and a setup that fails would leave them here for good.
+    A command of a coordinator that is not the live one reconciles before it
+    writes, so it does not need the reference either.
+    """
+    state = hass.data.get(ENTRY_STATES, {}).get(entry_id)
+    if state is not None:
+        state.live = None
+
+
+def async_entry_state(hass: HomeAssistant, entry_id: str) -> ElectraEntryState:
+    """Return the state of an entry, kept across its reloads.
+
+    An entry reloaded in the middle of a write builds a client of its own and
+    hands it this registry, so the client that follows answers for the write the
+    one it replaced sent, and it queues on the same locks. An entry that is gone
+    for good takes it all with it - see ``async_forget_entry()``.
+    """
+    return hass.data.setdefault(ENTRY_STATES, {}).setdefault(
+        entry_id, ElectraEntryState()
+    )
+
+
+async def async_forget_entry(hass: HomeAssistant, entry_id: str) -> None:
+    """Settle what an entry still has in flight, then drop what it kept.
+
+    Unloading the platforms does not stop a command that is already running, and
+    a lock or a registry built in its place would let that command's write land
+    after a newer one - so the commands are waited for, and what they wrote is
+    settled: every write is answered, and the state the API serves is given the
+    lag it keeps serving the state from before them for. An entry enabled again
+    after this reads the state every write left behind.
+    """
+    states = hass.data.get(ENTRY_STATES, {})
+    entry_state = states.get(entry_id)
+    if entry_state is None:
+        return
+
+    # Nothing new enters while this runs: a command that came in behind the last
+    # check would be left holding a lock this drops, and the next entry would
+    # have one of its own for the same AC.
+    entry_state.closing = True
+
+    try:
+        while True:
+            busy = [state for state in entry_state.writes.values() if state.busy]
+            if not busy:
+                break
+
+            # Waiting for the counts to drop rather than taking the locks: a
+            # command cancelled before it took its lock is not on it, and what
+            # ends it is the cleanup its own task runs.
+            await asyncio.gather(*(state.idle.wait() for state in busy))
+
+        await entry_state.registry.settle_all()
+    except BaseException:
+        # Cancelled before the state was dropped, so it is still the state of an
+        # entry that can be loaded again: refusing its commands is only right
+        # for as long as this runs.
+        entry_state.closing = False
+        raise
+
+    states.pop(entry_id, None)
+    if not states:
+        hass.data.pop(ENTRY_STATES, None)
 
 
 class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
@@ -33,8 +174,14 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         hass: HomeAssistant,
         config_entry: ElectraSmartConfigEntry,
         api: ElectraAPI,
+        read_at: float,
     ) -> None:
-        """Initialize the coordinator."""
+        """Initialize the coordinator.
+
+        ``read_at`` is the moment the devices were fetched, on the clock
+        ``time.monotonic()`` reads: the library is asked whether the state it
+        served then already had every write of a device applied.
+        """
         super().__init__(
             hass,
             _LOGGER,
@@ -43,9 +190,36 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
             update_interval=timedelta(seconds=SCAN_INTERVAL_SEC),
         )
         self.api = api
-        self._skip_until: dict[str, float] = {}
+        self._entry_state = async_entry_state(hass, config_entry.entry_id)
+        # The entry holds the devices the entities read through this one, so the
+        # marks of a write that goes out elsewhere belong to it.
+        self._entry_state.live = self
         self._consecutive_failures: dict[str, int] = {}
+        self._device_by_mac: dict[str, ElectraAirConditioner] = {
+            device.mac: device for device in api.devices
+        }
         self._confirmed_macs: set[str] = set()
+        self._write_states = self._entry_state.writes
+        # The state these devices carry may be missing a write: one the library
+        # has not applied to what it served when they were fetched, or one a
+        # queued or running command has not written yet. Both are marked, so the
+        # next command reads the cloud back before it is built on them.
+        self._unreconciled_macs: set[str] = {
+            mac
+            for mac, device in self._device_by_mac.items()
+            if not api.state_is_settled(device, since=read_at)
+            or self._write_states.get(mac, ElectraWriteState()).busy
+        }
+        # A device the account no longer reports cannot have carried a write
+        # into this snapshot, so its state is dropped - unless a command of it
+        # is still queued or running, which needs the lock it holds.
+        for mac in self._write_states.keys() - self._device_by_mac.keys():
+            if not self._write_states[mac].busy:
+                del self._write_states[mac]
+
+    def _write_state(self, mac: str) -> ElectraWriteState:
+        """Return the write state of an AC, shared with the reloads of this entry."""
+        return self._write_states.setdefault(mac, ElectraWriteState())
 
     @override
     async def _async_update_data(self) -> None:
@@ -56,21 +230,45 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         that an AC is reported as unavailable only once its telemetry stops
         arriving for UNAVAILABLE_THRESH_SEC.
         """
-        now = time.monotonic()
-        # Only the ACs this refresh fetched carry a state the cloud confirmed,
-        # so the ACs whose polls are paused and the ones that fail to answer
-        # are collected afresh on every refresh.
+        # Only the ACs this refresh fetched carry a state the cloud confirmed.
         self._confirmed_macs = set()
         await asyncio.gather(
-            *(
-                self._async_fetch_telemetry(device)
-                for device in self.api.devices
-                if now >= self._skip_until.get(device.mac, 0)
-            )
+            *(self._async_fetch_telemetry(device) for device in self.api.devices)
         )
 
     async def _async_fetch_telemetry(self, device: ElectraAirConditioner) -> None:
-        """Fetch the telemetry of a single AC."""
+        """Fetch the telemetry of a single AC.
+
+        An AC whose lock is held - by a command, or by a refresh that outlived
+        the coordinator that started it - is skipped for the cycle rather than
+        waited for, and the state of the API is re-checked under the lock, so
+        neither a slow write nor telemetry the cloud served before one can hold
+        up the other units or land after it.
+        """
+        state = self._write_state(device.mac)
+        if state.busy or state.lock.locked():
+            return
+
+        async with state.lock:
+            if not self.api.state_is_settled(device):
+                # A write of this AC is still on its way, or the API is still
+                # serving the state from before one: the AC is left for a later
+                # cycle, and not marked - the mark is for a snapshot that may be
+                # missing a write, and this one is not built on.
+                return
+
+            await self._async_fetch_now(device)
+
+    async def _async_fetch_now(self, device: ElectraAirConditioner) -> None:
+        """Ask the cloud for the telemetry of a single AC and remember it.
+
+        A fetch that fails is logged and counted rather than raised: the poll
+        keeps the last known state, and a read-back leaves the write it was
+        asked about unresolved, which is what the caller acts on. An answer the
+        cloud gave IS its state for that AC - a write it accepted is in it, once
+        the API has caught up with it - so it is taken as the answer even when
+        the AC itself has not reported since.
+        """
         try:
             await self.api.get_last_telemtry(device)
         except ElectraApiError as err:
@@ -89,6 +287,8 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
 
         self._consecutive_failures.pop(device.mac, None)
         self._confirmed_macs.add(device.mac)
+        # This fetch is what makes this coordinator's device current.
+        self._unreconciled_macs.discard(device.mac)
 
     def last_refresh_confirmed(self, mac: str) -> bool:
         """Return whether the refresh that just ran confirmed this AC's state.
@@ -102,6 +302,183 @@ class ElectraSmartCoordinator(DataUpdateCoordinator[None]):
         """
         return mac in self._confirmed_macs
 
-    def async_command_sent(self, mac: str) -> None:
-        """Keep the state a command just set, as the API lags behind it."""
-        self._skip_until[mac] = time.monotonic() + API_DELAY
+    def mark_unreconciled(self, mac: str) -> None:
+        """Remember that the snapshot this coordinator holds may miss a write.
+
+        Only a fetch this coordinator ran clears the mark: the mark is on the
+        device object it holds, and another coordinator's read-back answers for
+        its own device rather than for this one.
+        """
+        self._unreconciled_macs.add(mac)
+
+    def async_command_uncertain(self, device: ElectraAirConditioner) -> None:
+        """Remember that a write went out without a definite answer.
+
+        The cloud can apply a write whose answer was lost, so what the device
+        object carries is not the state to build the next command on: the AC is
+        read back from the cloud before that command is written, once the
+        library says the state it serves has caught up with the write.
+        """
+        # This coordinator's device is the one that went out unconfirmed, so
+        # only a fetch of it answers the write - and the write may have changed
+        # the AC under the snapshot the live coordinator holds as well.
+        self.mark_unreconciled(device.mac)
+        self._entry_state.mark_unreconciled(device.mac)
+
+    async def _async_reconcile(self, mac: str) -> None:
+        """Take the state the cloud reports for an AC with an unknown write.
+
+        A write whose answer never came may still land, and the library is the
+        only one that can say what became of it: the write is settled here - its
+        answer waited for, bounded by the session's timeout, and the lag the API
+        keeps serving the state from before it for - before the cloud is read,
+        so nothing of that write is in flight when the next command is built on
+        what the read brought in.
+        """
+        device = self._device_by_mac[mac]
+
+        # A request that died without an answer may still have reached the cloud
+        # - a timeout is not a refusal - so settling reports it just as an
+        # answer does.
+        try:
+            taken = await self.api.settle(device)
+        except ElectraApiError as err:
+            _LOGGER.debug(
+                "Write of %s was never answered by the cloud: %s", device.name, err
+            )
+        else:
+            if taken is not None:
+                _LOGGER.debug("Write of %s came back %s", device.name, taken.outcome)
+
+        # A poll's confirmation is not the answer to this fetch, so it goes
+        # first.
+        self._confirmed_macs.discard(mac)
+        await self._async_fetch_now(device)
+        if mac not in self._confirmed_macs:
+            # The fetch failed: the device still carries an unconfirmed state.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="reconcile_failed",
+                translation_placeholders={"name": device.name},
+            )
+
+        # The write is settled and the fetch above is the one that made this
+        # coordinator's device current. The entities have not seen what it
+        # brought in.
+        self.async_update_listeners()
+
+    def command_lock(self, mac: str) -> asyncio.Lock:
+        """Return the lock that serializes the writes to a single AC.
+
+        A write carries the whole operation state of the AC and the library
+        puts the state it holds back when the cloud refuses one, so a command
+        has to run its change, its write and whatever the answer brings with it
+        before the next command touches the device. The lock lives on
+        ``hass.data`` rather than on this object, so the entry that comes out of
+        a reload queues behind a command the coordinator the reload replaced
+        still has in flight.
+        """
+        return self._write_state(mac).lock
+
+    def async_command_changed(self, mac: str) -> None:
+        """Forget the confirmation of the AC a command is about to change.
+
+        The device carries the value the command set, which the cloud has not
+        accepted, so a refresh still on its way must not publish it. Called
+        after the change and before the write, so a command that changes nothing
+        leaves the confirmation alone.
+
+        A coordinator the entry is no longer loaded with writes the same AC
+        through the same account, and the snapshot the live one holds was read
+        before this write: it is marked, so that a command of it - or the
+        read-back this one schedules when it finishes - reads the cloud back
+        rather than trusting what it holds.
+        """
+        self._confirmed_macs.discard(mac)
+        if self._is_replaced():
+            self._entry_state.mark_unreconciled(mac)
+
+    def _is_replaced(self) -> bool:
+        """Return whether the entry is loaded with another coordinator.
+
+        Also true while none is loaded, when what a coordinator holds are the
+        devices of a setup that has ended.
+        """
+        return self._entry_state.live is not self
+
+    def async_reconcile_after_a_write(self, mac: str) -> None:
+        """Read an AC back once a write of another coordinator has landed.
+
+        The write was not this coordinator's, and the entity that ran it is
+        gone, so its own publish says nothing: the AC is read back here, as a
+        task the command that wrote does not wait for, and the state the write
+        left is published for the entities of this coordinator. Without it the
+        AC reports the snapshot until the next poll, even though the write the
+        service call made was accepted.
+        """
+        self.hass.async_create_task(self._async_reconcile_after_a_write(mac))
+
+    async def _async_reconcile_after_a_write(self, mac: str) -> None:
+        """Read an AC back and publish what it reports.
+
+        Run as a command, so the AC is counted busy while it runs and a poll
+        skips it instead of waiting behind the read-back: what matters is that
+        the state is published, not the moment it is read at. Nothing here is
+        waited for and nothing here raises: a cloud that cannot be read back, an
+        AC the account no longer reports, or an entry on its way out leave the
+        mark where it was, for the next command to clear by reading the cloud
+        back itself.
+        """
+        with suppress(HomeAssistantError, KeyError):
+            async with self.async_command(mac):
+                pass
+
+    @asynccontextmanager
+    async def async_command(self, mac: str) -> AsyncIterator[None]:
+        """Run a command of a single AC as one operation against its polls.
+
+        The AC is counted busy before the lock is queued for, so a poll never
+        waits behind a command that has not taken the lock yet and stays busy
+        while another command of the same AC is queued or running behind it. An
+        entry on its way out refuses the command instead: the state this would
+        queue on is what its cleanup is dropping. So does a coordinator the
+        entry is no longer loaded with: the entity that runs this command is
+        gone, and the device it holds was fetched before the live one read its
+        own, so the command would be built on what the live one has written
+        since. One that began before the replacement finishes normally.
+        """
+        if self._entry_state.closing or self._is_replaced():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="entry_closing",
+            )
+
+        state = self._write_state(mac)
+        state.busy += 1
+        state.idle.clear()
+        try:
+            async with self.command_lock(mac):
+                if mac in self._unreconciled_macs or self._is_replaced():
+                    # The write that went out without an answer may have landed,
+                    # the devices this coordinator holds may have been fetched
+                    # while one was on its way, or this command may have queued
+                    # before the entry was loaded with another coordinator,
+                    # whose device has been written since: the cloud is read
+                    # back before the command is built on what is held here.
+                    await self._async_reconcile(mac)
+
+                yield
+        finally:
+            state.busy -= 1
+            if not state.busy:
+                # Taken after the lock this command held was released, so what
+                # waits on it waits for the write to have gone out too.
+                state.idle.set()
+
+            live = self._entry_state.live
+            if live is not None and live is not self:
+                # This command may have begun before the entry was loaded with
+                # another coordinator and finished after, and its write is
+                # answered for by that one: its AC is read back as a task, so
+                # what the write left is what the AC reports.
+                live.async_reconcile_after_a_write(mac)
