@@ -12,10 +12,12 @@ import soco.config as soco_config
 from homeassistant.components.sonos.const import (
     DOMAIN,
     SCAN_INTERVAL,
+    SONOS_VANISHED,
     SUB_FAIL_ISSUE_ID,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
 from .conftest import MockSoCo, SonosMockEvent, SonosMockSubscribe
@@ -157,3 +159,30 @@ async def test_fallback_polling_repair_issue_advertise_ip(
     assert issue.translation_key == translation_key
     assert placeholders.items() <= issue.translation_placeholders.items()
     assert "advertising" not in issue.translation_placeholders["listener_address"]
+
+
+async def test_repair_issue_cleared_by_event_without_poll_timer(
+    hass: HomeAssistant,
+    async_setup_sonos: Callable[[], Coroutine[Any, Any, None]],
+    soco: SoCo,
+    zgs_discovery: str,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an event clears the issue even when no poll timer is running."""
+    await async_setup_sonos()
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    issue_id = f"{SUB_FAIL_ISSUE_ID}_{soco.uid}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    # Going offline cancels the poll timer but keeps the issue
+    async_dispatcher_send(hass, f"{SONOS_VANISHED}-{soco.uid}", "powered off")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    event = SonosMockEvent(
+        soco, soco.zoneGroupTopology, {"ZoneGroupState": zgs_discovery}
+    )
+    soco.zoneGroupTopology.subscribe.return_value.callback(event)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not issue_registry.async_get_issue(DOMAIN, issue_id)

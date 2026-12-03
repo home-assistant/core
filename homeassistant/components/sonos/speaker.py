@@ -509,6 +509,8 @@ class SonosSpeaker:
             )
             self._poll_timer()
             self._poll_timer = None
+
+        if self.subscriptions_failed:
             self.subscriptions_failed = False
             async_delete_subscriptions_failed_issue(self.hass, self.uid)
 
