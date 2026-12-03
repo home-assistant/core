@@ -52,7 +52,9 @@ from homeassistant.const import (
     CONF_TYPE,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, trigger as trigger_helper
+from homeassistant.helpers.script_variables import ScriptVariables
+from homeassistant.helpers.template import Template
 from homeassistant.setup import async_setup_component
 
 from . import MockBridge, async_setup_integration
@@ -747,6 +749,54 @@ async def test_listed_triggers_pass_validation(
     assert [
         await async_validate_trigger_config(hass, trigger) for trigger in triggers
     ] == expected
+
+
+@pytest.mark.parametrize(
+    ("extra", "key", "expected_type"),
+    [
+        pytest.param(
+            {"variables": {"a": 1, "b": "{{ 2 }}"}},
+            "variables",
+            ScriptVariables,
+            id="variables",
+        ),
+        pytest.param({"enabled": "{{ true }}"}, "enabled", Template, id="template"),
+        pytest.param({"enabled": False}, "enabled", bool, id="bool"),
+    ],
+)
+@pytest.mark.parametrize(
+    "device",
+    [
+        pytest.param(MOCK_BUTTON_DEVICES[0], id="pico"),
+        pytest.param(MOCK_BUTTON_DEVICES[1], id="keypad"),
+    ],
+)
+async def test_validate_trigger_base_options(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    device: dict[str, Any],
+    extra: dict[str, Any],
+    key: str,
+    expected_type: type,
+) -> None:
+    """Test base trigger options are validated once when the bridge is loaded."""
+    config_entry_id = await _async_setup_lutron_with_picos(hass)
+    dr_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device["serial"]), config_entry_id
+    )
+    trigger = next(
+        trigger
+        for trigger in await async_get_device_automations(
+            hass, DeviceAutomationType.TRIGGER, dr_device.id
+        )
+        if trigger[CONF_DOMAIN] == DOMAIN
+    )
+
+    validated = await trigger_helper.async_validate_trigger_config(
+        hass, [trigger | extra]
+    )
+
+    assert isinstance(validated[0][key], expected_type)
 
 
 @pytest.mark.parametrize(
