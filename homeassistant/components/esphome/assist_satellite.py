@@ -153,7 +153,9 @@ class EsphomeAssistSatellite(
         self.cli = self._entry_data.client
 
         self._is_running: bool = True
-        self._pipeline_task: asyncio.Task | None = None
+        self._run_pipeline_task: asyncio.Task[None] | None = None
+        self._pipeline_lock = asyncio.Lock()
+        self._forward_pipeline_events = True
         self._audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._tts_streaming_task: asyncio.Task | None = None
         self._udp_server: VoiceAssistantUDPServer | None = None
@@ -395,6 +397,10 @@ class EsphomeAssistSatellite(
     @override
     def on_pipeline_event(self, event: PipelineEvent) -> None:
         """Handle pipeline events."""
+        # ESPHome applies events to the microphone stream it has open now.
+        if not self._forward_pipeline_events:
+            return
+
         try:
             event_type = _VOICE_ASSISTANT_EVENT_TYPES.from_hass(event.type)
         except KeyError:
@@ -583,9 +589,11 @@ class EsphomeAssistSatellite(
         wake_word_audio: VoiceAssistantWakeWordAudio | None = None,
     ) -> int | None:
         """Handle pipeline run request."""
-        # Clear audio queue
-        while not self._audio_queue.empty():
-            await self._audio_queue.get()
+        self._forward_pipeline_events = False
+        if self._run_pipeline_task is not None:
+            self._run_pipeline_task.cancel()
+        self._stop_udp_server()
+        audio_queue = self._audio_queue = asyncio.Queue()
 
         if self._tts_streaming_task is not None:
             # Cancel current TTS response
@@ -679,24 +687,29 @@ class EsphomeAssistSatellite(
             end_stage,
             self._active_audio_channel,
         )
-        self._pipeline_task = self.config_entry.async_create_background_task(
-            self.hass,
-            self.async_accept_pipeline_from_satellite(
-                audio_stream=self._wrap_audio_stream(),
-                start_stage=start_stage,
-                end_stage=end_stage,
-                wake_word_phrase=wake_word_phrase,
-                wake_word_audio_ms=wake_word_audio_ms,
-                audio_settings=AudioSettings(
-                    noise_suppression_level=audio_settings.noise_suppression_level,
-                    auto_gain_dbfs=audio_settings.auto_gain,
-                    volume_multiplier=audio_settings.volume_multiplier,
-                ),
-            ),
-            "esphome_assist_satellite_pipeline",
-        )
-        self._pipeline_task.add_done_callback(
-            lambda _future: self.handle_pipeline_finished()
+
+        async def run_pipeline() -> None:
+            async with self._pipeline_lock:
+                self._forward_pipeline_events = True
+                try:
+                    await self.async_accept_pipeline_from_satellite(
+                        audio_stream=self._wrap_audio_stream(audio_queue),
+                        start_stage=start_stage,
+                        end_stage=end_stage,
+                        wake_word_phrase=wake_word_phrase,
+                        wake_word_audio_ms=wake_word_audio_ms,
+                        audio_settings=AudioSettings(
+                            noise_suppression_level=audio_settings.noise_suppression_level,
+                            auto_gain_dbfs=audio_settings.auto_gain,
+                            volume_multiplier=audio_settings.volume_multiplier,
+                        ),
+                    )
+                finally:
+                    if audio_queue is self._audio_queue:
+                        self.handle_pipeline_finished()
+
+        self._run_pipeline_task = self.config_entry.async_create_background_task(
+            self.hass, run_pipeline(), "esphome_assist_satellite_pipeline"
         )
 
         return port
@@ -882,10 +895,13 @@ class EsphomeAssistSatellite(
         else:
             self.cli.send_voice_assistant_audio(payload)
 
-    async def _wrap_audio_stream(self) -> AsyncIterable[bytes]:
+    @staticmethod
+    async def _wrap_audio_stream(
+        queue: asyncio.Queue[bytes | None],
+    ) -> AsyncIterable[bytes]:
         """Yield audio chunks from the queue until None."""
         while True:
-            chunk = await self._audio_queue.get()
+            chunk = await queue.get()
             if chunk is None:
                 break
 
@@ -904,8 +920,8 @@ class EsphomeAssistSatellite(
         """Request pipeline to be aborted (no further processing)."""
         _LOGGER.debug("Requested pipeline abort")
         self._audio_queue.put_nowait(None)
-        if self._pipeline_task is not None:
-            self._pipeline_task.cancel(SATELLITE_ABORT)
+        if self._run_pipeline_task is not None:
+            self._run_pipeline_task.cancel(SATELLITE_ABORT)
 
     async def _start_udp_server(self) -> int:
         """Start a UDP server on a random free port."""

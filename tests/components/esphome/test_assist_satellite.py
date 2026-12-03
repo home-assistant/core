@@ -1,6 +1,7 @@
 """Test ESPHome voice assistant server."""
 
 import asyncio
+from collections.abc import AsyncIterable, Callable
 from dataclasses import replace
 from http import HTTPStatus
 import io
@@ -2769,6 +2770,67 @@ async def test_wake_word_audio(
     assert pipeline_kwargs["wake_word_phrase"] == "okay nabu"
     assert pipeline_kwargs["wake_word_audio_ms"] == expected_wake_word_audio_ms
     assert stt_audio == expected_stt_audio
+
+
+@pytest.mark.parametrize("starts", [2, 3])
+async def test_replaced_pipeline_events(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    starts: int,
+) -> None:
+    """A previous run ending must not stop the microphone for its replacement."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    audio: list[bytes] = []
+    finished = asyncio.Event()
+
+    async def run_pipeline(
+        *args: Any,
+        event_callback: Callable[[PipelineEvent], None],
+        stt_stream: AsyncIterable[bytes],
+        **kwargs: Any,
+    ) -> None:
+        event_callback(PipelineEvent(PipelineEventType.RUN_START, {}))
+        try:
+            audio.extend([chunk async for chunk in stt_stream])
+        finally:
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+        finished.set()
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+        new=run_pipeline,
+    ):
+        async with asyncio.timeout(1):
+            for _ in range(starts):
+                await satellite.handle_pipeline_start(
+                    conversation_id="",
+                    flags=0,
+                    audio_settings=VoiceAssistantAudioSettings(),
+                    wake_word_phrase=None,
+                )
+            await satellite.handle_audio(b"new command")
+            await satellite.handle_pipeline_stop(abort=False)
+            await finished.wait()
+
+    assert audio == [b"new command"]
+    assert [
+        call.args[0] for call in mock_client.send_voice_assistant_event.call_args_list
+    ] == [
+        VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START,
+        VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START,
+        VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END,
+    ]
 
 
 async def test_empty_audio_frame_does_not_end_stream(
