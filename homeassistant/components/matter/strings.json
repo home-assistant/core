@@ -899,6 +899,7 @@
     },
     "camera_zones_not_supported": {
       "message": "{entity_id} does not support zones."
+    },
     "closure_no_position_panel": {
       "message": "No position panel found."
     },
