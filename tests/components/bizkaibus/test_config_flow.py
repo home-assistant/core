@@ -13,12 +13,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bizkaibus.const import (
-    CONF_LEGACY_ENTITY_IDS,
     CONF_LINE_IDS,
     CONF_LINES,
     CONF_STOP_ID,
     DOMAIN,
-    OLD_CONF_NAME,
     OLD_CONF_ROUTE_ID,
     OLD_CONF_STOP_ID,
 )
@@ -123,7 +121,6 @@ async def test_import_flow_accepts_multicharacter_route_id_string(
     assert result["options"] == {
         CONF_LINE_IDS: ["A1"],
         CONF_LINES: {"A1": "Route A1"},
-        CONF_LEGACY_ENTITY_IDS: {},
     }
 
 
@@ -868,30 +865,7 @@ async def test_import_flow_timetable_parse_error(hass: HomeAssistant) -> None:
     assert result["reason"] == "api_parse_error"
 
 
-@pytest.mark.parametrize(
-    ("yaml_config", "expected_legacy_entity_ids"),
-    [
-        pytest.param({}, {}, id="no-name"),
-        pytest.param(
-            {OLD_CONF_NAME: "Next Bus"}, {"A": "sensor.next_bus"}, id="default-name"
-        ),
-        pytest.param(
-            {OLD_CONF_NAME: "Bus to Bilbao"},
-            {"A": "sensor.bus_to_bilbao"},
-            id="custom-name",
-        ),
-        pytest.param(
-            {OLD_CONF_NAME: "Next Bus", "entity_namespace": "home"},
-            {"A": "sensor.home_next_bus"},
-            id="entity-namespace",
-        ),
-    ],
-)
-async def test_import_flow_from_yaml(
-    hass: HomeAssistant,
-    yaml_config: dict[str, str],
-    expected_legacy_entity_ids: dict[str, str],
-) -> None:
+async def test_import_flow_from_yaml(hass: HomeAssistant) -> None:
     """Test importing a legacy YAML configuration creates a config entry."""
     with (
         patch(
@@ -907,7 +881,7 @@ async def test_import_flow_from_yaml(
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_IMPORT},
-            data={OLD_CONF_STOP_ID: "1234", OLD_CONF_ROUTE_ID: "A", **yaml_config},
+            data={OLD_CONF_STOP_ID: "1234", OLD_CONF_ROUTE_ID: "A"},
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -916,7 +890,6 @@ async def test_import_flow_from_yaml(
     assert result["options"] == {
         CONF_LINE_IDS: ["A"],
         CONF_LINES: {"A": "Route A"},
-        CONF_LEGACY_ENTITY_IDS: expected_legacy_entity_ids,
     }
 
 
@@ -955,53 +928,6 @@ async def test_import_flow_adds_line_to_existing_stop(hass: HomeAssistant) -> No
     assert config_entry.options == {
         CONF_LINE_IDS: ["A", "B"],
         CONF_LINES: {"A": "Route A", "B": "Route B"},
-        CONF_LEGACY_ENTITY_IDS: {},
-    }
-
-
-async def test_import_flow_merges_legacy_entity_ids(hass: HomeAssistant) -> None:
-    """Test importing another YAML sensor for the same stop keeps both entity IDs."""
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_STOP_ID: "1234"},
-        options={
-            CONF_LINE_IDS: ["A"],
-            CONF_LINES: {"A": "Route A"},
-            CONF_LEGACY_ENTITY_IDS: {"A": "sensor.next_bus"},
-        },
-    )
-    config_entry.add_to_hass(hass)
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        _mock_api(
-            mock_api_class,
-            lines=[
-                SimpleNamespace(id="A", route="Route A"),
-                SimpleNamespace(id="B", route="Route B"),
-            ],
-        )
-        mock_setup.return_value = True
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={
-                OLD_CONF_STOP_ID: "1234",
-                OLD_CONF_ROUTE_ID: "B",
-                OLD_CONF_NAME: "Bus to Bilbao",
-            },
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "import_updated"
-    assert config_entry.options[CONF_LEGACY_ENTITY_IDS] == {
-        "A": "sensor.next_bus",
-        "B": "sensor.bus_to_bilbao",
     }
 
 
