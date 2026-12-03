@@ -29,7 +29,7 @@ from .const import (
 from .ipdb import get_device_platform_groups, get_device_platforms
 
 if TYPE_CHECKING:
-    from .entity import InsteonEntity
+    from .entity import InsteonEntity, InsteonPropertyEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -167,6 +167,47 @@ def async_add_insteon_devices(
         async_add_insteon_entities(
             hass, platform, entity_type, async_add_entities, discovery_info
         )
+
+
+def find_property(device: Device, name: str) -> Any:
+    """Return the configuration property of a device, or None if it has none."""
+    for properties in (
+        device.configuration,
+        device.operating_flags,
+        device.properties,
+    ):
+        if name in properties:
+            return properties[name]
+    return None
+
+
+@callback
+def async_add_insteon_property_entities(
+    hass: HomeAssistant,
+    entity_type: type[InsteonPropertyEntity],
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add a property entity for each device that has the property."""
+
+    def _entities(device: Device) -> list[InsteonPropertyEntity]:
+        if (
+            device is devices.modem
+            or find_property(device, entity_type.property_name) is None
+        ):
+            return []
+        return [entity_type(device)]
+
+    async_add_entities(
+        [entity for address in devices for entity in _entities(devices[address])]
+    )
+
+    @callback
+    def async_new_insteon_device(address: str, action: DeviceAction) -> None:
+        """Add the property entity of a device added after start."""
+        if action == DeviceAction.ADDED:
+            async_add_entities(_entities(devices[address]))
+
+    devices.subscribe(async_new_insteon_device, force_strong_ref=True)
 
 
 async def async_get_usb_ports(hass: HomeAssistant) -> dict[str, str]:

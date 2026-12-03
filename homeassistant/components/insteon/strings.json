@@ -47,9 +47,19 @@
       }
     }
   },
+  "entity": {
+    "switch": {
+      "led": {
+        "name": "LED"
+      }
+    }
+  },
   "exceptions": {
     "not_loaded": {
       "message": "Insteon is not loaded."
+    },
+    "write_failed": {
+      "message": "Device {address} did not accept the write of {property}: {result}"
     }
   },
   "options": {

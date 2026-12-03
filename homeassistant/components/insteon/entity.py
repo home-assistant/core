@@ -6,8 +6,11 @@ import logging
 from typing import Any, override
 
 from pyinsteon import devices
+from pyinsteon.constants import ResponseStatus
 
+from homeassistant.const import EntityCategory
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import (
@@ -25,7 +28,7 @@ from .const import (
     SIGNAL_SAVE_DEVICES,
     STATE_NAME_LABEL_MAP,
 )
-from .utils import print_aldb_to_log
+from .utils import find_property, print_aldb_to_log
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -217,3 +220,82 @@ class InsteonEntity(Entity):
     async def _async_add_default_links(self):
         """Add default links between the device and the modem."""
         await self._insteon_device.async_add_default_links()
+
+
+class InsteonPropertyEntity(Entity):
+    """Base entity for a configuration property of an Insteon device.
+
+    The Insteon panel reads and writes the operating flags and extended
+    properties of a device. Entities derived from this class expose one of them,
+    and write it with the same pyinsteon calls the panel uses.
+    """
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+
+    property_name: str
+
+    def __init__(self, device) -> None:
+        """Initialize the entity for the property of the device."""
+        self._insteon_device = device
+        self._prop = find_property(device, self.property_name)
+        self._attr_unique_id = f"{device.id}_{self.property_name}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, str(device.address))},
+            name=f"{device.description} {device.address}",
+        )
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Provide attributes for display on device card."""
+        return {
+            "insteon_address": str(self._insteon_device.address),
+            "insteon_property": self.property_name,
+        }
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register for updates of the property and removal of the device."""
+        self._prop.subscribe(self._async_property_updated)
+        self.async_on_remove(
+            functools.partial(self._prop.unsubscribe, self._async_property_updated)
+        )
+        remove_signal = f"{self._insteon_device.address.id}_{SIGNAL_REMOVE_ENTITY}"
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                remove_signal,
+                functools.partial(self.async_remove, force_remove=True),
+            )
+        )
+
+    @callback
+    def _async_property_updated(self, name, value) -> None:
+        """Receive the value of the property after a read or a write."""
+        self.async_write_ha_state()
+
+    async def async_update(self) -> None:
+        """Read the configuration of the device."""
+        await self._insteon_device.async_read_config(read_aldb=False)
+
+    async def _async_write(self, value: bool | float) -> None:
+        """Write the value of the property to the device."""
+        self._prop.new_value = value
+        if not self._prop.is_dirty:
+            return
+        result = await self._insteon_device.async_write_config()
+        if result not in (ResponseStatus.SUCCESS, ResponseStatus.RUN_ON_WAKE):
+            self._prop.new_value = None
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={
+                    "property": self.property_name,
+                    "address": str(self._insteon_device.address),
+                    "result": str(result),
+                },
+            )
+        async_dispatcher_send(self.hass, SIGNAL_SAVE_DEVICES)
