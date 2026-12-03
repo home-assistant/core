@@ -84,6 +84,7 @@ async def test_default_prompt(
     call = mock_openai_client.chat.completions.create.call_args_list[0][1]
     assert call["model"] == "gpt-3.5-turbo"
     assert "extra_headers" not in call
+    assert "reasoning_effort" not in call
 
 
 @pytest.mark.parametrize(
