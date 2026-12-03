@@ -44,8 +44,8 @@ from homeassistant.const import (
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
-    CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -277,9 +277,8 @@ async def test_action_error_is_raised(
             domain, service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
         )
 
-    # The message is keyed on the service name, so each action reports its own.
     assert err.value.translation_domain == DOMAIN
-    assert err.value.translation_key == service
+    assert err.value.translation_key == "communication_error"
     mocked.assert_awaited()
 
 
@@ -292,7 +291,7 @@ async def test_invoke_pin_calls_device(
     await hass.services.async_call(
         DOMAIN,
         OpenhomeService.INVOKE_PIN,
-        {CommonServiceArgument.ENTITY_ID: ENTITY_ID, OpenhomeServiceArgument.PIN: 3},
+        {TargetKey.ENTITY_ID: ENTITY_ID, OpenhomeServiceArgument.PIN: 3},
         blocking=True,
     )
 
@@ -302,7 +301,7 @@ async def test_invoke_pin_calls_device(
 @pytest.mark.parametrize(
     ("pins_enabled", "translation_key", "await_count"),
     [
-        pytest.param(True, "invoke_pin", 1, id="pins_supported"),
+        pytest.param(True, "communication_error", 1, id="pins_supported"),
         pytest.param(False, "pins_not_supported", 0, id="pins_not_supported"),
     ],
 )
@@ -325,7 +324,7 @@ async def test_invoke_pin(
             DOMAIN,
             OpenhomeService.INVOKE_PIN,
             {
-                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
                 OpenhomeServiceArgument.PIN: 1,
             },
             blocking=True,
@@ -388,6 +387,7 @@ async def test_becomes_unavailable_and_recovers(
         pytest.param(False, "Playing", STATE_PLAYING, id="playing"),
         pytest.param(False, "Buffering", STATE_PLAYING, id="buffering"),
         pytest.param(False, "Stopped", STATE_IDLE, id="stopped"),
+        pytest.param(False, "Waiting", STATE_IDLE, id="waiting"),
         # An external source with no transport controls still counts as playing.
         pytest.param(False, "Unknown", STATE_PLAYING, id="external_source"),
     ],

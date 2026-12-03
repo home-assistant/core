@@ -337,6 +337,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     },
     {
         "domain": "earn_e_p1",
+        "hostname": "p1dongle-*",
+    },
+    {
+        "domain": "earn_e_p1",
         "registered_devices": True,
     },
     {
@@ -457,6 +461,34 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "hostname": "ismartgate*",
     },
     {
+        "domain": "gree",
+        "macaddress": "0447CA*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "502CC6*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "580D0D*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "7CB8E6*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "9424B8*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "C03937*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "F4911E*",
+    },
+    {
         "domain": "guardian",
         "hostname": "gvc*",
         "macaddress": "30AEA4*",
@@ -507,6 +539,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "domain": "hunterdouglas_powerview",
         "hostname": "hunter*",
         "macaddress": "002674*",
+    },
+    {
+        "domain": "hydrawise",
+        "hostname": "hydrawise-*",
     },
     {
         "domain": "iaqualink",
@@ -1634,6 +1670,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     {
         "domain": "vesync",
         "hostname": "levoit-*",
+    },
+    {
+        "domain": "vesync",
+        "hostname": "cosori-*",
     },
     {
         "domain": "vicare",

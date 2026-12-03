@@ -108,6 +108,8 @@ Every check has a code following the
 | `C7427` | [`home-assistant-enforce-naive-now`](#c7427-home-assistant-enforce-naive-now) | Use `homeassistant.util.dt.naive_now` instead of `datetime.now()` |
 | `C7458` | [`home-assistant-logger-const-name`](#c7458-home-assistant-logger-const-name) | Logger in an integration's `const.py` should use `__package__` |
 | `C7459` | [`home-assistant-placeholder-key`](#c7459-home-assistant-placeholder-key) | Placeholder keys should be string literals, not constants such as `CONF_*` |
+| `C7464` | [`home-assistant-type-checking-block-position`](#c7464-home-assistant-type-checking-block-position) | `if TYPE_CHECKING:` block should come after all module-level imports |
+| `C7465` | [`home-assistant-action-target-key`](#c7465-home-assistant-action-target-key) | Target keys of action calls should use `TargetKey` |
 | `E7401` | [`home-assistant-invalid-inheritance`](#e7401-home-assistant-invalid-inheritance) | Invalid entity class inheritance chain |
 | `E7402` | [`home-assistant-argument-type`](#e7402-home-assistant-argument-type) | Function argument should have the specified type hint |
 | `E7403` | [`home-assistant-return-type`](#e7403-home-assistant-return-type) | Function should have the specified return type hint |
@@ -124,6 +126,9 @@ Every check has a code following the
 | `R7403` | [`home-assistant-tests-redundant-usefixtures`](#r7403-home-assistant-tests-redundant-usefixtures) | `@pytest.mark.usefixtures` redundant when `pytestmark` already applies it |
 | `R7404` | [`home-assistant-tests-registry-fixtures`](#r7404-home-assistant-tests-registry-fixtures) | Use the registry fixture instead of calling `<registry>.async_get(hass)` directly in tests |
 | `R7405` | [`home-assistant-tests-user-flow-no-data`](#r7405-home-assistant-tests-user-flow-no-data) | User config flow init in tests must not pass `data` |
+| `R7406` | [`home-assistant-tests-snapshot-enable-entities`](#r7406-home-assistant-tests-snapshot-enable-entities) | Use the `entity_registry_enabled_by_default` fixture instead of enabling entities before `snapshot_platform` |
+| `R7407` | [`home-assistant-tests-redundant-caplog-level`](#r7407-home-assistant-tests-redundant-caplog-level) | Do not set the root `caplog` level to DEBUG, the fixture already does |
+| `R7408` | [`home-assistant-redundant-entity-init`](#r7408-home-assistant-redundant-entity-init) | Entity `__init__` only forwards its arguments to `super().__init__` |
 | `W7401` | [`home-assistant-deprecated-import`](#w7401-home-assistant-deprecated-import) | Import uses a deprecated path |
 | `W7402` | [`home-assistant-async-callback-decorator`](#w7402-home-assistant-async-callback-decorator) | Coroutine should not be decorated with `@callback` |
 | `W7403` | [`home-assistant-pytest-fixture-decorator`](#w7403-home-assistant-pytest-fixture-decorator) | Pytest fixture has invalid scope or autouse config |
@@ -166,17 +171,20 @@ Every check has a code following the
 | `W7441` | [`home-assistant-tests-config-flow-error-recovery`](#w7441-home-assistant-tests-config-flow-error-recovery) | Config flow tests that show an error should finish the flow afterwards |
 | `W7442` | [`home-assistant-redundant-translation-key`](#w7442-home-assistant-redundant-translation-key) | `translation_key` only repeats the name the `device_class` already provides |
 | `W7443` | [`home-assistant-step_id-match-method`](#w7443-home-assistant-step_id-match-method) | Config flow should use `step_id` parameter value same as the method it's in |
+| `W7444` | [`home-assistant-executor-job-in-loop`](#w7444-home-assistant-executor-job-in-loop) | Executor job inside a loop should be moved into a single executor job |
 | `W7445` | [`home-assistant-test-flow-start-helper`](#w7445-home-assistant-test-flow-start-helper) | Use `MockConfigEntry` helpers to start reauth/reconfigure flows in tests |
-| `W7447` | [`home-assistant-coordinator-untyped-config-entry`](#w7447-home-assistant-coordinator-untyped-config-entry) | Coordinator should use the integration's typed config entry instead of `ConfigEntry` |
 | `W7448` | [`home-assistant-coordinator-redundant-config-entry`](#w7448-home-assistant-coordinator-redundant-config-entry) | Coordinator assigns `self.config_entry` that `DataUpdateCoordinator.__init__` already sets |
 | `W7449` | [`home-assistant-coordinator-entity-available`](#w7449-home-assistant-coordinator-entity-available) | `CoordinatorEntity` overrides `available` with only `coordinator.data` and without `super().available` |
 | `W7450` | [`home-assistant-log-and-raise`](#w7450-home-assistant-log-and-raise) | Don't log an error that is raised to Home Assistant, which already reports it |
 | `W7452` | [`home-assistant-action-registered-outside-services-module`](#w7452-home-assistant-action-registered-outside-services-module) | Actions should be registered from `async_setup_services` or `setup_services` in `services.py` |
 | `W7453` | [`home-assistant-invalid-setup-services`](#w7453-home-assistant-invalid-setup-services) | `async_setup_services` / `setup_services` should be synchronous and only take `hass` |
 | `W7454` | [`home-assistant-sequential-add-entities`](#w7454-home-assistant-sequential-add-entities) | Sequential `async_add_entities` calls should be grouped |
+| `W7455` | [`home-assistant-coordinator-entity-should-poll`](#w7455-home-assistant-coordinator-entity-should-poll) | `_attr_should_poll` has no effect on a `CoordinatorEntity` |
 | `W7457` | [`home-assistant-flow-call-in-try`](#w7457-home-assistant-flow-call-in-try) | Flow creates an entry, shows a form, handles the unique ID or moves on to another step inside a `try` block |
 | `W7460` | [`home-assistant-runtime-data-untyped-config-entry`](#w7460-home-assistant-runtime-data-untyped-config-entry) | Config entry that sets `runtime_data` should use a typed config entry instead of `ConfigEntry` |
 | `W7463` | [`home-assistant-callback-override-missing-decorator`](#w7463-home-assistant-callback-override-missing-decorator) | Override of a `@callback` method should be decorated with `@callback` |
+| `W7464` | [`home-assistant-use-typed-config-entry`](#w7464-home-assistant-use-typed-config-entry) | Use the integration's typed config entry instead of `ConfigEntry` |
+| `W7466` | [`home-assistant-action-exceptions-exempt`](#w7466-home-assistant-action-exceptions-exempt) | `action-exceptions` should not be exempt when a platform provides entity actions |
 
 ## `home_assistant_logger` checker
 
@@ -248,6 +256,30 @@ Imports of submodules only (e.g. `from . import sensor, switch  # noqa: F401`,
 used to preload platforms) are allowed, as are imports inside functions or
 classes, which cannot be exported through `__all__`.
 
+
+## `home_assistant_type_checking_block` checker
+
+Checks the position of the module-level `if TYPE_CHECKING:` block. Neither
+ruff nor pylint flag imports after it, because both allow conditional blocks
+between imports.
+
+### `C7464`: `home-assistant-type-checking-block-position`
+
+A module-level import follows the `if TYPE_CHECKING:` block. Move the block
+below the last import.
+
+```python
+# Bad
+if TYPE_CHECKING:
+    from . import MyConfigEntry
+from .const import DOMAIN
+
+# Good
+from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from . import MyConfigEntry
+```
 
 ## `home_assistant_init_first` checker
 
@@ -344,8 +376,7 @@ event loop, where it must not do blocking I/O:
 ```python
 class MyEntity(CoordinatorEntity[MyCoordinator]):
     @callback
-    def _handle_coordinator_update(self) -> None:
-        ...
+    def _handle_coordinator_update(self) -> None: ...
 ```
 
 
@@ -424,25 +455,6 @@ for migration guidance.
 
 Checks how a `DataUpdateCoordinator` handles its config entry.
 
-### `W7447`: `home-assistant-coordinator-untyped-config-entry`
-
-When an integration defines a typed config entry, such as
-`type MyConfigEntry = ConfigEntry[MyCoordinator]`, its coordinators should use
-it for the `config_entry` class annotation and `__init__` argument, so
-`self.config_entry.runtime_data` is typed as well:
-
-```python
-class MyCoordinator(DataUpdateCoordinator[MyData]):
-    config_entry: MyConfigEntry
-
-    def __init__(self, hass: HomeAssistant, config_entry: MyConfigEntry) -> None:
-        ...
-```
-
-When the alias lives in `__init__.py`, import it in the coordinator under
-`if TYPE_CHECKING:` to avoid a circular import, or move it to
-`coordinator.py`.
-
 ### `W7448`: `home-assistant-coordinator-redundant-config-entry`
 
 `DataUpdateCoordinator.__init__` stores the `config_entry` it is given, so a
@@ -469,6 +481,29 @@ type MyConfigEntry = ConfigEntry[MyData]
 async def async_setup_entry(hass: HomeAssistant, entry: MyConfigEntry) -> bool:
     entry.runtime_data = MyData(...)
 ```
+
+
+## `home_assistant_typed_config_entry` checker
+
+Checks that integrations with a typed config entry use it.
+
+### `W7464`: `home-assistant-use-typed-config-entry`
+
+When an integration defines a typed config entry, such as
+`type MyConfigEntry = ConfigEntry[MyData]`, it should use it everywhere it
+handles its own config entry, so `entry.runtime_data` stays typed. Argument,
+return and variable annotations that use a plain `ConfigEntry`, including
+nested ones such as `ConfigEntry | None` or `list[ConfigEntry]`, are flagged,
+and so are ones that spell out `ConfigEntry[MyData]` instead of using the alias:
+
+```python
+def get_device_info(entry: MyConfigEntry) -> DeviceInfo:
+    return entry.runtime_data.device_info
+```
+
+When importing the typed config entry would create a circular import, import
+it under `if TYPE_CHECKING:`, or define it next to the class that holds the
+`runtime_data` instead.
 
 
 ## `home_assistant_coordinator_entity_available` checker
@@ -498,6 +533,18 @@ or `_attr_available`, are not flagged. Neither are entities of a push
 coordinator, one that never sets an `update_interval` and gets its data
 through `async_set_updated_data`: its `last_update_success` doesn't show
 whether the device is reachable.
+
+
+## `home_assistant_coordinator_entity_should_poll` checker
+
+Checks for `_attr_should_poll` on coordinator entities.
+
+### `W7455`: `home-assistant-coordinator-entity-should-poll`
+
+`CoordinatorEntity` overrides `should_poll` to always return `False`, as the
+coordinator tells its entities when it has new data. `_attr_should_poll` is
+only read by `Entity.should_poll`, so setting it on a coordinator entity has
+no effect and can be removed.
 
 
 ## `home_assistant_log_and_raise` checker
@@ -799,9 +846,7 @@ cause and finish the flow, so the test proves the flow recovers:
 assert result["errors"] == {"base": "cannot_connect"}
 
 mock_client.connect.side_effect = None
-result = await hass.config_entries.flow.async_configure(
-    result["flow_id"], USER_INPUT
-)
+result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
 assert result["type"] is FlowResultType.CREATE_ENTRY
 ```
 
@@ -1013,6 +1058,62 @@ literal defaults `None`, `True`, and `False` are checked; other default
 values are not flagged.
 
 
+## `home_assistant_redundant_entity_init` checker
+
+Detects entity constructors whose whole body is a `super().__init__()` call
+that forwards every parameter through unchanged. Deleting the override leaves
+the inherited constructor in place, with identical runtime behaviour.
+
+Pylint's own `useless-parent-delegation` (`W0246`) already covers overrides
+that repeat the parent's signature verbatim, but it bails out as soon as the
+annotations differ. Narrowing the annotations is precisely what these
+constructors do -- `EntityDescription` becomes a platform-specific
+description, a base coordinator type becomes the integration's own -- so
+`W0246` never fires on them.
+
+### `R7408`: `home-assistant-redundant-entity-init`
+
+The `__init__` of a class inheriting from `Entity` does nothing but pass its
+own parameters to `super().__init__()`. Remove the method:
+
+```python
+class AriaQVmcSensor(AriaQVmcEntity, SensorEntity):
+    # `__init__` is redundant, the base class already takes these three
+    def __init__(
+        self,
+        coordinator: AriaQCoordinator,
+        vmc: FlowItVMCMachine,
+        entity_description: AriaQVmcSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, vmc, entity_description)
+```
+
+A parameter counts as forwarded when it reaches the parent under its own
+name, either positionally in declaration order or as `name=name`; `*args`
+and `**kwargs` must be forwarded as such. Anything else -- a reordering, a
+renamed keyword, a transformed value, an extra or a missing argument, or any
+further statement in the body -- means the constructor does work of its own
+and is not flagged.
+
+Removing the override must leave existing call sites working. The checker
+finds the `__init__` the class would inherit, which is the one
+`super().__init__` already calls, and compares the signatures. Positional
+parameters must line up by index. A parameter that callers can pass by
+keyword, or that the override forwards by keyword, must keep its name and
+stay keyword-capable in the parent. Keyword-only parameters only need to
+exist in the parent. Extra parameters in the parent are fine.
+
+The checker skips these cases:
+
+- A constructor with **default values**, because the parent's defaults may differ.
+- A **decorated** `__init__`, because the decorator can give the override a purpose.
+- A **decorated inherited** `__init__`, such as an `@abstractmethod` constructor.
+- A constructor in a **decorated class**, such as a `@dataclass`, which makes its own `__init__`.
+- An **overloaded** `__init__`.
+- A class whose `super().__init__` call a **subclass in the same module** sends to another `__init__`.
+
+
 ## `home_assistant_redundant_translation_key` checker
 
 Detects entity descriptions and entity classes whose `translation_key` only
@@ -1158,16 +1259,55 @@ such as `CONF_USERNAME`. Integrations that need a constant can use a dedicated
 
 ```python
 # Bad
-description_placeholders={CONF_USERNAME: entry.data[CONF_USERNAME]}
+description_placeholders = {CONF_USERNAME: entry.data[CONF_USERNAME]}
 
 # Good
-description_placeholders={"username": entry.data[CONF_USERNAME]}
+description_placeholders = {"username": entry.data[CONF_USERNAME]}
 
 # Bad
 self.context["title_placeholders"] = {CONF_HOST: discovery_info.host}
 
 # Good
 self.context["title_placeholders"] = {"host": discovery_info.host}
+```
+
+## `home_assistant_target_key` checker
+
+Checks the target keys of `hass.services.async_call` calls: the keys of a
+`target=` dict literal, including the keys of its `exclude` dict literal, and the
+`entity_id` key of a data dict literal.
+
+### `C7465`: `home-assistant-action-target-key`
+
+Target keys select what the action applies to, so they use `TargetKey`: every
+constant key of the `target=` dict, such as `ATTR_ENTITY_ID`, `ATTR_AREA_ID` or
+`CommonServiceArgument.DEVICE_ID`, should be the matching `TargetKey` member.
+
+This also applies to the `entity_id` key of the data, when the action is a
+`<Prefix>Service` enum member which declares a `target` in its `services.yaml`.
+`CommonServiceArgument.ENTITY_ID` is for actions with their own `entity_id`
+field.
+
+```python
+# Bad
+await hass.services.async_call(
+    LIGHT_DOMAIN, LightService.TURN_ON, target={ATTR_AREA_ID: "kitchen"}
+)
+
+# Good
+await hass.services.async_call(
+    LIGHT_DOMAIN, LightService.TURN_ON, target={TargetKey.AREA_ID: "kitchen"}
+)
+
+# Bad
+await hass.services.async_call(
+    LIGHT_DOMAIN, LightService.TURN_ON, {ATTR_ENTITY_ID: "light.kitchen"}
+)
+
+# Good
+await hass.services.async_call(
+    LIGHT_DOMAIN, LightService.TURN_ON, {TargetKey.ENTITY_ID: "light.kitchen"}
+)
 ```
 
 ## `home_assistant_mdi_icons` checker
@@ -1261,6 +1401,104 @@ flows without
 `data` are not flagged. The checker is scoped to test modules.
 
 
+## `home_assistant_tests_snapshot_enable_entities` checker
+
+Detects snapshot tests that enable entities by hand. A test that calls
+`snapshot_platform` should snapshot every entity, including the ones that
+are disabled by default. The `entity_registry_enabled_by_default` fixture
+enables them before the integration is set up, so there is no need to
+update the registry and reload the config entry in the test.
+
+### `R7406`: `home-assistant-tests-snapshot-enable-entities`
+
+A `test_*` function calls `snapshot_platform` and also calls
+`<registry>.async_update_entity(..., disabled_by=None)`:
+
+```python
+async def test_all_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    await setup_integration(hass, mock_config_entry)
+    for entry in er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    ):
+        entity_registry.async_update_entity(  # <-- flagged
+            entry.entity_id, disabled_by=None
+        )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+```
+
+Use the fixture instead:
+
+```python
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_all_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    await setup_integration(hass, mock_config_entry)
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+```
+
+Calls in nested helpers defined inside the test are checked too. Tests
+that enable an entity without calling `snapshot_platform` (for example,
+to test what happens when a user enables it) are not flagged. The checker
+is scoped to test modules.
+
+
+## `home_assistant_tests_redundant_caplog_level` checker
+
+Detects tests that set the root `caplog` level to DEBUG. The `caplog`
+fixture of `pytest_homeassistant` already calls
+`caplog.set_level(logging.DEBUG)`, so every test that uses `caplog` captures
+all log records at DEBUG and above.
+
+### `R7407`: `home-assistant-tests-redundant-caplog-level`
+
+A `caplog.set_level(...)` or `caplog.at_level(...)` call sets the level to
+DEBUG without a `logger` argument. The level is recognized as
+`logging.DEBUG`, `DEBUG` imported from `logging`, or the string `"DEBUG"`:
+
+```python
+async def test_something(hass: HomeAssistant, caplog: pytest.LogCaptureFixture):
+    caplog.set_level(logging.DEBUG)  # <-- flagged
+    with caplog.at_level(logging.DEBUG):  # <-- flagged
+        ...
+```
+
+Calls with a `logger` argument, or with unpacked arguments, are not
+flagged, as some code sets the level of its own loggers. Other levels, like
+INFO or WARNING, raise the level and are not checked either.
+`caplog.at_level` is only checked when it is used directly in a `with`
+statement, as only then is the block it applies to visible.
+Only tests, fixtures and functions nested in them are checked. A helper
+function starts at whatever level its caller left, which is not visible.
+
+Both methods also set the level of the shared capture handler, even with a
+`logger`, and set the root logger level and undo `logging.disable`. A DEBUG
+call is not flagged when the level may be different at that point. A
+persistent change to another level is a `caplog.set_level`, a
+`caplog.at_level` that is not used directly in a `with` statement, a
+`setLevel` on a logger that may be the root logger, or `logging.disable`,
+however it is imported. The level may be different when the DEBUG call:
+
+* follows a persistent change in the same function,
+* is inside a `with caplog.at_level(...)` block with another level,
+* is in a loop whose body makes a persistent change,
+* is in a function nested in one that sets another level, or
+* is a `with caplog.at_level(logging.DEBUG)` block whose body makes a
+  persistent change, which the block undoes on exit.
+
+The checker cannot see what a fixture does to the level. Use a disable
+comment when a fixture raises it. The checker is scoped to test modules.
+
+
 ## `home_assistant_test_determinism` checker
 
 `if` and `match` statements inside test functions create non-deterministic
@@ -1298,6 +1536,20 @@ Silver rule. Fires only when the integration claims the rule as `done`.
 Platform module should define a module-level `PARALLEL_UPDATES` constant.
 
 
+## `home_assistant_action_exceptions` checker
+
+Quality-scale-gated checker for the
+[`action-exceptions`](https://contributors.home-assistant.io/core/quality-scale/action-exceptions/)
+Silver rule. Fires only when the integration marks the rule as `exempt`.
+
+### `W7466`: `home-assistant-action-exceptions-exempt`
+
+The `action-exceptions` rule covers entity actions too, not only actions the
+integration registers. A platform module for a platform whose entities can be
+controlled, such as `switch`, `light`, `cover`, `climate`, `button`, `number`
+or `select`, provides entity actions, so the rule should not be exempt.
+
+
 ## `home_assistant_diagnostics` checker
 
 Quality-scale-gated checker for the
@@ -1323,16 +1575,43 @@ Integration's `__init__.py` should implement `async_unload_entry`.
 
 ## `home_assistant_sequential_executor_jobs` checker
 
-Detects consecutive `async_add_executor_job` calls in integration modules
-that could be grouped into a single executor job.
+Detects executor jobs in integration modules that could be grouped into a
+single executor job, either because they run in sequence or in a loop.
 
 ### `W7415`: `home-assistant-sequential-executor-jobs`
 
-Two or more `async_add_executor_job` calls appearing as consecutive
-statements (uninterrupted by control flow such as `if`/`try`/`with`/`for`)
-should be combined into a single executor job that performs all the work,
-avoiding unnecessary context switches back to the event loop between
-blocking calls. The rule applies to integration modules only.
+Two or more awaited executor jobs that run without yielding to the event
+loop in between should be combined into a single executor job that performs
+all the work, avoiding unnecessary context switches back to the event loop
+between blocking calls. The rule applies to integration modules only.
+
+Executor jobs are `async_add_executor_job`, `async_add_import_executor_job`,
+`loop.run_in_executor` and `asyncio.to_thread` calls. A statement counts as
+an executor job when the executor job is its only `await`, so
+`x = (await hass.async_add_executor_job(func)) == "1"` is included.
+
+Jobs are only grouped when they run on the same executor: `hass`,
+`self.hass`, `run_in_executor(None, ...)` and `asyncio.to_thread` share the
+default executor, while import executor jobs and jobs on other receivers
+(such as the recorder's `get_instance(hass)`) are tracked separately.
+
+Plain statements between the jobs (assignments, expressions, `assert`,
+`del`, `pass`) do not break the sequence, unless they `await` or call a
+function named `async_*`, as those must run in the event loop. Control
+flow such as `if`/`try`/`with`/`for`/`match` breaks the sequence, but the
+checker also inspects the bodies of these blocks.
+
+### `W7444`: `home-assistant-executor-job-in-loop`
+
+A `for` or `while` loop that only awaits executor jobs switches back to the
+event loop on every iteration. Move the loop into a single function and run
+it in one executor job. The rule applies to integration modules only.
+
+The rule only fires when all awaits in the loop are executor jobs on the
+same executor. Loops that await other work, use `async for`, `async with`
+or async comprehensions, `return`, `yield` or call loop-only functions
+(`async_*`, `create_task` and similar) are not flagged. In nested loops,
+only the outermost loop that qualifies is flagged.
 
 
 ## `home_assistant_sequential_add_entities` checker

@@ -8,6 +8,8 @@ import ast
 from hassfest import ast_parse_module
 from hassfest.model import Config, Integration
 
+from . import has_base_class
+
 
 def _is_subentry_flow(class_def: ast.ClassDef) -> bool:
     """Test if the class is a config subentry flow handler."""
@@ -24,6 +26,14 @@ def _has_step_reconfigure_function(module: ast.Module) -> bool:
     )
 
 
+def _is_infrared_consumer_flow(module: ast.Module) -> bool:
+    """Test if the module subclasses the infrared consumer config flow.
+
+    It implements `async_step_reconfigure`.
+    """
+    return has_base_class(module, {"InfraredConsumerConfigFlow"})
+
+
 def validate(
     config: Config, integration: Integration, *, rules_done: set[str]
 ) -> list[str] | None:
@@ -35,7 +45,10 @@ def validate(
 
     config_flow = ast_parse_module(config_flow_file)
 
-    if not _has_step_reconfigure_function(config_flow):
+    if not (
+        _has_step_reconfigure_function(config_flow)
+        or _is_infrared_consumer_flow(config_flow)
+    ):
         return [
             "Integration does not support a reconfiguration flow "
             f"(is missing `async_step_reconfigure` in {config_flow_file})"

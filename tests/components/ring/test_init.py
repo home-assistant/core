@@ -8,7 +8,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from ring_doorbell import AuthenticationError, Ring, RingError, RingTimeout
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components import ring
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
@@ -23,15 +22,9 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_DEVICE_ID, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from .conftest import MOCK_HARDWARE_ID
 from .device_mocks import FRONT_DOOR_DEVICE_ID
-
-
-async def test_setup(hass: HomeAssistant, mock_ring_client) -> None:
-    """Test the setup."""
-    await async_setup_component(hass, ring.DOMAIN, {})
 
 
 async def test_setup_entry(
