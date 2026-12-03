@@ -79,7 +79,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     device_name = camera.get_name or host
     device_type = camera.get_type or "Camera"
 
-    device_info = await hass.async_add_executor_job(camera.get_device_info)
+    try:
+        device_info = await hass.async_add_executor_job(camera.get_device_info)
+    except ParseError as err:
+        raise ConfigEntryNotReady(f"Unable to parse device info from {host}") from err
     if device_info is None:
         raise ConfigEntryNotReady(f"Unable to get device info from {host}")
 
