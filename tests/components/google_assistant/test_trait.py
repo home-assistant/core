@@ -47,7 +47,11 @@ from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.google_assistant import const, error, helpers, trait
 from homeassistant.components.google_assistant.error import SmartHomeError
-from homeassistant.components.humidifier import HumidifierEntityFeature
+from homeassistant.components.humidifier import (
+    HumidifierEntityFeature,
+    HumidifierService,
+    HumidifierServiceArgument,
+)
 from homeassistant.components.lawn_mower import LawnMowerEntityFeature
 from homeassistant.components.light import LightEntityFeature
 from homeassistant.components.lock import LockEntityFeature
@@ -78,6 +82,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
@@ -394,16 +399,16 @@ async def test_onoff_humidifier(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, humidifier.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, humidifier.DOMAIN, HumidifierService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "humidifier.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "humidifier.bla"}
 
-    off_calls = async_mock_service(hass, humidifier.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(hass, humidifier.DOMAIN, HumidifierService.TURN_OFF)
 
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "humidifier.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "humidifier.bla"}
 
 
 async def test_onoff_water_heater(hass: HomeAssistant) -> None:
@@ -1956,13 +1961,13 @@ async def test_humidity_setting_humidifier_setpoint(hass: HomeAssistant) -> None
     }
     assert trt.can_execute(trait.COMMAND_SET_HUMIDITY, {})
 
-    calls = async_mock_service(hass, humidifier.DOMAIN, humidifier.SERVICE_SET_HUMIDITY)
+    calls = async_mock_service(hass, humidifier.DOMAIN, HumidifierService.SET_HUMIDITY)
 
     await trt.execute(trait.COMMAND_SET_HUMIDITY, BASIC_DATA, {"humidity": 32}, {})
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "humidifier.bla",
-        humidifier.ATTR_HUMIDITY: 32,
+        TargetKey.ENTITY_ID: "humidifier.bla",
+        HumidifierServiceArgument.HUMIDITY: 32,
     }
 
 
@@ -3093,7 +3098,7 @@ async def test_modes_humidifier(hass: HomeAssistant) -> None:
         trait.COMMAND_SET_MODES, params={"updateModeSettings": {"mode": "away"}}
     )
 
-    calls = async_mock_service(hass, humidifier.DOMAIN, humidifier.SERVICE_SET_MODE)
+    calls = async_mock_service(hass, humidifier.DOMAIN, HumidifierService.SET_MODE)
     await trt.execute(
         trait.COMMAND_SET_MODES,
         BASIC_DATA,
