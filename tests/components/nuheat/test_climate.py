@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 from chemelex_nuheat import (
     HoldUntilStatus,
     NuHeatApiError,
+    NuHeatAuthError,
+    NuHeatDataError,
     NuHeatPermissionError,
     ScheduleMode,
     Thermostat,
@@ -392,17 +394,69 @@ async def test_uncertain_target_readback(
     await coordinator.async_shutdown()
 
 
-async def test_matching_readback_releases_command_target(hass: HomeAssistant) -> None:
+async def test_matching_readback_releases_command_target(
+    hass: HomeAssistant,
+    mock_account: tuple[MockConfigEntry, AsyncMock],
+    entity_registry: er.EntityRegistry,
+) -> None:
     """After confirmation, a later external target is authoritative again."""
-    coordinator, api, _ = await coordinator_with(hass, permanent())
-    entity = NuHeatClimateEntity(coordinator, "ABC123")
-    await entity.async_set_temperature(temperature=24)
+    entry, api = mock_account
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    entity_id = entity_registry.async_get_entity_id("climate", "nuheat", "ABC123")
+    assert entity_id is not None
+    coordinator = entry.runtime_data.coordinator
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {"entity_id": entity_id, "temperature": 24},
+        blocking=True,
+    )
     coordinator.async_set_updated_data({"ABC123": permanent(target=2400)})
-    await entity.async_set_hvac_mode(HVACMode.HEAT)
     coordinator.async_set_updated_data({"ABC123": permanent(target=2500)})
-    await entity.async_set_hvac_mode(HVACMode.HEAT)
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {"entity_id": entity_id, "hvac_mode": HVACMode.HEAT},
+        blocking=True,
+    )
     assert api.set_schedule_mode.await_args.kwargs["temperature"] == 25
-    await coordinator.async_shutdown()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        (NuHeatAuthError, "authorization_expired"),
+        (NuHeatDataError, "request_failed"),
+    ],
+)
+async def test_control_translates_sdk_error(
+    hass: HomeAssistant,
+    mock_account: tuple[MockConfigEntry, AsyncMock],
+    entity_registry: er.EntityRegistry,
+    error: type[RuntimeError],
+    translation_key: str,
+) -> None:
+    """Reauth on SDK authorization rejection, and report invalid command data."""
+    entry, api = mock_account
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    entity_id = entity_registry.async_get_entity_id("climate", "nuheat", "ABC123")
+    assert entity_id is not None
+    api.set_target_temperature.side_effect = error("synthetic SDK failure")
+    with patch.object(type(entry), "async_start_reauth", autospec=True) as reauth:
+        with pytest.raises(HomeAssistantError) as raised:
+            await hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {"entity_id": entity_id, "temperature": 24},
+                blocking=True,
+            )
+        assert raised.value.translation_key == translation_key
+        if error is NuHeatAuthError:
+            reauth.assert_called_once_with(entry, hass)
+        else:
+            reauth.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_uncertain_temperature_blocks_implicit_target(

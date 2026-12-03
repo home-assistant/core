@@ -9,6 +9,8 @@ from typing import Any, override
 
 from chemelex_nuheat import (
     NuHeatApiError,
+    NuHeatAuthError,
+    NuHeatDataError,
     NuHeatPermissionError,
     NuHeatRateLimitError,
     ScheduleMode,
@@ -26,7 +28,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -121,6 +123,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             self._successful_target = (target, monotonic(), sample)
             self._target_outcome_unknown = False
             self._uncertain_target = None
+            self._reconcile_successful_target()
 
     def _check_control_available(self) -> None:
         if self._controls_unloading or self.coordinator.shutdown_requested:
@@ -162,7 +165,13 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="permission_denied"
             ) from err
-        except NuHeatApiError as err:
+        except NuHeatAuthError as err:
+            if entry := self.coordinator.config_entry:
+                entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="authorization_expired"
+            ) from err
+        except (NuHeatApiError, NuHeatDataError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="request_failed"
             ) from err
@@ -228,6 +237,28 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             return HVACAction.OFF
         return HVACAction.HEATING if self.thermostat.heating else HVACAction.IDLE
 
+    @callback
+    def _reconcile_successful_target(self) -> None:
+        if self._successful_target is None:
+            return
+        target, _, previous_sample = self._successful_target
+        thermostat = self.thermostat
+        temperature = thermostat.target_temperature
+        if (
+            thermostat is not previous_sample
+            and self.coordinator.is_thermostat_available(self._serial_number)
+            and temperature is not None
+            and DEFAULT_MIN_TEMP <= temperature <= DEFAULT_MAX_TEMP
+            and round(temperature, 2) == round(target, 2)
+        ):
+            self._successful_target = None
+
+    @override
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._reconcile_successful_target()
+        super()._handle_coordinator_update()
+
     def _command_temperature(self) -> float:
         temperature = self.thermostat.target_temperature
         available = self.coordinator.is_thermostat_available(self._serial_number)
@@ -241,6 +272,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             ):
                 self._target_outcome_unknown = False
                 self._uncertain_target = None
+        self._reconcile_successful_target()
         if self._successful_target is not None and not self._target_outcome_unknown:
             target, written_at, previous_sample = self._successful_target
             if (
@@ -248,10 +280,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
                 and self.thermostat is not previous_sample
                 and temperature is not None
                 and DEFAULT_MIN_TEMP <= temperature <= DEFAULT_MAX_TEMP
-                and (
-                    round(temperature, 2) == round(target, 2)
-                    or monotonic() - written_at >= COMMAND_TARGET_MAX_AGE
-                )
+                and monotonic() - written_at >= COMMAND_TARGET_MAX_AGE
             ):
                 self._successful_target = None
             elif (

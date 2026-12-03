@@ -15,6 +15,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.nuheat import climate
 from homeassistant.components.nuheat.climate import NuHeatClimateEntity
+from homeassistant.components.nuheat.const import PRESET_RUN
 from homeassistant.components.nuheat.coordinator import NuHeatCoordinator
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -222,8 +223,9 @@ async def test_lock_wait_timeout_does_not_send_queued_command(
     await entity._setpoint_lock.acquire()
     monkeypatch.setattr(climate, "CONTROL_OPERATION_TIMEOUT", 0.01)
     try:
-        with pytest.raises(HomeAssistantError):
-            await entity.async_set_preset_mode("run_schedule")
+        with pytest.raises(HomeAssistantError) as raised:
+            await entity.async_set_preset_mode(PRESET_RUN)
+        assert raised.value.translation_key == "request_timeout"
     finally:
         entity._setpoint_lock.release()
     api.set_schedule_mode.assert_not_awaited()

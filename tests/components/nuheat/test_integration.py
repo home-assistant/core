@@ -31,7 +31,12 @@ from homeassistant.components.nuheat.const import (
     TOKEN_URL,
 )
 from homeassistant.components.nuheat.coordinator import NuHeatCoordinator
-from homeassistant.components.nuheat.migration import OAUTH_CONFIG_ENTRY_VERSION
+from homeassistant.components.nuheat.migration import (
+    CONF_MIGRATION_STATE,
+    CONF_MIGRATION_VALIDATED_SERIALS,
+    MIGRATION_STATE_IN_PROGRESS,
+    OAUTH_CONFIG_ENTRY_VERSION,
+)
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_TOKEN
 from homeassistant.core import HomeAssistant, State
@@ -377,16 +382,28 @@ async def test_account_lookup_failures(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("implementation_domain", ["test", "alternate"])
+@pytest.mark.parametrize(
+    ("implementation_domain", "pending_cleanup"),
+    [("test", False), ("alternate", False), ("alternate", True)],
+)
 async def test_successful_reauthentication(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
     implementation_domain: str,
+    pending_cleanup: bool,
 ) -> None:
     """Reauth can use the stored implementation or an available replacement."""
+    migration_data = (
+        {
+            CONF_MIGRATION_STATE: MIGRATION_STATE_IN_PROGRESS,
+            CONF_MIGRATION_VALIDATED_SERIALS: ["ABC123"],
+        }
+        if pending_cleanup
+        else {}
+    )
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data=oauth_data(subject=ACCOUNT_SUBJECT),
+        data=oauth_data(subject=ACCOUNT_SUBJECT) | migration_data,
         unique_id=ACCOUNT_SUBJECT,
         title="Owner@Example.com",
         version=OAUTH_CONFIG_ENTRY_VERSION,
@@ -419,6 +436,8 @@ async def test_successful_reauthentication(
     assert entry.title == "Renamed@Example.com"
     assert entry.unique_id == ACCOUNT_SUBJECT
     assert entry.version == OAUTH_CONFIG_ENTRY_VERSION
+    for key, value in migration_data.items():
+        assert entry.data[key] == value
 
 
 @pytest.mark.asyncio

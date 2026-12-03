@@ -38,6 +38,9 @@
     }
   },
   "exceptions": {
+    "authorization_expired": {
+      "message": "NuHeat rejected the authorization. Relink your NuHeat account before sending another command."
+    },
     "legacy_migration_required": {
       "message": "This NuHeat entry must be reconnected through OAuth."
     },

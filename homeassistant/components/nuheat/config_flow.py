@@ -126,7 +126,7 @@ class NuHeatConfigFlow(
                 entry, version=OAUTH_CONFIG_ENTRY_VERSION
             )
             return self.async_update_reload_and_abort(
-                entry, title=account_title, data=data
+                entry, title=account_title, data_updates=data
             )
 
         self._abort_if_unique_id_configured()

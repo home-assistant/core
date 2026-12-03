@@ -6,11 +6,11 @@ from copy import deepcopy
 from dataclasses import dataclass
 import logging
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from chemelex_nuheat import Thermostat
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -29,6 +29,9 @@ from .registry_migration import (
     validate_registry_snapshots,
     verify_registry_ownership,
 )
+
+if TYPE_CHECKING:
+    from . import NuHeatConfigEntry
 
 LEGACY_CONFIG_ENTRY_VERSION = 1
 OAUTH_CONFIG_ENTRY_VERSION = 3
@@ -99,7 +102,7 @@ class MigrationPlan:
 class MigrationResult:
     """Describe the committed or rollback-safe migration outcome."""
 
-    anchor_entry: ConfigEntry[Any]
+    anchor_entry: NuHeatConfigEntry
     removed_entry_ids: tuple[str, ...]
     pending_cleanup_entry_ids: tuple[str, ...]
     migrated_serials: frozenset[str]
@@ -119,7 +122,7 @@ def _immutable_data(data: Mapping[str, Any]) -> Mapping[str, Any]:
     return MappingProxyType(deepcopy(dict(data)))
 
 
-def _entry_snapshot(entry: ConfigEntry[Any]) -> ConfigEntrySnapshot:
+def _entry_snapshot(entry: NuHeatConfigEntry) -> ConfigEntrySnapshot:
     return ConfigEntrySnapshot(
         entry_id=entry.entry_id,
         data=_immutable_data(entry.data),
@@ -136,17 +139,17 @@ def is_legacy_entry_data(data: Mapping[str, Any]) -> bool:
     )
 
 
-def is_legacy_entry(entry: ConfigEntry[Any]) -> bool:
+def is_legacy_entry(entry: NuHeatConfigEntry) -> bool:
     """Return whether a config entry requires interactive OAuth migration."""
     return is_legacy_entry_data(entry.data)
 
 
-def is_pending_cleanup_entry(entry: ConfigEntry[Any]) -> bool:
+def is_pending_cleanup_entry(entry: NuHeatConfigEntry) -> bool:
     """Return whether an entry is a non-secret deferred cleanup marker."""
     return entry.data.get(CONF_MIGRATION_STATE) == MIGRATION_STATE_PENDING_CLEANUP
 
 
-def is_migration_anchor(entry: ConfigEntry[Any]) -> bool:
+def is_migration_anchor(entry: NuHeatConfigEntry) -> bool:
     """Return whether an OAuth anchor has incomplete migration cleanup."""
     return entry.data.get(CONF_MIGRATION_STATE) == MIGRATION_STATE_IN_PROGRESS
 
@@ -156,12 +159,12 @@ def migration_reload_active() -> bool:
     return _MIGRATION_RELOAD_ACTIVE.get()
 
 
-def _legacy_serial(entry: ConfigEntry[Any]) -> str | None:
+def _legacy_serial(entry: NuHeatConfigEntry) -> str | None:
     value = entry.data.get(CONF_SERIAL_NUMBER)
     return value if isinstance(value, str) and value else None
 
 
-def _pending_serial(entry: ConfigEntry[Any]) -> str | None:
+def _pending_serial(entry: NuHeatConfigEntry) -> str | None:
     value = entry.data.get(CONF_MIGRATION_SERIAL_NUMBER)
     return value if isinstance(value, str) and value else None
 
@@ -212,7 +215,7 @@ def _delete_repair_issue(
 
 def build_migration_plan(
     hass: HomeAssistant,
-    initiating_entry: ConfigEntry[Any],
+    initiating_entry: NuHeatConfigEntry,
     *,
     account_unique_id: str,
     account_title: str,
@@ -243,7 +246,7 @@ def build_migration_plan(
         raise MigrationPreflightError("Duplicate NuHeat account entry appeared")
     anchor_entry = account_entries[0] if account_entries else initiating_entry
 
-    legacy_by_serial: dict[str, ConfigEntry[Any]] = {}
+    legacy_by_serial: dict[str, NuHeatConfigEntry] = {}
     for entry in domain_entries:
         if not is_legacy_entry(entry):
             continue
@@ -522,7 +525,7 @@ async def _cleanup_plan_entries(
 
 def _finish_anchor_data(
     hass: HomeAssistant,
-    anchor: ConfigEntry[Any],
+    anchor: NuHeatConfigEntry,
     oauth_data: Mapping[str, Any],
     plan: MigrationPlan,
 ) -> None:
@@ -541,7 +544,7 @@ def _finish_anchor_data(
     )
 
 
-def _require_config_entry(hass: HomeAssistant, entry_id: str) -> ConfigEntry[Any]:
+def _require_config_entry(hass: HomeAssistant, entry_id: str) -> NuHeatConfigEntry:
     """Return a config entry or fail the active migration."""
     entry = hass.config_entries.async_get_entry(entry_id)
     if entry is None:
@@ -664,7 +667,7 @@ async def execute_migration_plan(
 
 async def async_consolidate_legacy_entries(
     hass: HomeAssistant,
-    initiating_entry: ConfigEntry[Any],
+    initiating_entry: NuHeatConfigEntry,
     *,
     oauth_data: dict[str, Any],
     account_unique_id: str,
@@ -683,7 +686,7 @@ async def async_consolidate_legacy_entries(
 
 
 async def async_resume_migration_cleanup(
-    hass: HomeAssistant, anchor: ConfigEntry[Any]
+    hass: HomeAssistant, anchor: NuHeatConfigEntry
 ) -> None:
     """Converge an interrupted post-validation migration after restart."""
     if not is_migration_anchor(anchor):

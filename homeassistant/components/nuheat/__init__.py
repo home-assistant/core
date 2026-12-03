@@ -2,7 +2,6 @@
 
 from asyncio import timeout
 from dataclasses import dataclass
-from typing import Any
 
 from chemelex_nuheat import NuHeatApiError, NuHeatAuthError, NuHeatClient
 
@@ -119,7 +118,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: NuHeatConfigEntry) -> N
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry[Any]) -> None:
+async def async_migrate_entry(hass: HomeAssistant, entry: NuHeatConfigEntry) -> None:
     """Retain legacy entries until their user-assisted OAuth conversion."""
     if is_legacy_entry(entry):
         # Legacy entries intentionally remain version 1 so their stored schema
