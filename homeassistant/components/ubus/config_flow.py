@@ -23,6 +23,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -264,6 +265,13 @@ class RouterSubentryFlow(ConfigSubentryFlow):
                 except InvalidAuth:
                     errors["base"] = "invalid_auth"
                 else:
+                    # A successful reconfigure is the "Change router"
+                    # the collision repair on this subentry points at.
+                    ir.async_delete_issue(
+                        self.hass,
+                        DOMAIN,
+                        f"migration_host_collision_{subentry.subentry_id}",
+                    )
                     return self.async_update_and_abort(
                         entry,
                         subentry,

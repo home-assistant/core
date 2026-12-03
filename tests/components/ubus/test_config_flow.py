@@ -34,8 +34,9 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, UnknownHandler
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.translation import async_get_translations
+from homeassistant.setup import async_setup_component
 
 from .conftest import (
     MAC_PHONE,
@@ -494,6 +495,68 @@ async def test_subentry_reconfigure_updates_data_and_repolls(
     assert updated.title == MOCK_HOST_B
     assert ubus[MOCK_HOST_B].get_hostapd_clients.call_count == 1
     assert ubus[MOCK_HOST].get_hostapd_clients.call_count == 1
+
+
+@pytest.mark.usefixtures("mock_ubus_by_host")
+async def test_subentry_reconfigure_clears_host_collision_repair(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a successful router reconfigure clears its collision repair.
+
+    The collision repair records the duplicate configuration a hub merge
+    had to discard and directs the user to change the router: a
+    successful reconfigure is that change, so the repair is resolved
+    with it.
+    """
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        entry_id="00000000000000000000000000A",
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+    )
+    hub.add_to_hass(hass)
+    duplicate = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG, CONF_USERNAME: "other"},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+    )
+    duplicate.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    kept = next(
+        subentry
+        for subentry in hub.subentries.values()
+        if subentry.unique_id == MOCK_HOST
+    )
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"migration_host_collision_{kept.subentry_id}"
+        )
+        is not None
+    )
+
+    result = await hub.start_subentry_reconfigure_flow(hass, kept.subentry_id)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**MOCK_CONFIG, CONF_USERNAME: "other"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hub.subentries[kept.subentry_id].data == {
+        **MOCK_CONFIG,
+        CONF_USERNAME: "other",
+    }
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"migration_host_collision_{kept.subentry_id}"
+        )
+        is None
+    )
 
 
 @pytest.mark.usefixtures("mock_ubus_by_host")
