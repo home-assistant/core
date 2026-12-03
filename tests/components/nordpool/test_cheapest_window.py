@@ -98,6 +98,10 @@ async def test_request_updates_when_price_coverage_becomes_available(
             },
         )
     )
+    # state = hass.states.get(CHEAPEST_WINDOW_SE3)
+
+    # assert state is not None
+    # assert state.state == STATE_UNKNOWN
 
     response = await submit_request(hass, load_int, 3, 12)
     await hass.async_block_till_done()
@@ -267,7 +271,6 @@ def test_cheapest_window_dst(
     assert window.average_price == pytest.approx(0.2)
 
 
-
 @pytest.mark.parametrize(
     ("search_start", "search_end", "interval_count", "missing_index"),
     [
@@ -304,9 +307,7 @@ def test_cheapest_window_dst_requires_full_coverage(
         if index != missing_index
     ]
 
-    assert search_end - search_start == timedelta(
-        minutes=15 * interval_count
-    )
+    assert search_end - search_start == timedelta(minutes=15 * interval_count)
     assert len(entries) == interval_count - 1
 
     window = find_cheapest_window(
@@ -318,4 +319,3 @@ def test_cheapest_window_dst_requires_full_coverage(
     )
 
     assert window is None
-
