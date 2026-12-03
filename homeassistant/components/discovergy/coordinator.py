@@ -1,9 +1,10 @@
 """DataUpdateCoordinator for the Discovergy integration."""
 
 import asyncio
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
-import random
 from typing import override
 
 from pydiscovergy import Discovergy
@@ -28,56 +29,71 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import EnergyConverter
+from homeassistant.util.unit_conversion import EnergyConverter, VolumeConverter
 
 from .const import DOMAIN, ELECTRICITY_ENERGY_SCALE, GAS_VOLUME_SCALE
 
 _LOGGER = logging.getLogger(__name__)
 
 type DiscovergyConfigEntry = ConfigEntry[list[DiscovergyUpdateCoordinator]]
-type _StatisticSensor = tuple[str, str, int, str | None, str]
-# (running sum, last-seen reading time, last-seen scaled value)
-type _KeyState = tuple[float, datetime | None, float | None]
 
-# (api_value_key, statistic_id_suffix, scale, unit_class, unit_of_measurement)
-_ELECTRICITY_STATISTIC_SENSORS: list[_StatisticSensor] = [
-    (
-        "energy",
-        "_energy",
-        ELECTRICITY_ENERGY_SCALE,
-        EnergyConverter.UNIT_CLASS,
-        UnitOfEnergy.KILO_WATT_HOUR,
+_INITIAL_BACKFILL = timedelta(days=365)
+# Longest interval the API accepts for one_hour readings
+_MAX_FETCH_WINDOW = timedelta(days=93)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _StatisticDescription:
+    """Describe a counter imported as external statistic."""
+
+    key: str
+    suffix: str
+    name: str
+    scale: int
+    unit_class: str
+    unit: str
+
+
+@dataclass(kw_only=True)
+class _CounterState:
+    """Last imported hour of a counter."""
+
+    statistic_id: str
+    last_start: datetime | None
+    last_value: float | None
+    total: float
+
+
+_STATISTICS: dict[str, tuple[_StatisticDescription, ...]] = {
+    "ELECTRICITY": (
+        _StatisticDescription(
+            key="energy",
+            suffix="energy",
+            name="consumption",
+            scale=ELECTRICITY_ENERGY_SCALE,
+            unit_class=EnergyConverter.UNIT_CLASS,
+            unit=UnitOfEnergy.KILO_WATT_HOUR,
+        ),
+        _StatisticDescription(
+            key="energyOut",
+            suffix="energy_out",
+            name="production",
+            scale=ELECTRICITY_ENERGY_SCALE,
+            unit_class=EnergyConverter.UNIT_CLASS,
+            unit=UnitOfEnergy.KILO_WATT_HOUR,
+        ),
     ),
-    (
-        "energyOut",
-        "_energy_out",
-        ELECTRICITY_ENERGY_SCALE,
-        EnergyConverter.UNIT_CLASS,
-        UnitOfEnergy.KILO_WATT_HOUR,
+    "GAS": (
+        _StatisticDescription(
+            key="volume",
+            suffix="volume",
+            name="consumption",
+            scale=GAS_VOLUME_SCALE,
+            unit_class=VolumeConverter.UNIT_CLASS,
+            unit=UnitOfVolume.CUBIC_METERS,
+        ),
     ),
-]
-
-_GAS_STATISTIC_SENSORS: list[_StatisticSensor] = [
-    (
-        "volume",
-        "_volume",
-        GAS_VOLUME_SCALE,
-        None,
-        UnitOfVolume.CUBIC_METERS,
-    ),
-]
-
-# How far back to fetch on the very first backfill
-_INITIAL_BACKFILL_DAYS = 365
-
-# Large backfills (first-ever setup, or catching up after a long outage) are
-# split into small windows and spaced out so a single query never asks the
-# API for a huge amount of history at once.
-_BACKFILL_BATCH_DAYS = 5
-_BACKFILL_GAP_THRESHOLD = timedelta(days=_BACKFILL_BATCH_DAYS)
-_BACKFILL_DELAY_MIN_SECONDS = 5
-_BACKFILL_DELAY_MAX_SECONDS = 30
-_BACKFILL_MAX_EMPTY_BATCHES = 3
+}
 
 
 def _get_last_statistics(
@@ -86,7 +102,7 @@ def _get_last_statistics(
     """Return the last statistic row of each statistic id."""
     last_stats: dict[str, list[StatisticsRow]] = {}
     for statistic_id in statistic_ids:
-        last_stats |= get_last_statistics(hass, 1, statistic_id, True, {"sum"})
+        last_stats |= get_last_statistics(hass, 1, statistic_id, True, {"state", "sum"})
     return last_stats
 
 
@@ -105,7 +121,8 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
         """Initialize the Discovergy coordinator."""
         self.meter = meter
         self.discovergy_client = discovergy_client
-        self._backfill_task: asyncio.Task[None] | None = None
+        self._statistics_hour: datetime | None = None
+        self._statistics_task: asyncio.Task[None] | None = None
 
         super().__init__(
             hass,
@@ -134,303 +151,149 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
                 translation_placeholders={"meter_id": self.meter.meter_id},
             ) from err
 
-        # Only fetch historical statistics when the meter has a new data point.
-        # self.data is None on the very first poll.
-        if self.data is None or reading.time != self.data.time:
-            await self._async_maybe_insert_statistics()
+        # A new hourly reading can only exist once the meter reports a new hour
+        hour = reading.time.replace(minute=0, second=0, microsecond=0)
+        if hour != self._statistics_hour and (
+            self._statistics_task is None or self._statistics_task.done()
+        ):
+            self._statistics_hour = hour
+            self._statistics_task = self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_import_statistics(reading),
+                f"discovergy statistics {self.meter.meter_id}",
+            )
 
         return reading
 
-    async def async_wait_backfill(self) -> None:
-        """Wait for any in-progress statistics backfill to complete."""
-        if self._backfill_task:
-            await self._backfill_task
-
-    def _backfill_done_callback(self, task: asyncio.Task[None]) -> None:
-        """Log any exception from a completed backfill task."""
-        if task.cancelled():
-            return
-        if exc := task.exception():
-            _LOGGER.error(
-                "Statistics backfill for %s failed", self.meter.meter_id, exc_info=exc
-            )
-            return
-        _LOGGER.info(
-            "Finished historical statistics backfill for meter %s", self.meter.meter_id
-        )
-
-    def _statistic_sensors(self) -> list[_StatisticSensor]:
-        """Return the statistic sensor descriptors for this meter type."""
-        if self.meter.measurement_type == "ELECTRICITY":
-            return _ELECTRICITY_STATISTIC_SENSORS
-        if self.meter.measurement_type == "GAS":
-            return _GAS_STATISTIC_SENSORS
-        return []
-
-    def _make_statistic_id(self, suffix: str) -> str:
-        """Return a valid external statistic_id for this meter."""
+    def _statistic_id(self, description: _StatisticDescription) -> str:
+        """Return the external statistic id of a counter."""
         serial = self.meter.full_serial_number.lower().replace("-", "_")
-        return f"{DOMAIN}:{serial}{suffix}"
+        return f"{DOMAIN}:{serial}_{description.suffix}"
 
-    def _reading_time_as_utc(self, reading_time: datetime) -> datetime:
-        """Return reading time as UTC-aware datetime floored to the hour."""
-        aware = (
-            reading_time.replace(tzinfo=dt_util.UTC)
-            if reading_time.tzinfo is None
-            else dt_util.as_utc(reading_time)
-        )
-        return aware.replace(minute=0, second=0, microsecond=0)
+    async def _async_import_statistics(self, reading: Reading) -> None:
+        """Import hourly statistics of all counters the meter reports."""
+        descriptions = [
+            description
+            for description in _STATISTICS.get(self.meter.measurement_type, ())
+            if description.key in reading.values
+        ]
+        if not descriptions:
+            return
 
-    async def _async_last_stats(
-        self, sensors: list[_StatisticSensor]
-    ) -> tuple[dict[str, _KeyState], datetime]:
-        """Return the last-recorded sum/timestamp per key and the time to resume from."""
-        statistic_ids = [self._make_statistic_id(sensor[1]) for sensor in sensors]
+        statistic_ids = [self._statistic_id(d) for d in descriptions]
         last_stats = await get_instance(self.hass).async_add_executor_job(
             _get_last_statistics, self.hass, statistic_ids
         )
-        last_stats_per_key: dict[str, _KeyState] = {}
-        earliest_from_time = dt_util.utcnow()
 
-        for (api_key, *_), statistic_id in zip(sensors, statistic_ids, strict=True):
+        states: dict[str, _CounterState] = {}
+        for description, statistic_id in zip(descriptions, statistic_ids, strict=True):
             if rows := last_stats.get(statistic_id):
-                last_stat = rows[0]
-                last_sum = last_stat["sum"] or 0.0
-                last_stat_time = dt_util.utc_from_timestamp(last_stat["start"])
-                last_stats_per_key[api_key] = (last_sum, last_stat_time, None)
-                earliest_from_time = min(earliest_from_time, last_stat_time)
+                states[description.key] = _CounterState(
+                    statistic_id=statistic_id,
+                    last_start=dt_util.utc_from_timestamp(rows[0]["start"]),
+                    last_value=rows[0]["state"],
+                    total=rows[0]["sum"] or 0.0,
+                )
             else:
-                last_stats_per_key[api_key] = (0.0, None, None)
-                earliest_from_time = dt_util.utcnow() - timedelta(
-                    days=_INITIAL_BACKFILL_DAYS
+                states[description.key] = _CounterState(
+                    statistic_id=statistic_id,
+                    last_start=None,
+                    last_value=None,
+                    total=0.0,
                 )
 
-        return last_stats_per_key, earliest_from_time
-
-    async def _async_fetch_readings(
-        self, start_time: datetime, end_time: datetime
-    ) -> list[Reading] | None:
-        """Fetch readings for a single window, or None if the request failed."""
-        try:
-            return await self.discovergy_client.meter_readings(
-                meter_id=self.meter.meter_id,
-                start_time=start_time,
-                end_time=end_time,
-                resolution=Resolution.ONE_HOUR,
-            )
-        except (HTTPError, DiscovergyClientError) as err:
-            _LOGGER.debug(
-                "Failed to fetch historical readings for %s: %s",
-                self.meter.meter_id,
-                err,
-            )
-            return None
-
-    async def _async_maybe_insert_statistics(self) -> None:
-        """Fetch statistics and inject them, deferring large gaps to a background task.
-
-        A single meter_readings API call is made for a small/steady-state gap.
-        A large gap (first-ever backfill, or catching up after a long outage)
-        is instead handed off to a background task that walks it in small,
-        spaced-out batches so the API never sees one huge query.
-        """
-        if self._backfill_task is not None and not self._backfill_task.done():
-            return
-
-        sensors = self._statistic_sensors()
-        if not sensors:
-            return
-
-        last_stats_per_key, earliest_from_time = await self._async_last_stats(sensors)
         now = dt_util.utcnow()
-
-        if now - earliest_from_time > _BACKFILL_GAP_THRESHOLD:
-            _LOGGER.info(
-                "Starting historical statistics backfill for %s meter %s back to %s;"
-                " this runs in small batches in the background and can take a while",
-                self.meter.measurement_type,
-                self.meter.meter_id,
-                earliest_from_time,
-            )
-            self._backfill_task = self.config_entry.async_create_background_task(
-                self.hass,
-                self._async_backfill(
-                    sensors, last_stats_per_key, earliest_from_time, now
-                ),
-                f"discovergy_backfill_{self.meter.meter_id}",
-            )
-            self._backfill_task.add_done_callback(self._backfill_done_callback)
-            return
-
-        readings = await self._async_fetch_readings(earliest_from_time, now)
-        if readings:
-            self._store_statistics(sensors, readings, last_stats_per_key)
-
-    async def _async_backfill(
-        self,
-        sensors: list[_StatisticSensor],
-        key_state: dict[str, _KeyState],
-        start_time: datetime,
-        end_time: datetime,
-    ) -> None:
-        """Backfill a large gap in two phases.
-
-        Phase 1 walks backwards from now without writing anything, to
-        cheaply find where the meter's data actually starts (an early
-        exit after a few empty batches, instead of always walking the
-        full range). Phase 2 then walks forward from that point, storing
-        each batch as soon as it's fetched.
-
-        Storing incrementally (rather than only once the whole range has
-        been processed) matters for two reasons: partial progress becomes
-        visible quickly instead of only after the entire backfill
-        finishes, and a restart resumes from the last stored batch
-        instead of discarding all progress and starting over. Filling in
-        oldest-to-newest is also required for the running sum to stay
-        correct — it cannot be computed newest-to-oldest.
-
-        key_state is carried across batches in memory rather than being
-        re-read from the recorder each time: a batch can contain only a
-        single new reading, which stores nothing (there is nothing yet to
-        compute a delta from) but must still seed the baseline for the
-        next batch, and the recorder has no record of that reading.
-        """
-        data_start = await self._async_probe_data_start(start_time, end_time)
-        if data_start is None:
-            _LOGGER.info(
-                "No historical data found for meter %s between %s and %s",
-                self.meter.meter_id,
-                start_time,
-                end_time,
-            )
-            return
-
-        fetch_start = data_start
-        while fetch_start < end_time:
-            batch_end = min(
-                fetch_start + timedelta(days=_BACKFILL_BATCH_DAYS), end_time
-            )
-            readings = await self._async_fetch_readings(fetch_start, batch_end)
-            if readings is None:
+        start = self._fetch_start(states.values(), now)
+        while start < now:
+            end = min(start + _MAX_FETCH_WINDOW, now)
+            try:
+                readings = await self.discovergy_client.meter_readings(
+                    meter_id=self.meter.meter_id,
+                    start_time=start,
+                    end_time=end,
+                    resolution=Resolution.ONE_HOUR,
+                )
+            except InvalidLogin, HTTPError, DiscovergyClientError:
+                _LOGGER.debug(
+                    "Failed to fetch hourly readings of meter %s",
+                    self.meter.meter_id,
+                    exc_info=True,
+                )
                 return
-            if readings:
-                key_state = self._store_statistics(sensors, readings, key_state)
+            for description in descriptions:
+                self._add_statistics(description, states[description.key], readings)
+            start = end
 
-            fetch_start = batch_end
-            if fetch_start < end_time:
-                await asyncio.sleep(
-                    random.uniform(
-                        _BACKFILL_DELAY_MIN_SECONDS, _BACKFILL_DELAY_MAX_SECONDS
-                    )
-                )
-
-    async def _async_probe_data_start(
-        self, start_time: datetime, end_time: datetime
-    ) -> datetime | None:
-        """Walk backwards from end_time, without writing, to find where data starts.
-
-        Stops early after a run of empty batches so a meter with only
-        recent history doesn't require walking (and waiting through) the
-        entire backfill window before any data is found.
-        """
-        batch_end = end_time
-        consecutive_empty = 0
-        data_start: datetime | None = None
-
-        while batch_end > start_time:
-            batch_start = max(
-                batch_end - timedelta(days=_BACKFILL_BATCH_DAYS), start_time
+    def _fetch_start(self, states: Iterable[_CounterState], now: datetime) -> datetime:
+        """Return the time of the oldest hourly reading still needed."""
+        first_import = (
+            now.replace(minute=0, second=0, microsecond=0) - _INITIAL_BACKFILL
+        )
+        if (
+            first_measurement := self.meter.additional.get("first_measurement_time")
+        ) is not None:
+            first_import = max(
+                first_import,
+                dt_util.utc_from_timestamp(first_measurement / 1000).replace(
+                    minute=0, second=0, microsecond=0
+                ),
             )
-            readings = await self._async_fetch_readings(batch_start, batch_end)
-            if readings is None:
-                return data_start
+        # The statistic of an hour needs the reading at the end of that hour
+        return min(
+            first_import
+            if state.last_start is None
+            else state.last_start + timedelta(hours=2)
+            for state in states
+        )
 
-            if readings:
-                data_start = batch_start
-                consecutive_empty = 0
-            else:
-                consecutive_empty += 1
-                if consecutive_empty >= _BACKFILL_MAX_EMPTY_BATCHES:
-                    break
-
-            batch_end = batch_start
-            if batch_end > start_time:
-                await asyncio.sleep(
-                    random.uniform(
-                        _BACKFILL_DELAY_MIN_SECONDS, _BACKFILL_DELAY_MAX_SECONDS
-                    )
-                )
-
-        return data_start
-
-    def _store_statistics(
+    def _add_statistics(
         self,
-        sensors: list[_StatisticSensor],
+        description: _StatisticDescription,
+        state: _CounterState,
         readings: list[Reading],
-        key_state: dict[str, _KeyState],
-    ) -> dict[str, _KeyState]:
-        """Compute per-key increments from readings and store as external statistics.
-
-        Returns the updated per-key state (sum, last-seen reading time, and
-        last-seen scaled value) so a caller processing multiple batches can
-        carry it forward. The last-seen value must be tracked separately
-        from what actually got stored: a batch containing only a single new
-        reading stores nothing (there is nothing to compute a delta from),
-        but that reading still has to serve as the baseline for the next
-        batch, or the increment across the batch boundary would be lost.
-        """
-        updated_state: dict[str, _KeyState] = {}
-
-        for api_key, suffix, scale, unit_class, unit in sensors:
-            statistic_id = self._make_statistic_id(suffix)
-            _sum, last_seen_time, prev_value = key_state[api_key]
-
-            statistics: list[StatisticData] = []
-
-            for reading in readings:
-                raw = reading.values.get(api_key)
-                if raw is None:
-                    continue
-                scaled = raw / scale
-                start = self._reading_time_as_utc(reading.time)
-
-                if last_seen_time is not None and start <= last_seen_time:
-                    prev_value = scaled
-                    continue
-
-                if prev_value is None:
-                    # First reading establishes the baseline; no increment to emit.
-                    prev_value = scaled
-                    last_seen_time = start
-                    continue
-
-                increment = scaled - prev_value
-                if increment < 0:
-                    # Meter correction or wrap; skip this interval.
-                    prev_value = scaled
-                    last_seen_time = start
-                    continue
-
-                _sum += increment
-                prev_value = scaled
-                last_seen_time = start
-                statistics.append(StatisticData(start=start, state=increment, sum=_sum))
-
-            updated_state[api_key] = (_sum, last_seen_time, prev_value)
-
-            if not statistics:
+    ) -> None:
+        """Add the statistics of the hours ending at the given readings."""
+        statistics: list[StatisticData] = []
+        for reading in readings:
+            if (raw := reading.values.get(description.key)) is None:
                 continue
+            value = raw / description.scale
+            # The hourly reading is the counter value at the start of the hour,
+            # so it closes the previous hour
+            hour_start = reading.time - timedelta(hours=1)
+            if state.last_start is not None and hour_start <= state.last_start:
+                continue
+            if state.last_value is None:
+                state.last_value = value
+                state.last_start = hour_start
+                continue
+            if value >= state.last_value:
+                state.total += value - state.last_value
+            # A decreasing counter is a meter correction; only the new baseline counts
+            state.last_value = value
+            state.last_start = hour_start
+            statistics.append(
+                StatisticData(start=hour_start, state=value, sum=state.total)
+            )
 
-            name_suffix = suffix.lstrip("_").replace("_", " ")
-            metadata = StatisticMetaData(
+        if not statistics:
+            return
+
+        location = self.meter.location
+        async_add_external_statistics(
+            self.hass,
+            StatisticMetaData(
                 mean_type=StatisticMeanType.NONE,
                 has_sum=True,
-                name=f"{self.meter.measurement_type.lower()} {name_suffix}",
+                name=(
+                    f"{self.meter.measurement_type.capitalize()}"
+                    f" {location.street} {location.street_number}"
+                    f" {description.name}"
+                ),
                 source=DOMAIN,
-                statistic_id=statistic_id,
-                unit_class=unit_class,
-                unit_of_measurement=unit,
-            )
-            async_add_external_statistics(self.hass, metadata, statistics)
-
-        return updated_state
+                statistic_id=state.statistic_id,
+                unit_class=description.unit_class,
+                unit_of_measurement=description.unit,
+            ),
+            statistics,
+        )
