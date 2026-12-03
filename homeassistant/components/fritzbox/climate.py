@@ -147,6 +147,8 @@ class FritzboxThermostat(FritzBoxDeviceEntity, ClimateEntity):
 
     async def async_set_window_open(self, duration: int) -> None:
         """Trigger window-open detection (window becomes open)."""
+        if duration <= 0:
+            raise ValueError("duration (seconds) must be a positive number")
         await self.hass.async_add_executor_job(
             self.data.set_window_open, duration, True
         )
