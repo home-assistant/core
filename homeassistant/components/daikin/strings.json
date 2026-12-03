@@ -125,5 +125,16 @@
       },
       "name": "Set demand control"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Daikin options",
+        "description": "How often Home Assistant polls the adapter. Polling takes a few seconds on a BRP084 adapter, so a shorter interval means fresher state and more traffic on the device.",
+        "data": {
+          "scan_interval": "Poll interval"
+        }
+      }
+    }
   }
 }

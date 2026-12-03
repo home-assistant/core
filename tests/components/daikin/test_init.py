@@ -10,7 +10,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.daikin import update_unique_id
-from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
+from homeassistant.components.daikin.const import (
+    CONF_SCAN_INTERVAL,
+    DOMAIN,
+    KEY_MAC,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -280,3 +284,42 @@ async def test_daikin_unsupported_error(hass: HomeAssistant, mock_daikin) -> Non
 
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
     assert config_entry.error_reason_translation_key == "unsupported_device"
+
+
+async def test_daikin_scan_interval_option(hass: HomeAssistant, mock_daikin) -> None:
+    """Test the coordinator uses the configured poll interval."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: HOST, KEY_MAC: MAC},
+        options={CONF_SCAN_INTERVAL: 30},
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.runtime_data.update_interval == timedelta(seconds=30)
+
+
+async def test_daikin_options_change_reloads(
+    hass: HomeAssistant, mock_daikin
+) -> None:
+    """Test changing the options reloads the entry."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: HOST, KEY_MAC: MAC},
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        hass.config_entries.async_update_entry(
+            config_entry, options={CONF_SCAN_INTERVAL: 60}
+        )
+        await hass.async_block_till_done()
+
+    mock_reload.assert_awaited_once_with(config_entry.entry_id)
