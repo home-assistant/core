@@ -394,7 +394,10 @@ async def test_dashboard_browse_media_root(
     assert now_playing_child["media_class"] == "directory"
     assert now_playing_child["can_play"] is False
     assert now_playing_child["can_expand"] is True
-    assert now_playing_child["thumbnail"] is None
+    assert (
+        now_playing_child["thumbnail"]
+        == "/api/brands/integration/music_assistant/logo.png"
+    )
 
     # fully_kiosk_hallway supports party/now_playing/music_quiz (+ UNKNOWN,
     # which is always excluded)

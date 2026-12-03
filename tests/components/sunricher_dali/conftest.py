@@ -85,6 +85,16 @@ MOTION_SENSOR_DATA: dict[str, Any] = {
     "channel": 0,
 }
 
+PANEL_DEVICE_DATA: dict[str, Any] = {
+    "dev_id": "03020000306A242121110E",
+    "dev_type": "0302",
+    "name": "2-Key Panel 0000-30",
+    "model": "DALI-2 2-Key Push Button Panel",
+    "color_mode": None,
+    "address": 30,
+    "channel": 0,
+}
+
 
 @pytest.fixture
 async def init_integration(
@@ -169,6 +179,12 @@ def mock_light_device() -> MagicMock:
 def mock_motion_sensor_device() -> MagicMock:
     """Return a mocked motion sensor device."""
     return _create_mock_device(MOTION_SENSOR_DATA)
+
+
+@pytest.fixture
+def mock_panel_device() -> MagicMock:
+    """Return a mocked panel device."""
+    return _create_mock_device(PANEL_DEVICE_DATA)
 
 
 def _create_scene_device_property(
