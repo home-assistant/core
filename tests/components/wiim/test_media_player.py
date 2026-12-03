@@ -999,6 +999,9 @@ async def test_browse_media_service_returns_wiim_library(
     root_browse = root_result[MEDIA_PLAYER_ENTITY_ID]
     assert root_browse.title == mock_wiim_device.name
     assert [child.title for child in root_browse.children] == ["Presets", "Queue"]
+    assert {child.thumbnail for child in root_browse.children} == {
+        "/api/brands/integration/wiim/logo.png"
+    }
 
     mock_wiim_device.async_get_presets.return_value = (
         WiimPreset(1, "Preset 1", "http://image1"),
