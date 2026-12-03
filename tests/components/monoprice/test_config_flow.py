@@ -1,5 +1,7 @@
 """Test the Monoprice 6-Zone Amplifier config flow."""
 
+import os
+import pty
 from unittest.mock import Mock, patch
 
 from pytest_homeassistant.common import MockConfigEntry
@@ -246,6 +248,48 @@ async def test_reconfigure_same_port(hass: HomeAssistant) -> None:
     assert state_when_probed is ConfigEntryState.NOT_LOADED
     assert config_entry.state is ConfigEntryState.LOADED
     assert config_entry.data[CONF_PORT] == "/test/port"
+
+
+async def test_reconfigure_releases_probe_connection(hass: HomeAssistant) -> None:
+    """Test the entry reloads with a real, exclusively locked serial port.
+
+    The probe connection opened to validate the new port must be released
+    before the entry reloads, or reacquiring the port's exclusive lock
+    fails and setup errors out.
+    """
+    initial_fd, initial_slave_fd = pty.openpty()
+    new_fd, new_slave_fd = pty.openpty()
+    initial_port = os.ttyname(initial_slave_fd)
+    new_port = os.ttyname(new_slave_fd)
+
+    conf = {CONF_PORT: initial_port, CONF_SOURCES: {"1": "one"}}
+    config_entry = MockConfigEntry(domain=DOMAIN, data=conf)
+    config_entry.add_to_hass(hass)
+
+    try:
+        with patch(
+            "homeassistant.components.monoprice.media_player.async_setup_entry",
+            return_value=True,
+        ):
+            assert await hass.config_entries.async_setup(config_entry.entry_id)
+            await hass.async_block_till_done()
+            assert config_entry.state is ConfigEntryState.LOADED
+
+            result = await config_entry.start_reconfigure_flow(hass)
+            result2 = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_PORT: new_port}
+            )
+            await hass.async_block_till_done()
+
+        assert result2["type"] is FlowResultType.ABORT
+        assert result2["reason"] == "reconfigure_successful"
+        assert config_entry.state is ConfigEntryState.LOADED
+        assert config_entry.data[CONF_PORT] == new_port
+    finally:
+        os.close(initial_fd)
+        os.close(initial_slave_fd)
+        os.close(new_fd)
+        os.close(new_slave_fd)
 
 
 async def test_reconfigure_unload_failed(hass: HomeAssistant) -> None:

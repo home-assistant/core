@@ -14,7 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import SerialPortSelector
 from homeassistant.helpers.typing import VolDictType
 
-from . import MonopriceConfigEntry
+from . import MonopriceConfigEntry, cleanup
 from .const import (
     CONF_SOURCE_1,
     CONF_SOURCE_2,
@@ -122,13 +122,18 @@ class MonoPriceConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="reconfigure_unload_failed")
 
             try:
-                await self.hass.async_add_executor_job(get_monoprice, port)
+                monoprice = await self.hass.async_add_executor_job(get_monoprice, port)
             except SerialException:
                 errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
+                # Release the probe connection before setting the entry up
+                # again, or it will fail to reacquire the exclusive port.
+                await self.hass.async_add_executor_job(cleanup, monoprice)
+                del monoprice
+
                 # Keep the title in sync with the port, unless it was
                 # customized to something other than the previous port.
                 title = (
