@@ -6,15 +6,12 @@ from typing import Any, cast, override
 from pywemo import Bridge, BridgeLight, Dimmer
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -180,10 +177,10 @@ class WemoLight(WemoEntity, LightEntity):
         """Turn the light on."""
         xy_color = None
 
-        brightness = kwargs.get(ATTR_BRIGHTNESS, self.brightness or 255)
-        color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        transition_time = int(kwargs.get(ATTR_TRANSITION, 0))
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, self.brightness or 255)
+        color_temp_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        transition_time = int(kwargs.get(LightServiceArgument.TRANSITION, 0))
 
         if hs_color is not None:
             xy_color = color_util.color_hs_to_xy(*hs_color)
@@ -210,7 +207,7 @@ class WemoLight(WemoEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        transition_time = int(kwargs.get(ATTR_TRANSITION, 0))
+        transition_time = int(kwargs.get(LightServiceArgument.TRANSITION, 0))
         await self._async_wemo_call(
             "turn off", ft.partial(self.light.turn_off, transition=transition_time)
         )
@@ -235,8 +232,8 @@ class WemoDimmer(WemoBinaryStateEntity, LightEntity):
         """Turn the dimmer on."""
         # Wemo dimmer switches use a range of [0, 100] to control
         # brightness. Level 255 might mean to set it to previous value
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             brightness = int((brightness / 255) * 100)
             await self._async_wemo_call(
                 "set brightness", ft.partial(self.wemo.set_brightness, brightness)

@@ -5,6 +5,7 @@ To update, run python3 -m script.hassfest
 
 FLOWS = {
     "helper": [
+        "collection_image",
         "compensation",
         "derivative",
         "filter",
@@ -152,7 +153,6 @@ FLOWS = {
         "cloudflare_r2",
         "co2signal",
         "coinbase",
-        "collection_image",
         "color_extractor",
         "comelit",
         "compit",
@@ -198,6 +198,7 @@ FLOWS = {
         "duco",
         "dunehd",
         "duotecno",
+        "dvla",
         "dwd_weather_warnings",
         "dynalite",
         "dyson_infrared",
@@ -994,6 +995,7 @@ FLOWS = {
         "youless",
         "youtube",
         "zamg",
+        "zendure",
         "zerproc",
         "zeversolar",
         "zha",

@@ -11,11 +11,10 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.const import ATTR_BATTERY_CHARGING, EntityCategory
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_POWER_SAVING
 from .coordinator import TractiveConfigEntry, TractiveCoordinator
 from .entity import TractiveEntity
 
@@ -54,13 +53,13 @@ class TractiveBinarySensorEntityDescription(BinarySensorEntityDescription):
 
 SENSOR_TYPES = [
     TractiveBinarySensorEntityDescription(
-        key=ATTR_BATTERY_CHARGING,
+        key="battery_charging",
         device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
         entity_category=EntityCategory.DIAGNOSTIC,
         supported=lambda details: details.get("charging_state") is not None,
     ),
     TractiveBinarySensorEntityDescription(
-        key=ATTR_POWER_SAVING,
+        key="power_saving",
         translation_key="tracker_power_saving",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,

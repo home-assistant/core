@@ -23,12 +23,10 @@ from homeassistant.components.light import (
     ATTR_EFFECT,
     ATTR_EFFECT_LIST,
     ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ColorMode,
     LightService,
+    LightServiceArgument,
 )
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
@@ -348,7 +346,7 @@ async def test_turn_on_without_attributes(
     setattr(device.state, f"{key}_is_on", is_on)
     await async_trigger_update(hass)
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_ON, key)
+    await _call(hass, LIGHT_DOMAIN, LightService.TURN_ON, key)
 
     assert getattr(device, turn_on).await_args_list == expected
 
@@ -361,7 +359,7 @@ async def test_uplight_turn_on_with_brightness(
         hass, entity_registry, create_mock_ceiling_light, CEILING_KEYS
     )
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_ON, "uplight", brightness=255)
+    await _call(hass, LIGHT_DOMAIN, LightService.TURN_ON, "uplight", brightness=255)
 
     device.turn_uplight_on.assert_awaited_once_with([HSBK(0.0, 0.0, 1.0, 3500)], 0.0)
 
@@ -385,7 +383,7 @@ async def test_hue_change_keeps_each_zone_distinct(
     )
     await async_trigger_update(hass)
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_ON, key, hs_color=(120.0, 50.0))
+    await _call(hass, LIGHT_DOMAIN, LightService.TURN_ON, key, hs_color=(120.0, 50.0))
 
     colors, _ = getattr(device, turn_on).await_args.args
     assert [color.brightness for color in colors] == [0.25, 0.75]
@@ -417,7 +415,7 @@ async def test_hue_change_on_an_off_component(
     await async_trigger_update(hass)
 
     await _call(
-        hass, LIGHT_DOMAIN, SERVICE_TURN_ON, "downlight", hs_color=(120.0, 50.0)
+        hass, LIGHT_DOMAIN, LightService.TURN_ON, "downlight", hs_color=(120.0, 50.0)
     )
 
     colors, _ = device.turn_downlight_on.await_args.args
@@ -448,7 +446,7 @@ async def test_turn_on_reads_before_a_partial_change(
     )
     device.refresh_state.reset_mock()
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_ON, "front", **data)
+    await _call(hass, LIGHT_DOMAIN, LightService.TURN_ON, "front", **data)
 
     # The coordinator's request_refresh_debouncer runs immediately unless it
     # is inside its cooldown window, so the write itself always reads once
@@ -467,7 +465,7 @@ async def test_turn_on_refuses_to_merge_over_stale_state(
 
     with pytest.raises(HomeAssistantError) as err:
         await _call(
-            hass, LIGHT_DOMAIN, SERVICE_TURN_ON, "downlight", hs_color=(1.0, 1.0)
+            hass, LIGHT_DOMAIN, LightService.TURN_ON, "downlight", hs_color=(1.0, 1.0)
         )
     assert err.value.translation_key == "cannot_read_state"
     device.turn_downlight_on.assert_not_awaited()
@@ -481,7 +479,7 @@ async def test_turn_on_with_zero_brightness_turns_off(
         hass, entity_registry, create_mock_ceiling_light, CEILING_KEYS
     )
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_ON, "uplight", brightness=0)
+    await _call(hass, LIGHT_DOMAIN, LightService.TURN_ON, "uplight", brightness=0)
 
     device.turn_uplight_on.assert_not_awaited()
     device.turn_uplight_off.assert_awaited_once_with(None, 0.0)
@@ -498,9 +496,9 @@ async def test_turn_on_with_a_brightness_step(
     await _call(
         hass,
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         "uplight",
-        **{ATTR_BRIGHTNESS_STEP_PCT: 10},
+        **{LightServiceArgument.BRIGHTNESS_STEP_PCT: 10},
     )
 
     (color,), _ = device.turn_uplight_on.await_args.args
@@ -520,7 +518,13 @@ async def test_turn_off_with_a_transition(
     """Test a transition is passed through to the component turn off."""
     device = await _setup_components(hass, entity_registry, factory, keys)
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF, key, **{ATTR_TRANSITION: 3})
+    await _call(
+        hass,
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        key,
+        **{LightServiceArgument.TRANSITION: 3},
+    )
 
     getattr(device, turn_off).assert_awaited_once_with(None, 3.0)
 
@@ -528,8 +532,8 @@ async def test_turn_off_with_a_transition(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        pytest.param(SERVICE_TURN_ON, "turn_front_on", id="turn-on"),
-        pytest.param(SERVICE_TURN_OFF, "turn_front_off", id="turn-off"),
+        pytest.param(LightService.TURN_ON, "turn_front_on", id="turn-on"),
+        pytest.param(LightService.TURN_OFF, "turn_front_off", id="turn-off"),
     ],
 )
 async def test_device_error(
@@ -562,7 +566,7 @@ async def test_write_stops_a_software_effect(
     )
     mock_effect_conductor.stop.reset_mock()
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF, "front")
+    await _call(hass, LIGHT_DOMAIN, LightService.TURN_OFF, "front")
 
     mock_effect_conductor.stop.assert_awaited_once_with([device])
     device.turn_front_off.assert_awaited_once()
@@ -572,19 +576,19 @@ async def test_write_stops_a_software_effect(
     ("service", "data", "stop_calls"),
     [
         pytest.param(
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 255},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 255},
             [call(FirmwareEffect.OFF)],
             id="brightness",
         ),
         pytest.param(
-            SERVICE_TURN_ON,
-            {ATTR_COLOR_TEMP_KELVIN: 3500},
+            LightService.TURN_ON,
+            {LightServiceArgument.COLOR_TEMP_KELVIN: 3500},
             [call(FirmwareEffect.OFF)],
             id="kelvin",
         ),
-        pytest.param(SERVICE_TURN_ON, {}, [], id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, {}, [], id="turn_off"),
+        pytest.param(LightService.TURN_ON, {}, [], id="turn_on"),
+        pytest.param(LightService.TURN_OFF, {}, [], id="turn_off"),
     ],
 )
 async def test_color_change_stops_a_firmware_effect(
@@ -617,7 +621,7 @@ async def test_stopping_a_software_effect_can_fail(
     mock_effect_conductor.stop.side_effect = LifxError("restore boom")
 
     with pytest.raises(HomeAssistantError, match="restore boom"):
-        await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF, "front")
+        await _call(hass, LIGHT_DOMAIN, LightService.TURN_OFF, "front")
     device.turn_front_off.assert_not_awaited()
 
 
@@ -941,7 +945,9 @@ async def test_dark_restored_colors_not_merged_onto(
     """Test a hue-only change does not merge onto dark restored colours."""
     device = await _setup_with_restored(hass, entity_registry, [[30.0, 0.5, 0.0, 3500]])
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_ON, "uplight", hs_color=(120.0, 50.0))
+    await _call(
+        hass, LIGHT_DOMAIN, LightService.TURN_ON, "uplight", hs_color=(120.0, 50.0)
+    )
 
     (color,), _ = device.turn_uplight_on.await_args.args
     assert color.hue == 120.0
@@ -965,7 +971,7 @@ async def test_malformed_restored_colors_ignored(
     device = await _setup_with_restored(hass, entity_registry, colors)
     assert hass.states.get(entity_id_for("uplight")) is not None
 
-    await _call(hass, LIGHT_DOMAIN, SERVICE_TURN_ON, "uplight")
+    await _call(hass, LIGHT_DOMAIN, LightService.TURN_ON, "uplight")
 
     device.turn_uplight_on.assert_awaited_once_with(None, 0.0)
 

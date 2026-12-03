@@ -89,6 +89,7 @@ homeassistant.components.anel_pwrctrl.*
 homeassistant.components.anova.*
 homeassistant.components.anthemav.*
 homeassistant.components.anthropic.*
+homeassistant.components.any_list.*
 homeassistant.components.apache_kafka.*
 homeassistant.components.apcupsd.*
 homeassistant.components.api.*
@@ -239,6 +240,7 @@ homeassistant.components.flexit.*
 homeassistant.components.flexit_bacnet.*
 homeassistant.components.flic_button.*
 homeassistant.components.flow_it.*
+homeassistant.components.fluss.*
 homeassistant.components.flux_led.*
 homeassistant.components.folder_watcher.*
 homeassistant.components.foreca.*
@@ -459,6 +461,7 @@ homeassistant.components.network.*
 homeassistant.components.nextdns.*
 homeassistant.components.nfandroidtv.*
 homeassistant.components.nightscout.*
+homeassistant.components.nina.*
 homeassistant.components.nissan_leaf.*
 homeassistant.components.no_ip.*
 homeassistant.components.nobo_hub.*
