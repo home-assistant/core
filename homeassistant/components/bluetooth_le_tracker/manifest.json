@@ -3,9 +3,11 @@
   "name": "Bluetooth LE Tracker",
   "categories": ["presence_location"],
   "codeowners": [],
+  "config_flow": true,
   "connectivity": ["bluetooth"],
   "dependencies": ["bluetooth_adapters"],
   "documentation": "https://www.home-assistant.io/integrations/bluetooth_le_tracker",
+  "integration_type": "hub",
   "iot_class": "local_push",
-  "quality_scale": "legacy"
+  "single_config_entry": true
 }

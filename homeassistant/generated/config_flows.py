@@ -119,6 +119,7 @@ FLOWS = {
         "bluemaestro",
         "bluesound",
         "bluetooth",
+        "bluetooth_le_tracker",
         "bluetti_modbus",
         "bond",
         "bosch_alarm",

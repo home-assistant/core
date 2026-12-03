@@ -1,0 +1,67 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::single_instance_allowed%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "track_new_devices": "Track new devices"
+        },
+        "data_description": {
+          "track_new_devices": "Automatically track devices seen repeatedly. Devices with changing Bluetooth addresses can create many entries."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "abort": {
+        "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      },
+      "entry_type": "Bluetooth device",
+      "error": {
+        "invalid_address": "Enter a valid Bluetooth MAC address or UUID."
+      },
+      "initiate_flow": {
+        "user": "Add device"
+      },
+      "step": {
+        "user": {
+          "data": {
+            "address": "Bluetooth device or address"
+          },
+          "description": "Select a discovered Bluetooth device or enter its address. Devices that change their Bluetooth address cannot be reliably tracked."
+        }
+      }
+    }
+  },
+  "issues": {
+    "deprecated_yaml": {
+      "fix_flow": {
+        "abort": {
+          "migration_actions": "1. Remove the `bluetooth_le_tracker` platform from the `device_tracker` section of `configuration.yaml`. While it is set up, it keeps adding devices to `known_devices.yaml`.\n2. Remove the tracked device entries from `known_devices.yaml`, then restart Home Assistant. The legacy entity IDs stay in use until the restart.\n3. Set up Bluetooth LE Tracker from the UI, configure the scanner options, and add each device.\n4. If needed, change the new tracker entity IDs to the old ones."
+        },
+        "step": {
+          "prepare": {
+            "description": "Bluetooth LE Tracker YAML configuration is deprecated and will stop working. Devices and settings are not migrated automatically.\n\nBefore starting, record the Bluetooth addresses and entity IDs in `known_devices.yaml`, and the `track_new_devices` setting in `configuration.yaml`.",
+            "title": "Prepare to migrate Bluetooth LE trackers"
+          }
+        }
+      },
+      "title": "Bluetooth LE Tracker YAML configuration is being removed"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "track_new_devices": "[%key:component::bluetooth_le_tracker::config::step::user::data::track_new_devices%]"
+        },
+        "data_description": {
+          "track_new_devices": "[%key:component::bluetooth_le_tracker::config::step::user::data_description::track_new_devices%]"
+        }
+      }
+    }
+  }
+}
