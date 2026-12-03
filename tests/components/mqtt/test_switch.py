@@ -658,7 +658,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         switch.DOMAIN,
         DEFAULT_CONFIG,
-        switch.SERVICE_TURN_ON,
+        switch.SwitchService.TURN_ON,
     )
 
 
@@ -666,14 +666,14 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            switch.SERVICE_TURN_ON,
+            switch.SwitchService.TURN_ON,
             "command_topic",
             None,
             "ON",
             None,
         ),
         (
-            switch.SERVICE_TURN_OFF,
+            switch.SwitchService.TURN_OFF,
             "command_topic",
             None,
             "OFF",
