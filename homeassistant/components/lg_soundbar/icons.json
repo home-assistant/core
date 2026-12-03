@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "switch": {
+      "night_time": {
+        "default": "mdi:weather-night"
+      }
+    }
+  }
+}
