@@ -9,10 +9,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
+    CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.motion_blinds.const import (
@@ -21,15 +22,7 @@ from homeassistant.components.motion_blinds.const import (
     MotionBlindsService,
     MotionBlindsServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    CONF_API_KEY,
-    CONF_HOST,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_SET_COVER_POSITION,
-    TargetKey,
-)
+from homeassistant.const import ATTR_DEVICE_CLASS, CONF_API_KEY, CONF_HOST, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
@@ -156,7 +149,9 @@ async def test_cover_direction(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == (CoverState.CLOSED if inverted else CoverState.OPEN)
-    assert state.attributes[ATTR_CURRENT_POSITION] == (0 if inverted else 100)
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == (
+        0 if inverted else 100
+    )
     if user_device_class is not None:
         assert state.attributes[ATTR_DEVICE_CLASS] == user_device_class
 
@@ -168,11 +163,13 @@ async def test_cover_direction(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == (CoverState.OPEN if inverted else CoverState.CLOSED)
-    assert state.attributes[ATTR_CURRENT_POSITION] == (100 if inverted else 0)
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == (
+        100 if inverted else 0
+    )
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
+        CoverService.OPEN,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -184,7 +181,7 @@ async def test_cover_direction(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
+        CoverService.CLOSE,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -193,8 +190,8 @@ async def test_cover_direction(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {TargetKey.ENTITY_ID: entity_id, ATTR_POSITION: 30},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: entity_id, CoverServiceArgument.POSITION: 30},
         blocking=True,
     )
     mock_blind.Set_position.assert_called_once_with(30 if inverted else 70, None, False)
