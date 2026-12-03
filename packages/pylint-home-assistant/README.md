@@ -172,7 +172,6 @@ Every check has a code following the
 | `W7442` | [`home-assistant-redundant-translation-key`](#w7442-home-assistant-redundant-translation-key) | `translation_key` only repeats the name the `device_class` already provides |
 | `W7443` | [`home-assistant-step_id-match-method`](#w7443-home-assistant-step_id-match-method) | Config flow should use `step_id` parameter value same as the method it's in |
 | `W7445` | [`home-assistant-test-flow-start-helper`](#w7445-home-assistant-test-flow-start-helper) | Use `MockConfigEntry` helpers to start reauth/reconfigure flows in tests |
-| `W7447` | [`home-assistant-coordinator-untyped-config-entry`](#w7447-home-assistant-coordinator-untyped-config-entry) | Coordinator should use the integration's typed config entry instead of `ConfigEntry` |
 | `W7448` | [`home-assistant-coordinator-redundant-config-entry`](#w7448-home-assistant-coordinator-redundant-config-entry) | Coordinator assigns `self.config_entry` that `DataUpdateCoordinator.__init__` already sets |
 | `W7449` | [`home-assistant-coordinator-entity-available`](#w7449-home-assistant-coordinator-entity-available) | `CoordinatorEntity` overrides `available` with only `coordinator.data` and without `super().available` |
 | `W7450` | [`home-assistant-log-and-raise`](#w7450-home-assistant-log-and-raise) | Don't log an error that is raised to Home Assistant, which already reports it |
@@ -185,6 +184,7 @@ Every check has a code following the
 | `W7463` | [`home-assistant-callback-override-missing-decorator`](#w7463-home-assistant-callback-override-missing-decorator) | Override of a `@callback` method should be decorated with `@callback` |
 | `W7464` | [`home-assistant-use-typed-config-entry`](#w7464-home-assistant-use-typed-config-entry) | Use the integration's typed config entry instead of `ConfigEntry` |
 | `W7465` | [`home-assistant-tests-setup-component-config-entry`](#w7465-home-assistant-tests-setup-component-config-entry) | Tests should set up the config entry of an integration that is only set up through config entries |
+| `W7466` | [`home-assistant-action-exceptions-exempt`](#w7466-home-assistant-action-exceptions-exempt) | `action-exceptions` should not be exempt when a platform provides entity actions |
 
 ## `home_assistant_logger` checker
 
@@ -454,24 +454,6 @@ for migration guidance.
 ## `home_assistant_coordinator_config_entry` checker
 
 Checks how a `DataUpdateCoordinator` handles its config entry.
-
-### `W7447`: `home-assistant-coordinator-untyped-config-entry`
-
-When an integration defines a typed config entry, such as
-`type MyConfigEntry = ConfigEntry[MyCoordinator]`, its coordinators should use
-it for the `config_entry` class annotation and `__init__` argument, so
-`self.config_entry.runtime_data` is typed as well:
-
-```python
-class MyCoordinator(DataUpdateCoordinator[MyData]):
-    config_entry: MyConfigEntry
-
-    def __init__(self, hass: HomeAssistant, config_entry: MyConfigEntry) -> None: ...
-```
-
-When the alias lives in `__init__.py`, import it in the coordinator under
-`if TYPE_CHECKING:` to avoid a circular import, or move it to
-`coordinator.py`.
 
 ### `W7448`: `home-assistant-coordinator-redundant-config-entry`
 
@@ -1586,6 +1568,20 @@ Silver rule. Fires only when the integration claims the rule as `done`.
 ### `W7411`: `home-assistant-missing-parallel-updates`
 
 Platform module should define a module-level `PARALLEL_UPDATES` constant.
+
+
+## `home_assistant_action_exceptions` checker
+
+Quality-scale-gated checker for the
+[`action-exceptions`](https://contributors.home-assistant.io/core/quality-scale/action-exceptions/)
+Silver rule. Fires only when the integration marks the rule as `exempt`.
+
+### `W7466`: `home-assistant-action-exceptions-exempt`
+
+The `action-exceptions` rule covers entity actions too, not only actions the
+integration registers. A platform module for a platform whose entities can be
+controlled, such as `switch`, `light`, `cover`, `climate`, `button`, `number`
+or `select`, provides entity actions, so the rule should not be exempt.
 
 
 ## `home_assistant_diagnostics` checker

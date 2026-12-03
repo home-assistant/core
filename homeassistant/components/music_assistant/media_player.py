@@ -401,7 +401,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
     @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Send new volume_level to device."""
-        volume = int(volume * 100)
+        volume = round(volume * 100)
         await self.mass.players.player_command_volume_set(self.player_id, volume)
 
     @catch_musicassistant_error
@@ -1212,6 +1212,7 @@ class MusicAssistantDashboardPlayer(MusicAssistantDashboardEntity, MediaPlayerEn
                     media_content_id=DashboardType.NOW_PLAYING.value,
                     media_content_type=MEDIA_CONTENT_TYPE_DASHBOARD,
                     title="Now playing",
+                    thumbnail="/api/brands/integration/music_assistant/logo.png",
                     can_play=False,
                     can_expand=True,
                     children_media_class=MediaClass.APP,

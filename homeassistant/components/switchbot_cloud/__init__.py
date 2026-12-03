@@ -178,6 +178,13 @@ async def make_device_data(
             hass, entry, api, device, coordinators_by_id
         )
         devices_data.fans.append((device, coordinator))
+
+    if isinstance(device, Remote):
+        coordinator = await coordinator_for_device(
+            hass, entry, api, device, coordinators_by_id
+        )
+        devices_data.switches.append((device, coordinator))
+
     await make_new_device_data(
         hass, entry, api, device, devices_data, coordinators_by_id
     )
