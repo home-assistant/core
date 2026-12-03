@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import probatio
 import pytest
-from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.common import async_capture_events, async_fire_mqtt_message
 from pytest_homeassistant.typing import MqttMockHAClientGenerator, WebSocketGenerator
 
 from homeassistant.components.mqtt import MqttService
@@ -591,6 +591,61 @@ async def test_device_discovery_update_child_devices(
     assert entity_registry.async_get(entity_id) is None
     assert _get_child_device(hass, device_registry, "sub") is None
     assert _get_device(hass, device_registry, "parent") is None
+
+
+async def test_device_discovery_move_last_component_keeps_child_device(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test moving the last component of a kept child device keeps the device.
+
+    The child device gets a new component, of a platform that is not set up yet.
+    """
+    await mqtt_mock_entry()
+    await _discover_device(
+        hass,
+        _device_payload(
+            child_devices=[
+                _child_device_payload(
+                    "sub1", "Sub 1", {"sw1": _discovery_switch("sw1")}
+                )
+            ]
+        ),
+    )
+    parent = _get_device(hass, device_registry, "parent")
+    child_1 = _get_child_device(hass, device_registry, "sub1")
+    assert parent is not None
+    assert child_1 is not None
+
+    events = async_capture_events(hass, dr.EVENT_DEVICE_REGISTRY_UPDATED)
+    # The switch is moved before the new sensor is processed
+    sensor = {"p": "sensor", "stat_t": "test-topic", "uniq_id": "sens1"}
+    await _discover_device(
+        hass,
+        _device_payload(
+            child_devices=[
+                _child_device_payload(
+                    "sub2", "Sub 2", {"sw1": _discovery_switch("sw1")}
+                ),
+                _child_device_payload("sub1", "Sub 1", {"sens1": sensor}),
+            ]
+        ),
+    )
+    child_2 = _get_child_device(hass, device_registry, "sub2")
+    assert child_2 is not None
+    switch_entry = entity_registry.async_get("switch.parent_sub_1_switch")
+    assert switch_entry is not None
+    assert switch_entry.device_id == child_2.id
+    sensor_entry = entity_registry.async_get(
+        entity_registry.async_get_entity_id("sensor", DOMAIN, "sens1")
+    )
+    assert sensor_entry is not None
+    assert sensor_entry.device_id == child_1.id
+    assert [event.data["action"] for event in events] == ["create"]
+    assert events[0].data["device_id"] == child_2.id
+    assert _device_id(_get_device(hass, device_registry, "parent")) == parent.id
 
 
 @pytest.mark.parametrize(

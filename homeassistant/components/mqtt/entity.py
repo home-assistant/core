@@ -112,6 +112,7 @@ from .discovery import (
 from .models import (
     DATA_MQTT,
     DiscoveredDisabledEntity,
+    KeptDevices,
     MessageCallbackType,
     MqttSubentryData,
     MqttValueTemplate,
@@ -938,6 +939,13 @@ async def async_clear_discovery_topic_if_entity_removed(
 ) -> None:
     """Clear the discovery topic if the entity is removed."""
     if event.data["action"] == "remove":
+        disabled_entities = hass.data[DATA_MQTT].discovery_discovered_and_disabled
+        if (
+            discovery_hash := disabled_entities.get_discovery_hash(
+                (registry_entry.domain, DOMAIN, registry_entry.unique_id)
+            )
+        ) is not None:
+            del disabled_entities[discovery_hash]
         # publish empty payload to config topic to avoid re-adding
         await async_remove_entity_discovery_payload(
             hass,
@@ -1765,7 +1773,9 @@ class MqttEntityDeviceInfo(Entity):
             info.name = child_device[CONF_NAME]
         return info
 
-    async def device_info_discovery_update(self, config: DiscoveryInfoType) -> None:
+    async def device_info_discovery_update(
+        self, config: DiscoveryInfoType, kept_devices: KeptDevices | None
+    ) -> None:
         """Handle updated discovery message.
 
         Raises DeviceInfoError when the device can not be registered.
@@ -1781,10 +1791,8 @@ class MqttEntityDeviceInfo(Entity):
         ):
             return
         er.async_get(self.hass).async_update_entity(self.entity_id, device_id=device_id)
-        await async_cleanup_device_registry(
-            self.hass,
-            old_device_id,
-            self._config_entry.entry_id,
+        await async_cleanup_removed_component_device(
+            self.hass, old_device_id, self._config_entry.entry_id, kept_devices
         )
 
     @property
@@ -2022,7 +2030,9 @@ class MqttEntity(
             async_handle_schema_error(discovery_payload, err)
             return
         try:
-            await self.device_info_discovery_update(config)
+            await self.device_info_discovery_update(
+                config, discovery_payload.kept_devices
+            )
         except dr.DeviceInfoError as err:
             # Cancel the update, the entity keeps its current config and device
             _log_device_info_error(err)

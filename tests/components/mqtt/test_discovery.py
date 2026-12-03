@@ -3468,6 +3468,46 @@ async def test_disabled_device_component_removal(
     assert "will be added again" not in caplog.text
 
 
+async def test_omitting_deleted_disabled_component_keeps_replacement(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a deleted disabled component is no longer known to its device topic."""
+    await mqtt_mock_entry()
+    device_config = copy.deepcopy(DISABLED_COMPONENT_DEVICE_CONFIG)
+    async_fire_mqtt_message(
+        hass, "homeassistant/device/bla/config", json.dumps(device_config)
+    )
+    await hass.async_block_till_done()
+    entity_registry.async_remove("sensor.bla_disabled")
+    await hass.async_block_till_done()
+
+    # A new entity takes over the unique ID of the deleted entity
+    config = {
+        "name": "Replacement",
+        "state_topic": "test-topic",
+        "unique_id": "very_unique2",
+    }
+    async_fire_mqtt_message(
+        hass, "homeassistant/sensor/other/config", json.dumps(config)
+    )
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, "very_unique2")
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.name == "Replacement"
+
+    del device_config["cmps"]["sens2"]
+    async_fire_mqtt_message(
+        hass, "homeassistant/device/bla/config", json.dumps(device_config)
+    )
+    await hass.async_block_till_done()
+    assert entity_registry.async_is_registered(entity_id)
+    assert hass.states.get("sensor.bla_enabled") is not None
+
+
 @patch("homeassistant.components.mqtt.client.DISCOVERY_COOLDOWN", 0.0)
 @patch("homeassistant.components.mqtt.client.INITIAL_SUBSCRIBE_COOLDOWN", 0.0)
 @patch("homeassistant.components.mqtt.client.SUBSCRIBE_COOLDOWN", 0.0)

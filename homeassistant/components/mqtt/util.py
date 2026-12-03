@@ -531,12 +531,12 @@ async def async_cleanup_removed_component_device(
     config_entry_id: str | None,
     kept_devices: KeptDevices | None,
 ) -> None:
-    """Clean up the device of a component removed through MQTT discovery.
+    """Clean up the previous device of a component removed or moved by discovery.
 
-    A component omitted from a device discovery payload only cleans up its child
-    device when the payload omits it too, and keeps the parent device, so a device
-    that is kept is never removed and created again while the components of the
-    payload are processed. The registered device is used, as the component may
+    A component omitted or moved by a device discovery payload only cleans up its
+    child device when the payload omits it too, and keeps the parent device, so a
+    device that is kept is never removed and created again while the components of
+    the payload are processed. The registered device is used, as the component may
     not have accepted its last discovery payload.
     """
     if (

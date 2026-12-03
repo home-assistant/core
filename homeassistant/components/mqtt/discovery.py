@@ -105,7 +105,7 @@ class MQTTDiscoveryPayload(dict[str, Any]):
 
     device_discovery: bool = False
     migrate_discovery: bool = False
-    # Set when a device discovery payload omits the component
+    # Set when a device discovery payload omits, moves or updates the component
     kept_devices: KeptDevices | None = None
     discovery_data: DiscoveryInfoType
 
@@ -617,6 +617,7 @@ async def async_start(  # noqa: C901
                     if option in device_payload and option not in discovery_payload:
                         discovery_payload[option] = device_payload[option]
                 discovery_payload.device_discovery = True
+                discovery_payload.kept_devices = kept_devices
                 discovered_components.append(
                     MqttComponentConfig(
                         component, component_object_id, object_id, discovery_payload
