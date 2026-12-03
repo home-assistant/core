@@ -14,7 +14,15 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
-from .conftest import TEST_DEVICE_ID, TEST_DEVICE_NAME, TEST_HOST
+from .conftest import (
+    TEST_DEVICE_FIRMWARE_VERSION,
+    TEST_DEVICE_ID,
+    TEST_DEVICE_MAC_ADDRESS,
+    TEST_DEVICE_MODEL,
+    TEST_DEVICE_NAME,
+    TEST_DEVICE_SERIAL_NUMBER,
+    TEST_HOST,
+)
 
 
 @pytest.fixture
@@ -99,7 +107,12 @@ async def test_camera_device_info(
     assert device_entry is not None
     assert device_entry.name == TEST_DEVICE_NAME
     assert device_entry.manufacturer == "Hikvision"
-    assert device_entry.model == "Camera"
+    assert device_entry.model == TEST_DEVICE_MODEL
+    assert device_entry.serial_number == TEST_DEVICE_SERIAL_NUMBER
+    assert device_entry.sw_version == TEST_DEVICE_FIRMWARE_VERSION
+    assert device_entry.connections == {
+        (dr.CONNECTION_NETWORK_MAC, TEST_DEVICE_MAC_ADDRESS.lower())
+    }
 
 
 async def test_camera_no_channels_creates_single_camera(
