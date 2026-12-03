@@ -42,7 +42,10 @@ from homeassistant.components.music_assistant.const import (
     ATTR_RADIO_MODE,
     DOMAIN,
 )
-from homeassistant.components.music_assistant.media_player import MusicAssistantPlayer
+from homeassistant.components.music_assistant.media_player import (
+    PLAY_MEDIA_ROUTING_SCHEMA_VERSION,
+    MusicAssistantPlayer,
+)
 from homeassistant.components.music_assistant.services import (
     MusicAssistantService,
     MusicAssistantServiceArgument,
@@ -1267,7 +1270,9 @@ async def test_media_player_standard_play_media_grouped_player(
     option: QueueOption,
 ) -> None:
     """Test that play_media on a player that plays its group's queue targets that player."""
-    music_assistant_client.server_info.schema_version = 51
+    music_assistant_client.server_info.schema_version = (
+        PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+    )
     music_assistant_client.music.verify_item_uri = AsyncMock(return_value=True)
     await setup_integration_from_fixtures(hass, music_assistant_client)
     music_assistant_client.players._players[
@@ -1276,12 +1281,12 @@ async def test_media_player_standard_play_media_grouped_player(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.test_player_1",
-            ATTR_MEDIA_CONTENT_ID: "spotify://track/1234",
-            ATTR_MEDIA_CONTENT_TYPE: "music",
-            ATTR_MEDIA_ENQUEUE: enqueue,
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify://track/1234",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.ENQUEUE: enqueue,
         },
         blocking=True,
     )
@@ -1330,7 +1335,9 @@ async def test_media_player_play_media_action_grouped_player(
     media: str,
 ) -> None:
     """Test that the play_media action on a player that plays its group's queue targets that player."""
-    music_assistant_client.server_info.schema_version = 51
+    music_assistant_client.server_info.schema_version = (
+        PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+    )
     music_assistant_client.music.verify_item_uri = AsyncMock(return_value=True)
     await setup_integration_from_fixtures(hass, music_assistant_client)
     music_assistant_client.players._players[
@@ -1339,12 +1346,12 @@ async def test_media_player_play_media_action_grouped_player(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_PLAY_MEDIA_ADVANCED,
+        MusicAssistantService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.test_player_1",
-            ATTR_MEDIA_ID: "spotify://track/1234",
-            ATTR_MEDIA_ENQUEUE: enqueue,
-            ATTR_RADIO_MODE: radio_mode,
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MusicAssistantServiceArgument.MEDIA_ID: "spotify://track/1234",
+            MusicAssistantServiceArgument.ENQUEUE: enqueue,
+            MusicAssistantServiceArgument.RADIO_MODE: radio_mode,
         },
         blocking=True,
     )
@@ -1371,24 +1378,59 @@ async def test_media_player_play_media_ungrouped_player(
     enqueue: str,
 ) -> None:
     """Test that play_media on a player that plays its own queue targets that queue."""
-    music_assistant_client.server_info.schema_version = 51
+    music_assistant_client.server_info.schema_version = (
+        PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+    )
     music_assistant_client.music.verify_item_uri = AsyncMock(return_value=True)
     await setup_integration_from_fixtures(hass, music_assistant_client)
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.test_player_1",
-            ATTR_MEDIA_CONTENT_ID: "spotify://track/1234",
-            ATTR_MEDIA_CONTENT_TYPE: "music",
-            ATTR_MEDIA_ENQUEUE: enqueue,
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify://track/1234",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.ENQUEUE: enqueue,
         },
         blocking=True,
     )
     assert (
         music_assistant_client.send_command.call_args.kwargs["queue_id"]
         == "00:00:00:00:00:01"
+    )
+
+
+@pytest.mark.parametrize("enqueue", ["play", "add"])
+async def test_media_player_play_media_grouped_player_old_server(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    enqueue: str,
+) -> None:
+    """Test that play_media on a grouped player targets its group's queue on an older server."""
+    music_assistant_client.server_info.schema_version = (
+        PLAY_MEDIA_ROUTING_SCHEMA_VERSION - 1
+    )
+    music_assistant_client.music.verify_item_uri = AsyncMock(return_value=True)
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.players._players[
+        "00:00:00:00:00:01"
+    ].active_source = "test_group_player_1"
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.PLAY_MEDIA,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify://track/1234",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+            MediaPlayerServiceArgument.ENQUEUE: enqueue,
+        },
+        blocking=True,
+    )
+    assert (
+        music_assistant_client.send_command.call_args.kwargs["queue_id"]
+        == "test_group_player_1"
     )
 
 

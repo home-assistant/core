@@ -102,6 +102,9 @@ SUPPORTED_FEATURES_BASE = (
     | MediaPlayerEntityFeature.PAUSE
 )
 
+# Schema version where play_media takes the picked player and routes it to the right queue
+PLAY_MEDIA_ROUTING_SCHEMA_VERSION = 107
+
 QUEUE_OPTION_MAP = {
     # map from HA enqueue options to MA enqueue options
     # which are the same but just in case
@@ -623,9 +626,19 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                     f"Could not resolve {media_id} to playable media item"
                 )
 
-            # the server routes the request for the picked player to the right queue
+            # only newer servers route the picked player's request to the right queue
+            if TYPE_CHECKING:
+                assert self.mass.server_info is not None
+            if (
+                self.mass.server_info.schema_version < PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+                and (queue := self.active_queue)
+            ):
+                queue_id = queue.queue_id
+            else:
+                queue_id = self.player_id
+
             await self.mass.player_queues.play_media(
-                self.player_id,
+                queue_id,
                 media=media_uris,
                 option=self._convert_queueoption_to_media_player_enqueue(enqueue),
                 radio_mode=radio_mode or False,
