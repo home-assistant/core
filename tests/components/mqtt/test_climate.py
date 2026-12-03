@@ -2447,7 +2447,7 @@ async def test_unique_id(
         (
             "target_humidity_state_topic",
             "82.6",
-            ClimateEntityStateAttribute.HUMIDITY,
+            ClimateEntityStateAttribute.TARGET_HUMIDITY,
             82.6,
         ),
     ],
