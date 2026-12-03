@@ -438,6 +438,45 @@ async def test_cover_ui_create(
     )
 
 
+async def test_cover_ui_tilt_positions(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    create_ui_entity: KnxEntityGenerator,
+) -> None:
+    """Test open and closed tilt positions of a cover created from the UI."""
+    await knx.setup_integration()
+    await create_ui_entity(
+        platform=Platform.COVER,
+        entity_data={"name": "test"},
+        knx_data={
+            "ga_up_down": {"write": "1/0/0"},
+            "ga_step": {"write": "1/0/1"},
+            "ga_angle": {"write": "1/0/5", "state": "1/0/4"},
+            # values as sent by the frontend selectors
+            "open_tilt_position": 50.0,
+            "closed_tilt_positions": ["100", "0"],
+            "sync_state": True,
+        },
+    )
+    await knx.assert_read("1/0/4", response=(0x30,))
+    knx.assert_state(
+        "cover.test",
+        STATE_UNKNOWN,
+        open_tilt_position=50,
+        closed_tilt_positions=[0, 100],
+    )
+
+    await hass.services.async_call(
+        "cover", "open_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", (0x80,))
+
+    await hass.services.async_call(
+        "cover", "close_cover_tilt", target={"entity_id": "cover.test"}, blocking=True
+    )
+    await knx.assert_write("1/0/5", (0xFF,))
+
+
 async def test_cover_ui_load(knx: KNXTestKit) -> None:
     """Test loading a cover from storage."""
     await knx.setup_integration(config_store_fixture="config_store_cover.json")
@@ -445,6 +484,7 @@ async def test_cover_ui_load(knx: KNXTestKit) -> None:
     await knx.assert_read("2/0/0", response=(0xFF,), ignore_order=True)
     await knx.assert_read("3/1/0", response=(0xFF,), ignore_order=True)
     await knx.assert_read("3/2/0", response=(0xFF,), ignore_order=True)
+    await knx.assert_read("4/2/0", response=(0xFF,), ignore_order=True)
 
     knx.assert_state(
         "cover.minimal",
@@ -468,4 +508,10 @@ async def test_cover_ui_load(knx: KNXTestKit) -> None:
         | CoverEntityFeature.SET_TILT_POSITION
         | CoverEntityFeature.STOP
         | CoverEntityFeature.STOP_TILT,
+    )
+    knx.assert_state(
+        "cover.venetian",
+        STATE_UNKNOWN,
+        open_tilt_position=50,
+        closed_tilt_positions=[0, 100],
     )

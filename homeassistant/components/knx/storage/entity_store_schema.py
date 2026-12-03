@@ -36,6 +36,7 @@ from ..dpt import get_supported_dpts, raw_payload_length
 from ..validation import (
     entity_category_supported,
     parse_entity_category,
+    validate_cover_tilt_positions,
     validate_number_attributes,
     validate_sensor_attributes,
 )
@@ -225,6 +226,16 @@ _TRAVELLING_TIME_SELECTOR = selector.NumberSelector(
 )
 
 
+def _tilt_position_options(positions: list[Any]) -> list[str]:
+    """Return tilt positions as select options."""
+    return [str(position) for position in positions]
+
+
+def _tilt_positions(options: list[str]) -> list[int] | None:
+    """Return select options as tilt positions, None if no option is selected."""
+    return sorted({int(option) for option in options}) or None
+
+
 @dataclass(kw_only=True, slots=True)
 class CoverKnxConfig:
     """UI configuration of a KNX cover."""
@@ -274,6 +285,32 @@ class CoverKnxConfig:
         ),
     ] = None
     invert_angle: Annotated[bool, selector.BooleanSelector()] = False
+    open_tilt_position: Annotated[
+        int | None,
+        probatio.Maybe(
+            selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0, max=100, step=1, unit_of_measurement="%"
+                )
+            )
+        ),
+        probatio.Maybe(probatio.Coerce(int)),
+    ] = None
+    closed_tilt_positions: Annotated[
+        list[int] | None,
+        # stored as integers, the selector takes strings
+        probatio.Maybe(probatio.Coerce(_tilt_position_options)),
+        probatio.Maybe(
+            selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=["0", "100"],
+                    multiple=True,
+                    translation_key="component.knx.config_panel.entities.create.cover.knx.closed_tilt_positions",
+                )
+            )
+        ),
+        probatio.Maybe(probatio.Coerce(_tilt_positions)),
+    ] = None
     section_travel_time: Annotated[None, Key(remove=True), KNXSectionFlat()] = None
     travelling_time_up: Annotated[
         float, Key(required=True), _TRAVELLING_TIME_SELECTOR
@@ -282,6 +319,14 @@ class CoverKnxConfig:
         float, Key(required=True), _TRAVELLING_TIME_SELECTOR
     ] = 25
     sync_state: SyncState = True
+
+
+def _cover_tilt_positions_sub_validator(config: CoverKnxConfig) -> CoverKnxConfig:
+    """Validate the open and closed tilt positions."""
+    validate_cover_tilt_positions(
+        config.open_tilt_position, config.closed_tilt_positions
+    )
+    return config
 
 
 def _cover_control_sub_validator(config: CoverKnxConfig) -> CoverKnxConfig:
@@ -301,6 +346,7 @@ def _cover_control_sub_validator(config: CoverKnxConfig) -> CoverKnxConfig:
 COVER_KNX_SCHEMA = AllSerializeFirst(
     probatio.DataclassSchema(CoverKnxConfig, extra=probatio.REMOVE_EXTRA),
     _cover_control_sub_validator,
+    _cover_tilt_positions_sub_validator,
 )
 
 

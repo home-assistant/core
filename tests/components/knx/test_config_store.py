@@ -1687,6 +1687,12 @@ VALIDATION_ERROR_CASES = [
         "value_one_of",
     ),
     pytest.param("cover", _NAME, {"ga_stop": _GA}, "cover_control_required"),
+    pytest.param(
+        "cover",
+        _NAME,
+        {"ga_up_down": _GA, "ga_angle": _GA, "closed_tilt_positions": ["0", "100"]},
+        "cover_tilt_positions_overlap",
+    ),
     pytest.param("fan", _NAME, {}, "fan_switch_or_speed_required"),
     pytest.param(
         "light",

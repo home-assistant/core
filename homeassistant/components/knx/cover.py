@@ -213,11 +213,20 @@ class _KnxCover(CoverEntity, RestoreEntity):
         knx_tilt_position = 100 - kwargs[CoverServiceArgument.TILT_POSITION]
         await self._device.set_angle(knx_tilt_position)
 
+    def _closed_tilt_target(self) -> int:
+        """Return the closed tilt position to move the slats to."""
+        closed_positions = self._resolved_closed_tilt_positions()
+        if len(closed_positions) == 1:
+            return closed_positions[0]
+        # Closed at both ends: move to the end nearest to the current tilt
+        current = self.current_cover_tilt_position
+        return 100 if current is not None and current > 50 else 0
+
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
         if self._device.angle.writable:
-            await self._device.set_angle(0)
+            await self._device.set_angle(100 - self._resolved_open_tilt_position())
         else:
             await self._device.set_short_up()
 
@@ -225,7 +234,7 @@ class _KnxCover(CoverEntity, RestoreEntity):
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
         """Close the cover tilt."""
         if self._device.angle.writable:
-            await self._device.set_angle(100)
+            await self._device.set_angle(100 - self._closed_tilt_target())
         else:
             await self._device.set_short_down()
 
@@ -314,3 +323,5 @@ class KnxUiCover(_KnxCover, KnxUiEntity):
         )
         self._device = _create_ui_cover(knx_module.xknx, config.knx, config.entity.name)
         self.init_base()
+        self._attr_open_tilt_position = config.knx.open_tilt_position
+        self._attr_closed_tilt_positions = config.knx.closed_tilt_positions

@@ -784,6 +784,14 @@
         "cover": {
           "description": "The KNX cover platform is used as an interface to shutter actuators.",
           "knx": {
+            "closed_tilt_positions": {
+              "description": "Tilt positions at which the slats are closed. Leave empty if they are only closed at 0%.",
+              "label": "Closed tilt positions",
+              "options": {
+                "0": "0%",
+                "100": "100%"
+              }
+            },
             "ga_angle": {
               "label": "Tilt angle"
             },
@@ -818,6 +826,10 @@
             "invert_updown": {
               "description": "Default is UP (0) to open a cover and DOWN (1) to close a cover. Enable this to invert the open/close commands from/to your KNX actuator.",
               "label": "Invert open/close"
+            },
+            "open_tilt_position": {
+              "description": "Tilt position at which the slats are open. Set to 50% for venetian blinds that are open in the middle. Leave empty if they are open at 100%.",
+              "label": "Open tilt position"
             },
             "section_position_control": {
               "description": "Control cover position.",
@@ -1497,6 +1509,7 @@
     },
     "validation_error": {
       "cover_control_required": "At least one of 'Open/Close control' or 'Position - Set position' is required.",
+      "cover_tilt_positions_overlap": "The open tilt position {open_tilt_position}% can't be one of the closed tilt positions.",
       "does_not_match_pattern": "Does not match the expected pattern.",
       "entity_category_not_supported": "Entity category {entity_category} is not supported by the {platform} platform. Valid options are: {options}.",
       "enum_dpt_required": "An enum data point type is required.",
