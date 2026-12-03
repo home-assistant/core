@@ -15,6 +15,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
+    CONF_ENTITY_NAMESPACE,
     CONF_HOST,
     CONF_MONITORED_CONDITIONS,
     CONF_NAME,
@@ -95,14 +96,11 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     ),
 )
 
-SENSOR_KEYS: list[str] = [desc.key for desc in SENSOR_TYPES]
-
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
         probatio.Optional(CONF_HOST, default=DEFAULT_HOST): cv.string,
-        probatio.Optional(CONF_MONITORED_CONDITIONS, default=SENSOR_KEYS): probatio.All(
-            probatio.EnsureList(), [probatio.In(SENSOR_KEYS)]
-        ),
+        # Kept so existing YAML still imports. The value is ignored.
+        probatio.Optional(CONF_MONITORED_CONDITIONS): probatio.EnsureList(),
         probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
     }
 )
@@ -116,12 +114,10 @@ async def async_setup_entry(
     """Set up the Google Wifi sensors."""
     coordinator = entry.runtime_data
 
-    monitored_conditions = entry.data.get(CONF_MONITORED_CONDITIONS, SENSOR_KEYS)
     async_add_entities(
         GoogleWifiSensor(coordinator, description)
         for description in SENSOR_TYPES
-        if description.key in monitored_conditions
-        and description.supported_fn(coordinator.data)
+        if description.supported_fn(coordinator.data)
     )
 
 
@@ -173,6 +169,17 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
             f"{description.key.replace('_', ' ').title()}"
         )
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
+
+    @property
+    @override
+    def suggested_object_id(self) -> str | None:
+        """Return the entity id, including a legacy YAML namespace."""
+        if namespace := self.coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
+            return (
+                f"{namespace} {self.coordinator.config_entry.title}_"
+                f"{self.entity_description.key}"
+            )
+        return super().suggested_object_id
 
     @property
     @override
