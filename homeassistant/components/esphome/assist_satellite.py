@@ -611,7 +611,7 @@ class EsphomeAssistSatellite(
         if (feature_flags & VoiceAssistantFeature.SPEAKER) and not (
             feature_flags & VoiceAssistantFeature.API_AUDIO
         ):
-            port = await self._start_udp_server()
+            port = await self._start_udp_server(audio_queue)
             _LOGGER.debug("Started UDP server on port %s", port)
 
         # Device triggered pipeline (wake word, etc.)
@@ -923,7 +923,7 @@ class EsphomeAssistSatellite(
         if self._run_pipeline_task is not None:
             self._run_pipeline_task.cancel(SATELLITE_ABORT)
 
-    async def _start_udp_server(self) -> int:
+    async def _start_udp_server(self, audio_queue: asyncio.Queue[bytes | None]) -> int:
         """Start a UDP server on a random free port."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setblocking(False)
@@ -933,10 +933,13 @@ class EsphomeAssistSatellite(
             _transport,
             protocol,
         ) = await asyncio.get_running_loop().create_datagram_endpoint(
-            partial(VoiceAssistantUDPServer, self._audio_queue), sock=sock
+            partial(VoiceAssistantUDPServer, audio_queue), sock=sock
         )
 
         assert isinstance(protocol, VoiceAssistantUDPServer)
+        if audio_queue is not self._audio_queue:
+            protocol.close()
+            raise asyncio.CancelledError
         self._udp_server = protocol
 
         # Return port
