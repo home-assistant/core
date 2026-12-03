@@ -1954,19 +1954,20 @@ async def test_slow_router_answer_publishes_without_a_repoll(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_responsive_router_result_waits_for_the_slow_router(
+async def test_responsive_router_result_publishes_without_waiting_for_the_slow_router(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
     two_router_hub: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a responsive router's result waits for the slow router to publish.
+    """Test a responsive router's result publishes without waiting for the slow router.
 
-    The refresh publishes once, when every router's answer has
-    settled: while one router's answer is still in flight, the
-    responsive router's fresh sightings wait for it, and only then
-    does the refresh publish them.
+    The refresh publishes as each router settles: the responsive
+    router's fresh sighting reaches the trackers at its own settle,
+    while the slow router's answer is still in flight, and is
+    published once more, reconciled and pruned, when the slow
+    router settles as well.
     """
     _mock, ubus = mock_ubus_by_host
     ubus[MOCK_HOST].get_hostapd_clients.return_value = {
@@ -1998,13 +1999,21 @@ async def test_responsive_router_result_waits_for_the_slow_router(
         async_fire_time_changed(hass)
         await held.await_started(MOCK_HOST)
         await held.await_started(MOCK_HOST_B)
-        # The responsive router settles first, but the tick holds its
-        # publication until the held router settles as well.
+        # The responsive router settles first, and its settle
+        # publishes the fresh sighting while the held router's
+        # answer is still in flight.
         await held.settle(MOCK_HOST_B)
-        await hass.async_block_till_done()
-        assert hass.states.get(laptop).attributes["source"] == MOCK_HOST
-        # The held router settles; the tick now publishes, with the
-        # responsive router's fresh sighting.
+        await _yield_until(
+            lambda: hass.states.get(laptop).attributes.get("source") == MOCK_HOST_B,
+            "the responsive router's settle did not publish the fresh sighting",
+        )
+        state = hass.states.get(laptop)
+        assert state is not None
+        assert state.state == STATE_HOME
+        assert state.attributes["source"] == MOCK_HOST_B
+        # The held router settles; the tick publishes once more,
+        # reconciled and pruned, with the responsive router's fresh
+        # sighting.
         await held.settle(MOCK_HOST)
         await hass.async_block_till_done(wait_background_tasks=True)
         state = hass.states.get(laptop)
