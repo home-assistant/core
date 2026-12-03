@@ -1,9 +1,10 @@
-"""Test for the Switchbot Light Entity."""
+"""Tests for the SwitchBot Cloud light platform."""
 
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 from switchbot_api import Device, SwitchBotAPI
+from switchbot_api.common import Commands
 from switchbot_api.light import (
     CandleWarmerLampCommands,
     CeilingLightCommands,
@@ -21,6 +22,7 @@ from switchbot_api.light import (
 
 from homeassistant.components.light import (
     ATTR_COLOR_MODE,
+    DATA_COMPONENT,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightService,
@@ -31,745 +33,311 @@ from homeassistant.core import HomeAssistant
 
 from . import configure_integration
 
-CEILING_LIGHT_MODELS = [
+DEVICE_ID = "light-id-1"
+ENTITY_ID = "light.light_1"
+LIGHT_STATUS = {"brightness": 38, "color": "255:70:5", "colorTemperature": 3333}
+
+NEON_LIGHTS = [
+    ("RGBIC Neon Rope Light", RGBICNeonRopeLightCommands),
+    ("RGBIC Neon Wire Rope Light", RGBICNeonWireRopeLightCommands),
+]
+RGBWW_LIGHTS = [
+    ("Strip Light 3", StripLight3Commands),
+    ("Floor Lamp", FloorLampCommands),
+    ("Color Bulb", ColorBulbCommands),
+    ("RGBICWW Floor Lamp", RGBICWWFloorLampCommands),
+    ("Permanent Outdoor Lights", PermanentOutdoorLightsCommands),
+    ("RGBICWW Strip Light", RGBICWWStripLightCommands),
+]
+CEILING_LIGHTS = [
     ("Ceiling Light", CeilingLightCommands),
     ("Ceiling Light Pro", CeilingLightProCommands),
 ]
+COLOR_TEMPERATURE_LIGHTS = [*CEILING_LIGHTS, *RGBWW_LIGHTS]
+LIGHT_MODELS = [
+    ("Candle Warmer Lamp", CandleWarmerLampCommands),
+    ("Strip Light", StripLightCommands),
+    *NEON_LIGHTS,
+    *COLOR_TEMPERATURE_LIGHTS,
+]
 
 
-async def test_coordinator_data_is_none(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
+def _light_device(device_type: str) -> Device:
+    """Create a light device for the integration tests."""
+    return Device(
+        deviceId=DEVICE_ID,
+        deviceName="light-1",
+        deviceType=device_type,
+        hubDeviceId="test-hub-id",
+    )
+
+
+@pytest.mark.parametrize("device_type", [model for model, _ in LIGHT_MODELS])
+async def test_light_without_status(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
 ) -> None:
-    """Test coordinator data is none."""
-
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType="Strip Light",
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [None]
+    """Test that a light with no status is shown as unknown."""
+    mock_list_devices.return_value = [_light_device(device_type)]
+    mock_get_status.return_value = None
     entry = await configure_integration(hass)
+
     assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_UNKNOWN
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
 
 
-async def test_strip_light_turn_off(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
+@pytest.mark.parametrize(
+    ("device_type", "command"),
+    [(model, commands.ON) for model, commands in LIGHT_MODELS],
+)
+@pytest.mark.parametrize("power_key", ["power", "powerState"])
+async def test_light_turn_on(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    command: Commands,
+    power_key: str,
 ) -> None:
-    """Test strip light turn off."""
+    """Test turning on and reading the refreshed polling or webhook state."""
+    mock_list_devices.return_value = [_light_device(device_type)]
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
+    await configure_integration(hass)
 
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType="Strip Light",
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "color": "0:0:0", "colorTemperature": 4567},
-        {"power": "off", "brightness": 10, "color": "0:0:0", "colorTemperature": 5555},
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-    # state = hass.states.get(entity_id)
+    mock_get_status.return_value = {**LIGHT_STATUS, power_key: "ON"}
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
 
+    mock_send_command.assert_awaited_once_with(DEVICE_ID, command, "command", "default")
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("device_type", "command"),
+    [(model, commands.OFF) for model, commands in LIGHT_MODELS],
+)
+async def test_light_turn_off(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    command: Commands,
+) -> None:
+    """Test turning off and refreshing the entity state."""
+    mock_list_devices.return_value = [_light_device(device_type)]
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "on"}
+    await configure_integration(hass)
+
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "off", "brightness": 0}
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             LIGHT_DOMAIN,
             LightService.TURN_OFF,
-            {TargetKey.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
-        mock_send_command.assert_called_once()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_OFF
+
+    mock_send_command.assert_awaited_once_with(DEVICE_ID, command, "command", "default")
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_OFF
 
 
-async def test_rgbww_light_turn_off(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
-) -> None:
-    """Test rgbww light turn_off."""
-
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType="Strip Light 3",
-            hubDeviceId="test-hub-id",
+@pytest.mark.parametrize(
+    ("device_type", "brightness_command", "color_command", "parameter", "color_mode"),
+    [
+        (
+            "Strip Light",
+            StripLightCommands.SET_BRIGHTNESS,
+            StripLightCommands.SET_COLOR,
+            "131:188:255",
+            ColorMode.RGB,
         ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "color": "0:0:0", "colorTemperature": 4567},
-        {"power": "off", "brightness": 10, "color": "0:0:0", "colorTemperature": 5555},
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
+        *(
+            (
+                model,
+                commands.SET_BRIGHTNESS,
+                commands.SET_COLOR_TEMPERATURE,
+                "3333",
+                ColorMode.COLOR_TEMP,
+            )
+            for model, commands in COLOR_TEMPERATURE_LIGHTS
+        ),
+    ],
+)
+async def test_light_set_color_temperature(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    brightness_command: Commands,
+    color_command: Commands,
+    parameter: str,
+    color_mode: ColorMode,
+) -> None:
+    """Test color temperature and the order of a combined brightness change."""
+    mock_list_devices.return_value = [_light_device(device_type)]
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
+    await configure_integration(hass)
 
-    with (
-        patch.object(SwitchBotAPI, "send_command") as mock_send_command,
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "on"}
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                "brightness": 99,
+                "color_temp_kelvin": 3333,
+            },
+            blocking=True,
+        )
+
+    assert mock_send_command.await_args_list == [
+        call(DEVICE_ID, brightness_command, "command", "38"),
+        call(DEVICE_ID, color_command, "command", parameter),
+    ]
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_ON
+    assert state.attributes[ATTR_COLOR_MODE] == color_mode
+
+
+@pytest.mark.parametrize(
+    ("device_type", "service_commands", "direct_command", "direct_parameter"),
+    [
+        (
+            "Strip Light",
+            (
+                (StripLightCommands.SET_BRIGHTNESS, "38"),
+                (StripLightCommands.SET_COLOR, "5:70:255"),
+            ),
+            StripLightCommands.SET_COLOR,
+            "5:70:255",
+        ),
+        *(
+            (
+                model,
+                (
+                    (commands.SET_BRIGHTNESS, "38"),
+                    (commands.SET_COLOR, "255:70:5"),
+                ),
+                commands.SET_COLOR,
+                "255:70:5",
+            )
+            for model, commands in (*NEON_LIGHTS, *RGBWW_LIGHTS)
+        ),
+        *(
+            (
+                model,
+                (
+                    (commands.SET_BRIGHTNESS, "38"),
+                    (commands.SET_COLOR_TEMPERATURE, "3956"),
+                ),
+                StripLightCommands.SET_COLOR,
+                "5:70:255",
+            )
+            for model, commands in CEILING_LIGHTS
+        ),
+        (
+            "Candle Warmer Lamp",
+            ((CandleWarmerLampCommands.SET_BRIGHTNESS, "38"),),
+            StripLightCommands.SET_COLOR,
+            "5:70:255",
+        ),
+    ],
+)
+async def test_light_set_rgb(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    service_commands: tuple[tuple[Commands, str], ...],
+    direct_command: Commands,
+    direct_parameter: str,
+) -> None:
+    """Test RGB service behavior and the channel order of direct RGB commands."""
+    mock_list_devices.return_value = [_light_device(device_type)]
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
+    await configure_integration(hass)
+    rgb_color = (255, 70, 5)
+
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                "brightness": 99,
+                "rgb_color": rgb_color,
+            },
+            blocking=True,
+        )
+
+    assert mock_send_command.await_args_list == [
+        call(DEVICE_ID, command, "command", parameter)
+        for command, parameter in service_commands
+    ]
+
+    entity = hass.data[DATA_COMPONENT].get_entity(ENTITY_ID)
+    assert entity is not None
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await entity.async_turn_on(rgb_color=rgb_color)
+
+    mock_send_command.assert_awaited_once_with(
+        DEVICE_ID, direct_command, "command", direct_parameter
+    )
+
+
+@pytest.mark.parametrize(
+    ("device_type", "command"),
+    [(model, commands.SET_BRIGHTNESS) for model, commands in LIGHT_MODELS],
+)
+async def test_light_set_brightness(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    command: Commands,
+) -> None:
+    """Test the brightness command and the refreshed brightness scale."""
+    mock_list_devices.return_value = [_light_device(device_type)]
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "off", "brightness": 1}
+    await configure_integration(hass)
+
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "on"}
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID, "brightness": 99},
+            blocking=True,
+        )
+
+    mock_send_command.assert_awaited_once_with(DEVICE_ID, command, "command", "38")
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_ON
+    assert state.attributes["brightness"] == 96
+
+
+def test_unsupported_light_device_type() -> None:
+    """Test that an unsupported device type raises an error."""
+    # Let the package fixture set the refresh delay before the platform loads.
+    from homeassistant.components.switchbot_cloud.light import _async_make_entity  # noqa: PLC0415
+
+    with pytest.raises(
+        NotImplementedError, match="Unsupported device type: Unsupported Light"
     ):
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_OFF,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-        mock_send_command.assert_called_once()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_OFF
-
-
-async def test_strip_light_turn_on(
-    hass: HomeAssistant, mock_list_devices: AsyncMock, mock_get_status: AsyncMock
-) -> None:
-    """Test strip light turn on."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType="Strip Light",
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "color": "0:0:0", "colorTemperature": 4567},
-        {"power": "on", "brightness": 10, "color": "0:0:0", "colorTemperature": 5555},
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_OFF
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "brightness": 99},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "rgb_color": (255, 246, 158)},
-            blocking=True,
-        )
-        mock_send_command.assert_awaited_once_with(
-            "light-id-1", StripLightCommands.SET_COLOR, "command", "158:246:255"
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "color_temp_kelvin": 3333},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-
-async def test_rgbww_light_turn_on(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
-) -> None:
-    """Test rgbww light turn on."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType="Strip Light 3",
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "color": "0:0:0", "colorTemperature": 4567},
-        {"power": "on", "brightness": 10, "color": "0:0:0", "colorTemperature": 5555},
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-            "colorTemperature": 5555,
-        },
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_OFF
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "color_temp_kelvin": 2800},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "brightness": 99},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "rgb_color": (255, 246, 158)},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-
-@pytest.mark.parametrize(("device_type", "commands"), CEILING_LIGHT_MODELS)
-async def test_ceiling_light_turn_on(
-    hass: HomeAssistant,
-    mock_list_devices: AsyncMock,
-    mock_get_status: AsyncMock,
-    device_type: str,
-    commands: type[CeilingLightCommands | CeilingLightProCommands],
-) -> None:
-    """Test ceiling light turn on."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType=device_type,
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "colorTemperature": 4567},
-        {"power": "on", "brightness": 10, "colorTemperature": 5555},
-        {"power": "on", "brightness": 10, "colorTemperature": 5555},
-        {"power": "on", "brightness": 10, "colorTemperature": 5555},
-        {"power": "on", "brightness": 10, "colorTemperature": 5555},
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_OFF
-
-    # Test turn on with brightness
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "brightness": 99},
-            blocking=True,
-        )
-        mock_send_command.assert_called_with(
-            "light-id-1",
-            commands.SET_BRIGHTNESS,
-            "command",
-            "38",
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-
-    # Test turn on with color temp
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "color_temp_kelvin": 3333},
-            blocking=True,
-        )
-        mock_send_command.assert_called_with(
-            "light-id-1",
-            commands.SET_COLOR_TEMPERATURE,
-            "command",
-            "3333",
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    # Test turn on without arguments
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-        mock_send_command.assert_called_with(
-            "light-id-1",
-            commands.ON,
-            "command",
-            "default",
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-
-
-@pytest.mark.parametrize(("device_type", "commands"), CEILING_LIGHT_MODELS)
-async def test_ceiling_light_turn_off(
-    hass: HomeAssistant,
-    mock_list_devices: AsyncMock,
-    mock_get_status: AsyncMock,
-    device_type: str,
-    commands: type[CeilingLightCommands | CeilingLightProCommands],
-) -> None:
-    """Test ceiling light turn off."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType=device_type,
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "on", "brightness": 1, "colorTemperature": 4567},
-        {"power": "off", "brightness": 1, "colorTemperature": 4567},
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_OFF,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-        mock_send_command.assert_called_with(
-            "light-id-1",
-            commands.OFF,
-            "command",
-            "default",
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_OFF
-
-
-@pytest.mark.parametrize(
-    ("device_type", "commands"),
-    [
-        ("RGBIC Neon Rope Light", RGBICNeonRopeLightCommands),
-        ("RGBIC Neon Wire Rope Light", RGBICNeonWireRopeLightCommands),
-    ],
-)
-async def test_rgbic_neon_rope_light(
-    hass: HomeAssistant,
-    mock_list_devices: AsyncMock,
-    mock_get_status: AsyncMock,
-    device_type: str,
-    commands: type[RGBICNeonRopeLightCommands | RGBICNeonWireRopeLightCommands],
-) -> None:
-    """Test rgbic neon rope light."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType=device_type,
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "color": "0:0:0"},
-        {"power": "on", "brightness": 10, "color": "0:0:0"},
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-            "color": "255:255:255",
-        },
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_OFF
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "brightness": 99},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-        mock_send_command.assert_called()
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "rgb_color": (255, 246, 158)},
-            blocking=True,
-        )
-        mock_send_command.assert_awaited_once_with(
-            "light-id-1", commands.SET_COLOR, "command", "255:246:158"
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-
-async def test_candle_warmer_lamp(
-    hass: HomeAssistant, mock_list_devices: AsyncMock, mock_get_status: AsyncMock
-) -> None:
-    """Test candle warmer lamp."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType="Candle Warmer Lamp",
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {
-            "power": "off",
-            "brightness": 1,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-        },
-        {
-            "power": "on",
-            "brightness": 10,
-        },
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_OFF
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id, "brightness": 99},
-            blocking=True,
-        )
-        mock_send_command.assert_awaited_once_with(
-            "light-id-1", CandleWarmerLampCommands.SET_BRIGHTNESS, "command", "38"
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
-        )
-        mock_send_command.assert_awaited_once_with(
-            "light-id-1", CandleWarmerLampCommands.ON, "command", "default"
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-
-
-async def test_rgbww_light_brightness_and_color_temp(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
-) -> None:
-    """Test RGBWW light turn on with both brightness and color temperature."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType="Strip Light 3",
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "color": "0:0:0", "colorTemperature": 4567},
-        {"power": "on", "brightness": 38, "color": "0:0:0", "colorTemperature": 3000},
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {
-                TargetKey.ENTITY_ID: entity_id,
-                "brightness": 99,
-                "color_temp_kelvin": 3000,
-            },
-            blocking=True,
-        )
-        assert mock_send_command.call_count == 2
-        mock_send_command.assert_has_calls(
-            [
-                call("light-id-1", StripLight3Commands.SET_BRIGHTNESS, "command", "38"),
-                call(
-                    "light-id-1",
-                    StripLight3Commands.SET_COLOR_TEMPERATURE,
-                    "command",
-                    "3000",
-                ),
-            ]
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-
-
-@pytest.mark.parametrize(
-    ("device_type", "commands"),
-    [
-        ("Strip Light 3", StripLight3Commands),
-        ("Floor Lamp", FloorLampCommands),
-        ("Color Bulb", ColorBulbCommands),
-        ("RGBICWW Floor Lamp", RGBICWWFloorLampCommands),
-        ("Permanent Outdoor Lights", PermanentOutdoorLightsCommands),
-        ("RGBICWW Strip Light", RGBICWWStripLightCommands),
-    ],
-)
-async def test_rgbww_light_brightness_and_rgb_color(
-    hass: HomeAssistant,
-    mock_list_devices: AsyncMock,
-    mock_get_status: AsyncMock,
-    device_type: str,
-    commands: type[
-        StripLight3Commands
-        | FloorLampCommands
-        | ColorBulbCommands
-        | RGBICWWFloorLampCommands
-        | PermanentOutdoorLightsCommands
-        | RGBICWWStripLightCommands
-    ],
-) -> None:
-    """Test RGBWW light turn on with both brightness and RGB color."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType=device_type,
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "color": "0:0:0", "colorTemperature": 4567},
-        {
-            "power": "on",
-            "brightness": 38,
-            "color": "255:246:158",
-            "colorTemperature": 4567,
-        },
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {
-                TargetKey.ENTITY_ID: entity_id,
-                "brightness": 99,
-                "rgb_color": (255, 246, 158),
-            },
-            blocking=True,
-        )
-        assert mock_send_command.call_count == 2
-        mock_send_command.assert_has_calls(
-            [
-                call("light-id-1", commands.SET_BRIGHTNESS, "command", "38"),
-                call(
-                    "light-id-1",
-                    commands.SET_COLOR,
-                    "command",
-                    "255:246:158",
-                ),
-            ]
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
-
-
-@pytest.mark.parametrize(("device_type", "commands"), CEILING_LIGHT_MODELS)
-async def test_ceiling_light_brightness_and_color_temp(
-    hass: HomeAssistant,
-    mock_list_devices: AsyncMock,
-    mock_get_status: AsyncMock,
-    device_type: str,
-    commands: type[CeilingLightCommands | CeilingLightProCommands],
-) -> None:
-    """Test ceiling light turn on with both brightness and color temperature."""
-    mock_list_devices.return_value = [
-        Device(
-            version="V1.0",
-            deviceId="light-id-1",
-            deviceName="light-1",
-            deviceType=device_type,
-            hubDeviceId="test-hub-id",
-        ),
-    ]
-    mock_get_status.side_effect = [
-        {"power": "off", "brightness": 1, "colorTemperature": 4567},
-        {"power": "on", "brightness": 38, "colorTemperature": 3000},
-    ]
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    entity_id = "light.light_1"
-
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            LightService.TURN_ON,
-            {
-                TargetKey.ENTITY_ID: entity_id,
-                "brightness": 99,
-                "color_temp_kelvin": 3000,
-            },
-            blocking=True,
-        )
-        assert mock_send_command.call_count == 2
-        mock_send_command.assert_has_calls(
-            [
-                call("light-id-1", commands.SET_BRIGHTNESS, "command", "38"),
-                call(
-                    "light-id-1",
-                    commands.SET_COLOR_TEMPERATURE,
-                    "command",
-                    "3000",
-                ),
-            ]
-        )
-    state = hass.states.get(entity_id)
-    assert state.state is STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+        _async_make_entity(Mock(), _light_device("Unsupported Light"), Mock())

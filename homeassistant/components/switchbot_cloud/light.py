@@ -17,6 +17,7 @@ from switchbot_api.light import (
     RGBICWW_FLOOR_LAMP,
     RGBICWW_STRIP_LIGHT,
     STRIP_LIGHT,
+    STRIP_LIGHT_3,
     CandleWarmerLampCommands,
     CeilingLightCommands,
     CeilingLightProCommands,
@@ -172,6 +173,7 @@ class SwitchBotCloudCandleWarmerLamp(SwitchBotCloudLight):
     _turn_on_command = CandleWarmerLampCommands.ON
     _turn_off_command = CandleWarmerLampCommands.OFF
     _brightness_command = CandleWarmerLampCommands.SET_BRIGHTNESS
+    _rgb_channel_order = (2, 1, 0)
     _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
     _attr_color_mode = ColorMode.BRIGHTNESS
 
@@ -269,6 +271,7 @@ class SwitchBotCloudCeilingLight(SwitchBotCloudLight):
     _turn_off_command = CeilingLightCommands.OFF
     _brightness_command = CeilingLightCommands.SET_BRIGHTNESS
     _color_temperature_command = CeilingLightCommands.SET_COLOR_TEMPERATURE
+    _rgb_channel_order = (2, 1, 0)
     _attr_max_color_temp_kelvin = 6500
     _attr_min_color_temp_kelvin = 2700
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
@@ -291,6 +294,8 @@ def _async_make_entity(
     """Make a SwitchBot Cloud light entity for the device type."""
     if device.device_type == STRIP_LIGHT:
         return SwitchBotCloudStripLight(api, device, coordinator)
+    if device.device_type == STRIP_LIGHT_3:
+        return SwitchBotCloudStripLight3(api, device, coordinator)
     if device.device_type == FLOOR_LAMP:
         return SwitchBotCloudFloorLamp(api, device, coordinator)
     if device.device_type == COLOR_BULB:
@@ -311,4 +316,4 @@ def _async_make_entity(
         return SwitchBotCloudRGBICNeonWireRopeLight(api, device, coordinator)
     if device.device_type == CANDLE_WARMER_LAMP:
         return SwitchBotCloudCandleWarmerLamp(api, device, coordinator)
-    return SwitchBotCloudStripLight3(api, device, coordinator)
+    raise NotImplementedError(f"Unsupported device type: {device.device_type}")
