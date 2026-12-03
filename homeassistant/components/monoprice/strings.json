@@ -2,7 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "reconfigure_unload_failed": "The existing configuration could not be unloaded. Please try again."
+      "reconfigure_unload_failed": "The existing configuration could not be unloaded. Restart Home Assistant and try again."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
