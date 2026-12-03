@@ -4145,6 +4145,10 @@ _VALID_ACTION = {"delay": 1}
             id="trigger_list_with_path",
         ),
         pytest.param(
+            {"triggers": [{"platform": "time_pattern", "hours": None}]},
+            id="time_pattern_wrong_value_type",
+        ),
+        pytest.param(
             {"triggers": {"triggers": [_VALID_TRIGGER, {"platform": "x"}]}},
             id="single_trigger_sublist",
         ),
@@ -4311,6 +4315,44 @@ async def test_validate_config_invalid(
 ) -> None:
     """Test the errors of each key are returned, with their paths."""
     await websocket_client.send_json_auto_id({"type": "validate_config", **config})
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+    assert msg["result"] == snapshot
+
+
+@pytest.mark.parametrize(
+    ("key", "base_config"),
+    [
+        pytest.param("triggers", {"platform": "device"}, id="trigger"),
+        pytest.param("conditions", {"condition": "device"}, id="condition"),
+        pytest.param("actions", {}, id="action"),
+    ],
+)
+async def test_validate_config_device_automation_non_string_entity_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    websocket_client: MockHAClientWebSocket,
+    snapshot: SnapshotAssertion,
+    key: str,
+    base_config: dict[str, Any],
+) -> None:
+    """Test a device automation with a non-string entity ID is a validation error."""
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    config = base_config | {
+        "device_id": device.id,
+        "domain": "light",
+        "entity_id": 5,
+        "type": "turn_on",
+    }
+
+    await websocket_client.send_json_auto_id({"type": "validate_config", key: [config]})
 
     msg = await websocket_client.receive_json()
     assert msg["type"] == const.TYPE_RESULT

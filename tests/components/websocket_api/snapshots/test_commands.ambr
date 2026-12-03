@@ -115,6 +115,72 @@
     }),
   })
 # ---
+# name: test_validate_config_device_automation_non_string_entity_id[action]
+  dict({
+    'actions': dict({
+      'error': "expected str at '[0].entity_id'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'entity_id',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
+# name: test_validate_config_device_automation_non_string_entity_id[condition]
+  dict({
+    'conditions': dict({
+      'error': "expected str at '[0].entity_id'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'entity_id',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
+# name: test_validate_config_device_automation_non_string_entity_id[trigger]
+  dict({
+    'triggers': dict({
+      'error': "expected str at '[0].entity_id'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'entity_id',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
 # name: test_validate_config_invalid[action_list]
   dict({
     'actions': dict({
@@ -710,6 +776,28 @@
           ]),
           'translation_domain': None,
           'translation_key': 'required',
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
+# name: test_validate_config_invalid[time_pattern_wrong_value_type]
+  dict({
+    'triggers': dict({
+      'error': "invalid time_pattern value at '[0].hours'",
+      'errors': list([
+        dict({
+          'code': None,
+          'message': 'invalid time_pattern value',
+          'path': list([
+            0,
+            'hours',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
           'translation_placeholders': dict({
           }),
         }),
