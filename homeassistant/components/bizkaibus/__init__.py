@@ -7,31 +7,16 @@ from bizkaibus import (
     BizkaibusParseError,
     BizkaibusStopNotFoundError,
 )
-import probatio
 
-from homeassistant.components.sensor import PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_LINES, CONF_STOP_ID
+from .const import CONF_STOP_ID
 from .coordinator import BizkaibusConfigEntry, BizkaibusUpdateCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
-PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
-    {
-        probatio.Required(CONF_STOP_ID): cv.string,
-        probatio.Optional(CONF_LINES): probatio.EnsureList,
-    }
-)
-
-
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the integration."""
-    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: BizkaibusConfigEntry) -> None:
