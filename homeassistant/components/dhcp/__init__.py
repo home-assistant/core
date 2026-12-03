@@ -404,7 +404,7 @@ class DeviceTrackerRegisteredWatcher(WatcherBase):
         hostname = data.host_name or ""
         mac_address = data.mac
 
-        if ip_address is None or mac_address is None:
+        if ip_address is None:
             return
 
         self.async_process_client(ip_address, hostname, mac_address)

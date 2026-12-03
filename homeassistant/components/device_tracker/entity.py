@@ -53,7 +53,7 @@ class ConnectedDeviceData:
     """Data of a connected device registered by a device tracker entity."""
 
     ip: str | None
-    mac: str | None
+    mac: str
     host_name: str | None
 
 
