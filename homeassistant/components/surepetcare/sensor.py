@@ -16,8 +16,6 @@ from .const import SURE_BATT_VOLTAGE_DIFF, SURE_BATT_VOLTAGE_LOW
 from .coordinator import SurePetcareConfigEntry, SurePetcareDataCoordinator
 from .entity import SurePetcareEntity
 
-ATTR_VOLTAGE = "voltage"
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -82,8 +80,8 @@ class SureBattery(SurePetcareEntity, SensorEntity):
         if state:
             voltage_per_battery = float(state["battery"]) / 4
             self._attr_extra_state_attributes = {
-                ATTR_VOLTAGE: f"{float(state['battery']):.2f}",
-                f"{ATTR_VOLTAGE}_per_battery": f"{voltage_per_battery:.2f}",
+                "voltage": f"{float(state['battery']):.2f}",
+                "voltage_per_battery": f"{voltage_per_battery:.2f}",
             }
         else:
             self._attr_extra_state_attributes = {}
