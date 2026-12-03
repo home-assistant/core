@@ -22,6 +22,8 @@ from switchbot_api.light import (
 
 from homeassistant.components.light import (
     ATTR_COLOR_MODE,
+    ATTR_EFFECT,
+    ATTR_EFFECT_LIST,
     DATA_COMPONENT,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
@@ -30,6 +32,7 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 
 from . import configure_integration
 
@@ -330,6 +333,77 @@ async def test_light_set_brightness(
     assert state is not None
     assert state.state == STATE_ON
     assert state.attributes["brightness"] == 96
+
+
+@pytest.mark.parametrize(
+    ("device_type", "turn_on_command", "effect_command"),
+    [
+        (model, commands.ON, commands.SET_LIGHT_EFFECT)
+        for model, commands in (
+            *NEON_LIGHTS,
+            ("RGBICWW Floor Lamp", RGBICWWFloorLampCommands),
+            ("Permanent Outdoor Lights", PermanentOutdoorLightsCommands),
+            ("RGBICWW Strip Light", RGBICWWStripLightCommands),
+        )
+    ],
+)
+async def test_light_set_effect(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_type: str,
+    turn_on_command: Commands,
+    effect_command: Commands,
+) -> None:
+    """Test turning on the light with a preset effect."""
+    mock_list_devices.return_value = [_light_device(device_type)]
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
+    await configure_integration(hass)
+
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "on"}
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_EFFECT: "Romance"},
+            blocking=True,
+        )
+
+    assert mock_send_command.await_args_list == [
+        call(DEVICE_ID, turn_on_command, "command", "default"),
+        call(DEVICE_ID, effect_command, "command", {"effectId": 0}),
+    ]
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_ON
+    assert state.attributes[ATTR_EFFECT] == "Romance"
+    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
+    assert len(state.attributes[ATTR_EFFECT_LIST]) == 26
+
+
+async def test_light_rejects_unknown_effect(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+) -> None:
+    """Test that an unknown effect is rejected before sending commands."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Strip Light")]
+    mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
+    await configure_integration(hass)
+
+    with (
+        patch.object(SwitchBotAPI, "send_command") as mock_send_command,
+        pytest.raises(ServiceValidationError) as error,
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_EFFECT: "Unknown"},
+            blocking=True,
+        )
+
+    assert error.value.translation_key == "invalid_effect"
+    mock_send_command.assert_not_called()
 
 
 def test_unsupported_light_device_type() -> None:

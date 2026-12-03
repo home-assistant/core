@@ -122,6 +122,9 @@
     "invalid_auth": {
       "message": "Invalid authentication while connecting to the SwitchBot API"
     },
+    "invalid_effect": {
+      "message": "Light effect {effect} is not supported."
+    },
     "no_valid_mac_address": {
       "message": "No valid MAC address obtained."
     },

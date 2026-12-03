@@ -1,7 +1,7 @@
 """Support for SwitchBot Cloud lights."""
 
 import asyncio
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from switchbot_api import Device, Remote, SwitchBotAPI
 from switchbot_api.common import Commands
@@ -23,6 +23,7 @@ from switchbot_api.light import (
     CeilingLightProCommands,
     ColorBulbCommands,
     FloorLampCommands,
+    LightEffect,
     PermanentOutdoorLightsCommands,
     RGBICNeonRopeLightCommands,
     RGBICNeonWireRopeLightCommands,
@@ -30,16 +31,33 @@ from switchbot_api.light import (
     RGBICWWStripLightCommands,
     StripLight3Commands,
     StripLightCommands,
+    light_effect_parameters,
 )
 
-from homeassistant.components.light import ColorMode, LightEntity
+from homeassistant.components.light import (
+    ATTR_EFFECT,
+    EFFECT_OFF,
+    ColorMode,
+    LightEntity,
+    LightEntityFeature,
+)
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SwitchbotCloudConfigEntry
-from .const import AFTER_COMMAND_REFRESH
+from .const import AFTER_COMMAND_REFRESH, DOMAIN
 from .coordinator import SwitchBotCoordinator
 from .entity import SwitchBotCloudEntity
+
+_LIGHT_EFFECTS = {
+    (
+        "Valentine's Day"
+        if effect is LightEffect.VALENTINES_DAY
+        else effect.name.replace("_", " ").title()
+    ): effect
+    for effect in LightEffect
+}
 
 
 def value_map_brightness(value: int) -> int:
@@ -78,7 +96,24 @@ class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
     _brightness_command: Commands
     _rgb_color_command: Commands = StripLightCommands.SET_COLOR
     _color_temperature_command: Commands = StripLight3Commands.SET_COLOR_TEMPERATURE
+    _effect_command: ClassVar[Commands | None] = None
     _rgb_channel_order = (0, 1, 2)
+
+    def __init__(
+        self,
+        api: SwitchBotAPI,
+        device: Device | Remote,
+        coordinator: SwitchBotCoordinator,
+    ) -> None:
+        """Initialize the light and expose its supported effects."""
+        super().__init__(api, device, coordinator)
+        if self._get_effect_command() is not None:
+            self._attr_supported_features = LightEntityFeature.EFFECT
+            self._attr_effect_list = list(_LIGHT_EFFECTS)
+
+    def _get_effect_command(self) -> Commands | None:
+        """Return the effect command configured for the device class."""
+        return self._effect_command
 
     def _get_default_color_mode(self) -> ColorMode:
         """Return the default color mode."""
@@ -126,12 +161,28 @@ class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
         rgb_color: tuple[int, int, int] | None = kwargs.get("rgb_color")
         color_temp_kelvin: int | None = kwargs.get("color_temp_kelvin")
 
+        effect: str | None = kwargs.get(ATTR_EFFECT)
+        effect_command = self._get_effect_command()
+        preset = None
+        if effect is not None and effect != EFFECT_OFF and effect_command is not None:
+            preset = _LIGHT_EFFECTS.get(effect)
+            if preset is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_effect",
+                    translation_placeholders={"effect": effect},
+                )
+            if not self.is_on:
+                await self.send_api_command(self._turn_on_command)
+
         if rgb_color is not None:
-            self._attr_color_mode = ColorMode.RGB
+            color_mode = ColorMode.RGB
         elif color_temp_kelvin is not None:
-            self._attr_color_mode = ColorMode.COLOR_TEMP
+            color_mode = ColorMode.COLOR_TEMP
         else:
-            self._attr_color_mode = self._get_default_color_mode()
+            color_mode = self._get_default_color_mode()
+        if preset is None and self._attr_effect in (None, EFFECT_OFF):
+            self._attr_color_mode = color_mode
 
         if brightness is not None:
             await self.send_api_command(
@@ -139,20 +190,32 @@ class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
                 parameters=str(value_map_brightness(brightness)),
             )
 
-        if rgb_color is not None:
+        if preset is not None and effect_command is not None:
+            await self.send_api_command(
+                effect_command,
+                parameters=light_effect_parameters(effect_command, int(preset.value)),
+            )
+            self._attr_effect = effect
+            self._attr_color_mode = ColorMode.BRIGHTNESS
+        elif rgb_color is not None:
             await self.send_api_command(
                 self._rgb_color_command,
                 parameters=":".join(
                     str(rgb_color[index]) for index in self._rgb_channel_order
                 ),
             )
+            self._attr_color_mode = color_mode
+            self._attr_effect = EFFECT_OFF if effect_command is not None else None
         elif color_temp_kelvin is not None:
             await self.send_api_command(
                 self._color_temperature_command,
                 parameters=str(color_temp_kelvin),
             )
+            self._attr_color_mode = color_mode
+            self._attr_effect = EFFECT_OFF if effect_command is not None else None
         elif brightness is None:
             await self.send_api_command(self._turn_on_command)
+
         await asyncio.sleep(AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
@@ -185,6 +248,7 @@ class SwitchBotCloudRGBICNeonRopeLight(SwitchBotCloudLight):
     _turn_off_command = RGBICNeonRopeLightCommands.OFF
     _brightness_command = RGBICNeonRopeLightCommands.SET_BRIGHTNESS
     _rgb_color_command = RGBICNeonRopeLightCommands.SET_COLOR
+    _effect_command = RGBICNeonRopeLightCommands.SET_LIGHT_EFFECT
 
 
 class SwitchBotCloudRGBICNeonWireRopeLight(SwitchBotCloudLight):
@@ -194,6 +258,7 @@ class SwitchBotCloudRGBICNeonWireRopeLight(SwitchBotCloudLight):
     _turn_off_command = RGBICNeonWireRopeLightCommands.OFF
     _brightness_command = RGBICNeonWireRopeLightCommands.SET_BRIGHTNESS
     _rgb_color_command = RGBICNeonWireRopeLightCommands.SET_COLOR
+    _effect_command = RGBICNeonWireRopeLightCommands.SET_LIGHT_EFFECT
 
 
 class SwitchBotCloudRGBWWLight(SwitchBotCloudLight):
@@ -242,6 +307,7 @@ class SwitchBotCloudRGBICWWFloorLamp(SwitchBotCloudRGBWWLight):
     _brightness_command = RGBICWWFloorLampCommands.SET_BRIGHTNESS
     _rgb_color_command = RGBICWWFloorLampCommands.SET_COLOR
     _color_temperature_command = RGBICWWFloorLampCommands.SET_COLOR_TEMPERATURE
+    _effect_command = RGBICWWFloorLampCommands.SET_LIGHT_EFFECT
 
 
 class SwitchBotCloudPermanentOutdoorLights(SwitchBotCloudRGBWWLight):
@@ -252,6 +318,7 @@ class SwitchBotCloudPermanentOutdoorLights(SwitchBotCloudRGBWWLight):
     _brightness_command = PermanentOutdoorLightsCommands.SET_BRIGHTNESS
     _rgb_color_command = PermanentOutdoorLightsCommands.SET_COLOR
     _color_temperature_command = PermanentOutdoorLightsCommands.SET_COLOR_TEMPERATURE
+    _effect_command = PermanentOutdoorLightsCommands.SET_LIGHT_EFFECT
 
 
 class SwitchBotCloudRGBICWWStripLight(SwitchBotCloudRGBWWLight):
@@ -262,6 +329,7 @@ class SwitchBotCloudRGBICWWStripLight(SwitchBotCloudRGBWWLight):
     _brightness_command = RGBICWWStripLightCommands.SET_BRIGHTNESS
     _rgb_color_command = RGBICWWStripLightCommands.SET_COLOR
     _color_temperature_command = RGBICWWStripLightCommands.SET_COLOR_TEMPERATURE
+    _effect_command = RGBICWWStripLightCommands.SET_LIGHT_EFFECT
 
 
 class SwitchBotCloudCeilingLight(SwitchBotCloudLight):
