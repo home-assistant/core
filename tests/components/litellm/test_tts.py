@@ -18,7 +18,10 @@ from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     SERVICE_PLAY_MEDIA,
 )
-from homeassistant.components.tts import TextToSpeechCommonOption
+from homeassistant.components.tts import (
+    TextToSpeechCommonOption,
+    TextToSpeechServiceArgument,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigSubentryData
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -98,9 +101,9 @@ async def _speak(
         "speak",
         {
             ATTR_ENTITY_ID: ENTITY_ID,
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: MESSAGE,
-            tts.ATTR_OPTIONS: options,
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: MESSAGE,
+            TextToSpeechServiceArgument.OPTIONS: options,
         },
         blocking=True,
     )

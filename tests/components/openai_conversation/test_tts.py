@@ -17,7 +17,10 @@ from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     SERVICE_PLAY_MEDIA,
 )
-from homeassistant.components.tts import TextToSpeechCommonOption
+from homeassistant.components.tts import (
+    TextToSpeechCommonOption,
+    TextToSpeechServiceArgument,
+)
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
@@ -55,15 +58,17 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
     [
         {
             ATTR_ENTITY_ID: "tts.openai_tts",
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is a person at the front door.",
-            tts.ATTR_OPTIONS: {},
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+            TextToSpeechServiceArgument.OPTIONS: {},
         },
         {
             ATTR_ENTITY_ID: "tts.openai_tts",
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is a person at the front door.",
-            tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice2"},
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+            TextToSpeechServiceArgument.OPTIONS: {
+                TextToSpeechCommonOption.VOICE: "voice2"
+            },
         },
     ],
 )
@@ -108,7 +113,7 @@ async def test_tts(
         await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
         == HTTPStatus.OK
     )
-    voice_id = service_data[tts.ATTR_OPTIONS].get(
+    voice_id = service_data[TextToSpeechServiceArgument.OPTIONS].get(
         TextToSpeechCommonOption.VOICE, "marin"
     )
     mock_create_speech.assert_called_once_with(
@@ -146,9 +151,9 @@ async def test_tts_preferred_format(
         "speak",
         {
             ATTR_ENTITY_ID: "tts.openai_tts",
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is a person at the front door.",
-            tts.ATTR_OPTIONS: {
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+            TextToSpeechServiceArgument.OPTIONS: {
                 TextToSpeechCommonOption.PREFERRED_FORMAT: preferred_format
             },
         },
@@ -221,9 +226,9 @@ async def test_tts_error(
 
     service_data = {
         ATTR_ENTITY_ID: "tts.openai_tts",
-        tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-        tts.ATTR_MESSAGE: "There is a person at the front door.",
-        tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
+        TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+        TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+        TextToSpeechServiceArgument.OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
     }
 
     await hass.services.async_call(

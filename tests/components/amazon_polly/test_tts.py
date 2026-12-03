@@ -13,6 +13,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from homeassistant.components import tts
 from homeassistant.components.amazon_polly.const import DOMAIN
 from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
+from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.const import ATTR_ENTITY_ID, CONF_PLATFORM, EVENT_HOMEASSISTANT_CLOSE
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
@@ -58,7 +59,7 @@ async def _say(
         "amazon_polly_say",
         {
             ATTR_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: MESSAGE,
+            TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             **service_data,
         },
         blocking=True,
@@ -104,8 +105,11 @@ async def _say(
         pytest.param(
             {},
             {
-                tts.ATTR_LANGUAGE: "en-GB",
-                tts.ATTR_OPTIONS: {"voice": "Amy", "engine": "neural"},
+                TextToSpeechServiceArgument.LANGUAGE: "en-GB",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    "voice": "Amy",
+                    "engine": "neural",
+                },
             },
             {
                 "VoiceId": "Amy",
@@ -165,7 +169,10 @@ async def test_voices_paginated(
             hass,
             hass_client,
             service_calls,
-            {tts.ATTR_LANGUAGE: "en-GB", tts.ATTR_OPTIONS: {"voice": "Brian"}},
+            {
+                TextToSpeechServiceArgument.LANGUAGE: "en-GB",
+                TextToSpeechServiceArgument.OPTIONS: {"voice": "Brian"},
+            },
         )
         == HTTPStatus.OK
     )
@@ -208,12 +215,23 @@ async def test_client_closed_on_shutdown(
 @pytest.mark.parametrize(
     ("service_data", "synthesis_error"),
     [
-        pytest.param({tts.ATTR_OPTIONS: {"voice": "Nobody"}}, None, id="unknown_voice"),
-        pytest.param({tts.ATTR_LANGUAGE: "en-GB"}, None, id="language_mismatch"),
+        pytest.param(
+            {TextToSpeechServiceArgument.OPTIONS: {"voice": "Nobody"}},
+            None,
+            id="unknown_voice",
+        ),
+        pytest.param(
+            {TextToSpeechServiceArgument.LANGUAGE: "en-GB"},
+            None,
+            id="language_mismatch",
+        ),
         pytest.param(
             {
-                tts.ATTR_LANGUAGE: "en-GB",
-                tts.ATTR_OPTIONS: {"voice": "Brian", "engine": "neural"},
+                TextToSpeechServiceArgument.LANGUAGE: "en-GB",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    "voice": "Brian",
+                    "engine": "neural",
+                },
             },
             None,
             id="engine_mismatch",

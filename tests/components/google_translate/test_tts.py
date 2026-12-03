@@ -15,6 +15,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import tts
 from homeassistant.components.google_translate.const import CONF_TLD, DOMAIN
 from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
+from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, CONF_PLATFORM
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -117,7 +118,7 @@ async def test_platform(
             "google_translate_say",
             {
                 ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             },
         ),
         (
@@ -125,8 +126,8 @@ async def test_platform(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.google_translate_en_com",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             },
         ),
     ],
@@ -174,7 +175,7 @@ async def test_tts_service(
             "google_translate_say",
             {
                 ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             },
         ),
         (
@@ -182,8 +183,8 @@ async def test_tts_service(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.google_translate_de_com",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             },
         ),
     ],
@@ -229,8 +230,8 @@ async def test_service_say_german_config(
             "google_translate_say",
             {
                 ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_LANGUAGE: "de",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de",
             },
         ),
         (
@@ -238,9 +239,9 @@ async def test_service_say_german_config(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.google_translate_en_com",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_LANGUAGE: "de",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de",
             },
         ),
     ],
@@ -287,7 +288,7 @@ async def test_service_say_german_service(
             "google_translate_say",
             {
                 ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             },
         ),
         (
@@ -295,8 +296,8 @@ async def test_service_say_german_service(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.google_translate_en_co_uk",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             },
         ),
     ],
@@ -342,8 +343,8 @@ async def test_service_say_en_uk_config(
             "google_translate_say",
             {
                 ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_LANGUAGE: "en-uk",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.LANGUAGE: "en-uk",
             },
         ),
         (
@@ -351,9 +352,9 @@ async def test_service_say_en_uk_config(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.google_translate_en_com",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_LANGUAGE: "en-uk",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.LANGUAGE: "en-uk",
             },
         ),
     ],
@@ -399,8 +400,8 @@ async def test_service_say_en_uk_service(
             "google_translate_say",
             {
                 ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {"tld": "co.uk"},
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {"tld": "co.uk"},
             },
         ),
         (
@@ -408,9 +409,9 @@ async def test_service_say_en_uk_service(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.google_translate_en_com",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {"tld": "co.uk"},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {"tld": "co.uk"},
             },
         ),
     ],
@@ -457,7 +458,7 @@ async def test_service_say_en_couk(
             "google_translate_say",
             {
                 ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             },
         ),
         (
@@ -465,8 +466,8 @@ async def test_service_say_en_couk(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.google_translate_en_com",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             },
         ),
     ],

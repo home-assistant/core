@@ -33,7 +33,11 @@ from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     SERVICE_PLAY_MEDIA,
 )
-from homeassistant.components.tts import TextToSpeechCommonOption, TTSAudioRequest
+from homeassistant.components.tts import (
+    TextToSpeechCommonOption,
+    TextToSpeechServiceArgument,
+    TTSAudioRequest,
+)
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
@@ -182,9 +186,9 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {},
             },
         ),
         (
@@ -192,9 +196,11 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice2"},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    TextToSpeechCommonOption.VOICE: "voice2"
+                },
             },
         ),
         (
@@ -202,9 +208,11 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {ElevenLabsTextToSpeechOption.MODEL: "model2"},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    ElevenLabsTextToSpeechOption.MODEL: "model2"
+                },
             },
         ),
         (
@@ -212,9 +220,9 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {
                     TextToSpeechCommonOption.VOICE: "voice2",
                     ElevenLabsTextToSpeechOption.MODEL: "model2",
                 },
@@ -256,13 +264,15 @@ async def test_tts_service_speak(
         == HTTPStatus.OK
     )
     assert len(stream_calls) == 1
-    voice_id = service_data[tts.ATTR_OPTIONS].get(
+    voice_id = service_data[TextToSpeechServiceArgument.OPTIONS].get(
         TextToSpeechCommonOption.VOICE, "voice1"
     )
-    model_id = service_data[tts.ATTR_OPTIONS].get(
+    model_id = service_data[TextToSpeechServiceArgument.OPTIONS].get(
         ElevenLabsTextToSpeechOption.MODEL, "model1"
     )
-    language = service_data.get(tts.ATTR_LANGUAGE, tts_entity.default_language)
+    language = service_data.get(
+        TextToSpeechServiceArgument.LANGUAGE, tts_entity.default_language
+    )
 
     call_kwargs = stream_calls[0]
     assert call_kwargs["text"] == "There is a person at the front door."
@@ -281,10 +291,12 @@ async def test_tts_service_speak(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_LANGUAGE: "de",
-                tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    TextToSpeechCommonOption.VOICE: "voice1"
+                },
             },
         ),
         (
@@ -292,10 +304,12 @@ async def test_tts_service_speak(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_LANGUAGE: "es",
-                tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.LANGUAGE: "es",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    TextToSpeechCommonOption.VOICE: "voice1"
+                },
             },
         ),
     ],
@@ -328,7 +342,9 @@ async def test_tts_service_speak_lang_config(
     )
 
     assert len(stream_calls) == 1
-    language = service_data.get(tts.ATTR_LANGUAGE, tts_entity.default_language)
+    language = service_data.get(
+        TextToSpeechServiceArgument.LANGUAGE, tts_entity.default_language
+    )
     call_kwargs = stream_calls[0]
     assert call_kwargs["text"] == "There is a person at the front door."
     assert call_kwargs["voice_id"] == "voice1"
@@ -346,9 +362,11 @@ async def test_tts_service_speak_lang_config(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    TextToSpeechCommonOption.VOICE: "voice1"
+                },
             },
         ),
     ],
@@ -382,7 +400,9 @@ async def test_tts_service_speak_error(
     )
 
     assert len(stream_calls) == 1
-    language = service_data.get(tts.ATTR_LANGUAGE, tts_entity.default_language)
+    language = service_data.get(
+        TextToSpeechServiceArgument.LANGUAGE, tts_entity.default_language
+    )
     call_kwargs = stream_calls[0]
     assert call_kwargs["text"] == "There is a person at the front door."
     assert call_kwargs["voice_id"] == "voice1"
@@ -415,9 +435,11 @@ async def test_tts_service_speak_error(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {TextToSpeechCommonOption.VOICE: "voice2"},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    TextToSpeechCommonOption.VOICE: "voice2"
+                },
             },
         ),
     ],
@@ -457,7 +479,9 @@ async def test_tts_service_speak_voice_settings(
     )
 
     assert len(stream_calls) == 1
-    language = service_data.get(tts.ATTR_LANGUAGE, tts_entity.default_language)
+    language = service_data.get(
+        TextToSpeechServiceArgument.LANGUAGE, tts_entity.default_language
+    )
     call_kwargs = stream_calls[0]
     assert call_kwargs["text"] == "There is a person at the front door."
     assert call_kwargs["voice_id"] == "voice2"
@@ -475,9 +499,9 @@ async def test_tts_service_speak_voice_settings(
             "speak",
             {
                 ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is a person at the front door.",
-                tts.ATTR_OPTIONS: {},
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
+                TextToSpeechServiceArgument.OPTIONS: {},
             },
         ),
     ],
@@ -510,7 +534,9 @@ async def test_tts_service_speak_without_options(
     )
 
     assert len(stream_calls) == 1
-    language = service_data.get(tts.ATTR_LANGUAGE, tts_entity.default_language)
+    language = service_data.get(
+        TextToSpeechServiceArgument.LANGUAGE, tts_entity.default_language
+    )
     call_kwargs = stream_calls[0]
     assert call_kwargs["text"] == "There is a person at the front door."
     assert call_kwargs["voice_id"] == "voice1"
@@ -706,8 +732,8 @@ async def test_tts_cache_invalidated_on_options_change(
     entity_id = "tts.elevenlabs_text_to_speech"
     service_data = {
         ATTR_ENTITY_ID: entity_id,
-        tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-        tts.ATTR_MESSAGE: "There is a person at the front door.",
+        TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+        TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
     }
 
     async def speak() -> None:
