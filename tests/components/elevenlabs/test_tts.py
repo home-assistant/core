@@ -38,7 +38,7 @@ from homeassistant.components.tts import (
     TextToSpeechServiceArgument,
     TTSAudioRequest,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 
@@ -185,7 +185,7 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.OPTIONS: {},
@@ -195,7 +195,7 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.OPTIONS: {
@@ -207,7 +207,7 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.OPTIONS: {
@@ -219,7 +219,7 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.OPTIONS: {
@@ -242,7 +242,7 @@ async def test_tts_service_speak(
 ) -> None:
     """Test tts service."""
     stream_calls, _, patch_stream = capture_stream_calls
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
+    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
     patch_stream(tts_entity)
 
     assert tts_entity._voice_settings == VoiceSettings(
@@ -290,7 +290,7 @@ async def test_tts_service_speak(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.LANGUAGE: "de",
@@ -303,7 +303,7 @@ async def test_tts_service_speak(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.LANGUAGE: "es",
@@ -326,7 +326,7 @@ async def test_tts_service_speak_lang_config(
 ) -> None:
     """Test service call say with other langcodes in the config."""
     stream_calls, _, patch_stream = capture_stream_calls
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
+    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
     patch_stream(tts_entity)
 
     await hass.services.async_call(
@@ -361,7 +361,7 @@ async def test_tts_service_speak_lang_config(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.OPTIONS: {
@@ -383,7 +383,7 @@ async def test_tts_service_speak_error(
 ) -> None:
     """Test service call say with http response 400."""
     stream_calls, set_next_return, patch_stream = capture_stream_calls
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
+    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
     patch_stream(tts_entity)
     set_next_return(chunks=[], request_id=None, error=ApiError())
 
@@ -434,7 +434,7 @@ async def test_tts_service_speak_error(
             },
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.OPTIONS: {
@@ -456,7 +456,7 @@ async def test_tts_service_speak_voice_settings(
 ) -> None:
     """Test tts service."""
     stream_calls, _, patch_stream = capture_stream_calls
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
+    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
     patch_stream(tts_entity)
 
     assert tts_entity._voice_settings == VoiceSettings(
@@ -498,7 +498,7 @@ async def test_tts_service_speak_voice_settings(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.elevenlabs_text_to_speech",
+                TargetKey.ENTITY_ID: "tts.elevenlabs_text_to_speech",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
                 TextToSpeechServiceArgument.OPTIONS: {},
@@ -518,7 +518,7 @@ async def test_tts_service_speak_without_options(
 ) -> None:
     """Test service call say with http response 200."""
     stream_calls, _, patch_stream = capture_stream_calls
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
+    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
     patch_stream(tts_entity)
 
     await hass.services.async_call(
@@ -731,7 +731,7 @@ async def test_tts_cache_invalidated_on_options_change(
     stream_calls, _, patch_stream = capture_stream_calls
     entity_id = "tts.elevenlabs_text_to_speech"
     service_data = {
-        ATTR_ENTITY_ID: entity_id,
+        TargetKey.ENTITY_ID: entity_id,
         TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
         TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
     }

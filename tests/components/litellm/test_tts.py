@@ -24,11 +24,11 @@ from homeassistant.components.tts import (
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigSubentryData
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_API_KEY,
     CONF_MODEL,
     CONF_URL,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
@@ -100,7 +100,7 @@ async def _speak(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             TextToSpeechServiceArgument.OPTIONS: options,

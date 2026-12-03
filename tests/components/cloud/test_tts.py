@@ -27,7 +27,12 @@ from homeassistant.components.tts import (
     TextToSpeechServiceArgument,
     get_engine_instance,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    CommonServiceArgument,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers.entity_registry import EntityRegistry
@@ -439,7 +444,7 @@ async def test_migrating_pipelines(
         (
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.home_assistant_link",
+                TargetKey.ENTITY_ID: "tts.home_assistant_link",
                 TextToSpeechServiceArgument.LANGUAGE: "id-ID",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
@@ -448,7 +453,7 @@ async def test_migrating_pipelines(
         (
             "cloud_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.LANGUAGE: "id-ID",
                 TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },

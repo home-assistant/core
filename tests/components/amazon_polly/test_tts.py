@@ -14,7 +14,11 @@ from homeassistant.components import tts
 from homeassistant.components.amazon_polly.const import DOMAIN
 from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
 from homeassistant.components.tts import TextToSpeechServiceArgument
-from homeassistant.const import ATTR_ENTITY_ID, CONF_PLATFORM, EVENT_HOMEASSISTANT_CLOSE
+from homeassistant.const import (
+    CONF_PLATFORM,
+    EVENT_HOMEASSISTANT_CLOSE,
+    CommonServiceArgument,
+)
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.setup import async_setup_component
@@ -58,7 +62,7 @@ async def _say(
         tts.DOMAIN,
         "amazon_polly_say",
         {
-            ATTR_ENTITY_ID: "media_player.something",
+            CommonServiceArgument.ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             **service_data,
         },

@@ -34,7 +34,7 @@ from homeassistant.components.tts import (
     TextToSpeechServiceArgument,
 )
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY
+from homeassistant.const import CONF_API_KEY, TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -146,13 +146,13 @@ def config_fixture() -> dict[str, Any]:
     "service_data",
     [
         {
-            ATTR_ENTITY_ID: "tts.google_ai_tts",
+            TargetKey.ENTITY_ID: "tts.google_ai_tts",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             TextToSpeechServiceArgument.OPTIONS: {},
         },
         {
-            ATTR_ENTITY_ID: "tts.google_ai_tts",
+            TargetKey.ENTITY_ID: "tts.google_ai_tts",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             TextToSpeechServiceArgument.OPTIONS: {
@@ -170,7 +170,7 @@ async def test_tts_service_speak(
 ) -> None:
     """Test tts service."""
 
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
+    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
     tts_entity._genai_client.aio.models.generate_content.reset_mock()
 
     await hass.services.async_call(
@@ -328,12 +328,12 @@ async def test_tts_service_speak_error(
 ) -> None:
     """Test service call with HTTP response 500."""
     service_data = {
-        ATTR_ENTITY_ID: "tts.google_ai_tts",
+        TargetKey.ENTITY_ID: "tts.google_ai_tts",
         TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
         TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
         TextToSpeechServiceArgument.OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},
     }
-    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[ATTR_ENTITY_ID])
+    tts_entity = hass.data[tts.DOMAIN].get_entity(service_data[TargetKey.ENTITY_ID])
     tts_entity._genai_client.aio.models.generate_content.reset_mock()
     tts_entity._genai_client.aio.models.generate_content.side_effect = API_ERROR_500
 
@@ -604,7 +604,7 @@ async def test_tts_style_not_supported_by_model(
             tts.DOMAIN,
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.google_ai_tts",
+                TargetKey.ENTITY_ID: "tts.google_ai_tts",
                 TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
                 TextToSpeechServiceArgument.MESSAGE: "Hello",
                 TextToSpeechServiceArgument.OPTIONS: {

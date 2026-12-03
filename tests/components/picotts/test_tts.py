@@ -15,7 +15,7 @@ from homeassistant.components import tts
 from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
 from homeassistant.components.picotts.const import DOMAIN
 from homeassistant.components.tts import TextToSpeechServiceArgument
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError
@@ -104,7 +104,7 @@ async def test_tts_service(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             **extra_service_data,

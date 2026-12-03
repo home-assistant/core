@@ -27,7 +27,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.tts import TextToSpeechServiceArgument, TTSAudioRequest
 from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY
+from homeassistant.const import CONF_API_KEY, TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -348,7 +348,7 @@ async def test_tts_service_speak(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: "tts.test_voice_test_voice",
+            TargetKey.ENTITY_ID: "tts.test_voice_test_voice",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "Hello world",
         },
@@ -378,7 +378,7 @@ async def test_tts_service_speak_with_language(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: "tts.test_voice_test_voice",
+            TargetKey.ENTITY_ID: "tts.test_voice_test_voice",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "Hola mundo",
             TextToSpeechServiceArgument.LANGUAGE: "es",
@@ -416,7 +416,7 @@ async def test_tts_service_speak_server_error(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: "tts.test_voice_test_voice",
+            TargetKey.ENTITY_ID: "tts.test_voice_test_voice",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "Test server error",
         },
@@ -453,7 +453,7 @@ async def test_tts_service_speak_rate_limit_error(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: "tts.test_voice_test_voice",
+            TargetKey.ENTITY_ID: "tts.test_voice_test_voice",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "Test rate limit error",
         },

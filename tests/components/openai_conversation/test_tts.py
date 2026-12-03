@@ -21,7 +21,7 @@ from homeassistant.components.tts import (
     TextToSpeechCommonOption,
     TextToSpeechServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import entity_registry as er
@@ -57,13 +57,13 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
     "service_data",
     [
         {
-            ATTR_ENTITY_ID: "tts.openai_tts",
+            TargetKey.ENTITY_ID: "tts.openai_tts",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             TextToSpeechServiceArgument.OPTIONS: {},
         },
         {
-            ATTR_ENTITY_ID: "tts.openai_tts",
+            TargetKey.ENTITY_ID: "tts.openai_tts",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             TextToSpeechServiceArgument.OPTIONS: {
@@ -150,7 +150,7 @@ async def test_tts_preferred_format(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: "tts.openai_tts",
+            TargetKey.ENTITY_ID: "tts.openai_tts",
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
             TextToSpeechServiceArgument.OPTIONS: {
@@ -225,7 +225,7 @@ async def test_tts_error(
     )
 
     service_data = {
-        ATTR_ENTITY_ID: "tts.openai_tts",
+        TargetKey.ENTITY_ID: "tts.openai_tts",
         TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
         TextToSpeechServiceArgument.MESSAGE: "There is a person at the front door.",
         TextToSpeechServiceArgument.OPTIONS: {TextToSpeechCommonOption.VOICE: "voice1"},

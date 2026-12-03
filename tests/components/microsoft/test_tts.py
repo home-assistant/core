@@ -15,7 +15,12 @@ from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
 from homeassistant.components.microsoft.const import DOMAIN
 from homeassistant.components.microsoft.tts import SUPPORTED_LANGUAGES
 from homeassistant.components.tts import TextToSpeechServiceArgument
-from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY, CONF_PLATFORM
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_PLATFORM,
+    CommonServiceArgument,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
 from homeassistant.helpers import (
@@ -128,7 +133,7 @@ async def test_tts_speak(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
             TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             **service_data,
@@ -338,7 +343,7 @@ async def test_legacy_service_say(
         tts.DOMAIN,
         "microsoft_say",
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            CommonServiceArgument.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
             TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             **service_data,
         },
@@ -385,7 +390,7 @@ async def test_legacy_invalid_language(
             tts.DOMAIN,
             "microsoft_say",
             {
-                ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                CommonServiceArgument.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
                 TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             },
             blocking=True,
