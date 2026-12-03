@@ -155,6 +155,21 @@ async def test_setup_entry_no_device_info(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_setup_entry_invalid_device_info(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test setup retries when device info contains invalid XML."""
+    mock_hikcamera.return_value.get_device_info.side_effect = ParseError("Invalid XML")
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
 @pytest.mark.parametrize("amount_of_channels", [2])
 @pytest.mark.parametrize("verify_ssl", [True, False])
 async def test_setup_entry_nvr_channels_ssl_verification(
