@@ -1,27 +1,32 @@
 """Support for VeSync numeric entities."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from typing import override
 
 from pyvesync.base_devices import VeSyncHumidifier
+from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
+from pyvesync.const import TemperatureUnits
 from pyvesync.device_container import DeviceContainer
 
 from homeassistant.components.number import (
+    NumberDeviceClass,
     NumberEntity,
     NumberEntityDescription,
     NumberMode,
 )
+from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .common import is_humidifier
+from .common import is_air_fryer, is_humidifier
 from .const import VS_DEVICES, VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
-from .entity import VeSyncBaseEntity
+from .entity import VeSyncBaseEntity, VeSyncFryerBasketEntity
+from .fryer import FryerCookSettings, fryer_chambers, temp_limits, time_limits
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,13 +100,23 @@ def _setup_entities(
 ) -> None:
     """Add number entities."""
 
-    async_add_entities(
+    entities: list[NumberEntity] = [
         VeSyncNumberEntity(dev, description, coordinator)
         for dev in devices
         if is_humidifier(dev)
         for description in NUMBER_DESCRIPTIONS
         if description.exists_fn(dev)
-    )
+    ]
+    for dev in devices:
+        if is_air_fryer(dev) and dev.cook_modes:
+            for chamber in fryer_chambers(dev):
+                entities.append(
+                    VeSyncFryerCookTempNumberEntity(dev, coordinator, chamber)
+                )
+                entities.append(
+                    VeSyncFryerCookTimeNumberEntity(dev, coordinator, chamber)
+                )
+    async_add_entities(entities)
 
 
 class VeSyncNumberEntity(VeSyncBaseEntity[VeSyncHumidifier], NumberEntity):
@@ -145,3 +160,114 @@ class VeSyncNumberEntity(VeSyncBaseEntity[VeSyncHumidifier], NumberEntity):
             self.entity_description.set_value_fn(self.device, value)
         )
         self.async_write_ha_state()
+
+
+class VeSyncFryerNumberEntity(NumberEntity, VeSyncFryerBasketEntity):
+    """A cook setting to send to one basket of an air fryer."""
+
+    _attr_mode = NumberMode.BOX
+    _key: str
+
+    def __init__(
+        self,
+        device: VeSyncFryer,
+        coordinator: VeSyncDataCoordinator,
+        chamber: int,
+    ) -> None:
+        """Initialize the number."""
+        super().__init__(device, coordinator, self._key, self._key, chamber)
+
+    @property
+    def _settings(self) -> FryerCookSettings:
+        """Return the cook settings of the basket."""
+        return self.coordinator.fryer_cook_settings(self.device, self._chamber)
+
+    def _store(self, settings: FryerCookSettings) -> None:
+        """Store changed cook settings."""
+        self.coordinator.set_fryer_cook_settings(self.device, self._chamber, settings)
+
+
+class VeSyncFryerCookTempNumberEntity(VeSyncFryerNumberEntity):
+    """Cooking temperature, within the limits of the selected mode."""
+
+    _key = "cook_temp"
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
+
+    @property
+    @override
+    def native_unit_of_measurement(self) -> str:
+        """Return the fryer's temperature unit."""
+        if self._settings.temp_unit == TemperatureUnits.FAHRENHEIT:
+            return UnitOfTemperature.FAHRENHEIT
+        return UnitOfTemperature.CELSIUS
+
+    @property
+    @override
+    def native_value(self) -> float:
+        """Return the selected temperature."""
+        return self._settings.temperature
+
+    @property
+    @override
+    def native_min_value(self) -> float:
+        """Return the lowest temperature of the selected mode."""
+        return temp_limits(self.device, self._settings).min_temp
+
+    @property
+    @override
+    def native_max_value(self) -> float:
+        """Return the highest temperature of the selected mode."""
+        return temp_limits(self.device, self._settings).max_temp
+
+    @property
+    @override
+    def native_step(self) -> float:
+        """Return the temperature step of the selected mode."""
+        return temp_limits(self.device, self._settings).step
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Select a temperature, rounded to the step of the selected mode."""
+        temperature = self.device.round_temperature(
+            round(value), self._settings.cook_mode
+        )
+        self._store(replace(self._settings, temperature=temperature))
+
+
+class VeSyncFryerCookTimeNumberEntity(VeSyncFryerNumberEntity):
+    """Cooking time in minutes, within the limits of the selected mode."""
+
+    _key = "cook_time"
+    _attr_device_class = NumberDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+
+    @property
+    @override
+    def native_value(self) -> float:
+        """Return the selected time."""
+        return self._settings.cook_time // 60
+
+    @property
+    @override
+    def native_min_value(self) -> float:
+        """Return the shortest time of the selected mode."""
+        return time_limits(self.device, self._settings)[0] // 60
+
+    @property
+    @override
+    def native_max_value(self) -> float:
+        """Return the longest time of the selected mode."""
+        return time_limits(self.device, self._settings)[1] // 60
+
+    @property
+    @override
+    def native_step(self) -> float:
+        """Return the time step of the selected mode."""
+        return time_limits(self.device, self._settings)[2] // 60
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Select a time, rounded to the step of the selected mode."""
+        minimum, _, step = time_limits(self.device, self._settings)
+        cook_time = minimum + round((value * 60 - minimum) / step) * step
+        self._store(replace(self._settings, cook_time=cook_time))
