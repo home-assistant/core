@@ -4679,6 +4679,51 @@ async def test_late_merge_enables_hub_polling(
     assert issue.config_subentry_id == hub_subentry.subentry_id
 
 
+async def test_late_collision_only_merge_enables_hub_polling(
+    hass: HomeAssistant,
+    mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a collision-only merge that enables polling arms the hub's tick.
+
+    The duplicate entrant transfers no router, so no subentry change
+    signals a refresh; the flipped preference alone must arm the
+    periodic tick, which the polling-disabled hub's reload left
+    unscheduled.
+    """
+    _mock, ubus = mock_ubus_by_host
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        title=HUB_TITLE,
+        subentries_data=[router_subentry_data(MOCK_CONFIG)],
+        pref_disable_polling=True,
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done()
+
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG, CONF_USERNAME: "other"},
+        title=MOCK_HOST,
+        entry_id="00000000000000000000000000B",
+    )
+    legacy.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(legacy.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hub.pref_disable_polling is False
+    assert hub.state is ConfigEntryState.LOADED
+    assert {sub.unique_id for sub in hub.subentries.values()} == {MOCK_HOST}
+
+    polls = ubus[MOCK_HOST].get_hostapd_clients.call_count
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert ubus[MOCK_HOST].get_hostapd_clients.call_count > polls
+
+
 async def test_late_merge_hub_removed_mid_merge(
     hass: HomeAssistant,
     mock_ubus_by_host: tuple[MagicMock, dict[str, MagicMock]],

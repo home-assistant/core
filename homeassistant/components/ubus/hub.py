@@ -489,6 +489,11 @@ class HubLifecycleManager:
         if self._async_reconcile_polling(hub, [entry]):
             for subentry in hub.subentries.values():
                 self._async_create_polling_enabled_issue(hub, subentry)
+            # A collision-only merge adds no subentry, so nothing else
+            # schedules a refresh; the loaded hub needs one to arm the
+            # periodic tick, which an unloaded hub re-arms on setup.
+            if hub.state is ConfigEntryState.LOADED:
+                hub.runtime_data.async_schedule_subentry_refresh(hass, hub)
         _, collision_subentries = self._async_transfer_to_hub(hub, entry)
         # The entrant is a shell now; its removal needs the setup lock
         # core holds for the rest of the setup, so it runs in a
