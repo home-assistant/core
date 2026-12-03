@@ -8,7 +8,7 @@ manager: the context, unique ID handling, schema validation and the step
 routing are never exercised, and the test ends up checking implementation
 details instead.
 
-``W7465`` (``home-assistant-tests-direct-flow-handler``)
+``W7467`` (``home-assistant-tests-direct-flow-handler``)
 """
 
 from astroid import AstroidError, nodes
@@ -48,7 +48,7 @@ class DirectFlowHandlerChecker(BaseChecker):
     name = "home_assistant_tests_direct_flow_handler"
     priority = -1
     msgs = {
-        "W7465": (
+        "W7467": (
             "Do not create `%s` in tests; start the flow with `async_init` "
             "and continue it with `async_configure`",
             "home-assistant-tests-direct-flow-handler",
