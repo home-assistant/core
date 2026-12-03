@@ -190,7 +190,7 @@ aioacaia==0.2.2
 aioairq==0.4.8
 
 # homeassistant.components.airzone_cloud
-aioairzone-cloud==0.7.4
+aioairzone-cloud==0.7.5
 
 # homeassistant.components.airzone
 aioairzone==1.1.3
