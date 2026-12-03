@@ -33,6 +33,7 @@ from awesomeversion import AwesomeVersion
 from yarl import URL
 
 from homeassistant.components import network
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.network import async_get_source_ip
 from homeassistant.const import (
@@ -790,14 +791,6 @@ def _get_homeassistant_url(hass: HomeAssistant) -> URL | None:
     return URL(raw_url)
 
 
-async def get_coiot_address(hass: HomeAssistant) -> str | None:
-    """Return the CoIoT ip address."""
-    url = _get_homeassistant_url(hass)
-    if url is None or url.host is None:
-        return None
-    return await async_get_source_ip(hass, url.host)
-
-
 def get_rpc_ws_url(hass: HomeAssistant) -> str | None:
     """Return the RPC websocket URL."""
     url = _get_homeassistant_url(hass)
@@ -1110,6 +1103,53 @@ def async_migrate_rpc_virtual_components_unique_ids(
     return None
 
 
+@callback
+def async_migrate_rpc_ircode_unique_ids(
+    status: dict[str, Any], entity_entry: er.RegistryEntry
+) -> dict[str, Any] | None:
+    """Migrate RPC IR code button unique_ids to include the uid.
+
+    The old unique_id format is: {mac}-{key}-ircode
+    The new unique_id format is: {mac}-{key}-ircode-{uid}
+    """
+    if (
+        entity_entry.domain == BUTTON_DOMAIN
+        and entity_entry.unique_id.endswith("-ircode")
+        and (key := entity_entry.unique_id.split("-")[-2]) in status
+        and (uid := status[key]["uid"]) is not None
+    ):
+        new_unique_id = f"{entity_entry.unique_id}-{uid}"
+        LOGGER.debug(
+            "Migrating unique_id for %s entity from [%s] to [%s]",
+            entity_entry.entity_id,
+            entity_entry.unique_id,
+            new_unique_id,
+        )
+        return {"new_unique_id": new_unique_id}
+
+    return None
+
+
+@callback
+def async_get_stale_rpc_ircode_entries(
+    hass: HomeAssistant, entry_id: str, mac: str, status: dict[str, Any]
+) -> list[er.RegistryEntry]:
+    """Return IR code button entries whose unique_id is not on the device."""
+    current_unique_ids = {
+        f"{mac}-{key}-ircode-{status[key]['uid']}"
+        if status[key]["uid"] is not None
+        else f"{mac}-{key}-ircode"
+        for key in get_rpc_key_instances(status, "ircode")
+    }
+    return [
+        entry
+        for entry in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+        if entry.domain == BUTTON_DOMAIN
+        and entry.unique_id.startswith(f"{mac}-ircode:")
+        and entry.unique_id not in current_unique_ids
+    ]
+
+
 def is_rpc_ble_scanner_supported(entry: ShellyConfigEntry) -> bool:
     """Return true if BLE scanner is supported."""
     return bool(
@@ -1130,14 +1170,7 @@ async def check_coiot_config(device: BlockDevice, hass: HomeAssistant) -> bool:
     if not coiot_config.get("enabled"):
         return False
 
-    coiot_address = await get_coiot_address(hass)
-    if coiot_address is None:
-        LOGGER.debug(
-            "Skipping CoIoT peer check for device %s as no local address is available",
-            device.name,
-        )
-        return True
-
+    coiot_address = await async_get_source_ip(hass, device.ip_address)
     coiot_peer = f"{coiot_address}:{get_coiot_port(hass)}"
     # Check if CoIoT address is not correctly set
     if (peer_config := coiot_config.get("peer")) and peer_config != coiot_peer:

@@ -73,6 +73,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.automation import (
     DomainSpec,
     move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.condition import (
     ATTR_BEHAVIOR,
@@ -310,7 +311,7 @@ _INVALID_CONDITION_ERROR = (
             [_VALID_CONDITION, {"condition": "sun"}],
             probatio.MultipleInvalid,
             "at least one of ['before', 'after'] is required",
-            [1, "options"],
+            [1],
             id="platform_path",
         ),
     ],
@@ -2879,6 +2880,92 @@ async def test_platform_migrate_condition(hass: HomeAssistant) -> None:
         await async_validate_condition_config(hass, config_2_migrated)
         == config_2_migrated
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "test", "option_1": "value_1", "option_2": "x"},
+            [(["option_2"], "expected int at 'option_2'")],
+            id="field_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "test", "option_1": 1, "option_2": "x"},
+            [
+                (["option_1"], "expected str at 'option_1'"),
+                (["option_2"], "expected int at 'option_2'"),
+            ],
+            id="multiple_fields_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "test", "option_2": 2},
+            [(["option_1"], "required key not provided at 'option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_2": 2}},
+            [
+                (
+                    ["options", "option_1"],
+                    "required key not provided at 'options.option_1'",
+                )
+            ],
+            id="missing_field_in_options",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [(["options", "option_2"], "expected int at 'options.option_2'")],
+            id="field_in_options",
+        ),
+    ],
+)
+async def test_platform_migrate_condition_error_paths(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of migrated conditions are reported where the fields were set."""
+
+    OPTIONS_SCHEMA_DICT = {
+        probatio.Required("option_1"): str,
+        probatio.Optional("option_2"): int,
+    }
+
+    class MockCondition(Condition):
+        """Mock condition."""
+
+        @classmethod
+        async def async_validate_complete_config(
+            cls, hass: HomeAssistant, complete_config: ConfigType
+        ) -> ConfigType:
+            """Validate complete config."""
+            with validate_top_level_schema_fields_in_options(
+                complete_config, OPTIONS_SCHEMA_DICT
+            ) as moved_config:
+                return await super().async_validate_complete_config(hass, moved_config)
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return probatio.Schema({"options": OPTIONS_SCHEMA_DICT})(config)
+
+    async def async_get_conditions(hass: HomeAssistant) -> dict[str, type[Condition]]:
+        return {
+            "_": MockCondition,
+        }
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass, "test.condition", Mock(async_get_conditions=async_get_conditions)
+    )
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_condition_config(hass, config)
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
 
 
 async def test_platform_backwards_compatibility_for_new_style_configs(

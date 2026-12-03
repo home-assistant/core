@@ -16,9 +16,9 @@ import probatio
 from propcache.api import cached_property
 
 from homeassistant import exceptions
-from homeassistant.components import scene
 from homeassistant.components.device_automation import action as device_action
 from homeassistant.components.logger import LOGSEVERITY
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
 from homeassistant.const import (
     ATTR_DEVICE_ID,
     ATTR_ENTITY_ID,
@@ -35,6 +35,7 @@ from homeassistant.const import (
     CONF_DOMAIN,
     CONF_ELSE,
     CONF_ENABLED,
+    CONF_ENTITY_ID,
     CONF_ERROR,
     CONF_EVENT,
     CONF_EVENT_DATA,
@@ -63,7 +64,6 @@ from homeassistant.const import (
     CONF_WAIT_TEMPLATE,
     CONF_WHILE,
     EVENT_HOMEASSISTANT_STOP,
-    SERVICE_TURN_ON,
     TargetKey,
 )
 from homeassistant.core import (
@@ -1373,8 +1373,8 @@ class _ScriptRun:
         self._step_log("activate scene")
         trace_set_result(scene=self._action[CONF_SCENE])
         await self._hass.services.async_call(
-            scene.DOMAIN,
-            SERVICE_TURN_ON,
+            SCENE_DOMAIN,
+            SceneService.TURN_ON,
             {TargetKey.ENTITY_ID: self._action[CONF_SCENE]},
             blocking=True,
             context=self._context,
@@ -2092,7 +2092,7 @@ class Script:
                 # id during validation; unvalidated configs hold an entity
                 # registry id.
                 if isinstance(
-                    entity_id := step.get(ATTR_ENTITY_ID), str
+                    entity_id := step.get(CONF_ENTITY_ID), str
                 ) and valid_entity_id(entity_id):
                     referenced.add(entity_id)
 

@@ -12,23 +12,13 @@ from vallox_websocket_api import (
 )
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
     NotValidPresetModeError,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -107,8 +97,8 @@ async def test_fan_profile(
     """Test the preset mode and fan speed of each profile."""
     state = hass.states.get(FAN_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
-    assert state.attributes[ATTR_PERCENTAGE] == expected_percentage
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == expected_preset
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == expected_percentage
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -117,7 +107,7 @@ async def test_fan_speed_missing(hass: HomeAssistant) -> None:
     """Test a fan speed the unit does not report."""
     state = hass.states.get(FAN_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_PERCENTAGE] is None
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] is None
     assert state.attributes["fan_speed_home"] is None
 
 
@@ -134,15 +124,15 @@ async def test_fan_mode_missing(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     ("service", "metrics", "expected_method"),
     [
-        pytest.param(SERVICE_TURN_ON, METRICS_UNIT_OFF, "switch_on", id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, METRICS_UNIT_ON, "switch_off", id="turn_off"),
+        pytest.param(FanService.TURN_ON, METRICS_UNIT_OFF, "switch_on", id="turn_on"),
+        pytest.param(FanService.TURN_OFF, METRICS_UNIT_ON, "switch_off", id="turn_off"),
         # The unit is already in the requested state according to the last poll.
         # It may have changed since, so check that the command is sent regardless.
         pytest.param(
-            SERVICE_TURN_ON, METRICS_UNIT_ON, "switch_on", id="turn_on_when_on"
+            FanService.TURN_ON, METRICS_UNIT_ON, "switch_on", id="turn_on_when_on"
         ),
         pytest.param(
-            SERVICE_TURN_OFF, METRICS_UNIT_OFF, "switch_off", id="turn_off_when_off"
+            FanService.TURN_OFF, METRICS_UNIT_OFF, "switch_off", id="turn_off_when_off"
         ),
     ],
 )
@@ -154,7 +144,7 @@ async def test_turn_on_off(
 ) -> None:
     """Test turn on/off."""
     await hass.services.async_call(
-        FAN_DOMAIN, service, {ATTR_ENTITY_ID: FAN_ENTITY_ID}, blocking=True
+        FAN_DOMAIN, service, {TargetKey.ENTITY_ID: FAN_ENTITY_ID}, blocking=True
     )
 
     getattr(mock_vallox_client, expected_method).assert_called_once_with()
@@ -166,8 +156,8 @@ async def test_turn_on_off(
 @pytest.mark.parametrize(
     ("service", "metrics", "failing_method"),
     [
-        pytest.param(SERVICE_TURN_ON, METRICS_UNIT_OFF, "switch_on", id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, METRICS_UNIT_ON, "switch_off", id="turn_off"),
+        pytest.param(FanService.TURN_ON, METRICS_UNIT_OFF, "switch_on", id="turn_on"),
+        pytest.param(FanService.TURN_OFF, METRICS_UNIT_ON, "switch_off", id="turn_off"),
     ],
 )
 async def test_turn_on_off_exception(
@@ -183,7 +173,7 @@ async def test_turn_on_off_exception(
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            FAN_DOMAIN, service, {ATTR_ENTITY_ID: FAN_ENTITY_ID}, blocking=True
+            FAN_DOMAIN, service, {TargetKey.ENTITY_ID: FAN_ENTITY_ID}, blocking=True
         )
 
 
@@ -193,7 +183,7 @@ async def test_turn_on_off_exception(
     [
         pytest.param(
             METRICS_UNIT_OFF,
-            {ATTR_PERCENTAGE: 15, ATTR_PRESET_MODE: "away"},
+            {FanServiceArgument.PERCENTAGE: 15, FanServiceArgument.PRESET_MODE: "away"},
             [
                 call.set_fan_speed(Profile.AWAY, 15),
                 call.set_profile(Profile.AWAY),
@@ -204,7 +194,7 @@ async def test_turn_on_off_exception(
         ),
         pytest.param(
             METRICS_UNIT_ON,
-            {ATTR_PERCENTAGE: 15, ATTR_PRESET_MODE: "away"},
+            {FanServiceArgument.PERCENTAGE: 15, FanServiceArgument.PRESET_MODE: "away"},
             [
                 call.set_fan_speed(Profile.AWAY, 15),
                 call.set_profile(Profile.AWAY),
@@ -215,7 +205,7 @@ async def test_turn_on_off_exception(
         ),
         pytest.param(
             METRICS_UNIT_ON,
-            {ATTR_PRESET_MODE: "away"},
+            {FanServiceArgument.PRESET_MODE: "away"},
             [
                 call.set_profile(Profile.AWAY),
                 call.switch_on(),
@@ -228,7 +218,7 @@ async def test_turn_on_off_exception(
         # regardless.
         pytest.param(
             METRICS_UNIT_ON,
-            {ATTR_PRESET_MODE: "home"},
+            {FanServiceArgument.PRESET_MODE: "home"},
             [
                 call.set_profile(Profile.HOME),
                 call.switch_on(),
@@ -238,7 +228,7 @@ async def test_turn_on_off_exception(
         ),
         pytest.param(
             METRICS_UNIT_ON,
-            {ATTR_PERCENTAGE: 40},
+            {FanServiceArgument.PERCENTAGE: 40},
             [
                 call.set_fan_speed(Profile.HOME, 40),
                 call.switch_on(),
@@ -248,7 +238,7 @@ async def test_turn_on_off_exception(
         ),
         pytest.param(
             METRICS_UNIT_ON,
-            {ATTR_PERCENTAGE: 0},
+            {FanServiceArgument.PERCENTAGE: 0},
             [
                 call.switch_off(),
                 call.fetch_metric_data(),
@@ -257,7 +247,7 @@ async def test_turn_on_off_exception(
         ),
         pytest.param(
             METRICS_UNIT_ON,
-            {ATTR_PERCENTAGE: 0, ATTR_PRESET_MODE: "away"},
+            {FanServiceArgument.PERCENTAGE: 0, FanServiceArgument.PRESET_MODE: "away"},
             [
                 call.switch_off(),
                 call.fetch_metric_data(),
@@ -266,7 +256,7 @@ async def test_turn_on_off_exception(
         ),
         pytest.param(
             METRICS_UNIT_OFF,
-            {ATTR_PERCENTAGE: 0},
+            {FanServiceArgument.PERCENTAGE: 0},
             [
                 call.switch_off(),
                 call.fetch_metric_data(),

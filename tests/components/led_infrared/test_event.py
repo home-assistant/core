@@ -316,6 +316,9 @@ async def test_event(
             state.attributes[LightEntityStateAttribute.EFFECT] == expected_light_effect
         )
 
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
+    assert state.state == "2026-01-01T13:12:00.000+00:00"
+
 
 @pytest.mark.parametrize(
     "command",
@@ -349,6 +352,8 @@ async def test_event_unknown_commands(
     )
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
     assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.freeze_time("2026-01-01T13:12:00.000+00:00")
@@ -374,4 +379,6 @@ async def test_event_non_nec_commands(
         )
     )
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
+    assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
     assert state.state == STATE_UNKNOWN
