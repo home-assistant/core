@@ -66,7 +66,11 @@ from homeassistant.components.valve import (
     ValveService,
     ValveServiceArgument,
 )
-from homeassistant.components.water_heater import WaterHeaterEntityFeature
+from homeassistant.components.water_heater import (
+    WaterHeaterEntityFeature,
+    WaterHeaterService,
+    WaterHeaterServiceArgument,
+)
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_DEVICE_CLASS,
@@ -432,16 +436,18 @@ async def test_onoff_water_heater(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, water_heater.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, water_heater.DOMAIN, WaterHeaterService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "water_heater.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "water_heater.bla"}
 
-    off_calls = async_mock_service(hass, water_heater.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(
+        hass, water_heater.DOMAIN, WaterHeaterService.TURN_OFF
+    )
 
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "water_heater.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "water_heater.bla"}
 
 
 async def test_dock_vacuum(hass: HomeAssistant) -> None:
@@ -1913,7 +1919,7 @@ async def test_temperature_control_water_heater_set_temperature(
     assert trt.can_execute(trait.COMMAND_SET_TEMPERATURE, {})
 
     calls = async_mock_service(
-        hass, water_heater.DOMAIN, water_heater.SERVICE_SET_TEMPERATURE
+        hass, water_heater.DOMAIN, WaterHeaterService.SET_TEMPERATURE
     )
 
     with pytest.raises(helpers.SmartHomeError):
@@ -1932,8 +1938,8 @@ async def test_temperature_control_water_heater_set_temperature(
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "water_heater.bla",
-        ATTR_TEMPERATURE: temp_out,
+        TargetKey.ENTITY_ID: "water_heater.bla",
+        WaterHeaterServiceArgument.TEMPERATURE: temp_out,
     }
 
 
@@ -3180,7 +3186,7 @@ async def test_modes_water_heater(hass: HomeAssistant) -> None:
     )
 
     calls = async_mock_service(
-        hass, water_heater.DOMAIN, water_heater.SERVICE_SET_OPERATION_MODE
+        hass, water_heater.DOMAIN, WaterHeaterService.SET_OPERATION_MODE
     )
     await trt.execute(
         trait.COMMAND_SET_MODES,
