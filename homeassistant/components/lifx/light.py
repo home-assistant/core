@@ -39,6 +39,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.group import IntegrationSpecificGroup
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .const import (
@@ -185,13 +186,16 @@ async def async_setup_entry(
         entity = LIFXColor(coordinator, manager)
     else:
         entity = LIFXLight(coordinator, manager)
+    component_unique_ids = [cast(str, component.unique_id) for component in components]
+    if component_unique_ids:
+        entity.group = IntegrationSpecificGroup(entity, component_unique_ids)
     async_add_entities([entity, *components])
-    if components:
+    if component_unique_ids:
         _async_setup_component_sync(
             hass,
             entry,
             cast(str, entity.unique_id),
-            {cast(str, component.unique_id) for component in components},
+            set(component_unique_ids),
         )
 
 
@@ -745,7 +749,7 @@ class LIFXComponentLight[
 
     entity_description: LIFXComponentDescription[DeviceT, StateT]
 
-    _attr_entity_registry_enabled_default = False
+    _attr_entity_registry_visible_default = False
     _attr_supported_features = LightEntityFeature.TRANSITION
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP, ColorMode.HS}
 
