@@ -50,14 +50,14 @@ from .const import AFTER_COMMAND_REFRESH, DOMAIN
 from .coordinator import SwitchBotCoordinator
 from .entity import SwitchBotCloudEntity
 
-_LIGHT_EFFECTS = {
-    (
-        "Valentine's Day"
-        if effect is LightEffect.VALENTINES_DAY
-        else effect.name.replace("_", " ").title()
-    ): effect
-    for effect in LightEffect
-}
+
+def _light_effect_key(effect: str) -> str:
+    """Normalize an SDK preset name or user input to the effect key."""
+    key = effect.lower().replace("'", "").replace(" ", "_")
+    return "valentine_day" if key == "valentines_day" else key
+
+
+_LIGHT_EFFECTS = {_light_effect_key(effect.name): effect for effect in LightEffect}
 
 
 def value_map_brightness(value: int) -> int:
@@ -108,6 +108,7 @@ class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
         """Initialize the light and expose its supported effects."""
         super().__init__(api, device, coordinator)
         if self._get_effect_command() is not None:
+            self._attr_translation_key = "light"
             self._attr_supported_features = LightEntityFeature.EFFECT
             self._attr_effect_list = list(_LIGHT_EFFECTS)
 
@@ -165,13 +166,15 @@ class SwitchBotCloudLight(SwitchBotCloudEntity, LightEntity):
         effect_command = self._get_effect_command()
         preset = None
         if effect is not None and effect != EFFECT_OFF and effect_command is not None:
-            preset = _LIGHT_EFFECTS.get(effect)
+            effect_key = _light_effect_key(effect)
+            preset = _LIGHT_EFFECTS.get(effect_key)
             if preset is None:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="invalid_effect",
                     translation_placeholders={"effect": effect},
                 )
+            effect = effect_key
             if not self.is_on:
                 await self.send_api_command(self._turn_on_command)
 

@@ -347,6 +347,16 @@ async def test_light_set_brightness(
         )
     ],
 )
+@pytest.mark.parametrize(
+    ("effect", "expected_effect", "effect_id"),
+    [
+        pytest.param("romance", "romance", 0, id="effect-key"),
+        pytest.param("Romance", "romance", 0, id="legacy-name"),
+        pytest.param("valentine_day", "valentine_day", 9, id="valentine-key"),
+        pytest.param("Valentine's Day", "valentine_day", 9, id="valentine-name"),
+        pytest.param("valentines_day", "valentine_day", 9, id="valentine-alias"),
+    ],
+)
 async def test_light_set_effect(
     hass: HomeAssistant,
     mock_list_devices: AsyncMock,
@@ -354,8 +364,11 @@ async def test_light_set_effect(
     device_type: str,
     turn_on_command: Commands,
     effect_command: Commands,
+    effect: str,
+    expected_effect: str,
+    effect_id: int,
 ) -> None:
-    """Test turning on the light with a preset effect."""
+    """Test setting a preset and reporting its translation key."""
     mock_list_devices.return_value = [_light_device(device_type)]
     mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
     await configure_integration(hass)
@@ -365,20 +378,24 @@ async def test_light_set_effect(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_EFFECT: "Romance"},
+            {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_EFFECT: effect},
             blocking=True,
         )
 
     assert mock_send_command.await_args_list == [
         call(DEVICE_ID, turn_on_command, "command", "default"),
-        call(DEVICE_ID, effect_command, "command", {"effectId": 0}),
+        call(DEVICE_ID, effect_command, "command", {"effectId": effect_id}),
     ]
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "Romance"
+    assert state.attributes[ATTR_EFFECT] == expected_effect
     assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
     assert len(state.attributes[ATTR_EFFECT_LIST]) == 26
+    assert expected_effect in state.attributes[ATTR_EFFECT_LIST]
+    entity = hass.data[DATA_COMPONENT].get_entity(ENTITY_ID)
+    assert entity is not None
+    assert entity.translation_key == "light"
 
 
 async def test_light_rejects_unknown_effect(
