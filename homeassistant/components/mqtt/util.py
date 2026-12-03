@@ -6,6 +6,7 @@ from functools import lru_cache
 import logging
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any
 
@@ -47,7 +48,7 @@ from .const import (
     DEFAULT_QOS,
     DEFAULT_RETAIN,
     DOMAIN,
-    INVALID_PLATFORM_CONFIG_ISSUE_PREFIX,
+    YAML_ISSUE_PREFIXES,
 )
 from .models import DATA_MQTT, DATA_MQTT_AVAILABLE, ReceiveMessage
 
@@ -557,9 +558,11 @@ async def async_cleanup_device_registry(
 
 @callback
 def async_refresh_mqtt_issues(hass: HomeAssistant) -> ir.IssuesRefresh:
-    """Begin a refresh of the issues for invalid manually configured items."""
+    """Begin a refresh of the issues for manually configured items."""
     return ir.async_refresh_issues(
-        hass, DOMAIN, issue_id_pattern=INVALID_PLATFORM_CONFIG_ISSUE_PREFIX
+        hass,
+        DOMAIN,
+        issue_id_pattern="|".join(re.escape(prefix) for prefix in YAML_ISSUE_PREFIXES),
     )
 
 

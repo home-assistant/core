@@ -186,6 +186,10 @@ _INVALID_CONFIGS = [
         id="schema_errors",
     ),
     pytest.param(
+        {"sequence": [{"wait_for_trigger": [{"trigger": 5}]}]},
+        id="trigger_not_string",
+    ),
+    pytest.param(
         {
             "sequence": [
                 {"delay": 1},
