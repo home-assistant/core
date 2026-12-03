@@ -4,10 +4,7 @@ from typing import Any, Final
 
 import probatio
 
-from homeassistant.components.device_automation import (
-    DEVICE_TRIGGER_BASE_SCHEMA,
-    InvalidDeviceAutomationConfig,
-)
+from homeassistant.components.device_automation import DEVICE_TRIGGER_BASE_SCHEMA
 from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_PLATFORM, CONF_TYPE
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.helpers import selector
@@ -34,7 +31,6 @@ TRIGGER_SCHEMA: Final = DEVICE_TRIGGER_BASE_SCHEMA.extend(
         **TELEGRAM_TRIGGER_SCHEMA,
     }
 )
-_TELEGRAM_OPTIONS_SCHEMA: Final = probatio.Schema(TELEGRAM_TRIGGER_SCHEMA)
 
 
 async def async_get_triggers(
@@ -110,15 +106,6 @@ async def async_attach_trigger(
     telegram_options = {
         key: config[key] for key in (config.keys() & TELEGRAM_TRIGGER_SCHEMA.keys())
     }
-
-    try:
-        telegram_options = _TELEGRAM_OPTIONS_SCHEMA(telegram_options)
-    except probatio.Invalid as err:
-        raise InvalidDeviceAutomationConfig(
-            translation_domain=DOMAIN,
-            translation_key="device_trigger_invalid_config",
-            translation_placeholders={"error": str(err)},
-        ) from err
 
     job = HassJob(action, f"KNX device trigger {trigger_info}")
     trigger_data = trigger_info["trigger_data"]

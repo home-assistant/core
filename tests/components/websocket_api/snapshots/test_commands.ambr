@@ -115,6 +115,72 @@
     }),
   })
 # ---
+# name: test_validate_config_device_automation_non_string_entity_id[action]
+  dict({
+    'actions': dict({
+      'error': "expected str at '[0].entity_id'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'entity_id',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
+# name: test_validate_config_device_automation_non_string_entity_id[condition]
+  dict({
+    'conditions': dict({
+      'error': "expected str at '[0].entity_id'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'entity_id',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
+# name: test_validate_config_device_automation_non_string_entity_id[trigger]
+  dict({
+    'triggers': dict({
+      'error': "expected str at '[0].entity_id'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'entity_id',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
 # name: test_validate_config_invalid[action_list]
   dict({
     'actions': dict({
@@ -718,6 +784,28 @@
     }),
   })
 # ---
+# name: test_validate_config_invalid[time_pattern_wrong_value_type]
+  dict({
+    'triggers': dict({
+      'error': "invalid time_pattern value at '[0].hours'",
+      'errors': list([
+        dict({
+          'code': None,
+          'message': 'invalid time_pattern value',
+          'path': list([
+            0,
+            'hours',
+          ]),
+          'translation_domain': None,
+          'translation_key': None,
+          'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
 # name: test_validate_config_invalid[trigger_list]
   dict({
     'triggers': dict({
@@ -775,6 +863,65 @@
           'translation_domain': None,
           'translation_key': 'required',
           'translation_placeholders': dict({
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+  })
+# ---
+# name: test_validate_config_invalid[trigger_not_string]
+  dict({
+    'actions': dict({
+      'error': "expected str at '[0].wait_for_trigger[0].trigger'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'wait_for_trigger',
+            0,
+            'trigger',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'expected_type',
+          'translation_placeholders': dict({
+            'expected': 'str',
+          }),
+        }),
+      ]),
+      'valid': False,
+    }),
+    'triggers': dict({
+      'error': "expected str at '[0].trigger'",
+      'errors': list([
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            0,
+            'trigger',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'expected_type',
+          'translation_placeholders': dict({
+            'expected': 'str',
+          }),
+        }),
+        dict({
+          'code': 'type',
+          'message': 'expected str',
+          'path': list([
+            1,
+            'triggers',
+            0,
+            'trigger',
+          ]),
+          'translation_domain': None,
+          'translation_key': 'expected_type',
+          'translation_placeholders': dict({
+            'expected': 'str',
           }),
         }),
       ]),

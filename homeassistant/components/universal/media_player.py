@@ -736,8 +736,9 @@ class UniversalMediaPlayer(MediaPlayerEntity):
     @callback
     def _async_update(self) -> None:
         """Update state in HA."""
-        if self._active_child_template_result:
-            self._child_state = self.hass.states.get(self._active_child_template_result)
+        entity_id = self._active_child_template_result
+        if entity_id and isinstance(entity_id, str):
+            self._child_state = self.hass.states.get(entity_id)
             return
         self._child_state = None
         for child_name in self._children:
