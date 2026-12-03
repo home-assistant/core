@@ -561,11 +561,11 @@ class CoverSchema(KNXPlatformSchema):
                 probatio.Optional(CoverConf.INVERT_POSITION, default=False): cv.boolean,
                 probatio.Optional(CoverConf.INVERT_ANGLE, default=False): cv.boolean,
                 probatio.Optional(CoverConf.OPEN_TILT_POSITION): probatio.All(
-                    int, probatio.Range(min=0, max=100)
+                    int, probatio.Coerce(int), probatio.Range(min=0, max=100)
                 ),
                 probatio.Optional(CoverConf.CLOSED_TILT_POSITIONS): probatio.All(
                     probatio.EnsureList(),
-                    [probatio.In([0, 100])],
+                    [probatio.All(int, probatio.Coerce(int), probatio.In([0, 100]))],
                     probatio.Length(min=1),
                     probatio.Unique(),
                     sorted,
