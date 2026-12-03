@@ -314,6 +314,18 @@ class NordpoolCheapestWindowSensor(NordpoolBaseEntity, SensorEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return whether prices cover the current request."""
+        if not super().available:
+            return False
+
+        if async_get_request(self.hass, self._entry_id) is None:
+            return True
+
+        return self._window is not None
+
+    @property
+    @override
     def native_value(self) -> float | None:
         """Return the average price of the cheapest window."""
         if (window := self._window) is None:
