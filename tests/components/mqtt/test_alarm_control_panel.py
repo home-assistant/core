@@ -49,24 +49,13 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelService,
     AlarmControlPanelState,
 )
+from homeassistant.components.mqtt import MqttService
 from homeassistant.components.mqtt.alarm_control_panel import (
     MQTT_ALARM_ATTRIBUTES_BLOCKED,
 )
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.models import PublishPayloadType
-from homeassistant.const import (
-    ATTR_CODE,
-    ATTR_ENTITY_ID,
-    SERVICE_ALARM_ARM_AWAY,
-    SERVICE_ALARM_ARM_CUSTOM_BYPASS,
-    SERVICE_ALARM_ARM_HOME,
-    SERVICE_ALARM_ARM_NIGHT,
-    SERVICE_ALARM_ARM_VACATION,
-    SERVICE_ALARM_DISARM,
-    SERVICE_ALARM_TRIGGER,
-    SERVICE_RELOAD,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import ATTR_CODE, ATTR_ENTITY_ID, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
@@ -354,7 +343,7 @@ async def test_supported_features(
         ),
         (
             DEFAULT_CONFIG_CODE_NOT_REQUIRED,
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
         ),
         (DEFAULT_CONFIG_CODE_NOT_REQUIRED, AlarmControlPanelService.DISARM, "DISARM"),
@@ -387,31 +376,31 @@ async def test_publish_mqtt_no_code(
     [
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_HOME,
+            AlarmControlPanelService.ARM_HOME,
             "ARM_HOME",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "ARM_AWAY",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_NIGHT,
+            AlarmControlPanelService.ARM_NIGHT,
             "ARM_NIGHT",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_VACATION,
+            AlarmControlPanelService.ARM_VACATION,
             "ARM_VACATION",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
             pytest.raises(ServiceValidationError),
         ),
@@ -476,31 +465,31 @@ async def test_publish_mqtt_with_code(
     [
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_HOME,
+            AlarmControlPanelService.ARM_HOME,
             "ARM_HOME",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "ARM_AWAY",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_NIGHT,
+            AlarmControlPanelService.ARM_NIGHT,
             "ARM_NIGHT",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_VACATION,
+            AlarmControlPanelService.ARM_VACATION,
             "ARM_VACATION",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
             pytest.raises(ServiceValidationError),
         ),
@@ -512,7 +501,7 @@ async def test_publish_mqtt_with_code(
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_TRIGGER,
+            AlarmControlPanelService.TRIGGER,
             "TRIGGER",
             does_not_raise(),
         ),
@@ -556,43 +545,43 @@ async def test_publish_mqtt_with_remote_code(
     [
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_HOME,
+            AlarmControlPanelService.ARM_HOME,
             "ARM_HOME",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "ARM_AWAY",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_NIGHT,
+            AlarmControlPanelService.ARM_NIGHT,
             "ARM_NIGHT",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_VACATION,
+            AlarmControlPanelService.ARM_VACATION,
             "ARM_VACATION",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_DISARM,
+            AlarmControlPanelService.DISARM,
             "DISARM",
             does_not_raise(),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_TRIGGER,
+            AlarmControlPanelService.TRIGGER,
             "TRIGGER",
             does_not_raise(),
         ),
@@ -640,7 +629,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_HOME,
+            AlarmControlPanelService.ARM_HOME,
             "ARM_HOME",
         ),
         (
@@ -649,7 +638,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "ARM_AWAY",
         ),
         (
@@ -658,7 +647,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_NIGHT,
+            AlarmControlPanelService.ARM_NIGHT,
             "ARM_NIGHT",
         ),
         (
@@ -667,7 +656,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_VACATION,
+            AlarmControlPanelService.ARM_VACATION,
             "ARM_VACATION",
         ),
         (
@@ -676,7 +665,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
         ),
         (
@@ -685,7 +674,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_disarm_required": False},),
             ),
-            SERVICE_ALARM_DISARM,
+            AlarmControlPanelService.DISARM,
             "DISARM",
         ),
         (
@@ -694,7 +683,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_trigger_required": False},),
             ),
-            SERVICE_ALARM_TRIGGER,
+            AlarmControlPanelService.TRIGGER,
             "TRIGGER",
         ),
     ],
@@ -1436,7 +1425,7 @@ async def test_reload_after_invalid_config(
     with patch("homeassistant.config.load_yaml_config_file", return_value=valid_config):
         await hass.services.async_call(
             "mqtt",
-            SERVICE_RELOAD,
+            MqttService.RELOAD,
             {},
             blocking=True,
         )
@@ -1467,7 +1456,7 @@ async def test_reload_after_invalid_config(
     ):
         await hass.services.async_call(
             "mqtt",
-            SERVICE_RELOAD,
+            MqttService.RELOAD,
             {},
             blocking=True,
         )
