@@ -27,6 +27,7 @@ from .entity import YotoPlayerEntity
 URI_SCHEME = "yoto"
 URI_CARD = "card"
 URI_GROUP = "group"
+LOGO_URL = "/api/brands/integration/yoto/logo.png"
 
 PARALLEL_UPDATES = 0
 
@@ -353,9 +354,6 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
             self._card_node(card) for card in client.library.values()
         ]
         children.extend(self._group_node(group) for group in client.groups.values())
-        for child in children:
-            if not child.thumbnail:
-                child.thumbnail = "/api/brands/integration/yoto/logo.png"
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
             media_content_id="",
@@ -417,7 +415,7 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
             title=card.title or card.id,
             can_play=True,
             can_expand=True,
-            thumbnail=card.cover_image_large,
+            thumbnail=card.cover_image_large or LOGO_URL,
         )
 
     def _group_node(self, group: Group) -> BrowseMedia:
@@ -429,7 +427,7 @@ class YotoMediaPlayer(YotoPlayerEntity, MediaPlayerEntity):
             title=group.name or group.id,
             can_play=False,
             can_expand=True,
-            thumbnail=group.image_url,
+            thumbnail=group.image_url or LOGO_URL,
         )
 
     def _chapter_node(
