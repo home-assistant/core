@@ -1,9 +1,9 @@
 """YoLink Garage Door."""
 
-from typing import Any, override
+from typing import Any, cast, override
 
-from yolink.client_request import ClientRequest
-from yolink.const import ATTR_DEVICE_FINGER, ATTR_GARAGE_DOOR_CONTROLLER
+from yolink.device_feature import DeviceFeature
+from yolink.devices import YoLinkFinger, YoLinkGarageDoor
 
 from homeassistant.components.cover import (
     CoverDeviceClass,
@@ -27,8 +27,9 @@ async def async_setup_entry(
     entities = [
         YoLinkCoverEntity(config_entry, device_coordinator)
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type
-        in [ATTR_GARAGE_DOOR_CONTROLLER, ATTR_DEVICE_FINGER]
+        if device_coordinator.device.supports_any_feature(
+            DeviceFeature.GARAGE_DOOR, DeviceFeature.FINGER
+        )
     ]
     async_add_entities(entities)
 
@@ -45,7 +46,7 @@ class YoLinkCoverEntity(YoLinkEntity, CoverEntity):
     ) -> None:
         """Init YoLink garage door entity."""
         super().__init__(config_entry, coordinator)
-        self._attr_unique_id = f"{coordinator.device.device_id}_door_state"
+        self._attr_unique_id = self._unique_id("_door_state")
         self._attr_device_class = CoverDeviceClass.GARAGE
         self._attr_supported_features = (
             CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
@@ -70,7 +71,8 @@ class YoLinkCoverEntity(YoLinkEntity, CoverEntity):
         """Toggle Garage door state."""
         # garage door state will not be changed by device call
         # it depends on paired device state, such as door sensor or contact sensor
-        await self.call_device(ClientRequest("toggle", {}))
+        device = cast(YoLinkFinger | YoLinkGarageDoor, self.coordinator.device)
+        await self.coordinator.async_execute(device.toggle())
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:

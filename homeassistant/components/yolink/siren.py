@@ -2,11 +2,11 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, override
+from typing import Any, cast, override
 
-from yolink.client_request import ClientRequest
-from yolink.const import ATTR_DEVICE_SIREN
 from yolink.device import YoLinkDevice
+from yolink.device_feature import DeviceFeature
+from yolink.devices import YoLinkSiren
 
 from homeassistant.components.siren import (
     SirenEntity,
@@ -32,11 +32,9 @@ DEVICE_TYPES: tuple[YoLinkSirenEntityDescription, ...] = (
     YoLinkSirenEntityDescription(
         key="state",
         value=lambda value: value == "alert" if value is not None else None,
-        exists_fn=lambda device: device.device_type == ATTR_DEVICE_SIREN,
+        exists_fn=lambda device: device.supports_any_feature(DeviceFeature.SIREN),
     ),
 )
-
-DEVICE_TYPE = [ATTR_DEVICE_SIREN]
 
 
 async def async_setup_entry(
@@ -46,16 +44,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up YoLink siren from a config entry."""
     device_coordinators = config_entry.runtime_data.device_coordinators
-    siren_device_coordinators = [
-        device_coordinator
-        for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type in DEVICE_TYPE
-    ]
     async_add_entities(
-        YoLinkSirenEntity(config_entry, siren_device_coordinator, description)
-        for siren_device_coordinator in siren_device_coordinators
+        YoLinkSirenEntity(config_entry, device_coordinator, description)
+        for device_coordinator in device_coordinators.values()
         for description in DEVICE_TYPES
-        if description.exists_fn(siren_device_coordinator.device)
+        if description.exists_fn(device_coordinator.device)
     )
 
 
@@ -75,9 +68,7 @@ class YoLinkSirenEntity(YoLinkEntity, SirenEntity):
         """Init YoLink Siren."""
         super().__init__(config_entry, coordinator)
         self.entity_description = description
-        self._attr_unique_id = (
-            f"{coordinator.device.device_id} {self.entity_description.key}"
-        )
+        self._attr_unique_id = self._unique_id(f" {self.entity_description.key}")
         self._attr_supported_features = (
             SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
         )
@@ -93,7 +84,8 @@ class YoLinkSirenEntity(YoLinkEntity, SirenEntity):
 
     async def call_state_change(self, state: bool) -> None:
         """Call setState api to change siren state."""
-        await self.call_device(ClientRequest("setState", {"state": {"alarm": state}}))
+        device = cast(YoLinkSiren, self.coordinator.device)
+        await self.coordinator.async_execute(device.set_alarm(state))
         self._attr_is_on = self.entity_description.value("alert" if state else "normal")
         self.async_write_ha_state()
 

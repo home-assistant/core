@@ -9,15 +9,16 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
-from yolink.client import YoLinkClient
 from yolink.const import ATTR_DEVICE_TH_SENSOR, ATTR_DEVICE_WATER_METER_CONTROLLER
 from yolink.device import YoLinkDevice, YoLinkDeviceMode
+from yolink.devices import create_device
 from yolink.exception import YoLinkClientError
+from yolink.http_client import YoLinkHttpClient
 from yolink.model import BRDP
 
-from homeassistant.components.yolink.const import DEV_MODEL_WATER_METER_YS5018_UC
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 
 def _mock_device(
@@ -29,9 +30,9 @@ def _mock_device(
     execute: AsyncMock,
 ) -> YoLinkDevice:
     """Create a YoLink device with a mocked API client."""
-    client = MagicMock(spec=YoLinkClient)
+    client = MagicMock(spec=YoLinkHttpClient)
     client.execute = execute
-    return YoLinkDevice(
+    return create_device(
         YoLinkDeviceMode(
             deviceId=device_id,
             name=device_name,
@@ -61,12 +62,16 @@ async def test_diagnostics(
         device_id="d88b4c0100000001",
         device_name="Kitchen water meter",
         device_type=ATTR_DEVICE_WATER_METER_CONTROLLER,
-        device_model=DEV_MODEL_WATER_METER_YS5018_UC,
+        device_model="YS5018-UC",
         execute=AsyncMock(
             return_value=BRDP(
                 code="000000",
                 desc="Success",
-                data={"state": state, "deviceId": "d88b4c0100000001"},
+                data={
+                    "state": state,
+                    "deviceId": "d88b4c0100000001",
+                    "reportAt": dt_util.utcnow().isoformat(),
+                },
             )
         ),
     )

@@ -1,9 +1,7 @@
 """Support for YoLink Device."""
 
 from abc import abstractmethod
-from typing import Any, override
-
-from yolink.client_request import ClientRequest
+from typing import override
 
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -30,7 +28,17 @@ class YoLinkEntity(CoordinatorEntity[YoLinkCoordinator]):
     @property
     def device_id(self) -> str:
         """Return the device id of the YoLink device."""
-        return self.coordinator.device.device_id
+        return self.coordinator.device.id
+
+    def _unique_id(self, suffix: str = "") -> str:
+        """Return the unique ID for the entity."""
+        return f"{self.coordinator.device.id}{suffix}"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the device is available."""
+        return super().available and self.coordinator.device.is_online()
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -43,26 +51,24 @@ class YoLinkEntity(CoordinatorEntity[YoLinkCoordinator]):
     def _handle_coordinator_update(self) -> None:
         """Update state."""
         data = self.coordinator.data
-        if data is not None and len(data) > 0:
+        if self.coordinator.last_update_success and data:
             self.update_entity_state(data)
+        else:
+            self.async_write_ha_state()
 
     @property
     @override
     def device_info(self) -> DeviceInfo:
         """Return the device info for HA."""
         return DeviceInfo(
-            identifiers={(DOMAIN, self.coordinator.device.device_id)},
+            identifiers={(DOMAIN, self.coordinator.device.id)},
             manufacturer=MANUFACTURER,
-            model=self.coordinator.device.device_type,
-            model_id=self.coordinator.device.device_model_name,
-            name=self.coordinator.device.device_name,
+            model=self.coordinator.device.type,
+            model_id=self.coordinator.device.model_name,
+            name=self.coordinator.device.name,
         )
 
     @callback
     @abstractmethod
     def update_entity_state(self, state: dict) -> None:
         """Parse and update entity state, should be overridden."""
-
-    async def call_device(self, request: ClientRequest) -> dict[str, Any]:
-        """Call device api."""
-        return await self.coordinator.call_device(request)

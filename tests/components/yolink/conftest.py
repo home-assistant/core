@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
-from yolink.home_manager import YoLinkHome
+from yolink.cloud_client import YoLinkCloudClinet
+from yolink.config import config as yolink_config
 
 from homeassistant.components.application_credentials import (
     DOMAIN as APPLICATION_CREDENTIALS_DOMAIN,
@@ -20,6 +21,12 @@ from homeassistant.setup import async_setup_component
 CLIENT_ID = "12345"
 CLIENT_SECRET = "6789"
 DOMAIN = "yolink"
+
+
+@pytest.fixture(autouse=True)
+def disable_yolink_development_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the cloud endpoint regardless of the library's development settings."""
+    monkeypatch.setattr(yolink_config, "dev_enable", False)
 
 
 @pytest.fixture
@@ -53,9 +60,9 @@ def mock_auth_manager() -> Generator[MagicMock]:
 def mock_yolink_home() -> Generator[AsyncMock]:
     """Mock YoLink home instance."""
     with patch(
-        "homeassistant.components.yolink.YoLinkHome", autospec=True
+        "homeassistant.components.yolink.YoLinkCloudClinet", autospec=True
     ) as mock_home:
-        mock_home.return_value = AsyncMock(spec=YoLinkHome)
+        mock_home.return_value = AsyncMock(spec=YoLinkCloudClinet)
         yield mock_home
 
 

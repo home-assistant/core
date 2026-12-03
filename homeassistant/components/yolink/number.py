@@ -2,11 +2,12 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, override
+from typing import Any, cast, override
 
-from yolink.client_request import ClientRequest
 from yolink.const import ATTR_DEVICE_SPEAKER_HUB
 from yolink.device import YoLinkDevice
+from yolink.device_feature import DeviceFeature
+from yolink.devices import YoLinkSpeakerHub
 
 from homeassistant.components.number import (
     NumberEntity,
@@ -31,11 +32,6 @@ class YoLinkNumberTypeConfigEntityDescription(NumberEntityDescription):
     value: Callable
 
 
-NUMBER_TYPE_CONF_SUPPORT_DEVICES = [ATTR_DEVICE_SPEAKER_HUB]
-
-SUPPORT_SET_VOLUME_DEVICES = [ATTR_DEVICE_SPEAKER_HUB]
-
-
 def get_volume_value(state: dict[str, Any]) -> int | None:
     """Get volume option."""
     if (options := state.get("options")) is not None:
@@ -51,7 +47,10 @@ DEVICE_CONFIG_DESCRIPTIONS: tuple[YoLinkNumberTypeConfigEntityDescription, ...] 
         native_max_value=16,
         mode=NumberMode.SLIDER,
         native_step=1.0,
-        exists_fn=lambda device: device.device_type in SUPPORT_SET_VOLUME_DEVICES,
+        exists_fn=lambda device: (
+            device.type == ATTR_DEVICE_SPEAKER_HUB
+            and device.supports_any_feature(DeviceFeature.VOLUME)
+        ),
         should_update_entity=lambda value: value is not None,
         value=get_volume_value,
     ),
@@ -65,20 +64,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up device number type config option entity from a config entry."""
     device_coordinators = config_entry.runtime_data.device_coordinators
-    config_device_coordinators = [
-        device_coordinator
-        for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type in NUMBER_TYPE_CONF_SUPPORT_DEVICES
-    ]
     async_add_entities(
         YoLinkNumberTypeConfigEntity(
             config_entry,
-            config_device_coordinator,
+            device_coordinator,
             description,
         )
-        for config_device_coordinator in config_device_coordinators
+        for device_coordinator in device_coordinators.values()
         for description in DEVICE_CONFIG_DESCRIPTIONS
-        if description.exists_fn(config_device_coordinator.device)
+        if description.exists_fn(device_coordinator.device)
     )
 
 
@@ -96,7 +90,7 @@ class YoLinkNumberTypeConfigEntity(YoLinkEntity, NumberEntity):
         """Init YoLink device number type config entities."""
         super().__init__(config_entry, coordinator)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.device.device_id} {description.key}"
+        self._attr_unique_id = self._unique_id(f" {description.key}")
 
     @callback
     @override
@@ -109,17 +103,14 @@ class YoLinkNumberTypeConfigEntity(YoLinkEntity, NumberEntity):
         self._attr_native_value = attr_val
         self.async_write_ha_state()
 
-    async def update_speaker_hub_volume(self, volume: float) -> None:
-        """Update SpeakerHub volume."""
-        await self.call_device(ClientRequest("setOption", {"volume": volume}))
-
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Update the current value."""
         if (
-            self.coordinator.device.device_type == ATTR_DEVICE_SPEAKER_HUB
+            self.coordinator.device.type == ATTR_DEVICE_SPEAKER_HUB
             and self.entity_description.key == OPTIONS_VOLUME
         ):
-            await self.update_speaker_hub_volume(value)
+            device = cast(YoLinkSpeakerHub, self.coordinator.device)
+            await self.coordinator.async_execute(device.set_volume(value))
             self._attr_native_value = value
             self.async_write_ha_state()

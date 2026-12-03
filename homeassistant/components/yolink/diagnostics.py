@@ -36,10 +36,10 @@ async def async_get_config_entry_diagnostics(
     return {
         "devices": [
             {
-                "type": coordinator.device.device_type,
-                "model": coordinator.device.device_model_name,
-                "online": coordinator.dev_online,
-                "net_type": coordinator.dev_net_type,
+                "type": coordinator.device.type,
+                "model": coordinator.device.model_name,
+                "online": coordinator.device.is_online(),
+                "net_type": coordinator.device.current_net_type,
                 "paired": coordinator.paired_device is not None,
                 "last_update_success": coordinator.last_update_success,
                 "state": async_redact_data(coordinator.data, TO_REDACT),
