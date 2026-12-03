@@ -45,6 +45,7 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 from homeassistant.components import alarm_control_panel
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
+    AlarmControlPanelEntityStateAttribute,
     AlarmControlPanelService,
     AlarmControlPanelState,
 )
@@ -833,9 +834,7 @@ async def test_attributes_code_number(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(
-            alarm_control_panel.AlarmControlPanelEntityStateAttribute.CODE_FORMAT
-        )
+        state.attributes.get(AlarmControlPanelEntityStateAttribute.CODE_FORMAT)
         == alarm_control_panel.CodeFormat.NUMBER
     )
 
@@ -858,9 +857,7 @@ async def test_attributes_remote_code_number(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(
-            alarm_control_panel.AlarmControlPanelEntityStateAttribute.CODE_FORMAT
-        )
+        state.attributes.get(AlarmControlPanelEntityStateAttribute.CODE_FORMAT)
         == alarm_control_panel.CodeFormat.NUMBER
     )
 
@@ -881,9 +878,7 @@ async def test_attributes_code_text(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(
-            alarm_control_panel.AlarmControlPanelEntityStateAttribute.CODE_FORMAT
-        )
+        state.attributes.get(AlarmControlPanelEntityStateAttribute.CODE_FORMAT)
         == alarm_control_panel.CodeFormat.TEXT
     )
 
@@ -1226,7 +1221,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         alarm_control_panel.DOMAIN,
         DEFAULT_CONFIG,
-        alarm_control_panel.AlarmControlPanelService.DISARM,
+        AlarmControlPanelService.DISARM,
         command_payload="DISARM",
     )
 
@@ -1235,7 +1230,7 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template", "tpl_par", "tpl_output"),
     [
         (
-            alarm_control_panel.AlarmControlPanelService.ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "command_topic",
             {"code": "secret"},
             "ARM_AWAY",
@@ -1244,7 +1239,7 @@ async def test_entity_debug_info_message(
             b"s",
         ),
         (
-            alarm_control_panel.AlarmControlPanelService.DISARM,
+            AlarmControlPanelService.DISARM,
             "command_topic",
             {"code": "secret"},
             "DISARM",
