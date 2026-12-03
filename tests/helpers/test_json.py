@@ -467,7 +467,7 @@ class _AsDictRaises:
     """Object whose as_dict raises."""
 
     def as_dict(self) -> dict[str, Any]:
-        raise ValueError("boom")
+        raise RuntimeError("boom")
 
 
 class _AsDictParent:
@@ -531,6 +531,9 @@ def _as_dict_raises() -> tuple[Any, dict[str, Any]]:
     [
         pytest.param(json.dumps, id="json_dumps"),
         pytest.param(json_dumps_sorted, id="json_dumps_sorted"),
+        pytest.param(
+            partial(json.dumps, cls=DefaultHASSJSONEncoder), id="json_dumps_ha_encoder"
+        ),
     ],
 )
 @pytest.mark.parametrize(

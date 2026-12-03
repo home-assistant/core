@@ -270,7 +270,7 @@ def find_paths_unserializable_data(
         try:
             dump(obj)
             continue
-        except ValueError, TypeError:
+        except Exception:  # noqa: BLE001
             pass
 
         if any(obj is ancestor for ancestor in ancestors):
