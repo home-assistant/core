@@ -38,12 +38,15 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_REASONING_EFFORT,
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
     CONF_TTS_VOICE,
     DOMAIN,
     PLACEHOLDER_API_KEY,
+    REASONING_EFFORT_OPTIONS,
+    REASONING_EFFORT_UNSET,
     RECOMMENDED_CONVERSATION_OPTIONS,
 )
 from .coordinator import LiteLLMConfigEntry
@@ -295,6 +298,8 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
         if user_input is not None:
             if user_input.get(CONF_LLM_HASS_API) is None:
                 user_input.pop(CONF_LLM_HASS_API, None)
+            if user_input.get(CONF_REASONING_EFFORT) == REASONING_EFFORT_UNSET:
+                user_input.pop(CONF_REASONING_EFFORT, None)
             if self._is_new:
                 return self.async_create_entry(
                     title=user_input[CONF_MODEL], data=user_input
@@ -352,6 +357,28 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
                             )
                         },
                     ): TemplateSelector(),
+                    probatio.Optional(
+                        CONF_REASONING_EFFORT,
+                        default=self.options.get(
+                            CONF_REASONING_EFFORT, REASONING_EFFORT_UNSET
+                        ),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(
+                                    value=value,
+                                    label=(
+                                        "Proxy default"
+                                        if value == REASONING_EFFORT_UNSET
+                                        else value.capitalize()
+                                    ),
+                                )
+                                for value in REASONING_EFFORT_OPTIONS
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                            sort=False,
+                        )
+                    ),
                     probatio.Optional(
                         CONF_LLM_HASS_API,
                         default=self.options.get(

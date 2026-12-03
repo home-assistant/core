@@ -15,6 +15,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.litellm.config_flow import CannotConnect, InvalidAuth
 from homeassistant.components.litellm.const import (
     CONF_PROMPT,
+    CONF_REASONING_EFFORT,
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
@@ -612,6 +613,33 @@ async def test_subentry_model_options_without_modes(
         {"value": "gpt-4o", "label": "gpt-4o"},
         {"value": "whisper-1", "label": "whisper-1"},
     ]
+
+
+@pytest.mark.usefixtures("mock_openai_client", "mock_models")
+async def test_create_conversation_subentry_with_reasoning_effort(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the reasoning effort is offered and stored on the conversation agent."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert "reasoning_effort" in result["data_schema"].schema
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_PROMPT: "You are a helpful assistant.",
+            CONF_REASONING_EFFORT: "none",
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_REASONING_EFFORT] == "none"
 
 
 @pytest.mark.parametrize(

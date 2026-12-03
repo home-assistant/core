@@ -25,7 +25,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import conversation
 from homeassistant.components.litellm.coordinator import UPDATE_INTERVAL_DISCONNECTED
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import CONF_MODEL, CONF_PROMPT, STATE_UNAVAILABLE, Platform
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er, intent
 from homeassistant.helpers.llm import ToolInput, ToolResult
@@ -84,6 +84,37 @@ async def test_default_prompt(
     call = mock_openai_client.chat.completions.create.call_args_list[0][1]
     assert call["model"] == "gpt-3.5-turbo"
     assert "extra_headers" not in call
+
+
+@pytest.mark.parametrize(
+    "conversation_subentry_data",
+    [
+        {
+            CONF_MODEL: "gpt-3.5-turbo",
+            CONF_PROMPT: "You are a helpful assistant.",
+            "reasoning_effort": "none",
+        }
+    ],
+)
+async def test_reasoning_effort_sent_to_proxy(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+    mock_chat_log: MockChatLog,  # noqa: F811
+) -> None:
+    """Test the reasoning effort option reaches the proxy."""
+    await setup_integration(hass, mock_config_entry)
+
+    await conversation.async_converse(
+        hass,
+        "hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=AGENT_ID,
+    )
+
+    call = mock_openai_client.chat.completions.create.call_args_list[0][1]
+    assert call["reasoning_effort"] == "none"
 
 
 async def test_empty_api_response(

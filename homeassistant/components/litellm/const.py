@@ -11,6 +11,18 @@ CONF_STT_CUSTOM_PROMPT_KEYWORDS = "custom_prompt_keywords"
 CONF_STT_KEYWORDS = "keywords"
 CONF_STT_PROMPT = "prompt"
 CONF_TTS_VOICE = "voice"
+CONF_REASONING_EFFORT = "reasoning_effort"
+REASONING_EFFORT_UNSET = "unset"
+
+# Values OpenAI compatible proxies accept for reasoning_effort
+REASONING_EFFORT_OPTIONS = [
+    REASONING_EFFORT_UNSET,
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+]
 
 # LiteLLM proxies may run without authentication. The OpenAI client requires a
 # non-empty API key, so we send a placeholder when the user did not provide one.
