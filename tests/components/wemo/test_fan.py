@@ -5,23 +5,17 @@ from pywemo.exceptions import ActionException
 from pywemo.ouimeaux_device.humidifier import DesiredHumidity, FanMode
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
+    FanService,
+    FanServiceArgument,
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.wemo.const import DOMAIN
 from homeassistant.components.wemo.services import WemoService, WemoServiceArgument
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -76,8 +70,8 @@ async def test_fan_update_entity(
     pywemo_device.get_state.return_value = 1
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_ON
@@ -86,8 +80,8 @@ async def test_fan_update_entity(
     pywemo_device.get_state.return_value = 0
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF
@@ -166,8 +160,11 @@ async def test_fan_set_percentage(
     """Verify set_percentage works properly through the entire range of FanModes."""
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id], ATTR_PERCENTAGE: percentage},
+        FanService.SET_PERCENTAGE,
+        {
+            TargetKey.ENTITY_ID: [wemo_entity.entity_id],
+            FanServiceArgument.PERCENTAGE: percentage,
+        },
         blocking=True,
     )
     pywemo_device.set_state.assert_called_with(expected_fan_mode)
@@ -179,8 +176,8 @@ async def test_fan_mode_high_initially(hass: HomeAssistant, pywemo_device) -> No
     wemo_entity = await async_create_wemo_entity(hass, pywemo_device, "")
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        FanService.TURN_ON,
+        {TargetKey.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     pywemo_device.set_state.assert_called_with(FanMode.High)

@@ -22,12 +22,12 @@ from homeassistant.components.media_player import (
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION
 from homeassistant.const import (
     ATTR_ATTRIBUTION,
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_IDLE,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
@@ -124,7 +124,7 @@ async def _play(hass: HomeAssistant, media_id: str = "http://example.com/test.mp
         "media_player",
         "play_media",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             "media_content_id": media_id,
             "media_content_type": "music",
         },
@@ -335,7 +335,10 @@ async def test_media_player_hybrid_set_volume(
         camera, "set_speaker_volume", new_callable=AsyncMock
     ) as mock_method:
         await hass.services.async_call(
-            "media_player", service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
+            "media_player",
+            service,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **data},
+            blocking=True,
         )
 
     mock_method.assert_awaited_once_with(expected)
@@ -359,7 +362,7 @@ async def test_media_player_hybrid_set_volume_error(
         await hass.services.async_call(
             "media_player",
             "volume_set",
-            {ATTR_ENTITY_ID: ENTITY_ID, "volume_level": 0.5},
+            {TargetKey.ENTITY_ID: ENTITY_ID, "volume_level": 0.5},
             blocking=True,
         )
 
@@ -383,7 +386,7 @@ async def test_media_player_public_only_no_volume(
         await hass.services.async_call(
             "media_player",
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **data},
             blocking=True,
         )
 
@@ -530,7 +533,7 @@ async def test_media_player_stop_while_playing(
     await hass.services.async_call(
         "media_player",
         "media_stop",
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     # Written by the stop itself; playback is still awaiting completion.
@@ -552,7 +555,7 @@ async def test_media_player_stop_when_idle(
     await hass.services.async_call(
         "media_player",
         "media_stop",
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -609,7 +612,7 @@ async def test_media_player_play_invalid(
             "media_player",
             "play_media",
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
                 "media_content_id": "/test.png",
                 "media_content_type": "image",
             },

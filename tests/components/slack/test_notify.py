@@ -1,17 +1,22 @@
 """Test slack notifications."""
 
-from unittest.mock import AsyncMock
+import errno
+import os
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components import notify
+from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.components.slack import DOMAIN
+from homeassistant.components.slack.const import ATTR_FILE, ATTR_PATH
 from homeassistant.components.slack.notify import ATTR_ICON, ATTR_THREAD_TS
 from homeassistant.const import CONF_ICON
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from . import CONF_DATA, TEAM_ID, mock_connection
 
@@ -40,21 +45,24 @@ async def _async_setup_notify_service(
     [
         pytest.param(
             ":robot_face:",
-            {notify.ATTR_MESSAGE: "test"},
+            {NotifyServiceArgument.MESSAGE: "test"},
             "icon_emoji",
             ":robot_face:",
             id="default_emoji",
         ),
         pytest.param(
             "default_icon",
-            {notify.ATTR_MESSAGE: "test", notify.ATTR_DATA: {ATTR_ICON: ":new:"}},
+            {
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_ICON: ":new:"},
+            },
             "icon_emoji",
             ":new:",
             id="emoji_overrides_default",
         ),
         pytest.param(
             "https://example.com/hass.png",
-            {notify.ATTR_MESSAGE: "test"},
+            {NotifyServiceArgument.MESSAGE: "test"},
             "icon_url",
             "https://example.com/hass.png",
             id="default_icon_url",
@@ -62,8 +70,8 @@ async def _async_setup_notify_service(
         pytest.param(
             "default_icon",
             {
-                notify.ATTR_MESSAGE: "test",
-                notify.ATTR_DATA: {ATTR_ICON: "https://example.com/hass.png"},
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_ICON: "https://example.com/hass.png"},
             },
             "icon_url",
             "https://example.com/hass.png",
@@ -104,8 +112,8 @@ async def test_message_as_reply(
         notify.DOMAIN,
         SERVICE_NAME,
         {
-            notify.ATTR_MESSAGE: "test",
-            notify.ATTR_DATA: {ATTR_THREAD_TS: expected_ts},
+            NotifyServiceArgument.MESSAGE: "test",
+            NotifyServiceArgument.DATA: {ATTR_THREAD_TS: expected_ts},
         },
         blocking=True,
     )
@@ -126,8 +134,8 @@ async def test_invalid_message_data(
             notify.DOMAIN,
             SERVICE_NAME,
             {
-                notify.ATTR_MESSAGE: "test",
-                notify.ATTR_DATA: {"not_a_valid_key": "value"},
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {"not_a_valid_key": "value"},
             },
             blocking=True,
         )
@@ -135,3 +143,53 @@ async def test_invalid_message_data(
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "invalid_message_data"
     mock_fn.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error_no", "translation_key"),
+    [
+        pytest.param(errno.ENOENT, "os_read_not_found", id="not_found"),
+        pytest.param(errno.EACCES, "os_read_permission_denied", id="permission"),
+        pytest.param(errno.EISDIR, "os_read_is_directory", id="is_directory"),
+        pytest.param(errno.EIO, "os_read_error", id="fallback"),
+    ],
+)
+async def test_local_file_read_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    tmp_path: Path,
+    error_no: int,
+    translation_key: str,
+) -> None:
+    """Tests that a local file read error raises and uploads nothing."""
+    await _async_setup_notify_service(hass, aioclient_mock, CONF_DATA)
+    client = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.client
+    client.conversations_list = AsyncMock(
+        return_value={"channels": [{"name": "test_channel", "id": "C1"}]}
+    )
+    client.files_upload_v2 = AsyncMock()
+    hass.config.allowlist_external_dirs = {str(tmp_path)}
+    file_path = str(tmp_path / "file.jpg")
+    Path(file_path).write_bytes(b"jpg")
+
+    with (
+        patch(
+            "homeassistant.components.slack.utils.aiofiles.open",
+            side_effect=OSError(error_no, os.strerror(error_no)),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            notify.DOMAIN,
+            SERVICE_NAME,
+            {
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_FILE: {ATTR_PATH: file_path}},
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == "homeassistant"
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"path": file_path}
+    client.files_upload_v2.assert_not_called()

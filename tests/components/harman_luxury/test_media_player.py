@@ -15,23 +15,16 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -65,8 +58,8 @@ async def test_volume_set(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
         blocking=True,
     )
     mock_client.async_set_volume.assert_awaited_once_with(50)
@@ -79,8 +72,11 @@ async def test_volume_mute(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
         blocking=True,
     )
     mock_client.async_set_mute.assert_awaited_once_with(True)
@@ -89,10 +85,10 @@ async def test_volume_mute(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous"),
     ],
 )
 async def test_transport_commands(
@@ -107,7 +103,7 @@ async def test_transport_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_client.async_control.assert_awaited_once_with(command)
@@ -122,8 +118,8 @@ async def test_command_error(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_MEDIA_PAUSE,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            MediaPlayerService.MEDIA_PAUSE,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -147,8 +143,8 @@ async def test_media_play_when_paused(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_client.async_control.assert_awaited_once_with("play")

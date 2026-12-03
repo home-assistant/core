@@ -32,7 +32,6 @@ from homeassistant.components.system_health import DOMAIN as SYSTEM_HEALTH_DOMAI
 from homeassistant.components.tag import DOMAIN as TAG_DOMAIN
 from homeassistant.components.text import DOMAIN as TEXT_DOMAIN
 from homeassistant.const import (
-    ATTR_LABEL_ID,
     CONF_ENTITY_ID,
     CONF_EXCLUDE,
     CONF_FOR,
@@ -71,6 +70,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.automation import (
     DomainSpec,
     move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.template import Template
@@ -142,7 +142,7 @@ async def _arm_numerical_trigger(
 
     trigger_config = {
         CONF_PLATFORM: "test.numerical",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_id},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_id},
         CONF_OPTIONS: options,
     }
     log = logging.getLogger(__name__)
@@ -1188,6 +1188,178 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
     assert result == config_old_style
 
 
+class _MockLegacySchemaTriggerPlatform:
+    """Mock legacy trigger platform with a schema."""
+
+    TRIGGER_SCHEMA = cv.TRIGGER_BASE_SCHEMA.extend(
+        {
+            probatio.Required("option_1"): str,
+            probatio.Optional("option_2"): int,
+        }
+    )
+
+
+class _MockLegacyValidatorTriggerPlatform:
+    """Mock legacy trigger platform with a validator."""
+
+    @staticmethod
+    async def async_validate_trigger_config(
+        hass: HomeAssistant, config: ConfigType
+    ) -> ConfigType:
+        """Validate config."""
+        return _MockLegacySchemaTriggerPlatform.TRIGGER_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    "platform",
+    [
+        pytest.param(_MockLegacySchemaTriggerPlatform, id="schema"),
+        pytest.param(_MockLegacyValidatorTriggerPlatform, id="validator"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [([0, "options", "option_2"], "expected int at '[0].options.option_2'")],
+            id="field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": 1, "option_2": "x"}},
+            [
+                ([0, "options", "option_1"], "expected str at '[0].options.option_1'"),
+                ([0, "options", "option_2"], "expected int at '[0].options.option_2'"),
+            ],
+            id="multiple_fields_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "unknown": 1}},
+            [
+                (
+                    [0, "options", "unknown"],
+                    "not a valid option at '[0].options.unknown'",
+                )
+            ],
+            id="unknown_field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_2": 2}},
+            [
+                (
+                    [0, "options", "option_1"],
+                    "required key not provided at '[0].options.option_1'",
+                )
+            ],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"platform": "test", "option_1": "value_1", "option_2": "x"},
+            [([0, "option_2"], "expected int at '[0].option_2'")],
+            id="field_at_top_level",
+        ),
+    ],
+)
+async def test_legacy_platform_new_style_config_error_paths(
+    hass: HomeAssistant,
+    platform: type,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of old-style triggers are reported where the fields were set."""
+    mock_integration(hass, MockModule("test"))
+    mock_platform(hass, "test.trigger", platform())
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "test", "option_1": "value_1", "option_2": "x"},
+            [([0, "option_2"], "expected int at '[0].option_2'")],
+            id="field_at_top_level",
+        ),
+        pytest.param(
+            {"platform": "test", "option_1": 1, "option_2": "x"},
+            [
+                ([0, "option_1"], "expected str at '[0].option_1'"),
+                ([0, "option_2"], "expected int at '[0].option_2'"),
+            ],
+            id="multiple_fields_at_top_level",
+        ),
+        pytest.param(
+            {"platform": "test", "option_2": 2},
+            [([0, "option_1"], "required key not provided at '[0].option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_2": 2}},
+            [
+                (
+                    [0, "options", "option_1"],
+                    "required key not provided at '[0].options.option_1'",
+                )
+            ],
+            id="missing_field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [([0, "options", "option_2"], "expected int at '[0].options.option_2'")],
+            id="field_in_options",
+        ),
+    ],
+)
+async def test_platform_migrate_trigger_error_paths(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of migrated triggers are reported where the fields were set."""
+
+    OPTIONS_SCHEMA_DICT = {
+        probatio.Required("option_1"): str,
+        probatio.Optional("option_2"): int,
+    }
+
+    class MockTrigger(Trigger):
+        """Mock trigger."""
+
+        @classmethod
+        async def async_validate_complete_config(
+            cls, hass: HomeAssistant, complete_config: ConfigType
+        ) -> ConfigType:
+            """Validate complete config."""
+            with validate_top_level_schema_fields_in_options(
+                complete_config, OPTIONS_SCHEMA_DICT
+            ) as moved_config:
+                return await super().async_validate_complete_config(hass, moved_config)
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return probatio.Schema({"options": OPTIONS_SCHEMA_DICT})(config)
+
+    async def async_get_triggers(hass: HomeAssistant) -> dict[str, type[Trigger]]:
+        return {
+            "_": MockTrigger,
+        }
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(hass, "test.trigger", Mock(async_get_triggers=async_get_triggers))
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
+
+
 async def test_get_trigger_platform_registers_triggers(
     hass: HomeAssistant,
 ) -> None:
@@ -1737,7 +1909,7 @@ async def test_numerical_state_attribute_changed_trigger_config_validation(
             [
                 {
                     "platform": "test.test_trigger",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 }
             ],
@@ -1940,7 +2112,7 @@ async def test_numerical_state_attribute_changed_with_unit_trigger_config_valida
             [
                 {
                     "platform": "test.test_trigger",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 }
             ],
@@ -2260,7 +2432,7 @@ async def test_numerical_state_attribute_changed_trigger_thresholds(
             automation.DOMAIN: {
                 "trigger": {
                     CONF_PLATFORM: "test.attribute_changed",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 },
                 "action": {
@@ -2324,7 +2496,7 @@ async def test_numerical_state_trigger_threshold_entity_same_loop_iteration(
         automation.DOMAIN: {
             "trigger": {
                 CONF_PLATFORM: "test.attribute_changed",
-                CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                 CONF_OPTIONS: {
                     "threshold": {
                         "type": "above",
@@ -2391,7 +2563,7 @@ async def test_numerical_state_attribute_changed_entity_limit_unit_validation(
             automation.DOMAIN: {
                 "trigger": {
                     CONF_PLATFORM: "test.attribute_changed",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                 }
                 | options,
                 "action": {
@@ -3327,7 +3499,7 @@ async def test_numerical_state_attribute_crossed_threshold_trigger_config_valida
             [
                 {
                     "platform": "test.test_trigger",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 }
             ],
@@ -3481,7 +3653,7 @@ async def test_numerical_state_attr_crossed_threshold_unit_trigger_config_valida
             [
                 {
                     "platform": "test.test_trigger",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 }
             ],
@@ -3817,7 +3989,7 @@ async def test_numerical_state_attribute_crossed_threshold_trigger_thresholds(
             automation.DOMAIN: {
                 "trigger": {
                     CONF_PLATFORM: "test.crossed_threshold",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 },
                 "action": {
@@ -3869,7 +4041,7 @@ async def test_numerical_state_attribute_crossed_threshold_entity_limit_unit_val
             automation.DOMAIN: {
                 "trigger": {
                     CONF_PLATFORM: "test.crossed_threshold",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                 }
                 | options,
                 "action": {
@@ -4064,7 +4236,7 @@ def _make_trigger(
             """Accept any state."""
             return True
 
-    config = TriggerConfig(key="test.test_trigger", target={CONF_ENTITY_ID: []})
+    config = TriggerConfig(key="test.test_trigger", target={TargetKey.ENTITY_ID: []})
     return _SimpleTrigger(hass, config)
 
 
@@ -4363,7 +4535,7 @@ async def _arm_activated_trigger(
 
     trigger_config = {
         CONF_PLATFORM: "test.activated",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_ids},
     }
 
     log = logging.getLogger(__name__)
@@ -4470,7 +4642,9 @@ async def _arm_off_to_on_trigger(
 
     trigger_config = {
         CONF_PLATFORM: "test.off_to_on",
-        CONF_TARGET: target if target is not None else {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: target
+        if target is not None
+        else {TargetKey.ENTITY_ID: entity_ids},
         CONF_OPTIONS: options,
     }
 
@@ -5315,7 +5489,7 @@ async def test_entity_trigger_duration_each_cancelled_when_entity_leaves_target(
         BEHAVIOR_EACH,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry.entity_id, STATE_ON)
@@ -5364,7 +5538,7 @@ async def test_trigger_target_exclude_only_invalid(hass: HomeAssistant) -> None:
             [
                 {
                     CONF_PLATFORM: "test",
-                    CONF_TARGET: {CONF_EXCLUDE: {CONF_ENTITY_ID: "test.excluded"}},
+                    CONF_TARGET: {CONF_EXCLUDE: {TargetKey.ENTITY_ID: "test.excluded"}},
                 }
             ],
         )
@@ -5399,8 +5573,8 @@ async def test_entity_trigger_target_exclude(
         calls,
         duration=None,
         target={
-            ATTR_LABEL_ID: label.label_id,
-            CONF_EXCLUDE: {CONF_ENTITY_ID: _EXCLUDED_ENTITY_ID},
+            TargetKey.LABEL_ID: label.label_id,
+            CONF_EXCLUDE: {TargetKey.ENTITY_ID: _EXCLUDED_ENTITY_ID},
         },
     )
 
@@ -5492,8 +5666,8 @@ async def test_entity_trigger_duration_each_cancelled_when_entity_excluded(
         calls,
         duration={"seconds": 5},
         target={
-            CONF_ENTITY_ID: _INCLUDED_ENTITY_ID,
-            CONF_EXCLUDE: {ATTR_LABEL_ID: excluded_label.label_id},
+            TargetKey.ENTITY_ID: _INCLUDED_ENTITY_ID,
+            CONF_EXCLUDE: {TargetKey.LABEL_ID: excluded_label.label_id},
         },
     )
 
@@ -5544,7 +5718,7 @@ async def test_entity_trigger_duration_each_cancelled_on_entity_rename(
         BEHAVIOR_EACH,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry.entity_id, STATE_ON)
@@ -5601,7 +5775,7 @@ async def test_entity_trigger_duration_all_survives_entity_leaving_target(
         BEHAVIOR_ALL,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry_a.entity_id, STATE_ON)
@@ -5666,7 +5840,7 @@ async def test_entity_trigger_duration_all_revalidated_when_entity_joins_target(
         BEHAVIOR_ALL,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry_a.entity_id, STATE_ON)
@@ -5721,7 +5895,7 @@ async def test_entity_trigger_duration_first_cancelled_when_match_leaves_target(
         BEHAVIOR_FIRST,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry_a.entity_id, STATE_ON)
@@ -5767,7 +5941,7 @@ async def test_entity_trigger_duration_first_survives_entity_joining_target(
         BEHAVIOR_FIRST,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry_a.entity_id, STATE_ON)
@@ -6398,6 +6572,33 @@ def mock_test_modern_trigger(hass: HomeAssistant) -> None:
             id="modern-target-empty",
         ),
         pytest.param(
+            {
+                "platform": "test.modern",
+                "options": {"entity_id": ["sensor.x", "sensor.y"]},
+            },
+            ["sensor.x", "sensor.y"],
+            id="modern-options-list",
+        ),
+        pytest.param(
+            {"platform": "test.modern", "options": {"entity_id": "sensor.x"}},
+            ["sensor.x"],
+            id="modern-options-single",
+        ),
+        pytest.param(
+            {"platform": "test.modern", "options": {}},
+            [],
+            id="modern-options-empty",
+        ),
+        pytest.param(
+            {
+                "platform": "test.modern",
+                "options": {"entity_id": ["sensor.x", "sensor.y"]},
+                "target": {"entity_id": "sensor.z"},
+            },
+            ["sensor.x", "sensor.y", "sensor.z"],
+            id="modern-options-and-target",
+        ),
+        pytest.param(
             {"platform": "test.modern"},
             [],
             id="no-match",
@@ -6554,6 +6755,33 @@ def _substitute(obj: Any, placeholder: str, value: str) -> Any:
             id="modern-target-list",
         ),
         pytest.param(
+            {
+                "platform": "test.modern",
+                "options": {"device_id": ["abc123", "def456"]},
+            },
+            ["abc123", "def456"],
+            id="modern-options-list",
+        ),
+        pytest.param(
+            {"platform": "test.modern", "options": {"device_id": "abc123"}},
+            ["abc123"],
+            id="modern-options-single",
+        ),
+        pytest.param(
+            {"platform": "test.modern", "options": {}},
+            [],
+            id="modern-options-empty",
+        ),
+        pytest.param(
+            {
+                "platform": "test.modern",
+                "options": {"device_id": ["abc123", "def456"]},
+                "target": {"device_id": "ghi789"},
+            },
+            ["abc123", "def456", "ghi789"],
+            id="modern-options-and-target",
+        ),
+        pytest.param(
             {"platform": "test.modern"},
             [],
             id="no-match",
@@ -6591,7 +6819,7 @@ def test_entity_state_trigger_schema_behavior_backwards_compatible(
 ) -> None:
     """Test legacy behavior values are converted to their new equivalents."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     validated = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
@@ -6612,7 +6840,7 @@ async def test_entity_state_trigger_legacy_behavior_creates_repair_issue(
 ) -> None:
     """Test a repair issue is raised when a legacy behavior value is used."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     validated = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
@@ -6636,7 +6864,7 @@ async def test_entity_state_trigger_new_behavior_no_repair_issue(
 ) -> None:
     """Test no repair issue is raised when a current behavior value is used."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
@@ -6647,7 +6875,7 @@ async def test_entity_state_trigger_new_behavior_no_repair_issue(
 def test_entity_state_trigger_schema_behavior_default() -> None:
     """Test the behavior defaults to 'each' when omitted."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {},
     }
     validated = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
@@ -6658,7 +6886,7 @@ def test_entity_state_trigger_schema_behavior_default() -> None:
 def test_entity_state_trigger_schema_behavior_invalid(behavior: str) -> None:
     """Test invalid behavior values are rejected."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     with pytest.raises(probatio.Invalid):

@@ -14,27 +14,23 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_FLASH,
     ATTR_HS_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_COLORLOOP,
     FLASH_LONG,
     FLASH_SHORT,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ColorMode,
     LightEntityFeature,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -344,10 +340,10 @@ async def test_light_state_change(
         (  # Turn on light with hue and sat
             {
                 "light_on": True,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_HS_COLOR: (20, 30),
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.HS_COLOR: (20, 30),
                 },
             },
             {
@@ -358,10 +354,10 @@ async def test_light_state_change(
         (  # Turn on light with XY color
             {
                 "light_on": True,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_XY_COLOR: (0.411, 0.351),
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.XY_COLOR: (0.411, 0.351),
                 },
             },
             {
@@ -372,10 +368,10 @@ async def test_light_state_change(
         (  # Turn on light without transition time
             {
                 "light_on": True,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_TRANSITION: 0,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.TRANSITION: 0,
                 },
             },
             {
@@ -386,14 +382,14 @@ async def test_light_state_change(
         (  # Turn on light with short color loop
             {
                 "light_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_BRIGHTNESS: 200,
-                    ATTR_COLOR_TEMP_KELVIN: 5000,
-                    ATTR_TRANSITION: 5,
-                    ATTR_FLASH: FLASH_SHORT,
-                    ATTR_EFFECT: EFFECT_COLORLOOP,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.BRIGHTNESS: 200,
+                    LightServiceArgument.COLOR_TEMP_KELVIN: 5000,
+                    LightServiceArgument.TRANSITION: 5,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
+                    LightServiceArgument.EFFECT: EFFECT_COLORLOOP,
                 },
             },
             {
@@ -407,12 +403,12 @@ async def test_light_state_change(
         (  # Turn on light disabling color loop with long flashing
             {
                 "light_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_XY_COLOR: (0.411, 0.351),
-                    ATTR_FLASH: FLASH_LONG,
-                    ATTR_EFFECT: "none",
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.XY_COLOR: (0.411, 0.351),
+                    LightServiceArgument.FLASH: FLASH_LONG,
+                    LightServiceArgument.EFFECT: "none",
                 },
             },
             {
@@ -424,11 +420,11 @@ async def test_light_state_change(
         (  # Turn off light with short flashing
             {
                 "light_on": True,
-                "service": SERVICE_TURN_OFF,
+                "service": LightService.TURN_OFF,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_TRANSITION: 5,
-                    ATTR_FLASH: FLASH_SHORT,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.TRANSITION: 5,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
                 },
             },
             {
@@ -440,11 +436,11 @@ async def test_light_state_change(
         (  # Turn off light without transition time
             {
                 "light_on": True,
-                "service": SERVICE_TURN_OFF,
+                "service": LightService.TURN_OFF,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_TRANSITION: 0,
-                    ATTR_FLASH: FLASH_SHORT,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.TRANSITION: 0,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
                 },
             },
             {
@@ -456,19 +452,22 @@ async def test_light_state_change(
         (  # Turn off light with long flashing
             {
                 "light_on": True,
-                "service": SERVICE_TURN_OFF,
-                "call": {ATTR_ENTITY_ID: "light.hue_go", ATTR_FLASH: FLASH_LONG},
+                "service": LightService.TURN_OFF,
+                "call": {
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.FLASH: FLASH_LONG,
+                },
             },
             {"alert": "lselect"},
         ),
         (  # Turn off light when light is already off is not supported
             {
                 "light_on": False,
-                "service": SERVICE_TURN_OFF,
+                "service": LightService.TURN_OFF,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_TRANSITION: 5,
-                    ATTR_FLASH: FLASH_SHORT,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.TRANSITION: 5,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
                 },
             },
             {},
@@ -566,10 +565,10 @@ async def test_ikea_default_transition_time(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.ikea_light",
-            ATTR_BRIGHTNESS: 100,
+            TargetKey.ENTITY_ID: "light.ikea_light",
+            LightServiceArgument.BRIGHTNESS: 100,
         },
         blocking=True,
     )
@@ -581,11 +580,11 @@ async def test_ikea_default_transition_time(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.ikea_light",
-            ATTR_BRIGHTNESS: 100,
-            ATTR_TRANSITION: 5,
+            TargetKey.ENTITY_ID: "light.ikea_light",
+            LightServiceArgument.BRIGHTNESS: 100,
+            LightServiceArgument.TRANSITION: 5,
         },
         blocking=True,
     )
@@ -632,10 +631,10 @@ async def test_lidl_christmas_light(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.lidl_xmas_light",
-            ATTR_HS_COLOR: (20, 30),
+            TargetKey.ENTITY_ID: "light.lidl_xmas_light",
+            LightServiceArgument.HS_COLOR: (20, 30),
         },
         blocking=True,
     )
@@ -799,14 +798,14 @@ async def test_groups(
             {
                 "lights": ["1", "2", "3"],
                 "group_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.group",
-                    ATTR_BRIGHTNESS: 200,
-                    ATTR_COLOR_TEMP_KELVIN: 5000,
-                    ATTR_TRANSITION: 5,
-                    ATTR_FLASH: FLASH_SHORT,
-                    ATTR_EFFECT: EFFECT_COLORLOOP,
+                    TargetKey.ENTITY_ID: "light.group",
+                    LightServiceArgument.BRIGHTNESS: 200,
+                    LightServiceArgument.COLOR_TEMP_KELVIN: 5000,
+                    LightServiceArgument.TRANSITION: 5,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
+                    LightServiceArgument.EFFECT: EFFECT_COLORLOOP,
                 },
             },
             {
@@ -821,10 +820,10 @@ async def test_groups(
             {
                 "lights": ["1", "2", "3"],
                 "group_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.group",
-                    ATTR_HS_COLOR: (250, 50),
+                    TargetKey.ENTITY_ID: "light.group",
+                    LightServiceArgument.HS_COLOR: (250, 50),
                 },
             },
             {
@@ -836,10 +835,10 @@ async def test_groups(
             {
                 "lights": ["3", "2", "1"],
                 "group_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.group",
-                    ATTR_HS_COLOR: (250, 50),
+                    TargetKey.ENTITY_ID: "light.group",
+                    LightServiceArgument.HS_COLOR: (250, 50),
                 },
             },
             {

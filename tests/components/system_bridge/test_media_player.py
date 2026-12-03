@@ -27,34 +27,22 @@ from systembridgeconnector.models.response import Response
 from homeassistant.components.media_player import (
     ATTR_INPUT_SOURCE,
     ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SHUFFLE,
     ATTR_MEDIA_TITLE,
     ATTR_MEDIA_VOLUME_LEVEL,
     ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -105,68 +93,68 @@ async def test_media_player_platform(
     ("service", "service_data", "expected"),
     [
         pytest.param(
-            SERVICE_MEDIA_PLAY,
+            MediaPlayerService.MEDIA_PLAY,
             {},
             MediaControl(action=MediaAction.PLAY.value),
             id="play",
         ),
         pytest.param(
-            SERVICE_MEDIA_PAUSE,
+            MediaPlayerService.MEDIA_PAUSE,
             {},
             MediaControl(action=MediaAction.PAUSE.value),
             id="pause",
         ),
         pytest.param(
-            SERVICE_MEDIA_STOP,
+            MediaPlayerService.MEDIA_STOP,
             {},
             MediaControl(action=MediaAction.STOP.value),
             id="stop",
         ),
         pytest.param(
-            SERVICE_MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
             {},
             MediaControl(action=MediaAction.PREVIOUS.value),
             id="previous",
         ),
         pytest.param(
-            SERVICE_MEDIA_NEXT_TRACK,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
             {},
             MediaControl(action=MediaAction.NEXT.value),
             id="next",
         ),
         pytest.param(
-            SERVICE_MEDIA_SEEK,
-            {ATTR_MEDIA_SEEK_POSITION: 42},
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 42},
             MediaControl(action=MediaAction.SEEK.value, position=42),
             id="seek",
         ),
         pytest.param(
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.3},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
             MediaControl(action=MediaAction.SET_VOLUME.value, volume=0.3),
             id="volume",
         ),
         pytest.param(
-            SERVICE_SHUFFLE_SET,
-            {ATTR_MEDIA_SHUFFLE: False},
+            MediaPlayerService.SHUFFLE_SET,
+            {MediaPlayerServiceArgument.SHUFFLE: False},
             MediaControl(action=MediaAction.SET_SHUFFLE.value, shuffle=False),
             id="shuffle",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.OFF},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.OFF},
             MediaControl(action=MediaAction.SET_REPEAT.value, repeat="NONE"),
             id="repeat_off",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ONE},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ONE},
             MediaControl(action=MediaAction.SET_REPEAT.value, repeat="TRACK"),
             id="repeat_one",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL},
             MediaControl(action=MediaAction.SET_REPEAT.value, repeat="LIST"),
             id="repeat_all",
         ),
@@ -184,7 +172,7 @@ async def test_media_control(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -229,29 +217,29 @@ async def test_media_without_player(
     [
         pytest.param(
             OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.3},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
             AudioControl(id=OUTPUT_ID, volume=30),
             id="volume",
         ),
         pytest.param(
             OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             AudioControl(id=OUTPUT_ID, muted=True),
             id="mute",
         ),
         pytest.param(
             DEFAULT_OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.3},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
             AudioControl(id=OUTPUT_ID, volume=30),
             id="default_output_volume",
         ),
         pytest.param(
             DEFAULT_OUTPUT_ENTITY_ID,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "HDMI Output"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "HDMI Output"},
             AudioControl(id=HDMI_OUTPUT_ID, default=True),
             id="default_output_source",
         ),
@@ -270,7 +258,7 @@ async def test_audio_control(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
 
@@ -296,8 +284,8 @@ async def test_media_player_source(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Spotify"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "Spotify"},
         blocking=True,
     )
 
@@ -309,8 +297,8 @@ async def test_media_player_source(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_websocket_client.media_control.assert_awaited_once_with(
@@ -319,8 +307,11 @@ async def test_media_player_source(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Automatic"},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "Automatic",
+        },
         blocking=True,
     )
 
@@ -360,8 +351,8 @@ async def test_media_player_source_cleared(
     await hass.async_block_till_done()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Spotify"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "Spotify"},
         blocking=True,
     )
 
@@ -390,8 +381,11 @@ async def test_media_player_source_named_automatic(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Automatic (auto)"},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "Automatic (auto)",
+        },
         blocking=True,
     )
 
@@ -447,8 +441,8 @@ async def test_select_unknown_source(
     with pytest.raises(ServiceValidationError, match=message):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_INPUT_SOURCE: source},
+            MediaPlayerService.SELECT_SOURCE,
+            {TargetKey.ENTITY_ID: entity_id, MediaPlayerServiceArgument.SOURCE: source},
             blocking=True,
         )
 
@@ -477,8 +471,11 @@ async def test_default_output_follows_default(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: DEFAULT_OUTPUT_ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: DEFAULT_OUTPUT_ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: False,
+        },
         blocking=True,
     )
     mock_websocket_client.audio_control.assert_awaited_once_with(
@@ -537,16 +534,16 @@ async def test_audio_device_added_and_disconnected(
     [
         pytest.param(
             ENTITY_ID,
-            SERVICE_MEDIA_SEEK,
-            {ATTR_MEDIA_SEEK_POSITION: 42},
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 42},
             "media_control",
             "Failed to control the media player: Not supported",
             id="media",
         ),
         pytest.param(
             OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.3},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
             "audio_control",
             "Failed to control audio device Headphones: Not supported",
             id="audio",
@@ -575,7 +572,7 @@ async def test_control_error(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 
@@ -585,15 +582,15 @@ async def test_control_error(
     [
         pytest.param(
             ENTITY_ID,
-            SERVICE_MEDIA_PLAY,
+            MediaPlayerService.MEDIA_PLAY,
             {},
             "media_control",
             id="media",
         ),
         pytest.param(
             OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             "audio_control",
             id="audio",
         ),
@@ -628,7 +625,7 @@ async def test_control_connection_closed(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 
@@ -814,8 +811,8 @@ async def test_media_player_image_follows_source(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Spotify"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "Spotify"},
         blocking=True,
     )
 
@@ -832,8 +829,11 @@ async def test_media_player_image_follows_source(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Automatic"},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "Automatic",
+        },
         blocking=True,
     )
 

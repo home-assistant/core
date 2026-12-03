@@ -26,6 +26,7 @@ homeassistant.helpers.script_variables
 homeassistant.helpers.singleton
 homeassistant.helpers.sun
 homeassistant.helpers.translation
+homeassistant.helpers.validation_errors
 homeassistant.loader
 homeassistant.requirements
 homeassistant.runner
@@ -88,6 +89,7 @@ homeassistant.components.anel_pwrctrl.*
 homeassistant.components.anova.*
 homeassistant.components.anthemav.*
 homeassistant.components.anthropic.*
+homeassistant.components.any_list.*
 homeassistant.components.apache_kafka.*
 homeassistant.components.apcupsd.*
 homeassistant.components.api.*
@@ -119,6 +121,7 @@ homeassistant.components.backup.*
 homeassistant.components.baf.*
 homeassistant.components.bang_olufsen.*
 homeassistant.components.bayesian.*
+homeassistant.components.benq_projector_infrared.*
 homeassistant.components.besen.*
 homeassistant.components.binary_sensor.*
 homeassistant.components.bitcoin.*
@@ -139,6 +142,7 @@ homeassistant.components.browser.*
 homeassistant.components.bryant_evolution.*
 homeassistant.components.bsblan.*
 homeassistant.components.bthome.*
+homeassistant.components.busybar.*
 homeassistant.components.button.*
 homeassistant.components.calendar.*
 homeassistant.components.cambridge_audio.*
@@ -165,6 +169,7 @@ homeassistant.components.cover.*
 homeassistant.components.cpuspeed.*
 homeassistant.components.croma_infrared.*
 homeassistant.components.crownstone.*
+homeassistant.components.daikin_infrared.*
 homeassistant.components.data_grand_lyon.*
 homeassistant.components.date.*
 homeassistant.components.datetime.*
@@ -235,6 +240,7 @@ homeassistant.components.flexit.*
 homeassistant.components.flexit_bacnet.*
 homeassistant.components.flic_button.*
 homeassistant.components.flow_it.*
+homeassistant.components.fluss.*
 homeassistant.components.flux_led.*
 homeassistant.components.folder_watcher.*
 homeassistant.components.foreca.*
@@ -246,6 +252,7 @@ homeassistant.components.fritzbox_callmonitor.*
 homeassistant.components.fronius.*
 homeassistant.components.frontend.*
 homeassistant.components.fujitsu_fglair.*
+homeassistant.components.fujitsu_infrared.*
 homeassistant.components.fully_kiosk.*
 homeassistant.components.fumis.*
 homeassistant.components.fyta.*
@@ -353,6 +360,7 @@ homeassistant.components.isal.*
 homeassistant.components.iseo_argo_ble.*
 homeassistant.components.islamic_prayer_times.*
 homeassistant.components.isy994.*
+homeassistant.components.izone.*
 homeassistant.components.jellyfin.*
 homeassistant.components.jewish_calendar.*
 homeassistant.components.jvc_projector.*
@@ -417,6 +425,7 @@ homeassistant.components.mealie.*
 homeassistant.components.media_extractor.*
 homeassistant.components.media_player.*
 homeassistant.components.media_source.*
+homeassistant.components.melcloud_home.*
 homeassistant.components.met_eireann.*
 homeassistant.components.metoffice.*
 homeassistant.components.midea.*
@@ -452,6 +461,7 @@ homeassistant.components.network.*
 homeassistant.components.nextdns.*
 homeassistant.components.nfandroidtv.*
 homeassistant.components.nightscout.*
+homeassistant.components.nina.*
 homeassistant.components.nissan_leaf.*
 homeassistant.components.no_ip.*
 homeassistant.components.nobo_hub.*
@@ -508,6 +518,7 @@ homeassistant.components.powerwall.*
 homeassistant.components.private_ble_device.*
 homeassistant.components.prometheus.*
 homeassistant.components.proximity.*
+homeassistant.components.proxmoxve.*
 homeassistant.components.prusalink.*
 homeassistant.components.ptdevices.*
 homeassistant.components.pure_energie.*
@@ -597,6 +608,7 @@ homeassistant.components.solaredge_modbus.*
 homeassistant.components.solarlog.*
 homeassistant.components.solyx_energy_cloud.*
 homeassistant.components.sonarr.*
+homeassistant.components.sony_tv_rs232.*
 homeassistant.components.spaceapi.*
 homeassistant.components.specialized_turbo.*
 homeassistant.components.speedtestdotnet.*
@@ -647,10 +659,12 @@ homeassistant.components.threema.*
 homeassistant.components.threshold.*
 homeassistant.components.tibber.*
 homeassistant.components.tile.*
+homeassistant.components.tile_ble.*
 homeassistant.components.tilt_ble.*
 homeassistant.components.time.*
 homeassistant.components.time_date.*
 homeassistant.components.timer.*
+homeassistant.components.timer_list.*
 homeassistant.components.tod.*
 homeassistant.components.todo.*
 homeassistant.components.tolo.*
