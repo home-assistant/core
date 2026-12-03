@@ -150,9 +150,8 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
         super().__init__(coordinator)
 
         self.line_id = line_id
-        self.line_name = line_name
 
-        self._attr_name = f"{self.line_id} {self.line_name}"
+        self._attr_name = f"{line_id} {line_name}"
         self.entity_description = entity_description
         self._attr_unique_id = f"{coordinator.config_entry.data[CONF_STOP_ID]}_{line_id}_{entity_description.key}"
         unique_id = f"{coordinator.config_entry.data[CONF_STOP_ID]}"

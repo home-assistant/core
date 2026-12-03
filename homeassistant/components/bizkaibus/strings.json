@@ -53,17 +53,12 @@
   },
   "entity": {
     "sensor": {
-      "bus_id": {
-        "name": "Id"
-      },
-      "bus_name": {
-        "name": "Name"
-      },
       "nearest_arrival": {
-        "name": "Arrival"
-      },
-      "next_arrival": {
-        "name": "Next arrival"
+        "state_attributes": {
+          "next_arrival": {
+            "name": "Next arrival"
+          }
+        }
       }
     }
   },
