@@ -1270,7 +1270,6 @@ async def test_camera_event_local(
 ) -> None:
     """Test local camera event processing."""
     fake_post_hits = 0
-    home_id = "91763b24c43d3e344f424e8b"
 
     async def fake_post(*args: Any, **kwargs: Any):
         """Fake error during requesting backend data."""
@@ -1302,17 +1301,12 @@ async def test_camera_event_local(
     # Initial state checks
     assert hass.states.get(camera_entity).attributes.get("is_local") is True
 
-    await netatmo_data.account.async_update_events(home_id=home_id)
+    arrived_events = netatmo_data.events.get(camera_id)
 
-    # Trigger the event update callback to parse them into runtime_data.events
-    async_dispatcher_send(hass, f"event-{home_id}")
-
-    processed_events = netatmo_data.events.get(camera_id)
-
-    assert processed_events is not None
+    assert arrived_events is not None
 
     person_event_found = False
-    for event_data in processed_events.values():
+    for event_data in arrived_events.values():
         event_type = event_data.get("event_type")
 
         if event_type in camera_events:
