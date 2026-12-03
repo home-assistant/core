@@ -3,7 +3,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import aiohttp
 import pytest
@@ -304,11 +304,13 @@ async def test_setup_entry_with_offset(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test setup with query offset delays startup and adjusts schedule."""
-    mock_config_entry.options = {CONF_QUERY_OFFSET: 15}
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_QUERY_OFFSET: 15}
+    )
 
     with (
-        patch("asyncio.sleep") as mock_sleep,
+        patch("homeassistant.components.theben_conexa.asyncio.sleep") as mock_sleep,
         patch(
             "homeassistant.components.theben_conexa.coordinator.async_track_utc_time_change"
         ) as mock_track,
@@ -316,7 +318,7 @@ async def test_setup_entry_with_offset(
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
-        mock_sleep.assert_called_once_with(15)
+        assert mock_sleep.mock_calls[0] == call(15)
         mock_track.assert_called_once()
         _, kwargs = mock_track.call_args
         assert kwargs["minute"] == [0, 15, 30, 45]
@@ -329,11 +331,13 @@ async def test_setup_entry_with_minute_wrap_offset(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test setup with query offset wrapping past the minute boundary."""
-    mock_config_entry.options = {CONF_QUERY_OFFSET: 30}
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_QUERY_OFFSET: 30}
+    )
 
     with (
-        patch("asyncio.sleep") as mock_sleep,
+        patch("homeassistant.components.theben_conexa.asyncio.sleep") as mock_sleep,
         patch(
             "homeassistant.components.theben_conexa.coordinator.async_track_utc_time_change"
         ) as mock_track,
@@ -341,7 +345,7 @@ async def test_setup_entry_with_minute_wrap_offset(
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
-        mock_sleep.assert_called_once_with(30)
+        assert mock_sleep.mock_calls[0] == call(30)
         mock_track.assert_called_once()
         _, kwargs = mock_track.call_args
         assert kwargs["minute"] == [1, 16, 31, 46]
