@@ -87,6 +87,12 @@ async def async_setup_platform(
         ir.async_delete_issue(hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}")
         return
 
+    ir.async_delete_issue(
+        hass,
+        DOMAIN,
+        f"deprecated_yaml_import_issue_{config[OLD_CONF_STOP_ID]}_{config[OLD_CONF_ROUTE_ID]}",
+    )
+
     # Each YAML sensor imports on its own, so another one may already have failed.
     if any(
         issue.active
