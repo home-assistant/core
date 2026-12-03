@@ -1135,7 +1135,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         vacuum.DOMAIN,
         DEFAULT_CONFIG_2,
-        vacuum.VacuumService.START,
+        VacuumService.START,
         command_payload="start",
         state_payload="{}",
     )
@@ -1144,23 +1144,23 @@ async def test_entity_debug_info_message(
 @pytest.mark.parametrize(
     ("service", "topic", "parameters", "payload", "template"),
     [
-        (vacuum.VacuumService.START, "command_topic", None, "start", None),
-        (vacuum.VacuumService.CLEAN_SPOT, "command_topic", None, "clean_spot", None),
+        (VacuumService.START, "command_topic", None, "start", None),
+        (VacuumService.CLEAN_SPOT, "command_topic", None, "clean_spot", None),
         (
-            vacuum.VacuumService.SET_FAN_SPEED,
+            VacuumService.SET_FAN_SPEED,
             "set_fan_speed_topic",
             {"fan_speed": "medium"},
             "medium",
             None,
         ),
         (
-            vacuum.VacuumService.SEND_COMMAND,
+            VacuumService.SEND_COMMAND,
             "send_command_topic",
             {"command": "custom command"},
             "custom command",
             None,
         ),
-        (vacuum.VacuumService.STOP, "command_topic", None, "stop", None),
+        (VacuumService.STOP, "command_topic", None, "stop", None),
     ],
 )
 async def test_publishing_with_custom_encoding(
