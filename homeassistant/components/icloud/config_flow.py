@@ -591,25 +591,19 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
         )
 
         if user_input is not None:
-            if not keys:
-                errors["base"] = "no_security_key"
-            elif (index := int(user_input.get(CONF_SECURITY_KEY, 0))) >= len(keys):
-                # A key was unplugged after the form listing it was shown.
-                errors["base"] = "security_key_disconnected"
-            else:
-                try:
-                    errors = await self._confirm_security_key(keys[index])
-                except PyiCloudAcceptTermsException as error:
-                    return await self._async_terms_required(error)
-                except PyiCloudFailedLoginException as error:
-                    return self._security_key_login_failed(error)
-                except PyiCloudConnectionException as error:
-                    _LOGGER.error("Error connecting to iCloud service: %s", error)
-                    return self._show_setup_form(
-                        self._credentials_input(),
-                        {"base": "cannot_connect"},
-                        self._resume_step_id,
-                    )
+            try:
+                errors = await self._async_sign_in_with_security_key(keys, user_input)
+            except PyiCloudAcceptTermsException as error:
+                return await self._async_terms_required(error)
+            except PyiCloudFailedLoginException as error:
+                return self._security_key_login_failed(error)
+            except PyiCloudConnectionException as error:
+                _LOGGER.error("Error connecting to iCloud service: %s", error)
+                return self._show_setup_form(
+                    self._credentials_input(),
+                    {"base": "cannot_connect"},
+                    self._resume_step_id,
+                )
 
             if not errors:
                 return await self.async_step_user(self._credentials_input())
@@ -637,36 +631,56 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             },
         )
 
+    async def _async_sign_in_with_security_key(
+        self, keys: list[CtapHidDevice], user_input: dict[str, Any]
+    ) -> dict[str, str]:
+        """Refresh the challenge if needed, then sign it with the chosen key."""
+        if self._refresh_security_key_challenge and (
+            errors := await self._async_refresh_security_key_challenge()
+        ):
+            return errors
+
+        if not self._requires_2fa:
+            return {}
+        if not keys:
+            return {"base": "no_security_key"}
+        if (index := int(user_input.get(CONF_SECURITY_KEY, 0))) >= len(keys):
+            # A key was unplugged after the form listing it was shown.
+            return {"base": "security_key_disconnected"}
+        return await self._confirm_security_key(keys[index])
+
+    async def _async_refresh_security_key_challenge(self) -> dict[str, str]:
+        """Ask Apple for a new challenge, as it accepts one answer per challenge."""
+        if TYPE_CHECKING:
+            assert self.api is not None
+
+        challenged = False
+        try:
+            await self.hass.async_add_executor_job(
+                partial(self.api.authenticate, force_refresh=True)
+            )
+        except (
+            PyiCloudAcceptTermsException,
+            PyiCloudFailedLoginException,
+            PyiCloudConnectionException,
+        ):
+            raise
+        except PyiCloudException as error:
+            if not (
+                isinstance(error, PyiCloudAPIResponseException) and is_2fa_status(error)
+            ):
+                _LOGGER.error("Failed to start a new iCloud sign-in: %s", error)
+                return {"base": "security_key_failed"}
+            challenged = True
+        self._refresh_security_key_challenge = False
+        # The challenge it was forced for belonged to the old session.
+        self._forced_2fa = challenged
+        return {}
+
     async def _confirm_security_key(self, key: CtapHidDevice) -> dict[str, str]:
         """Sign Apple's challenge with the security key."""
         if TYPE_CHECKING:
             assert self.api is not None
-
-        if self._refresh_security_key_challenge:
-            challenged = False
-            try:
-                await self.hass.async_add_executor_job(
-                    partial(self.api.authenticate, force_refresh=True)
-                )
-            except (
-                PyiCloudAcceptTermsException,
-                PyiCloudFailedLoginException,
-                PyiCloudConnectionException,
-            ):
-                raise
-            except PyiCloudException as error:
-                if not (
-                    isinstance(error, PyiCloudAPIResponseException)
-                    and is_2fa_status(error)
-                ):
-                    _LOGGER.error("Failed to start a new iCloud sign-in: %s", error)
-                    return {"base": "security_key_failed"}
-                challenged = True
-            # The challenge it was forced for belonged to the old session.
-            self._forced_2fa = challenged
-            if not challenged and not self.api.requires_2fa:
-                self._refresh_security_key_challenge = False
-                return {}
 
         # Apple accepts only one answer per challenge.
         self._refresh_security_key_challenge = True

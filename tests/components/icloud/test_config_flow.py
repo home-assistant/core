@@ -1921,6 +1921,66 @@ async def test_security_key_reauth_no_longer_needed(
     api.confirm_security_key.assert_not_called()
 
 
+async def test_security_key_reauth_no_longer_needed_without_a_key(
+    hass: HomeAssistant, service_security_key: MagicMock
+) -> None:
+    """Test a new sign-in that needs no key does not ask for one."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    api = service_security_key.return_value
+    api.fido2_devices = []
+    config_entry.runtime_data = MagicMock(api=api, requires_verification_code=False)
+
+    def _authenticate(force_refresh: bool) -> None:
+        api.requires_2fa = False
+        api.requires_2sa = False
+
+    api.authenticate.side_effect = _authenticate
+
+    result = await config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    api.confirm_security_key.assert_not_called()
+
+
+async def test_security_key_reauth_connect_key_after_new_challenge(
+    hass: HomeAssistant, service_security_key: MagicMock
+) -> None:
+    """Test the new challenge is kept while the user connects a key."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    api = service_security_key.return_value
+    api.fido2_devices = []
+    config_entry.runtime_data = MagicMock(api=api, requires_verification_code=False)
+
+    result = await config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "no_security_key"}
+    api.authenticate.assert_called_once_with(force_refresh=True)
+
+    api.fido2_devices = [_security_key("YubiKey 5")]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    api.authenticate.assert_called_once_with(force_refresh=True)
+    api.confirm_security_key.assert_called_once()
+
+
 async def test_security_key_when_reading_devices_is_challenged(
     hass: HomeAssistant, service_security_key: MagicMock
 ) -> None:
