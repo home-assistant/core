@@ -52,7 +52,6 @@ from homeassistant.components.mqtt.number import (
 )
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
     NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
@@ -926,7 +925,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         number.DOMAIN,
         DEFAULT_CONFIG,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         service_parameters={NumberServiceArgument.VALUE: 45},
         command_payload="45",
         state_payload="1",
@@ -1205,7 +1204,7 @@ async def test_mqtt_payload_out_of_range_error(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             "command_topic",
             {NumberServiceArgument.VALUE: "45"},
             45,
