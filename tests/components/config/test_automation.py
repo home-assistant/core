@@ -375,6 +375,25 @@ actions:
   - action: !input my_name
 """
 _UNKNOWN_TRIGGER = {"trigger": "non_existing"}
+_HIDDEN_INPUT_BLUEPRINT = """
+blueprint:
+  name: Hidden input
+  domain: automation
+  input:
+    advanced:
+      default: false
+    my_actions:
+      default:
+        - delay: 1
+        - delay: abc
+      visible:
+        field: advanced
+        value: true
+triggers:
+  - trigger: event
+    event_type: test_event
+actions: !input my_actions
+"""
 _INVALID_DEVICE_ACTION = {"device_id": "", "domain": "light"}
 
 
@@ -441,16 +460,28 @@ _INVALID_BLUEPRINT_INPUT_CONFIGS = [
         _input_paths_instance({"first": 5}, mode="bogus"),
         id="blueprint_instance_key_and_input_errors",
     ),
+    pytest.param(
+        # The default replaces the value of an input which is hidden
+        {"use_blueprint": {"path": "hidden_input.yaml", "input": {"my_actions": []}}},
+        id="blueprint_default_of_hidden_input",
+    ),
 ]
 
 
 @pytest.fixture
 def input_paths_blueprint() -> Iterator[None]:
-    """Add the input paths blueprint."""
-    with patch_blueprint(
-        "input_paths.yaml",
-        _INPUT_PATHS_BLUEPRINT,
-        automation_validation.AUTOMATION_BLUEPRINT_SCHEMA,
+    """Add the input paths and hidden input blueprints."""
+    with (
+        patch_blueprint(
+            "input_paths.yaml",
+            _INPUT_PATHS_BLUEPRINT,
+            automation_validation.AUTOMATION_BLUEPRINT_SCHEMA,
+        ),
+        patch_blueprint(
+            "hidden_input.yaml",
+            _HIDDEN_INPUT_BLUEPRINT,
+            automation_validation.AUTOMATION_BLUEPRINT_SCHEMA,
+        ),
     ):
         yield
 

@@ -25,6 +25,8 @@ def _error_info(
     return ValidationErrorInfo(probatio.Invalid(message, code=code), path)
 
 
+VISIBLE_ADVANCED = {"field": "advanced", "value": True}
+
 # A real blueprint in the test config dir, loaded from disk by DomainBlueprints.
 BLUEPRINT_PATH = "test_event_sensor.yaml"
 BLUEPRINT_FILE = get_test_config_dir("blueprints", "template", BLUEPRINT_PATH)
@@ -365,6 +367,16 @@ def test_blueprint_inputs_override_default(blueprint_2: models.Blueprint) -> Non
             ("use_blueprint",),
             id="below_default_of_blueprint",
         ),
+        pytest.param(
+            ("trigger_variables", "given", 1),
+            ("use_blueprint",),
+            id="below_hidden_input",
+        ),
+        pytest.param(
+            ("trigger_variables", "not_given"),
+            ("use_blueprint",),
+            id="below_default_of_hidden_input",
+        ),
         pytest.param(("mode",), ("use_blueprint",), id="blueprint_key"),
         pytest.param(("mode", 0), ("use_blueprint",), id="below_scalar"),
         pytest.param(("triggers", 0, "for"), ("use_blueprint",), id="missing_key"),
@@ -393,10 +405,17 @@ def test_blueprint_inputs_instance_path(
                     "given": None,
                     "with_default": {"default": []},
                     "section": {"input": {"in_section": None}},
+                    "advanced": {"default": False},
+                    "hidden_given": {"default": [], "visible": VISIBLE_ADVANCED},
+                    "hidden_not_given": {"default": [], "visible": VISIBLE_ADVANCED},
                 },
             },
             "mode": "single",
             "variables": Input("given"),
+            "trigger_variables": {
+                "given": Input("hidden_given"),
+                "not_given": Input("hidden_not_given"),
+            },
             "triggers": [
                 {"trigger": "state", "entity_id": Input("given")},
                 Input("given"),
@@ -414,12 +433,18 @@ def test_blueprint_inputs_instance_path(
             "variables": {"var": 1},
             "use_blueprint": {
                 "path": "hello.yaml",
-                "input": {"given": "value", "in_section": "value"},
+                "input": {
+                    "given": "value",
+                    "in_section": "value",
+                    "hidden_given": ["value", "value"],
+                },
             },
         },
     )
+    _, hidden = inputs._resolve_inputs()
 
-    assert inputs._instance_path(path) == expected
+    assert hidden == {"hidden_given", "hidden_not_given"}
+    assert inputs._instance_path(path, hidden) == expected
 
 
 def test_blueprint_inputs_instance_errors() -> None:
@@ -429,13 +454,20 @@ def test_blueprint_inputs_instance_errors() -> None:
             "blueprint": {
                 "name": "Hello",
                 "domain": "automation",
-                "input": {"given": None},
+                "input": {
+                    "given": None,
+                    "advanced": {"default": False},
+                    "hidden_given": {"default": [], "visible": VISIBLE_ADVANCED},
+                    "hidden_not_given": {"default": [], "visible": VISIBLE_ADVANCED},
+                },
             },
             "mode": "single",
             "actions": [
                 {"action": Input("given")},
                 {"action": Input("given")},
                 {"delay": Input("given")},
+                {"sequence": Input("hidden_given")},
+                {"sequence": Input("hidden_not_given")},
             ],
         },
         schema=BLUEPRINT_SCHEMA,
@@ -444,7 +476,10 @@ def test_blueprint_inputs_instance_errors() -> None:
         blueprint,
         {
             "alias": "Instance",
-            "use_blueprint": {"path": "hello.yaml", "input": {"given": "value"}},
+            "use_blueprint": {
+                "path": "hello.yaml",
+                "input": {"given": "value", "hidden_given": ["value"]},
+            },
         },
     )
     at_input = ("use_blueprint", "input", "given")
@@ -460,6 +495,9 @@ def test_blueprint_inputs_instance_errors() -> None:
         (_error_info("bad", ("alias",)), ("alias",)),
         (_error_info("bad", ("alias",)), None),
         (_error_info("bad", ("mode",)), ("use_blueprint",)),
+        # In the default which replaces the value of a hidden input
+        (_error_info("hidden", ("actions", 3, "sequence", 0)), ("use_blueprint",)),
+        (_error_info("hidden", ("actions", 4, "sequence", 0)), None),
         # Same message, also in the blueprint
         (_error_info("bad", ("actions", 0)), None),
     ]
