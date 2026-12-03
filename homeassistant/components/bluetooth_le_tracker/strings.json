@@ -6,11 +6,9 @@
     "step": {
       "user": {
         "data": {
-          "interval_seconds": "Discovery interval",
           "track_new_devices": "Track new devices"
         },
         "data_description": {
-          "interval_seconds": "Time between checks for newly discovered devices.",
           "track_new_devices": "Automatically track devices seen repeatedly. Devices with changing Bluetooth addresses can create many entries."
         }
       }
@@ -32,32 +30,26 @@
       "step": {
         "battery": {
           "data": {
-            "track_battery": "Track battery",
-            "track_battery_interval": "Battery check interval"
+            "track_battery": "Track battery"
           },
           "data_description": {
-            "track_battery": "Read the standard Bluetooth battery level characteristic.",
-            "track_battery_interval": "Minimum number of hours between battery checks."
+            "track_battery": "Read the standard Bluetooth battery level characteristic."
           }
         },
         "reconfigure": {
           "data": {
-            "track_battery": "Track battery",
-            "track_battery_interval": "Battery check interval"
+            "track_battery": "Track battery"
           },
           "data_description": {
-            "track_battery": "Read the standard Bluetooth battery level characteristic.",
-            "track_battery_interval": "Minimum number of hours between battery checks."
+            "track_battery": "Read the standard Bluetooth battery level characteristic."
           }
         },
         "reconfigure_unadvertised": {
           "data": {
-            "track_battery": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data::track_battery%]",
-            "track_battery_interval": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data::track_battery_interval%]"
+            "track_battery": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data::track_battery%]"
           },
           "data_description": {
-            "track_battery": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data_description::track_battery%]",
-            "track_battery_interval": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data_description::track_battery_interval%]"
+            "track_battery": "[%key:component::bluetooth_le_tracker::config_subentries::device::step::battery::data_description::track_battery%]"
           },
           "description": "The device has not advertised the Bluetooth Battery Service. Enable battery tracking if you know it supports the standard Battery Level characteristic."
         },
@@ -78,7 +70,7 @@
         },
         "step": {
           "prepare": {
-            "description": "Bluetooth LE Tracker YAML configuration is deprecated and will stop working. Devices and settings are not migrated automatically.\n\nBefore starting, record the Bluetooth addresses and entity IDs in `known_devices.yaml`, and the `track_new_devices`, `interval_seconds`, `track_battery`, and `track_battery_interval` settings in `configuration.yaml`.",
+            "description": "Bluetooth LE Tracker YAML configuration is deprecated and will stop working. Devices and settings are not migrated automatically.\n\nBefore starting, record the Bluetooth addresses and entity IDs in `known_devices.yaml`, and the `track_new_devices` and `track_battery` settings in `configuration.yaml`.",
             "title": "Prepare to migrate Bluetooth LE trackers"
           }
         }
@@ -90,11 +82,9 @@
     "step": {
       "init": {
         "data": {
-          "interval_seconds": "Discovery interval",
           "track_new_devices": "Track new devices"
         },
         "data_description": {
-          "interval_seconds": "Time between checks for newly discovered devices.",
           "track_new_devices": "Automatically track devices seen repeatedly. Devices with changing Bluetooth addresses can create many entries."
         }
       }

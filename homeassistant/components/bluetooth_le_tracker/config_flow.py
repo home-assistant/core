@@ -8,7 +8,7 @@ from bleak.uuids import normalize_uuid_str
 import probatio
 
 from homeassistant.components import bluetooth
-from homeassistant.components.device_tracker import CONF_SCAN_INTERVAL, CONF_TRACK_NEW
+from homeassistant.components.device_tracker import CONF_TRACK_NEW
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -17,67 +17,25 @@ from homeassistant.config_entries import (
     OptionsFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import CONF_ADDRESS, UnitOfTime
+from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import Required
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
-    NumberSelector,
-    NumberSelectorConfig,
-    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
 )
 
-from .const import (
-    BATTERY_SERVICE_UUID,
-    CONF_TRACK_BATTERY,
-    CONF_TRACK_BATTERY_INTERVAL,
-    DEFAULT_BATTERY_INTERVAL_HOURS,
-    DEFAULT_SCAN_INTERVAL,
-    DOMAIN,
-    SUBENTRY_DEVICE,
-)
+from .const import BATTERY_SERVICE_UUID, CONF_TRACK_BATTERY, DOMAIN, SUBENTRY_DEVICE
 
 
 def _scanner_schema() -> probatio.Schema:
-    return probatio.Schema(
-        {
-            probatio.Required(CONF_TRACK_NEW, default=False): bool,
-            probatio.Required(  # pylint: disable=home-assistant-config-flow-polling-field
-                CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=1,
-                    max=3600,
-                    step=1,
-                    mode=NumberSelectorMode.BOX,
-                    unit_of_measurement=UnitOfTime.SECONDS,
-                )
-            ),
-        }
-    )
+    return probatio.Schema({probatio.Required(CONF_TRACK_NEW, default=False): bool})
 
 
 def _battery_schema() -> dict:
-    return {
-        probatio.Required(CONF_TRACK_BATTERY, default=False): bool,
-        Required(
-            CONF_TRACK_BATTERY_INTERVAL,
-            default=DEFAULT_BATTERY_INTERVAL_HOURS,
-            visible={"field": CONF_TRACK_BATTERY, "value": True},
-        ): NumberSelector(
-            NumberSelectorConfig(
-                min=1,
-                max=8760,
-                step=1,
-                mode=NumberSelectorMode.BOX,
-                unit_of_measurement=UnitOfTime.HOURS,
-            )
-        ),
-    }
+    return {probatio.Required(CONF_TRACK_BATTERY, default=False): bool}
 
 
 def _normalize_address(address: str) -> str | None:
@@ -228,9 +186,6 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
             data={
                 CONF_ADDRESS: self._address,
                 CONF_TRACK_BATTERY: user_input.get(CONF_TRACK_BATTERY, False),
-                CONF_TRACK_BATTERY_INTERVAL: user_input.get(
-                    CONF_TRACK_BATTERY_INTERVAL, DEFAULT_BATTERY_INTERVAL_HOURS
-                ),
             },
         )
 
@@ -258,13 +213,7 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
             return self.async_update_and_abort(
                 self._get_entry(),
                 subentry,
-                data_updates={
-                    **user_input,
-                    CONF_TRACK_BATTERY_INTERVAL: user_input.get(
-                        CONF_TRACK_BATTERY_INTERVAL,
-                        subentry.data[CONF_TRACK_BATTERY_INTERVAL],
-                    ),
-                },
+                data_updates=user_input,
             )
         return self.async_show_form(
             step_id=step_id,

@@ -27,7 +27,7 @@ from homeassistant.helpers.event import async_call_later
 from .const import (
     BATTERY_CHARACTERISTIC_UUID,
     CONF_TRACK_BATTERY,
-    CONF_TRACK_BATTERY_INTERVAL,
+    DEFAULT_BATTERY_INTERVAL_HOURS,
     DOMAIN,
     SIGNAL_DEVICE_ADDED,
     SUBENTRY_DEVICE,
@@ -76,7 +76,7 @@ class BluetoothLEBatterySensor(SensorEntity):
         """Initialize the battery sensor."""
         self._entry = entry
         self._address = subentry.data[CONF_ADDRESS]
-        self._interval = timedelta(hours=subentry.data[CONF_TRACK_BATTERY_INTERVAL])
+        self._interval = timedelta(hours=DEFAULT_BATTERY_INTERVAL_HOURS)
         self._task: asyncio.Task | None = None
         self._cancel_timer: CALLBACK_TYPE | None = None
         self._attr_unique_id = f"{self._address}_battery"

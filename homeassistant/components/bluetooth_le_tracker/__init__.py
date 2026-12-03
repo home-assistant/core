@@ -6,7 +6,7 @@ from types import MappingProxyType
 from lru import LRU
 
 from homeassistant.components import bluetooth
-from homeassistant.components.device_tracker import CONF_SCAN_INTERVAL, CONF_TRACK_NEW
+from homeassistant.components.device_tracker import CONF_TRACK_NEW
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant, callback
@@ -15,8 +15,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
     CONF_TRACK_BATTERY,
-    CONF_TRACK_BATTERY_INTERVAL,
-    DEFAULT_BATTERY_INTERVAL_HOURS,
+    DEFAULT_SCAN_INTERVAL,
     MIN_SEEN_NEW,
     SIGNAL_DEVICE_ADDED,
     SUBENTRY_DEVICE,
@@ -72,7 +71,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                     {
                         CONF_ADDRESS: address,
                         CONF_TRACK_BATTERY: False,
-                        CONF_TRACK_BATTERY_INTERVAL: DEFAULT_BATTERY_INTERVAL_HOURS,
                     }
                 ),
             )
@@ -83,7 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     entry.async_on_unload(
         async_track_time_interval(
-            hass, _async_scan, timedelta(seconds=entry.options[CONF_SCAN_INTERVAL])
+            hass, _async_scan, timedelta(seconds=DEFAULT_SCAN_INTERVAL)
         )
     )
     _async_scan()

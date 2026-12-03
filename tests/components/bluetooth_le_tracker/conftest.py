@@ -5,11 +5,10 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bluetooth_le_tracker.const import (
     CONF_TRACK_BATTERY,
-    CONF_TRACK_BATTERY_INTERVAL,
     DOMAIN,
     SUBENTRY_DEVICE,
 )
-from homeassistant.components.device_tracker import CONF_SCAN_INTERVAL, CONF_TRACK_NEW
+from homeassistant.components.device_tracker import CONF_TRACK_NEW
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
 
@@ -37,7 +36,7 @@ def mock_config_entry() -> MockConfigEntry:
         domain=DOMAIN,
         title="Bluetooth LE Tracker",
         data={},
-        options={CONF_TRACK_NEW: False, CONF_SCAN_INTERVAL: 12},
+        options={CONF_TRACK_NEW: False},
         subentries_data=[
             {
                 "subentry_type": SUBENTRY_DEVICE,
@@ -46,7 +45,6 @@ def mock_config_entry() -> MockConfigEntry:
                 "data": {
                     CONF_ADDRESS: ADDRESS,
                     CONF_TRACK_BATTERY: False,
-                    CONF_TRACK_BATTERY_INTERVAL: 24,
                 },
             }
         ],

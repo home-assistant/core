@@ -22,11 +22,12 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.components.bluetooth_le_tracker.const import (
     CONF_TRACK_BATTERY,
-    CONF_TRACK_BATTERY_INTERVAL,
+    DEFAULT_BATTERY_INTERVAL_HOURS,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     SUBENTRY_DEVICE,
 )
-from homeassistant.components.device_tracker import CONF_SCAN_INTERVAL, CONF_TRACK_NEW
+from homeassistant.components.device_tracker import CONF_TRACK_NEW
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -102,7 +103,6 @@ async def test_battery(
         data={
             **subentry.data,
             CONF_TRACK_BATTERY: True,
-            CONF_TRACK_BATTERY_INTERVAL: 1,
         },
     )
     inject_bluetooth_service_info(hass, SERVICE_INFO)
@@ -134,7 +134,6 @@ async def test_battery_interval_and_reconfigure(
         data={
             **subentry.data,
             CONF_TRACK_BATTERY: True,
-            CONF_TRACK_BATTERY_INTERVAL: 1,
         },
     )
     inject_bluetooth_service_info(hass, SERVICE_INFO)
@@ -160,7 +159,7 @@ async def test_battery_interval_and_reconfigure(
         inject_bluetooth_service_info(hass, SERVICE_INFO)
         await hass.async_block_till_done(wait_background_tasks=True)
         assert client.read_gatt_char.await_count == 1
-        frozen.tick(timedelta(hours=1, seconds=1))
+        frozen.tick(timedelta(hours=DEFAULT_BATTERY_INTERVAL_HOURS, seconds=1))
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done(wait_background_tasks=True)
         assert client.read_gatt_char.await_count == 2
@@ -169,12 +168,12 @@ async def test_battery_interval_and_reconfigure(
         )
         await hass.config_entries.subentries.async_configure(
             result["flow_id"],
-            {CONF_TRACK_BATTERY: False, CONF_TRACK_BATTERY_INTERVAL: 1},
+            {CONF_TRACK_BATTERY: False},
         )
         await hass.async_block_till_done(wait_background_tasks=True)
         assert hass.states.get(BATTERY) is None
         assert entity_registry.async_get(BATTERY) is None
-        frozen.tick(timedelta(hours=1, seconds=1))
+        frozen.tick(timedelta(hours=DEFAULT_BATTERY_INTERVAL_HOURS, seconds=1))
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done(wait_background_tasks=True)
         assert client.read_gatt_char.await_count == 2
@@ -211,9 +210,7 @@ async def test_battery_reads_when_device_appears(
 
 async def test_automatic_discovery_disabled(hass: HomeAssistant) -> None:
     """Do not add nearby devices when automatic discovery is disabled."""
-    entry = MockConfigEntry(
-        domain=DOMAIN, data={}, options={CONF_TRACK_NEW: False, CONF_SCAN_INTERVAL: 12}
-    )
+    entry = MockConfigEntry(domain=DOMAIN, data={}, options={CONF_TRACK_NEW: False})
     entry.add_to_hass(hass)
     inject_bluetooth_service_info(hass, SERVICE_INFO)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -225,10 +222,8 @@ async def test_automatic_discovery_disabled(hass: HomeAssistant) -> None:
 async def test_automatic_discovery(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
-    """Discover only after five distinct advertisements at the configured interval."""
-    entry = MockConfigEntry(
-        domain=DOMAIN, data={}, options={CONF_TRACK_NEW: True, CONF_SCAN_INTERVAL: 30}
-    )
+    """Discover only after five distinct advertisements at the fixed interval."""
+    entry = MockConfigEntry(domain=DOMAIN, data={}, options={CONF_TRACK_NEW: True})
     entry.add_to_hass(hass)
     info = BluetoothServiceInfoBleak(
         name="Test device",
@@ -255,18 +250,18 @@ async def test_automatic_discovery(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         assert discovered.call_count == 1
-        frozen.tick(timedelta(seconds=29))
+        frozen.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL - 1))
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done()
         assert discovered.call_count == 1
         for _ in range(5):
-            frozen.tick(timedelta(seconds=31))
+            frozen.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL + 1))
             async_fire_time_changed(hass, dt_util.utcnow())
             await hass.async_block_till_done()
         assert not entry.subentries
         for index in range(2, 6):
             info.time = index
-            frozen.tick(timedelta(seconds=31))
+            frozen.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL + 1))
             async_fire_time_changed(hass, dt_util.utcnow())
             await hass.async_block_till_done()
         assert len(entry.get_subentries_of_type(SUBENTRY_DEVICE)) == 1
