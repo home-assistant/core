@@ -473,6 +473,69 @@ class TestConfigFlow(ConfigFlow, domain="test"):
             False,
             id="discovery_dhcp_registered_devices_with_macaddress",
         ),
+        pytest.param(
+            "diagnostics",
+            {
+                "diagnostics.py": "async def async_get_config_entry_diagnostics(hass, entry): ..."
+            },
+            {},
+            True,
+            id="diagnostics_config_entry",
+        ),
+        pytest.param(
+            "diagnostics",
+            {
+                "diagnostics.py": "async def async_get_device_diagnostics(hass, entry, device): ..."
+            },
+            {},
+            True,
+            id="diagnostics_device",
+        ),
+        pytest.param(
+            "diagnostics",
+            {"diagnostics.py": "async def other(hass, entry): ..."},
+            {},
+            False,
+            id="diagnostics_no_function",
+        ),
+        pytest.param(
+            "diagnostics",
+            {"sensor.py": ""},
+            {},
+            False,
+            id="diagnostics_missing_file",
+        ),
+        pytest.param(
+            "reauthentication-flow",
+            {
+                "config_flow.py": """
+class TestConfigFlow(ConfigFlow, domain="test"):
+    async def async_step_reauth(self, entry_data): ...
+"""
+            },
+            {},
+            True,
+            id="reauthentication_flow",
+        ),
+        pytest.param(
+            "reauthentication-flow",
+            {
+                "config_flow.py": """
+class TestConfigFlow(ConfigFlow, domain="test"):
+    async def async_step_user(self, user_input=None): ...
+"""
+            },
+            {},
+            False,
+            id="reauthentication_flow_no_step",
+        ),
+        pytest.param(
+            "reauthentication-flow",
+            {"sensor.py": ""},
+            {},
+            False,
+            id="reauthentication_flow_missing_config_flow",
+        ),
     ],
 )
 def test_validator(
