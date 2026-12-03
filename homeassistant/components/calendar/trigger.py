@@ -16,14 +16,25 @@ from homeassistant.const import (
     CONF_OFFSET,
     CONF_OPTIONS,
     CONF_TARGET,
+    STATE_OFF,
+    STATE_ON,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback, split_entity_id
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+    split_entity_id,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.automation import validate_top_level_schema_fields_in_options
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.event import (
     async_track_point_in_time,
+    async_track_state_change_event,
     async_track_time_interval,
 )
 from homeassistant.helpers.target import TargetEntityChangeTracker, TargetSelection
@@ -107,7 +118,6 @@ class QueuedCalendarEvent:
 
     trigger_time: dt.datetime
     event: CalendarEvent
-    entity_id: str
 
     @property
     def trigger_time_utc(self) -> dt.datetime:
@@ -164,7 +174,6 @@ class Timespan:
         return f"[{self.start}, {self.end})"
 
 
-type EventFetcher = Callable[[Timespan], Awaitable[list[tuple[str, CalendarEvent]]]]
 type QueuedEventFetcher = Callable[[Timespan], Awaitable[list[QueuedCalendarEvent]]]
 
 
@@ -180,30 +189,8 @@ def get_entity(hass: HomeAssistant, entity_id: str) -> CalendarEntity:
     return entity
 
 
-def event_fetcher(hass: HomeAssistant, entity_ids: set[str]) -> EventFetcher:
-    """Build an async_get_events wrapper to fetch events during a time span."""
-
-    async def async_get_events(timespan: Timespan) -> list[tuple[str, CalendarEvent]]:
-        """Return events active in the specified time span."""
-        # Expand by one second to make the end time exclusive
-        end_time = _add_elapsed_time(timespan.end, dt.timedelta(seconds=1))
-
-        events: list[tuple[str, CalendarEvent]] = []
-        for entity_id in entity_ids:
-            entity = get_entity(hass, entity_id)
-            events.extend(
-                (entity_id, event)
-                for event in await entity.async_get_events(
-                    hass, timespan.start, end_time
-                )
-            )
-        return events
-
-    return async_get_events
-
-
 def queued_event_fetcher(
-    fetcher: EventFetcher, event_type: str, offset: dt.timedelta
+    hass: HomeAssistant, entity_id: str, event_type: str, offset: dt.timedelta
 ) -> QueuedEventFetcher:
     """Build a fetcher that produces a schedule of upcoming trigger events."""
 
@@ -215,20 +202,23 @@ def queued_event_fetcher(
     async def async_get_events(timespan: Timespan) -> list[QueuedCalendarEvent]:
         """Get calendar event triggers eligible to fire in the time span."""
         offset_timespan = timespan.with_offset(-1 * offset)
-        active_events = await fetcher(offset_timespan)
+        entity = get_entity(hass, entity_id)
+        active_events = await entity.async_get_events(
+            hass,
+            offset_timespan.start,
+            _add_elapsed_time(offset_timespan.end, dt.timedelta(seconds=1)),
+        )
 
         # Determine the trigger eligibility of events during this time span.
         # Example: For an EVENT_END trigger the event may start during this
         # time span, but need to be triggered later when the end happens.
         results = []
-        for entity_id, event in active_events:
+        for event in active_events:
             trigger_time = get_trigger_time(event)
             if trigger_time not in offset_timespan:
                 continue
             results.append(
-                QueuedCalendarEvent(
-                    _add_elapsed_time(trigger_time, offset), event, entity_id
-                )
+                QueuedCalendarEvent(_add_elapsed_time(trigger_time, offset), event)
             )
 
         _LOGGER.debug(
@@ -253,34 +243,89 @@ class CalendarEventListener:
     trigger time, one event at a time.
     """
 
+    _timespan: Timespan
+
     def __init__(
         self,
         hass: HomeAssistant,
+        entity_id: str,
+        event_type: str,
+        offset: dt.timedelta,
         action_runner: TriggerActionRunner,
-        trigger_payload: dict[str, Any],
-        fetcher: QueuedEventFetcher,
     ) -> None:
         """Initialize CalendarEventListener."""
         self._hass = hass
+        self._entity_id = entity_id
         self._action_runner = action_runner
-        self._trigger_payload = trigger_payload
+        self._trigger_payload = {
+            ATTR_ENTITY_ID: entity_id,
+            "event": event_type,
+            "offset": offset,
+        }
         self._unsub_event: CALLBACK_TYPE | None = None
         self._unsub_refresh: CALLBACK_TYPE | None = None
-        self._fetcher = fetcher
-        self._timespan = Timespan.from_duration(dt_util.now(), UPDATE_INTERVAL)
+        self._unsub_ready: CALLBACK_TYPE | None = None
+        self._start_task: asyncio.Task[None] | None = None
+        self._detached = False
+        self._fetcher = queued_event_fetcher(hass, entity_id, event_type, offset)
         self._events: list[QueuedCalendarEvent] = []
 
-    async def async_attach(self) -> None:
-        """Attach a calendar event listener."""
-        self._events.extend(await self._fetcher(self._timespan))
-        self._unsub_refresh = async_track_time_interval(
-            self._hass, self._handle_refresh, UPDATE_INTERVAL
+    @staticmethod
+    def _is_ready(state: State | None) -> bool:
+        """Return whether the calendar has published an available state."""
+        return state is not None and state.state in (STATE_ON, STATE_OFF)
+
+    @callback
+    def async_attach(self) -> asyncio.Task[None] | None:
+        """Start listening now or when the calendar becomes available."""
+        if self._is_ready(self._hass.states.get(self._entity_id)):
+            self._start_task = self._hass.async_create_task(self._async_start())
+            return self._start_task
+        self._unsub_ready = async_track_state_change_event(
+            self._hass, self._entity_id, self._handle_calendar_ready
         )
-        self._listen_next_calendar_event()
+        return None
+
+    @callback
+    def _handle_calendar_ready(self, event: Event[EventStateChangedData]) -> None:
+        """Start listening when the calendar first publishes an available state."""
+        if self._unsub_ready is None or not self._is_ready(event.data["new_state"]):
+            return
+        self._unsub_ready()
+        self._unsub_ready = None
+        self._start_task = self._hass.async_create_task(self._async_start())
+
+    async def _async_start(self) -> None:
+        """Fetch upcoming events and set up periodic refresh."""
+        self._timespan = Timespan.from_duration(dt_util.now(), UPDATE_INTERVAL)
+        try:
+            await self._async_fetch_events()
+            if self._detached:
+                return
+            self._unsub_refresh = async_track_time_interval(
+                self._hass, self._handle_refresh, UPDATE_INTERVAL
+            )
+            self._listen_next_calendar_event()
+        finally:
+            self._start_task = None
+
+    async def _async_fetch_events(self) -> None:
+        """Fetch events without stopping future refreshes on failure."""
+        try:
+            self._events.extend(await self._fetcher(self._timespan))
+        except HomeAssistantError as ex:
+            _LOGGER.error("Calendar trigger failed to fetch events: %s", ex)
 
     @callback
     def async_detach(self) -> None:
         """Detach the calendar event listener."""
+        self._detached = True
+        if self._unsub_ready:
+            self._unsub_ready()
+            self._unsub_ready = None
+        if self._start_task:
+            self._start_task.cancel()
+            self._start_task = None
         self._clear_event_listener()
         if self._unsub_refresh:
             self._unsub_refresh()
@@ -289,7 +334,7 @@ class CalendarEventListener:
     @callback
     def _listen_next_calendar_event(self) -> None:
         """Set up the calendar event listener."""
-        if not self._events:
+        if self._detached or not self._events:
             return
 
         _LOGGER.debug(
@@ -309,6 +354,8 @@ class CalendarEventListener:
 
     async def _handle_calendar_event(self, now: dt.datetime) -> None:
         """Handle calendar event."""
+        if self._detached:
+            return
         _LOGGER.debug("Calendar event @ %s", dt_util.as_local(now))
         self._dispatch_events(now)
         self._clear_event_listener()
@@ -322,13 +369,14 @@ class CalendarEventListener:
             _LOGGER.debug("Dispatching event: %s", queued_event.event)
             payload = {
                 **self._trigger_payload,
-                ATTR_ENTITY_ID: queued_event.entity_id,
                 "calendar_event": queued_event.event.as_dict(),
             }
             self._action_runner(payload, "calendar event state change")
 
     async def _handle_refresh(self, now_utc: dt.datetime) -> None:
         """Handle core config update."""
+        if self._detached:
+            return
         now = dt_util.as_local(now_utc)
         _LOGGER.debug("Refresh events @ %s", now)
         # Dispatch any eligible events in the boundary case where refresh
@@ -336,10 +384,7 @@ class CalendarEventListener:
         self._dispatch_events(now)
         self._clear_event_listener()
         self._timespan = self._timespan.next_upcoming(now, UPDATE_INTERVAL)
-        try:
-            self._events.extend(await self._fetcher(self._timespan))
-        except HomeAssistantError as ex:
-            _LOGGER.error("Calendar trigger failed to fetch events: %s", ex)
+        await self._async_fetch_events()
         self._listen_next_calendar_event()
 
 
@@ -367,51 +412,35 @@ class TargetCalendarEventListener(TargetEntityChangeTracker):
         self._event_type = event_type
         self._offset = offset
         self._run_action = run_action
-        self._trigger_data = {
-            "event": event_type,
-            "offset": offset,
-        }
-
-        self._pending_listener_task: asyncio.Task[None] | None = None
-        self._calendar_event_listener: CalendarEventListener | None = None
+        self._listeners: list[CalendarEventListener] = []
 
     @callback
     @override
     def _handle_entities_update(self, tracked_entities: set[str]) -> None:
-        """Restart listeners when tracked target entities update."""
-        if self._pending_listener_task:
-            self._pending_listener_task.cancel()
-        self._pending_listener_task = self._hass.async_create_task(
-            self._start_listening(tracked_entities)
-        )
-
-    async def _start_listening(self, tracked_entities: set[str]) -> None:
-        """Start listening for calendar events."""
-        _LOGGER.debug("Tracking events for calendars: %s", tracked_entities)
-        if self._calendar_event_listener:
-            self._calendar_event_listener.async_detach()
-        self._calendar_event_listener = CalendarEventListener(
-            self._hass,
-            self._run_action,
-            self._trigger_data,
-            queued_event_fetcher(
-                event_fetcher(self._hass, tracked_entities),
+        """Restart listeners because target IDs can refer to different entities."""
+        self._detach_listeners()
+        for entity_id in tracked_entities:
+            listener = CalendarEventListener(
+                self._hass,
+                entity_id,
                 self._event_type,
                 self._offset,
-            ),
-        )
-        await self._calendar_event_listener.async_attach()
+                self._run_action,
+            )
+            self._listeners.append(listener)
+            listener.async_attach()
 
     @override
     def _unsubscribe(self) -> None:
         """Unsubscribe from all events."""
         super()._unsubscribe()
-        if self._pending_listener_task:
-            self._pending_listener_task.cancel()
-            self._pending_listener_task = None
-        if self._calendar_event_listener:
-            self._calendar_event_listener.async_detach()
-            self._calendar_event_listener = None
+        self._detach_listeners()
+
+    def _detach_listeners(self) -> None:
+        """Detach all calendar event listeners."""
+        for listener in self._listeners:
+            listener.async_detach()
+        self._listeners.clear()
 
 
 class SingleEntityEventTrigger(Trigger):
@@ -458,22 +487,13 @@ class SingleEntityEventTrigger(Trigger):
         event_type = self._options[CONF_EVENT]
         offset = self._options[CONF_OFFSET]
 
-        # Validate the entity id is valid
-        get_entity(self._hass, entity_id)
-
-        trigger_data = {
-            "event": event_type,
-            "offset": offset,
-        }
+        if split_entity_id(entity_id)[0] != DOMAIN:
+            raise HomeAssistantError(f"{entity_id} is not a calendar entity")
         listener = CalendarEventListener(
-            self._hass,
-            run_action,
-            trigger_data,
-            queued_event_fetcher(
-                event_fetcher(self._hass, {entity_id}), event_type, offset
-            ),
+            self._hass, entity_id, event_type, offset, run_action
         )
-        await listener.async_attach()
+        if task := listener.async_attach():
+            await task
         return listener.async_detach
 
 

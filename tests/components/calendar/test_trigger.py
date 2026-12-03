@@ -7,13 +7,14 @@ and create events using a relative time offset and then advance the clock
 forward exercising the triggers.
 """
 
+import asyncio
 from collections.abc import AsyncIterator, Callable, Generator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 import datetime as dt
 import logging
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 import zoneinfo
 
 from freezegun.api import FrozenDateTimeFactory
@@ -44,6 +45,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -375,23 +377,30 @@ def target_calendars(
     )
 
 
-@asynccontextmanager
-async def create_automation(
+def create_automation(
     hass: HomeAssistant,
     trigger_format: TriggerFormat,
     event_type: str,
     offset: dt.timedelta | None = None,
-) -> AsyncIterator[None]:
+) -> AbstractAsyncContextManager[None]:
     """Register an automation using the specified trigger format."""
     trigger_data = trigger_format.get_trigger_data(
         CALENDAR_ENTITY_ID, event_type, offset
     )
+    return create_automation_with_trigger(hass, event_type, trigger_data)
+
+
+@asynccontextmanager
+async def create_automation_with_trigger(
+    hass: HomeAssistant, alias: str, trigger_data: dict[str, Any]
+) -> AsyncIterator[None]:
+    """Register an automation and clean up its timers after use."""
     assert await async_setup_component(
         hass,
         automation.DOMAIN,
         {
             automation.DOMAIN: {
-                "alias": event_type,
+                "alias": alias,
                 "trigger": trigger_data,
                 "action": TEST_AUTOMATION_ACTION,
                 "mode": "queued",
@@ -407,7 +416,7 @@ async def create_automation(
         await hass.services.async_call(
             automation.DOMAIN,
             AutomationService.TURN_OFF,
-            {TargetKey.ENTITY_ID: f"automation.{event_type}"},
+            {TargetKey.ENTITY_ID: f"automation.{alias}"},
             blocking=True,
         )
 
@@ -743,7 +752,7 @@ async def test_invalid_calendar_id(
 async def test_legacy_entity_type(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Test creating a trigger with an invalid calendar id."""
+    """Test creating a calendar trigger for a different entity domain."""
     assert await async_setup_component(
         hass,
         automation.DOMAIN,
@@ -752,7 +761,7 @@ async def test_legacy_entity_type(
                 "action": TEST_AUTOMATION_ACTION,
                 "trigger": {
                     "platform": calendar.DOMAIN,
-                    "entity_id": "calendar.calendar_4",
+                    "entity_id": "switch.test",
                 },
             }
         },
@@ -1355,6 +1364,186 @@ async def test_config_entry_reload(
             CALENDAR_ENTITY_ID, EVENT_START, event_data
         )
     ]
+
+
+@pytest.fixture
+async def late_calendar(test_entity: MockCalendarEntity) -> MockCalendarEntity:
+    """Leave the calendar registered but remove its live entity."""
+    await test_entity.platform.async_remove_entity(CALENDAR_ENTITY_ID)
+    return MockCalendarEntity("Calendar 2", unique_id=test_entity.unique_id)
+
+
+async def test_calendar_loads_after_trigger_attachment(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    late_calendar: MockCalendarEntity,
+    trigger_format: TriggerFormat,
+) -> None:
+    """Test that a late calendar schedules only events that are still upcoming."""
+    end = dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
+    late_calendar.create_event(
+        start=dt.datetime.fromisoformat("2022-04-19 10:32:00+00:00"), end=end
+    )
+    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
+    upcoming = late_calendar.create_event(start=start, end=end)
+
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_time(
+            dt.datetime.fromisoformat("2022-04-19 10:33:00+00:00")
+        )
+        await test_entity.platform.async_add_entities([late_calendar])
+        await hass.async_block_till_done()
+        assert calls_data() == []
+
+        await fake_schedule.fire_time(start)
+        assert calls_data() == [
+            trigger_format.get_expected_call_data(
+                CALENDAR_ENTITY_ID, EVENT_START, upcoming
+            )
+        ]
+
+
+async def test_target_trigger_with_late_calendar(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entities: list[MockCalendarEntity],
+    late_calendar: MockCalendarEntity,
+) -> None:
+    """Test that a late calendar does not delay a loaded target calendar."""
+    calendar_1, calendar_2, _ = test_entities
+    end = dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
+    start_1 = dt.datetime.fromisoformat("2022-04-19 10:32:00+00:00")
+    start_2 = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
+    event_1 = calendar_1.create_event(start=start_1, end=end)
+    event_2 = late_calendar.create_event(start=start_2, end=end)
+    trigger_format = TargetTriggerFormat()
+    expected_1 = trigger_format.get_expected_call_data(
+        calendar_1.entity_id, EVENT_START, event_1
+    )
+
+    async with create_automation_with_trigger(
+        hass,
+        "late_calendar_target",
+        {
+            CONF_PLATFORM: "calendar.event_started",
+            CONF_TARGET: {
+                TargetKey.ENTITY_ID: [calendar_1.entity_id, CALENDAR_ENTITY_ID]
+            },
+        },
+    ):
+        await fake_schedule.fire_time(start_1)
+        assert calls_data() == [expected_1]
+
+        await calendar_2.platform.async_add_entities([late_calendar])
+        await hass.async_block_till_done()
+        await fake_schedule.fire_time(start_2)
+        assert calls_data() == [
+            expected_1,
+            trigger_format.get_expected_call_data(
+                CALENDAR_ENTITY_ID, EVENT_START, event_2
+            ),
+        ]
+
+
+async def test_calendar_target_renamed(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a direct target drops queued events when its calendar is renamed."""
+    start = dt.datetime.fromisoformat("2022-04-19 10:34:00+00:00")
+    test_entity.create_event(
+        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
+    )
+
+    async with create_automation(hass, TargetTriggerFormat(), EVENT_START):
+        entity_registry.async_update_entity(
+            CALENDAR_ENTITY_ID, new_entity_id="calendar.renamed"
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get("calendar.renamed") is not None
+
+        await fake_schedule.fire_time(start)
+        assert calls_data() == []
+
+
+async def test_calendar_area_target_removed_during_refresh(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a refresh cannot schedule events from a removed area target."""
+    area = area_registry.async_get_or_create("Calendar area")
+    entity_registry.async_update_entity(CALENDAR_ENTITY_ID, area_id=area.id)
+    start = dt.datetime.fromisoformat("2022-04-19 10:40:00+00:00")
+    test_entity.create_event(
+        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
+    )
+    fetch_started = asyncio.Event()
+    finish_fetch = asyncio.Event()
+
+    async def delayed_fetch(
+        hass: HomeAssistant, start_date: dt.datetime, end_date: dt.datetime
+    ) -> list[calendar.CalendarEvent]:
+        fetch_started.set()
+        await finish_fetch.wait()
+        return await MockCalendarEntity.async_get_events(
+            test_entity, hass, start_date, end_date
+        )
+
+    async with create_automation_with_trigger(
+        hass,
+        "area_calendar_target",
+        {
+            CONF_PLATFORM: "calendar.event_started",
+            CONF_TARGET: {TargetKey.AREA_ID: area.id},
+        },
+    ):
+        test_entity.async_get_events.side_effect = delayed_fetch
+        try:
+            await fake_schedule.fire_time(
+                dt.datetime.fromisoformat("2022-04-19 10:39:00+00:00")
+            )
+            assert fetch_started.is_set()
+            entity_registry.async_update_entity(CALENDAR_ENTITY_ID, area_id=None)
+            await hass.async_block_till_done()
+        finally:
+            finish_fetch.set()
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        await fake_schedule.fire_time(start)
+        assert calls_data() == []
+
+
+async def test_calendar_initial_fetch_fails(
+    hass: HomeAssistant,
+    calls_data: Callable[[], list[dict[str, Any]]],
+    fake_schedule: FakeSchedule,
+    test_entity: MockCalendarEntity,
+    trigger_format: TriggerFormat,
+) -> None:
+    """Test that the calendar trigger refreshes after an initial fetch error."""
+    start = dt.datetime.fromisoformat("2022-04-19 10:40:00+00:00")
+    upcoming = test_entity.create_event(
+        start=start, end=dt.datetime.fromisoformat("2022-04-19 11:00:00+00:00")
+    )
+    test_entity.async_get_events.side_effect = [HomeAssistantError("Failure"), DEFAULT]
+
+    async with create_automation(hass, trigger_format, EVENT_START):
+        await fake_schedule.fire_until(start)
+        assert calls_data() == [
+            trigger_format.get_expected_call_data(
+                CALENDAR_ENTITY_ID, EVENT_START, upcoming
+            )
+        ]
 
 
 async def test_config_entry_unload(
