@@ -1,7 +1,9 @@
 """Tests for the Bizkaibus config flow."""
 
+from operator import attrgetter
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from typing import Any
+from unittest.mock import MagicMock
 
 from bizkaibus import (
     BizkaibusConnectionError,
@@ -25,1069 +27,388 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .conftest import LINES, STOP_ID
 
-def _mock_api(
-    mock_api_class: object,
-    *,
-    lines: list[SimpleNamespace] | None = None,
-    timetable: SimpleNamespace | None = None,
-    test_connection: bool | list[bool] = True,
-) -> SimpleNamespace:
-    """Create a mock Bizkaibus API instance matching the async factory API."""
-    mock_api = mock_api_class.return_value
-    mock_api_class.create = AsyncMock(return_value=mock_api)
-    if isinstance(test_connection, list):
-        mock_api.test_connection = AsyncMock(side_effect=test_connection)
-    else:
-        mock_api.test_connection = AsyncMock(return_value=test_connection)
-    mock_api.get_lines_on_stop = AsyncMock(return_value=lines or [])
-    mock_api.get_timetable = AsyncMock(return_value=timetable)
-    return mock_api
+CREATE = "create"
+TEST_CONNECTION = "create.return_value.test_connection"
+GET_LINES = "create.return_value.get_lines_on_stop"
+GET_TIMETABLE = "create.return_value.get_timetable"
 
 
-async def test_user_flow_displays_form(hass: HomeAssistant) -> None:
-    """Test the user step displays the form."""
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_flow(
+    hass: HomeAssistant, mock_bizkaibus_api_class: MagicMock
+) -> None:
+    """Test the full user flow."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STOP_ID: STOP_ID}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "lines"
+    assert CONF_LINE_IDS in result["data_schema"].schema
 
-async def test_user_flow_with_valid_stop_id(hass: HomeAssistant) -> None:
-    """Test the user flow with a valid stop ID transitions to lines step."""
-    stop_id = "1234"
-    line1 = SimpleNamespace(id="A", route="Route A")
-    line2 = SimpleNamespace(id="B", route="Route B")
-    timetable = SimpleNamespace(id="stop_1234", name="Central Station")
-
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        _mock_api(
-            mock_api_class,
-            lines=[line1, line2],
-            timetable=timetable,
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "lines"
-        mock_api_class.create.assert_awaited_once_with(
-            BizkaibusLanguages.ES,
-            stop_id,
-            session=async_get_clientsession(hass),
-        )
-
-
-async def test_import_flow_accepts_multicharacter_route_id_string(
-    hass: HomeAssistant,
-) -> None:
-    """Test imported route IDs are normalized before filtering."""
-    line = SimpleNamespace(id="A1", route="Route A1")
-    timetable = SimpleNamespace(id="stop_1234", name="Central Station")
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch(
-            "homeassistant.components.bizkaibus.async_setup_entry", return_value=None
-        ),
-    ):
-        _mock_api(
-            mock_api_class,
-            lines=[line],
-            timetable=timetable,
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_STOP_ID: "1234", CONF_LINE_IDS: "A1"},
-        )
-
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_LINE_IDS: ["A", "B"]}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == "1234"
-    assert result["data"] == {CONF_STOP_ID: "1234"}
-    assert result["options"] == {
-        CONF_LINE_IDS: ["A1"],
-        CONF_LINES: {"A1": "Route A1"},
-    }
-
-
-async def test_import_flow_without_route_ids(hass: HomeAssistant) -> None:
-    """Test importing configuration without selected route IDs."""
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_STOP_ID: "1234"},
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "invalid_line_id"
-
-
-async def test_import_flow_accepts_whitespace_and_comma_separated_route_ids(
-    hass: HomeAssistant,
-) -> None:
-    """Test imported route IDs are split and trimmed before filtering."""
-    lines = [
-        SimpleNamespace(id="A1", route="Route A1"),
-        SimpleNamespace(id="B2", route="Route B2"),
-    ]
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch(
-            "homeassistant.components.bizkaibus.async_setup_entry", return_value=None
-        ),
-    ):
-        _mock_api(
-            mock_api_class,
-            lines=lines,
-            timetable=SimpleNamespace(id="stop_1234", name="Central Station"),
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_STOP_ID: "1234", CONF_LINE_IDS: " A1, B2 "},
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == "1234"
-    assert result["options"][CONF_LINE_IDS] == ["A1", "B2"]
-    assert result["options"][CONF_LINES] == {"A1": "Route A1", "B2": "Route B2"}
-
-
-async def test_user_flow_with_offline_stop(hass: HomeAssistant) -> None:
-    """Test the user flow recovers when the stop comes back online."""
-    stop_id = "9999"
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-            test_connection=[False, True, True],
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "cannot_connect"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "lines"
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_with_stop_without_lines(hass: HomeAssistant) -> None:
-    """Test the user flow recovers when a stop without lines gets lines."""
-    stop_id = "9999"
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        mock_api = _mock_api(mock_api_class)
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "no_lines"}
-
-        mock_api.get_lines_on_stop.return_value = [
-            SimpleNamespace(id="A", route="Route A")
-        ]
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "lines"
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_with_parse_error(hass: HomeAssistant) -> None:
-    """Test the user flow handles a parse error from the API factory."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        mock_api = _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-            timetable=SimpleNamespace(id="stop_1234", name="Central Station"),
-        )
-        mock_api_class.create = AsyncMock(side_effect=[BizkaibusParseError(), mock_api])
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "api_parse_error"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_with_lines_parse_error(hass: HomeAssistant) -> None:
-    """Test the user flow handles a line discovery parse error."""
-    line = SimpleNamespace(id="A", route="Route A")
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch(
-            "homeassistant.components.bizkaibus.async_setup_entry", return_value=True
-        ),
-    ):
-        mock_api = _mock_api(
-            mock_api_class,
-            lines=[line],
-            timetable=SimpleNamespace(id="stop_1234", name="Central Station"),
-        )
-        mock_api.get_lines_on_stop = AsyncMock(
-            side_effect=[BizkaibusParseError(), [line]]
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "api_parse_error"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_with_timetable_parse_error(hass: HomeAssistant) -> None:
-    """Test the user flow handles a timetable parse error."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch(
-            "homeassistant.components.bizkaibus.async_setup_entry", return_value=True
-        ),
-    ):
-        mock_api = _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-        )
-        mock_api.get_timetable = AsyncMock(
-            side_effect=[
-                BizkaibusParseError(),
-                SimpleNamespace(id="stop_1234", name="Central Station"),
-            ]
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "api_parse_error"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "1234 Central Station"
+    assert result["result"].unique_id == STOP_ID
+    assert result["data"] == {CONF_STOP_ID: STOP_ID}
+    assert result["options"] == {CONF_LINE_IDS: ["A", "B"], CONF_LINES: LINES}
+    mock_bizkaibus_api_class.create.assert_awaited_once_with(
+        BizkaibusLanguages.ES,
+        STOP_ID,
+        session=async_get_clientsession(hass),
+    )
 
 
 @pytest.mark.parametrize(
-    ("exception", "expected_errors"),
+    ("timetable", "title"),
+    [
+        pytest.param(None, "Bizkaibus 1234", id="no-timetable"),
+        pytest.param(
+            SimpleNamespace(id="stop_1234", name=None),
+            "1234 stop_1234",
+            id="no-stop-name",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_flow_title_fallback(
+    hass: HomeAssistant,
+    mock_bizkaibus_api: MagicMock,
+    timetable: SimpleNamespace | None,
+    title: str,
+) -> None:
+    """Test the entry title when the stop name is unavailable."""
+    mock_bizkaibus_api.get_timetable.return_value = timetable
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STOP_ID: STOP_ID}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_LINE_IDS: ["A"]}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == title
+    assert result["result"].unique_id == STOP_ID
+
+
+@pytest.mark.parametrize(
+    ("target", "side_effect", "errors"),
     [
         pytest.param(
-            BizkaibusStopNotFoundError("1234"),
+            CREATE,
+            BizkaibusStopNotFoundError(STOP_ID),
             {CONF_STOP_ID: "stop_not_found"},
             id="stop-not-found",
         ),
         pytest.param(
+            CREATE,
             BizkaibusConnectionError(),
             {"base": "cannot_connect"},
-            id="connection",
-        ),
-    ],
-)
-async def test_user_flow_with_api_factory_error(
-    hass: HomeAssistant, exception: Exception, expected_errors: dict[str, str]
-) -> None:
-    """Test the user flow handles API factory errors."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        mock_api = _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-            timetable=SimpleNamespace(id="stop_1234", name="Central Station"),
-        )
-        mock_api_class.create = AsyncMock(side_effect=[exception, mock_api])
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == expected_errors
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_with_lines_connection_error(hass: HomeAssistant) -> None:
-    """Test the user flow handles a connection error fetching lines."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch(
-            "homeassistant.components.bizkaibus.async_setup_entry", return_value=True
-        ),
-    ):
-        mock_api = _mock_api(mock_api_class)
-        mock_api.get_lines_on_stop = AsyncMock(
-            side_effect=[
-                BizkaibusConnectionError(),
-                [SimpleNamespace(id="A", route="Route A")],
-            ]
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "cannot_connect"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "lines"
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_with_timetable_connection_error(hass: HomeAssistant) -> None:
-    """Test the user flow recovers from a timetable connection error."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch(
-            "homeassistant.components.bizkaibus.BizkaibusAPI"
-        ) as mock_setup_api_class,
-        patch(
-            "homeassistant.components.bizkaibus.async_setup_entry", return_value=True
-        ),
-    ):
-        mock_api = _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-        )
-        _mock_api(mock_setup_api_class, timetable=None)
-        mock_api.get_timetable = AsyncMock(
-            side_effect=[
-                BizkaibusConnectionError(),
-                SimpleNamespace(id="stop_1234", name="Central Station"),
-            ]
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "cannot_connect"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "lines"
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.parametrize(
-    "connection_errors",
-    [
-        pytest.param(
-            [BizkaibusConnectionError(), True, True],
-            id="lines-test-connection",
+            id="create-connection-error",
         ),
         pytest.param(
-            [True, BizkaibusConnectionError(), True, True],
-            id="title-test-connection",
+            CREATE,
+            BizkaibusParseError(),
+            {"base": "api_parse_error"},
+            id="create-parse-error",
+        ),
+        pytest.param(
+            TEST_CONNECTION,
+            [False],
+            {"base": "cannot_connect"},
+            id="lines-offline",
+        ),
+        pytest.param(
+            TEST_CONNECTION,
+            BizkaibusConnectionError(),
+            {"base": "cannot_connect"},
+            id="lines-test-connection-error",
+        ),
+        pytest.param(
+            GET_LINES,
+            BizkaibusConnectionError(),
+            {"base": "cannot_connect"},
+            id="lines-connection-error",
+        ),
+        pytest.param(
+            GET_LINES,
+            BizkaibusParseError(),
+            {"base": "api_parse_error"},
+            id="lines-parse-error",
+        ),
+        pytest.param(
+            GET_LINES,
+            [[]],
+            {"base": "no_lines"},
+            id="no-lines",
+        ),
+        pytest.param(
+            TEST_CONNECTION,
+            [True, False],
+            {"base": "cannot_connect"},
+            id="title-offline",
+        ),
+        pytest.param(
+            TEST_CONNECTION,
+            [True, BizkaibusConnectionError()],
+            {"base": "cannot_connect"},
+            id="title-test-connection-error",
+        ),
+        pytest.param(
+            GET_TIMETABLE,
+            BizkaibusConnectionError(),
+            {"base": "cannot_connect"},
+            id="title-connection-error",
+        ),
+        pytest.param(
+            GET_TIMETABLE,
+            BizkaibusParseError(),
+            {"base": "api_parse_error"},
+            id="title-parse-error",
         ),
     ],
 )
-async def test_user_flow_with_test_connection_error(
-    hass: HomeAssistant, connection_errors: list[bool | BizkaibusConnectionError]
-) -> None:
-    """Test the user flow recovers when a helper's connection check raises."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch(
-            "homeassistant.components.bizkaibus.async_setup_entry", return_value=True
-        ),
-    ):
-        mock_api = _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-            timetable=SimpleNamespace(id="stop_1234", name="Central Station"),
-        )
-        mock_api.test_connection = AsyncMock(side_effect=connection_errors)
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "cannot_connect"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "lines"
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_with_invalid_stop_id(hass: HomeAssistant) -> None:
-    """Test the user step rejects an invalid stop ID."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-            timetable=SimpleNamespace(id="stop_1234", name="Central Station"),
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "123"}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {CONF_STOP_ID: "invalid_stop_id"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "1234"}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_user_flow_with_timetable_none(hass: HomeAssistant) -> None:
-    """Test the user flow when timetable is None."""
-    stop_id = "5678"
-    line = SimpleNamespace(id="C", route="Route C")
-
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        _mock_api(
-            mock_api_class,
-            lines=[line],
-            timetable=None,
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "lines"
-
-
-async def test_user_flow_with_title_connection_error(hass: HomeAssistant) -> None:
-    """Test the user flow handles a title connection error."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-            timetable=SimpleNamespace(id="stop_5678", name="Central Station"),
-            test_connection=[True, False, True, True],
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "5678"}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "cannot_connect"}
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: "5678"}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_lines_flow_creates_entry(hass: HomeAssistant) -> None:
-    """Test the lines step creates an entry with selected lines."""
-    stop_id = "1234"
-    line1 = SimpleNamespace(id="A", route="Route A")
-    line2 = SimpleNamespace(id="B", route="Route B")
-    timetable = SimpleNamespace(id="stop_1234", name="Central Station")
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        _mock_api(
-            mock_api_class,
-            lines=[line1, line2],
-            timetable=timetable,
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A", "B"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["result"].unique_id == stop_id
-        assert result["title"] == "1234 Central Station"
-        assert result["data"] == {CONF_STOP_ID: stop_id}
-        assert result["options"][CONF_LINE_IDS] == ["A", "B"]
-        assert result["options"][CONF_LINES] == {"A": "Route A", "B": "Route B"}
-
-
-async def test_lines_flow_with_single_line(hass: HomeAssistant) -> None:
-    """Test the lines step with a single line."""
-    stop_id = "2345"
-    line = SimpleNamespace(id="X", route="Express Route")
-    timetable = SimpleNamespace(id="stop_2345", name="Main Street")
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        _mock_api(
-            mock_api_class,
-            lines=[line],
-            timetable=timetable,
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["X"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["result"].unique_id == stop_id
-        assert result["data"] == {CONF_STOP_ID: stop_id}
-        assert result["options"][CONF_LINE_IDS] == ["X"]
-
-
-async def test_lines_flow_displays_form(hass: HomeAssistant) -> None:
-    """Test the lines step displays a form with options."""
-    stop_id = "3456"
-    line1 = SimpleNamespace(id="L1", route="Line 1")
-    line2 = SimpleNamespace(id="L2", route="Line 2")
-    timetable = SimpleNamespace(id="stop_3456", name=None)
-
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        _mock_api(
-            mock_api_class,
-            lines=[line1, line2],
-            timetable=timetable,
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "lines"
-        assert CONF_LINE_IDS in result["data_schema"].schema
-
-
-async def test_duplicate_stop_entry_is_blocked(hass: HomeAssistant) -> None:
-    """Test duplicate stops are rejected."""
-    stop_id = "1234"
-    line = SimpleNamespace(id="A", route="Route A")
-    timetable = SimpleNamespace(id="stop_1234", name="Central Station")
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        mock_setup.return_value = True
-        _mock_api(
-            mock_api_class,
-            lines=[line],
-            timetable=timetable,
-        )
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_LINE_IDS: ["A"]}
-        )
-
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["result"].unique_id == stop_id
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_STOP_ID: stop_id}
-        )
-
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == "already_configured"
-
-
-async def test_import_flow_lines_connection_error(hass: HomeAssistant) -> None:
-    """Test importing aborts when the lines cannot be fetched."""
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        _mock_api(mock_api_class, test_connection=False)
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_IMPORT}, data={CONF_STOP_ID: "1234"}
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
-
-
-async def test_import_flow_without_lines(hass: HomeAssistant) -> None:
-    """Test importing a stop without lines aborts."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        _mock_api(mock_api_class)
-        mock_setup.return_value = True
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_IMPORT}, data={CONF_STOP_ID: "1234"}
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "no_lines"
-
-
-@pytest.mark.parametrize(
-    ("error", "expected_reason"),
-    [
-        (BizkaibusStopNotFoundError("1234"), "stop_not_found"),
-        (
-            BizkaibusConnectionError("Bizkaibus service returned NOINFO"),
-            "cannot_connect",
-        ),
-        (BizkaibusParseError(), "api_parse_error"),
-    ],
-)
-async def test_import_flow_factory_error(
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_flow_errors(
     hass: HomeAssistant,
-    error: BizkaibusConnectionError | BizkaibusParseError | BizkaibusStopNotFoundError,
-    expected_reason: str,
+    mock_bizkaibus_api_class: MagicMock,
+    target: str,
+    side_effect: Exception | list[Any],
+    errors: dict[str, str],
 ) -> None:
-    """Test importing a stop aborts when the API factory returns an error."""
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        mock_api_class.create = AsyncMock(side_effect=error)
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_IMPORT}, data={CONF_STOP_ID: "1234"}
-        )
+    """Test the user flow shows API errors and recovers from them."""
+    mock_method = attrgetter(target)(mock_bizkaibus_api_class)
+    mock_method.side_effect = side_effect
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == expected_reason
-
-
-async def test_import_flow_lines_parse_error(hass: HomeAssistant) -> None:
-    """Test importing a stop aborts on a line discovery parse error."""
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        mock_api = _mock_api(mock_api_class)
-        mock_api.get_lines_on_stop = AsyncMock(side_effect=BizkaibusParseError())
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_IMPORT}, data={CONF_STOP_ID: "1234"}
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "api_parse_error"
-
-
-async def test_import_flow_timetable_parse_error(hass: HomeAssistant) -> None:
-    """Test importing a stop aborts on a timetable parse error."""
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        mock_api = _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-        )
-        mock_api.get_timetable = AsyncMock(side_effect=BizkaibusParseError())
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_STOP_ID: "1234", CONF_LINE_IDS: ["A"]},
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "api_parse_error"
-
-
-async def test_import_flow_from_yaml(hass: HomeAssistant) -> None:
-    """Test importing a legacy YAML configuration creates a config entry."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-        )
-        mock_setup.return_value = True
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={OLD_CONF_STOP_ID: "1234", OLD_CONF_ROUTE_ID: "A"},
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == "1234"
-    assert result["data"] == {CONF_STOP_ID: "1234"}
-    assert result["options"] == {
-        CONF_LINE_IDS: ["A"],
-        CONF_LINES: {"A": "Route A"},
-    }
-
-
-async def test_import_flow_adds_line_to_existing_stop(hass: HomeAssistant) -> None:
-    """Test importing a line adds it to an existing stop."""
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_STOP_ID: "1234"},
-        options={CONF_LINE_IDS: ["A"], CONF_LINES: {"A": "Route A"}},
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
     )
-    config_entry.add_to_hass(hass)
-
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        _mock_api(
-            mock_api_class,
-            lines=[
-                SimpleNamespace(id="A", route="Route A"),
-                SimpleNamespace(id="B", route="Route B"),
-            ],
-        )
-        mock_setup.return_value = True
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_STOP_ID: "1234", CONF_LINE_IDS: ["A", "B"]},
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "import_updated"
-    assert config_entry.options == {
-        CONF_LINE_IDS: ["A", "B"],
-        CONF_LINES: {"A": "Route A", "B": "Route B"},
-    }
-
-
-async def test_import_flow_ignores_unknown_lines(hass: HomeAssistant) -> None:
-    """Test importing only retains lines available at the stop."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-        )
-        mock_setup.return_value = True
-
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_STOP_ID: "1234", CONF_LINE_IDS: ["A", "UNKNOWN"]},
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == "1234"
-    assert result["options"][CONF_LINE_IDS] == ["A"]
-
-
-async def test_import_flow_aborts_for_existing_line(hass: HomeAssistant) -> None:
-    """Test importing an existing line is rejected."""
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_STOP_ID: "1234"},
-        options={CONF_LINE_IDS: ["A"], CONF_LINES: {"A": "Route A"}},
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STOP_ID: STOP_ID}
     )
-    config_entry.add_to_hass(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == errors
 
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-        )
+    mock_method.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STOP_ID: STOP_ID}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "lines"
 
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_STOP_ID: "1234", CONF_LINE_IDS: ["A"]},
-        )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_LINE_IDS: ["A"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_bizkaibus_api", "mock_setup_entry")
+async def test_user_flow_invalid_stop_id(hass: HomeAssistant) -> None:
+    """Test the user flow rejects a stop ID that is not 4 digits."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STOP_ID: "123"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_STOP_ID: "invalid_stop_id"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STOP_ID: STOP_ID}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_LINE_IDS: ["A"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_bizkaibus_api")
+async def test_user_flow_already_configured(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test a stop can only be configured once."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_STOP_ID: STOP_ID}
+    )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
 
-async def test_import_flow_without_stop_id(hass: HomeAssistant) -> None:
-    """Test importing without a stop ID is rejected."""
+@pytest.mark.parametrize(
+    ("data", "line_ids"),
+    [
+        pytest.param(
+            {OLD_CONF_STOP_ID: STOP_ID, OLD_CONF_ROUTE_ID: "A"}, ["A"], id="yaml"
+        ),
+        pytest.param({CONF_STOP_ID: STOP_ID, CONF_LINE_IDS: "A"}, ["A"], id="string"),
+        pytest.param(
+            {CONF_STOP_ID: STOP_ID, CONF_LINE_IDS: " A, B "},
+            ["A", "B"],
+            id="comma-separated",
+        ),
+        pytest.param(
+            {CONF_STOP_ID: STOP_ID, CONF_LINE_IDS: ["A", "UNKNOWN"]},
+            ["A"],
+            id="unknown-line",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_bizkaibus_api", "mock_setup_entry")
+async def test_import_flow(
+    hass: HomeAssistant, data: dict[str, Any], line_ids: list[str]
+) -> None:
+    """Test importing a stop creates a config entry with the known lines."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data={}
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=data
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "1234 Central Station"
+    assert result["result"].unique_id == STOP_ID
+    assert result["data"] == {CONF_STOP_ID: STOP_ID}
+    assert result["options"] == {
+        CONF_LINE_IDS: line_ids,
+        CONF_LINES: {line_id: LINES[line_id] for line_id in line_ids},
+    }
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        pytest.param({}, "invalid_stop_id", id="no-stop"),
+        pytest.param({CONF_STOP_ID: STOP_ID}, "invalid_line_id", id="no-lines"),
+        pytest.param(
+            {OLD_CONF_STOP_ID: STOP_ID, OLD_CONF_ROUTE_ID: "UNKNOWN"},
+            "invalid_line_id",
+            id="unknown-line",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_bizkaibus_api")
+async def test_import_flow_invalid_config(
+    hass: HomeAssistant, data: dict[str, Any], reason: str
+) -> None:
+    """Test importing an invalid configuration aborts."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=data
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "invalid_stop_id"
+    assert result["reason"] == reason
 
 
-async def test_import_flow_with_unknown_route(hass: HomeAssistant) -> None:
-    """Test importing a legacy route that is no longer available."""
-    with (
-        patch(
-            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-        ) as mock_api_class,
-        patch("homeassistant.components.bizkaibus.async_setup_entry") as mock_setup,
-    ):
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-        )
-        mock_setup.return_value = True
+@pytest.mark.parametrize(
+    ("target", "side_effect", "reason"),
+    [
+        pytest.param(
+            CREATE,
+            BizkaibusStopNotFoundError(STOP_ID),
+            "stop_not_found",
+            id="stop-not-found",
+        ),
+        pytest.param(
+            CREATE,
+            BizkaibusConnectionError(),
+            "cannot_connect",
+            id="create-connection-error",
+        ),
+        pytest.param(
+            CREATE, BizkaibusParseError(), "api_parse_error", id="create-parse-error"
+        ),
+        pytest.param(TEST_CONNECTION, [False], "cannot_connect", id="lines-offline"),
+        pytest.param(
+            GET_LINES, BizkaibusParseError(), "api_parse_error", id="lines-parse-error"
+        ),
+        pytest.param(GET_LINES, [[]], "no_lines", id="no-lines"),
+        pytest.param(
+            TEST_CONNECTION, [True, False], "cannot_connect", id="title-offline"
+        ),
+        pytest.param(
+            GET_TIMETABLE,
+            BizkaibusParseError(),
+            "api_parse_error",
+            id="title-parse-error",
+        ),
+    ],
+)
+async def test_import_flow_errors(
+    hass: HomeAssistant,
+    mock_bizkaibus_api_class: MagicMock,
+    target: str,
+    side_effect: Exception | list[Any],
+    reason: str,
+) -> None:
+    """Test importing a stop aborts on API errors."""
+    attrgetter(target)(mock_bizkaibus_api_class).side_effect = side_effect
 
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={OLD_CONF_STOP_ID: "1234", OLD_CONF_ROUTE_ID: "UNKNOWN"},
-        )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={OLD_CONF_STOP_ID: STOP_ID, OLD_CONF_ROUTE_ID: "A"},
+    )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "invalid_line_id"
+    assert result["reason"] == reason
 
 
-async def test_import_flow_title_connection_error(hass: HomeAssistant) -> None:
-    """Test importing a stop aborts when fetching its title fails."""
-    with patch(
-        "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
-    ) as mock_api_class:
-        _mock_api(
-            mock_api_class,
-            lines=[SimpleNamespace(id="A", route="Route A")],
-            test_connection=[True, False],
-        )
+@pytest.mark.usefixtures("mock_bizkaibus_api")
+async def test_import_flow_adds_line_to_existing_stop(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test importing a new line adds it to the existing stop."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={CONF_LINE_IDS: ["A"], CONF_LINES: {"A": "Route A"}},
+    )
 
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={CONF_STOP_ID: "1234", CONF_LINE_IDS: ["A"]},
-        )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={OLD_CONF_STOP_ID: STOP_ID, OLD_CONF_ROUTE_ID: "B"},
+    )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
+    assert result["reason"] == "import_updated"
+    assert mock_config_entry.options == {
+        CONF_LINE_IDS: ["A", "B"],
+        CONF_LINES: LINES,
+    }
+
+
+@pytest.mark.usefixtures("mock_bizkaibus_api")
+async def test_import_flow_existing_line(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test importing a line that is already configured aborts."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={OLD_CONF_STOP_ID: STOP_ID, OLD_CONF_ROUTE_ID: "A"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
