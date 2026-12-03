@@ -1295,7 +1295,12 @@ async def test_host_collision_issue_keeps_differing_configuration_visible(
     hub.add_to_hass(hass)
     duplicate = MockConfigEntry(
         domain=DOMAIN,
-        data={**MOCK_CONFIG, CONF_USERNAME: "other", CONF_SSL: True},
+        data={
+            **MOCK_CONFIG,
+            CONF_USERNAME: "other",
+            CONF_SSL: True,
+            CONF_PASSWORD: "wrong",
+        },
         title=MOCK_HOST,
         entry_id="00000000000000000000000000B",
     )
@@ -1321,7 +1326,13 @@ async def test_host_collision_issue_keeps_differing_configuration_visible(
     assert issue.translation_key == "migration_host_collision"
     assert issue.config_entry_id == hub.entry_id
     assert issue.config_subentry_id == kept.subentry_id
-    assert issue.translation_placeholders["host"] == MOCK_HOST
+    # The repair shows the removed entry's settings next to the kept
+    # ones, so the comparison it asks for is possible; the placeholders
+    # carry only data, the password named without its value.
+    assert issue.translation_placeholders == {
+        "host": MOCK_HOST,
+        "differences": "password; SSL: False → True; username: root → other",
+    }
     assert issue.data == {
         "kept username": "root",
         "discarded username": "other",

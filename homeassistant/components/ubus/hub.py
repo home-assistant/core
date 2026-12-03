@@ -608,6 +608,17 @@ class HubLifecycleManager:
             kept.title,
             ", ".join(_COLLISION_FIELDS.get(key, key) for key in differing),
         )
+        # No password value reaches the repair; each other setting is the
+        # kept value, then the removed entry's.
+        differences = "; ".join(
+            (
+                _COLLISION_FIELDS.get(key, key)
+                if key == CONF_PASSWORD
+                else f"{_COLLISION_FIELDS.get(key, key)}: "
+                f"{kept.data.get(key)} → {duplicate_data.get(key)}"
+            )
+            for key in differing
+        )
         ir.async_create_issue(
             self._hass,
             DOMAIN,
@@ -619,7 +630,10 @@ class HubLifecycleManager:
             issue_domain=DOMAIN,
             severity=ir.IssueSeverity.WARNING,
             translation_key="migration_host_collision",
-            translation_placeholders={"host": kept.title},
+            translation_placeholders={
+                "host": kept.title,
+                "differences": differences,
+            },
             data={
                 **{
                     f"kept {key}": kept.data.get(key)
