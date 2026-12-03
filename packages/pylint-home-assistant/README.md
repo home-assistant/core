@@ -1470,7 +1470,9 @@ could be grouped into a single call.
 Two or more sequential `async_add_entities` (or `add_entities`) calls should
 be combined into a single call that adds all entities at once. Calls are
 sequential when only statements that can't suspend or leave the function run
-between them (no `await`, `yield`, `return`, `raise`, `break` or `continue`).
+between them (no `await`, `async for`, `async with`, `yield`, `return`,
+`raise`, `break` or `continue`), and these statements don't use the names that
+the calls' other arguments, such as `config_subentry_id`, refer to.
 The later call can be nested in an `if`, `with` or `try` block, but not in a
 loop, an `async with` or an `except` handler. Calls with different arguments besides the entities, such
 as a different `config_subentry_id` when adding entities for multiple
