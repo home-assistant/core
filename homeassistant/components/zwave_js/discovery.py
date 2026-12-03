@@ -16,9 +16,6 @@ from zwave_js_server.const.command_class.barrier_operator import (
     SIGNALING_STATE_PROPERTY,
 )
 from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPERTY
-from zwave_js_server.const.command_class.humidity_control import (
-    HUMIDITY_CONTROL_MODE_PROPERTY,
-)
 from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
 )
@@ -63,6 +60,7 @@ from .discovery_data_template import (
 )
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
+from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import (
     BaseDiscoverySchemaDataTemplate,
@@ -78,6 +76,7 @@ from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
+    Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
     Platform.LOCK: LOCK_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
 }
@@ -877,16 +876,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.NUMBER},
         ),
         entity_registry_enabled_default=False,
-    ),
-    # humidifier
-    # hygrostats supporting mode (and optional setpoint)
-    ZWaveDiscoverySchema(
-        platform=Platform.HUMIDIFIER,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.HUMIDITY_CONTROL_MODE},
-            property={HUMIDITY_CONTROL_MODE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
     ),
     # climate
     # thermostats supporting mode (and optional setpoint)
