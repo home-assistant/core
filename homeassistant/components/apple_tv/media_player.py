@@ -1,5 +1,6 @@
 """Support for Apple TV media player."""
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from datetime import datetime
 from functools import wraps
@@ -52,6 +53,18 @@ from .entity import AppleTVEntity
 _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
+
+# Errors on the push update channel that mean the session itself is gone. Other
+# errors reported there (a malformed payload, an unknown media kind, an
+# unsupported request) would recur on the replacement session, so reconnecting
+# for them only produces a reconnect every rate-limit window.
+TRANSPORT_ERRORS = (
+    exceptions.ConnectionLostError,
+    exceptions.ConnectionFailedError,
+    ConnectionError,
+    TimeoutError,
+    asyncio.IncompleteReadError,
+)
 
 # We always consider these to be supported
 SUPPORT_BASE = MediaPlayerEntityFeature.TURN_ON | MediaPlayerEntityFeature.TURN_OFF
@@ -119,6 +132,14 @@ def _catch_command_errors[_T: AppleTvMediaPlayer, **_P](
 
     @wraps(func)
     async def wrapper(self: _T, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        if self.atv is None and self.manager.is_connecting:
+            # A (re)connect is in progress and the entity transport has already
+            # been cleared, so the command would be dropped without reaching
+            # the device. Fail the service call instead of reporting success.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_connected",
+            )
         try:
             await func(self, *args, **kwargs)
         except (
@@ -245,6 +266,7 @@ class AppleTvMediaPlayer(
         self._playing = playstatus
         self._playing_last_updated = dt_util.utcnow()
         self.async_write_ha_state()
+        self.manager.async_playback_recovered()
 
     @callback
     @override
@@ -256,6 +278,16 @@ class AppleTvMediaPlayer(
         _LOGGER.warning("A %s error occurred: %s", exception.__class__, exception)
         self._playing = None
         self.async_write_ha_state()
+        if isinstance(exception, TRANSPORT_ERRORS):
+            # The update channel is gone, so re-establish the connection and
+            # let pyatv subscribe again
+            self.manager.async_reconnect("playback update error")
+        else:
+            # A metadata problem recurs on the replacement session, so it is
+            # logged only and never causes a reconnect every minute
+            _LOGGER.debug(
+                "Not reconnecting to %s after %s", self.entity_id, exception.__class__
+            )
 
     @callback
     @override
@@ -264,6 +296,7 @@ class AppleTvMediaPlayer(
 
         This is a callback function from pyatv.interface.PowerListener.
         """
+        self.manager.async_power_state_updated(old_state, new_state)
         self.async_write_ha_state()
 
     @callback
@@ -385,6 +418,13 @@ class AppleTvMediaPlayer(
         # If input (file) has a file format supported by pyatv, then stream it with
         # RAOP. Otherwise try to play it with regular AirPlay.
         if not self.atv:
+            if self.manager.is_connecting:
+                # The transport was cleared for a reconnect, so streaming would
+                # silently do nothing. Report it as a failed command instead.
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="not_connected",
+                )
             return
         if media_type in {MediaType.APP, MediaType.URL}:
             await self.atv.apps.launch_app(media_id)
@@ -583,12 +623,14 @@ class AppleTvMediaPlayer(
         return cur_item
 
     @override
+    @_catch_command_errors
     async def async_turn_on(self) -> None:
         """Turn the media player on."""
         if self.atv and self._is_feature_available(FeatureName.TurnOn):
             await self.atv.power.turn_on()
 
     @override
+    @_catch_command_errors
     async def async_turn_off(self) -> None:
         """Turn the media player off."""
         if (

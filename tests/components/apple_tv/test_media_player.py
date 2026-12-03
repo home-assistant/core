@@ -405,16 +405,18 @@ async def test_disconnect_does_not_report_power_off(
 async def test_remote_turn_off_reports_off(
     hass: HomeAssistant, mock_atv: AsyncMock
 ) -> None:
-    """Closing the connection after turning the remote off reports off."""
+    """Turning the remote off clears the transport and reports off."""
     await hass.services.async_call(
         REMOTE_DOMAIN,
         RemoteService.TURN_OFF,
         {TargetKey.ENTITY_ID: REMOTE_ENTITY_ID},
         blocking=True,
     )
-    mock_atv.listener.connection_closed()
     await hass.async_block_till_done()
 
+    # The manager detaches the session before closing it, so the entity is told
+    # by the disconnect signal rather than by pyatv's connection_closed
+    assert mock_atv.listener is None
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 

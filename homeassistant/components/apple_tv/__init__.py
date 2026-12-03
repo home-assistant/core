@@ -1,13 +1,16 @@
 """The Apple TV integration."""
 
 import asyncio
+from collections.abc import Callable
+from datetime import datetime
 import logging
 from random import randrange
+import time
 from typing import Any, cast, override
 
 from pyatv import connect, exceptions, scan
 from pyatv.conf import AppleTV
-from pyatv.const import DeviceModel, Protocol
+from pyatv.const import DeviceModel, PowerState, Protocol
 from pyatv.convert import model_str
 from pyatv.interface import AppleTV as AppleTVInterface, DeviceListener
 
@@ -24,6 +27,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -45,6 +49,13 @@ DEFAULT_NAME_HP = "HomePod"
 
 BACKOFF_TIME_LOWER_LIMIT = 15  # seconds
 BACKOFF_TIME_UPPER_LIMIT = 300  # Five minutes
+
+# pyatv can keep a connection alive while the device stops delivering playback
+# updates, leaving entities on a stale state until the integration is reloaded
+# (home-assistant/core#184074). Closing and reconnecting makes pyatv subscribe
+# again, but reconnects are rate limited so a flapping device cannot cause a
+# reconnect loop.
+RECONNECT_INTERVAL = 60  # seconds
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.MEDIA_PLAYER, Platform.REMOTE]
 
@@ -131,6 +142,12 @@ class AppleTVManager(DeviceListener):
     _connection_attempts = 0
     _connection_was_lost = False
     _task: asyncio.Task[None] | None = None
+    _saw_standby = False
+    _last_reconnect = 0.0
+    _reconnect_unsub: Callable[[], None] | None = None
+    _pending_reconnect_reason: str | None = None
+    _pending_reconnect_wake = False
+    _pending_reconnect_error = False
 
     def __init__(self, hass: HomeAssistant, config_entry: AppleTvConfigEntry) -> None:
         """Initialize power manager."""
@@ -165,12 +182,165 @@ class AppleTVManager(DeviceListener):
 
     def _handle_disconnect(self) -> None:
         """Handle that the device disconnected and restart connect loop."""
-        if self.atv:
-            self.atv.close()
-            self.atv = None
-        self._start_connect_loop()
-        # Entities must see reconnection before handling the lost transport.
+        self._close_connection()
+        self._saw_standby = False
+        self._async_cancel_scheduled_reconnect()
+        # Entities must clear the lost transport before they are told about a
+        # new connection: a connect loop that completes without suspending
+        # would otherwise dispatch SIGNAL_CONNECTED first, leaving entities
+        # without a transport while the manager is connected.
         self._dispatch_send(SIGNAL_DISCONNECTED)
+        self._start_connect_loop()
+
+    @callback
+    def async_power_state_updated(
+        self, old_state: PowerState, new_state: PowerState
+    ) -> None:
+        """Handle a power state update coming from the device.
+
+        Entities are the pyatv power listener and forward updates here. A device
+        that stays connected while it sleeps does not always resume playback
+        updates when it wakes up, so the connection is re-established on wake.
+        """
+        if new_state is PowerState.Off:
+            self._saw_standby = True
+        elif new_state is PowerState.On and self._saw_standby:
+            # Only an explicit "on" is a wake. After standby a device also
+            # reports "unknown" without having woken up, and tearing down the
+            # connection then would not be warranted.
+            self._saw_standby = False
+            self.async_reconnect("wake from standby", wake=True)
+
+    @callback
+    def async_reconnect(self, reason: str, *, wake: bool = False) -> None:
+        """Re-establish the connection to the device.
+
+        pyatv can keep a connection alive while the device stops delivering
+        playback updates, which leaves entities on a stale state until the
+        integration is reloaded (see #184074). Closing and reconnecting makes
+        pyatv subscribe to those updates again. Reconnects are rate limited so a
+        flapping device cannot cause a reconnect loop, but a request that falls
+        inside the rate limit window is postponed rather than dropped.
+
+        A request made because the device woke up (wake) is dropped if the device
+        went back to standby while it waited, as reconnecting would wake it up
+        again for nothing. Wake requests are tracked separately from playback
+        errors, so an error that is no longer needed can be dropped without
+        losing a pending wake.
+        """
+        if not self.atv or not self.is_on:
+            return
+
+        name: str = self.config_entry.data[CONF_NAME]
+        remaining = RECONNECT_INTERVAL - (time.monotonic() - self._last_reconnect)
+        if remaining > 0:
+            _LOGGER.debug(
+                "Postponing reconnect to %s (%s) for %d seconds",
+                name,
+                reason,
+                remaining,
+            )
+            self._async_schedule_reconnect(remaining, reason, wake)
+            return
+
+        self._async_reconnect_now(reason)
+
+    @callback
+    def _async_schedule_reconnect(self, delay: float, reason: str, wake: bool) -> None:
+        """Schedule a single reconnect for when the rate limit expires."""
+        self._pending_reconnect_reason = reason
+        # A wake and a playback error can both be waiting. Keep them apart: the
+        # wake still has to happen if updates resume, and the error must not be
+        # dropped by a wake that arrives after it.
+        if wake:
+            self._pending_reconnect_wake = True
+        else:
+            self._pending_reconnect_error = True
+        if self._reconnect_unsub:
+            return
+
+        self._reconnect_unsub = async_call_later(
+            self.hass, delay, self._async_pending_reconnect
+        )
+
+    @callback
+    def _async_pending_reconnect(self, _now: datetime) -> None:
+        """Reconnect once the rate limit has expired."""
+        self._reconnect_unsub = None
+        reason = self._pending_reconnect_reason or "postponed"
+        wake = self._pending_reconnect_wake
+        error = self._pending_reconnect_error
+        self._pending_reconnect_reason = None
+        self._pending_reconnect_wake = False
+        self._pending_reconnect_error = False
+
+        if wake and not error and self._saw_standby:
+            _LOGGER.debug(
+                "Skipping reconnect to %s (%s), device went back to standby",
+                self.config_entry.data[CONF_NAME],
+                reason,
+            )
+            return
+
+        # The timer is cancelled whenever the connection goes away, so this
+        # cannot fire for a device that is no longer connected.
+        self._async_reconnect_now(reason)
+
+    @callback
+    def _async_reconnect_now(self, reason: str) -> None:
+        """Close the connection so the connect loop establishes a new one."""
+        self._async_cancel_scheduled_reconnect()
+        self._last_reconnect = time.monotonic()
+        _LOGGER.debug(
+            "Reconnecting to %s (%s)", self.config_entry.data[CONF_NAME], reason
+        )
+        self._handle_disconnect()
+
+    @callback
+    def _async_cancel_scheduled_reconnect(self) -> None:
+        """Cancel a reconnect that is waiting for the rate limit to expire."""
+        if self._reconnect_unsub:
+            self._reconnect_unsub()
+            self._reconnect_unsub = None
+        self._pending_reconnect_reason = None
+        self._pending_reconnect_wake = False
+        self._pending_reconnect_error = False
+
+    def _close_connection(self) -> None:
+        """Close the connection, after detaching this manager from it."""
+        atv = self.atv
+        self.atv = None
+        if atv is None:
+            return
+
+        # Detach first: a late connection_closed carries no session identity.
+        atv.listener = cast(DeviceListener, None)  # pyatv accepts None to detach
+        atv.close()
+
+    @callback
+    def async_playback_recovered(self) -> None:
+        """Drop a postponed reconnect when playback updates resume.
+
+        pyatv keeps delivering updates after an error, so a session can recover
+        within the rate limit window. Tearing it down then would be pointless
+        and would wake a device that has gone back to standby. Only the error
+        recovery is dropped: a postponed wake is kept, as updates arriving do
+        not tell whether the wake was handled.
+        """
+        if self._reconnect_unsub is None or not self._pending_reconnect_error:
+            return
+
+        self._pending_reconnect_error = False
+        if self._pending_reconnect_wake:
+            # Only the wake is left waiting for the rate limit to expire
+            self._pending_reconnect_reason = "wake from standby"
+            return
+
+        _LOGGER.debug(
+            "Playback updates resumed for %s, cancelling reconnect",
+            self.config_entry.data[CONF_NAME],
+        )
+        self._async_cancel_scheduled_reconnect()
 
     async def connect(self) -> None:
         """Connect to device."""
@@ -181,19 +351,30 @@ class AppleTVManager(DeviceListener):
         """Disconnect from device."""
         _LOGGER.debug("Disconnecting from device")
         self.is_on = False
+        self._saw_standby = False
+        self._async_cancel_scheduled_reconnect()
         try:
-            if self.atv:
-                self.atv.close()
-                self.atv = None
+            self._close_connection()
             if self._task:
                 self._task.cancel()
                 self._task = None
         except Exception:
             _LOGGER.exception("An error occurred while disconnecting")
+        finally:
+            # The session is detached before it is closed, so pyatv will not
+            # call back into the manager: entities are told here instead that
+            # the transport is gone.
+            self._dispatch_send(SIGNAL_DISCONNECTED)
 
     def _start_connect_loop(self) -> None:
         """Start background connect loop to device."""
-        if not self._task and self.atv is None and self.is_on:
+        # A task that already finished (e.g. an eager started loop that
+        # reconnected within the same call) must not block a new attempt.
+        if (
+            self.atv is None
+            and self.is_on
+            and (self._task is None or self._task.done())
+        ):
             self._task = self.config_entry.async_create_background_task(
                 self.hass,
                 self._connect_loop(),
@@ -329,8 +510,16 @@ class AppleTVManager(DeviceListener):
 
         _LOGGER.debug("Connecting to device %s", self.config_entry.data[CONF_NAME])
         session = async_get_clientsession(self.hass)
-        self.atv = await connect(conf, self.hass.loop, session=session)
+        atv = await connect(conf, self.hass.loop, session=session)
+        self.atv = atv
         self.atv.listener = self
+        # A connection made while the device is asleep must be re-established
+        # when it wakes up, as playback updates might not be resumed otherwise.
+        # Devices without power state support are never considered asleep.
+        try:
+            self._saw_standby = atv.power.power_state is PowerState.Off
+        except exceptions.NotSupportedError:
+            self._saw_standby = False
 
         self._dispatch_send(SIGNAL_CONNECTED, self.atv)
         self._address_updated(str(conf.address))
@@ -379,7 +568,7 @@ class AppleTVManager(DeviceListener):
     @property
     def is_connecting(self) -> bool:
         """Return true if connection is in progress."""
-        return self._task is not None
+        return self._task is not None and not self._task.done()
 
     def _address_updated(self, address: str) -> None:
         """Update cached address in config entry."""

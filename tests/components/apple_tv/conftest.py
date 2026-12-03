@@ -43,6 +43,34 @@ def mock_scan_fixture() -> Generator[AsyncMock]:
         yield mock_scan
 
 
+@pytest.fixture(name="mock_atv_connect")
+def mock_atv_connect_fixture(
+    mock_atv: AsyncMock, mock_async_zeroconf: MagicMock
+) -> Generator[AsyncMock]:
+    """Patch scan and connect to return a mocked device."""
+    scan_result = create_conf("127.0.0.1", "Living Room", mrp_service())
+    with (
+        patch("homeassistant.components.apple_tv.scan", return_value=[scan_result]),
+        patch(
+            "homeassistant.components.apple_tv.connect", return_value=mock_atv
+        ) as mock_connect,
+    ):
+        yield mock_connect
+
+
+@pytest.fixture(name="setup_integration")
+async def setup_integration_fixture(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_atv_connect: AsyncMock,
+) -> MockConfigEntry:
+    """Set up the integration with a mocked device."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    return mock_config_entry
+
+
 @pytest.fixture(name="dmap_pin")
 def dmap_pin_fixture() -> Generator[MagicMock]:
     """Mock pyatv.scan."""
