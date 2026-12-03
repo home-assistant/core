@@ -11,7 +11,7 @@ the configuration format; this module only reads the addresses out of stored
 UI configurations and writes the derived ones back into a copy of them.
 """
 
-from collections import Counter
+from collections import defaultdict
 from copy import deepcopy
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, TypedDict, override
@@ -237,10 +237,16 @@ def _suggested_name(
 
 
 def _disambiguate_names(suggestions: list[ProviderSuggestion]) -> None:
-    """Prefix names used multiple times with their device name."""
-    name_counts = Counter(suggestion["suggested_name"] for suggestion in suggestions)
+    """Prefix names used by multiple devices with their device name.
+
+    A name repeated within a device - eg. a channel suggested for two
+    platforms - would stay the same with the prefix.
+    """
+    devices_by_name: dict[str, set[str]] = defaultdict(set)
     for suggestion in suggestions:
-        if name_counts[suggestion["suggested_name"]] > 1:
+        devices_by_name[suggestion["suggested_name"]].add(suggestion["group_id"])
+    for suggestion in suggestions:
+        if len(devices_by_name[suggestion["suggested_name"]]) > 1:
             suggestion["suggested_name"] = (
                 f"{suggestion['group_name']} {suggestion['suggested_name']}"
             )
