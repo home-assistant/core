@@ -165,6 +165,11 @@ class DiscovergyUpdateCoordinator(DataUpdateCoordinator[Reading]):
 
         return reading
 
+    @property
+    def has_statistics(self) -> bool:
+        """Return if the meter type has counters imported as statistics."""
+        return self.meter.measurement_type in _STATISTICS
+
     def _statistic_id(self, description: _StatisticDescription) -> str:
         """Return the external statistic id of a counter."""
         serial = self.meter.full_serial_number.lower().replace("-", "_")

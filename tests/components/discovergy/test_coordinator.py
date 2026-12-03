@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 from functools import partial
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pydiscovergy.const import Resolution
@@ -219,6 +219,23 @@ async def test_resume_after_restart(
 
     assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)]
     assert await _statistics(hass, NOW - timedelta(hours=2)) == snapshot
+
+
+@pytest.mark.usefixtures("fake_api")
+async def test_import_without_sensors(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    discovergy: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test statistics keep updating when no sensor listens to the coordinator."""
+    with patch("homeassistant.components.discovergy.PLATFORMS", []):
+        await _setup(hass, config_entry)
+    discovergy.meter_readings.reset_mock()
+
+    await _next_poll(hass, freezer, timedelta(hours=1))
+
+    assert _fetch_starts(discovergy) == [datetime(2026, 12, 3, 15, tzinfo=dt_util.UTC)]
 
 
 async def test_missing_hours(
