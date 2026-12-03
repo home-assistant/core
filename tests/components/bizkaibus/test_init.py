@@ -14,6 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bizkaibus import sensor
 from homeassistant.components.bizkaibus.const import (
+    CONF_LEGACY_ENTITY_IDS,
     CONF_LINE_IDS,
     CONF_LINES,
     CONF_STOP_ID,
@@ -24,8 +25,10 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, UnitOfTime
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.setup import async_setup_component
 
 
 def _create_coordinator(
@@ -232,6 +235,100 @@ async def test_setup_entry_creates_sensors(
     assert (
         hass.states.get("sensor.mock_title_a_route_a").attributes["next_arrival"] == 18
     )
+
+
+@pytest.mark.parametrize(
+    ("yaml_extra", "expected_entity_id"),
+    [
+        pytest.param({}, "sensor.next_bus", id="default-name"),
+        pytest.param(
+            {"name": "Bus to Bilbao"}, "sensor.bus_to_bilbao", id="custom-name"
+        ),
+    ],
+)
+async def test_yaml_import_keeps_entity_id(
+    hass: HomeAssistant, yaml_extra: dict[str, str], expected_entity_id: str
+) -> None:
+    """Test upgrading from YAML keeps the entity ID the YAML sensor had."""
+    timetable = SimpleNamespace(
+        id="1234",
+        name="Central Station",
+        arrivals={
+            "A": SimpleNamespace(
+                line=SimpleNamespace(id="A", route="Route A"),
+                nearest_arrival=SimpleNamespace(time=3),
+                next_arrival=None,
+            ),
+        },
+    )
+    yaml_config = {"platform": DOMAIN, "stopid": "1234", "route": "A", **yaml_extra}
+
+    with (
+        patch(
+            "homeassistant.components.bizkaibus.config_flow.BizkaibusAPI"
+        ) as mock_flow_api_class,
+        patch("homeassistant.components.bizkaibus.BizkaibusAPI") as mock_api_class,
+    ):
+        for api_class in (mock_flow_api_class, mock_api_class):
+            mock_api = api_class.return_value
+            api_class.create = AsyncMock(return_value=mock_api)
+            mock_api.test_connection = AsyncMock(return_value=True)
+            mock_api.get_lines_on_stop = AsyncMock(
+                return_value=[SimpleNamespace(id="A", route="Route A")]
+            )
+            mock_api.get_timetable = AsyncMock(return_value=timetable)
+        assert await async_setup_component(hass, "sensor", {"sensor": [yaml_config]})
+        await hass.async_block_till_done()
+
+    assert hass.states.get(expected_entity_id).state == "3"
+
+
+async def test_setup_entry_keeps_legacy_entity_ids(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test sensors imported from YAML keep their previous entity IDs."""
+    timetable = SimpleNamespace(
+        name="Central Station",
+        arrivals={
+            "A": SimpleNamespace(
+                line=SimpleNamespace(id="A", route="Route A"),
+                nearest_arrival=SimpleNamespace(time=3),
+                next_arrival=None,
+            ),
+        },
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_STOP_ID: "1234"},
+        options={
+            CONF_LINE_IDS: ["A", "B"],
+            CONF_LINES: {"A": "Route A", "B": "Route B"},
+            CONF_LEGACY_ENTITY_IDS: {"A": "sensor.bus_to_bilbao"},
+        },
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.bizkaibus.BizkaibusAPI") as mock_api_class:
+        mock_api = mock_api_class.return_value
+        mock_api_class.create = AsyncMock(return_value=mock_api)
+        mock_api.get_timetable = AsyncMock(return_value=timetable)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert hass.states.get("sensor.bus_to_bilbao").state == "3"
+        assert hass.states.get("sensor.mock_title_b_route_b")
+
+        # The user renaming the entity later must win over the legacy ID
+        entity_registry.async_update_entity(
+            "sensor.bus_to_bilbao", new_entity_id="sensor.renamed"
+        )
+        await hass.async_block_till_done()
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.renamed").state == "3"
+    assert hass.states.get("sensor.bus_to_bilbao") is None
 
 
 @pytest.mark.parametrize(

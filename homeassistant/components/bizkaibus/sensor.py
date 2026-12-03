@@ -26,6 +26,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     ATTRIBUTION,
+    CONF_LEGACY_ENTITY_IDS,
     CONF_LINE_IDS,
     CONF_LINES,
     CONF_STOP_ID,
@@ -109,6 +110,7 @@ async def async_setup_entry(
 
     lines_ids = config_entry.options.get(CONF_LINE_IDS, [])
     lines = config_entry.options.get(CONF_LINES, {})
+    legacy_entity_ids = config_entry.options.get(CONF_LEGACY_ENTITY_IDS, {})
 
     if not lines:
         async_add_entities([])
@@ -126,6 +128,7 @@ async def async_setup_entry(
             ),
             line_id=line,
             line_name=lines[line],
+            legacy_entity_id=legacy_entity_ids.get(line),
         )
         for line in lines_ids
     ]
@@ -147,6 +150,7 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
         entity_description: BizkaibusSensorEntityDescription,
         line_id: str,
         line_name: str,
+        legacy_entity_id: str | None = None,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
@@ -161,6 +165,9 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
         self.entity_description = entity_description
         self._attr_unique_id = f"{coordinator.config_entry.data[CONF_STOP_ID]}_{line_id}_{entity_description.key}"
         self._attr_icon = entity_description.icon
+        # Only used on first registration; afterwards the registry keeps the ID
+        if legacy_entity_id:
+            self.entity_id = legacy_entity_id
         unique_id = f"{coordinator.config_entry.data[CONF_STOP_ID]}"
 
         self._attr_device_info = DeviceInfo(

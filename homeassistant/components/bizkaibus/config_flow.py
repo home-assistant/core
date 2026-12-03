@@ -12,15 +12,20 @@ from bizkaibus import (
 )
 import probatio
 
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_ENTITY_NAMESPACE
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import slugify
 
 from .const import (
+    CONF_LEGACY_ENTITY_IDS,
     CONF_LINE_IDS,
     CONF_LINES,
     CONF_STOP_ID,
     DOMAIN,
+    OLD_CONF_NAME,
     OLD_CONF_ROUTE_ID,
     OLD_CONF_STOP_ID,
 )
@@ -49,6 +54,15 @@ def _normalize_route_ids(route_ids: str | list[str] | None) -> list[str]:
                 normalized_route_ids.append(cleaned_route_id)
 
     return list(dict.fromkeys(normalized_route_ids))
+
+
+def _legacy_entity_id(info: dict[str, Any]) -> str | None:
+    """Return the entity ID the legacy YAML sensor was given from its name."""
+    if not (name := info.get(OLD_CONF_NAME)):
+        return None
+    if namespace := info.get(CONF_ENTITY_NAMESPACE):
+        name = f"{namespace} {name}"
+    return f"{SENSOR_DOMAIN}.{slugify(name)}"
 
 
 def _lines_schema(line_ids: list[str], lines: dict[str, Any]) -> probatio.Schema:
@@ -268,17 +282,21 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
             if route_id in line_ids_set
         ]
 
-        if route_ids:
-            imported_options: dict[str, Any] = {
-                CONF_LINE_IDS: route_ids,
-                CONF_LINES: {
-                    route_id: lines[route_id]
-                    for route_id in route_ids
-                    if route_id in lines
-                },
-            }
-        else:
+        if not route_ids:
             return self.async_abort(reason="invalid_line_id")
+
+        # A legacy YAML sensor tracked a single route
+        legacy_entity_ids: dict[str, str] = {}
+        if legacy_entity_id := _legacy_entity_id(info):
+            legacy_entity_ids[route_ids[0]] = legacy_entity_id
+
+        imported_options: dict[str, Any] = {
+            CONF_LINE_IDS: route_ids,
+            CONF_LINES: {
+                route_id: lines[route_id] for route_id in route_ids if route_id in lines
+            },
+            CONF_LEGACY_ENTITY_IDS: legacy_entity_ids,
+        }
 
         try:
             title = await _get_title_name(api, stop_id)
@@ -311,6 +329,14 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_LINES: {
                         **existing_entry.options.get(CONF_LINES, {}),
                         **imported_options[CONF_LINES],
+                    },
+                    CONF_LEGACY_ENTITY_IDS: {
+                        **existing_entry.options.get(CONF_LEGACY_ENTITY_IDS, {}),
+                        **{
+                            route_id: entity_id
+                            for route_id, entity_id in legacy_entity_ids.items()
+                            if route_id in route_ids
+                        },
                     },
                 },
                 reason="import_updated",

@@ -5,6 +5,7 @@ DOMAIN = "bizkaibus"
 CONF_STOP_ID = "stop_id"
 CONF_LINE_IDS = "line_ids"
 CONF_LINES = "lines"
+CONF_LEGACY_ENTITY_IDS = "legacy_entity_ids"
 
 OLD_CONF_STOP_ID = "stopid"
 OLD_CONF_ROUTE_ID = "route"
