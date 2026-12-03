@@ -1664,7 +1664,7 @@ mbddns==0.1.2
 mcp==2.3.0
 
 # homeassistant.components.minecraft_server
-mcstatus==15.0.0
+mcstatus==15.0.1
 
 # homeassistant.components.meater
 meater-python==0.0.8
