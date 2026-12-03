@@ -40,6 +40,7 @@ from homeassistant.const import (
     ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
     TargetKey,
 )
@@ -350,7 +351,7 @@ async def test_manual_update_polls_the_gateway(
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
         HomeAssistantService.UPDATE_ENTITY,
-        {TargetKey.ENTITY_ID: ENTITY_ID},
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done(wait_background_tasks=True)
