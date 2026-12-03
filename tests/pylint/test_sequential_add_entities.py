@@ -180,6 +180,65 @@ async def async_setup_entry(hass, entry, async_add_entities):
         pytest.param(
             """
 async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry.subentry_id)
+
+    class Helper:
+        subentry.subentry_id = "other"
+
+    async_add_entities([SensorB()], config_subentry_id=subentry.subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_changed_in_class_body",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+    from .const import OTHER_SUBENTRY_ID as subentry_id
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_rebound_by_import",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+    import subentry_id
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_rebound_by_plain_import",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+
+    def subentry_id():
+        pass
+
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_rebound_by_function_definition",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
+    async_add_entities([SensorA()], config_subentry_id=subentry_id)
+
+    class subentry_id:
+        pass
+
+    async_add_entities([SensorB()], config_subentry_id=subentry_id)
+""",
+            INTEGRATION_MODULE,
+            id="argument_rebound_by_class_definition",
+        ),
+        pytest.param(
+            """
+async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([SensorA()])
     async_add_entities(await coordinator.async_get_entities())
 """,

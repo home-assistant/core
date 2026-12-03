@@ -77,7 +77,7 @@ def _executed_nodes(node: nodes.NodeNG) -> Iterator[nodes.NodeNG]:
         if isinstance(node, nodes.FunctionDef) and node.decorators:
             children = (*children, node.decorators)
     elif isinstance(node, nodes.ClassDef):
-        children = (node.decorators, *node.bases, *node.keywords)
+        children = (node.decorators, *node.bases, *node.keywords, *node.body)
     else:
         children = node.get_children()
     for child in children:
@@ -105,10 +105,19 @@ def _breaks_sequence(node: nodes.NodeNG, prev: _PrevCall | None) -> bool:
         return False
     # The arguments could change, so only names left untouched are compared
     return _is_barrier(node) or any(
-        isinstance(child, (nodes.Name, nodes.AssignName, nodes.DelName))
-        and child.name in prev.names
-        for child in _executed_nodes(node)
+        not prev.names.isdisjoint(_used_names(child)) for child in _executed_nodes(node)
     )
+
+
+def _used_names(node: nodes.NodeNG) -> set[str]:
+    """Return the names *node* reads or binds."""
+    if isinstance(node, (nodes.Name, nodes.AssignName, nodes.DelName)):
+        return {node.name}
+    if isinstance(node, (nodes.FunctionDef, nodes.ClassDef)):
+        return {node.name}
+    if isinstance(node, (nodes.Import, nodes.ImportFrom)):
+        return {alias or name.partition(".")[0] for name, alias in node.names}
+    return set()
 
 
 class _PrevCall(NamedTuple):
