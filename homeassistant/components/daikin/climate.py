@@ -235,7 +235,13 @@ class DaikinClimate(DaikinEntity, ClimateEntity):
 
         if values:
             await self.device.set(values)
-            await self.coordinator.async_refresh()
+            # pydaikin stores the values the adapter acknowledged in
+            # device.values, so publish them now instead of blocking the
+            # service call on a full status poll (which takes seconds on a
+            # BRP084). The refresh below still reconciles anything the
+            # adapter reports differently.
+            self.async_write_ha_state()
+            self.hass.async_create_task(self.coordinator.async_request_refresh())
 
     @property
     @override
