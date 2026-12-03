@@ -3551,7 +3551,7 @@ async def test_disabled_single_component_not_removed_via_device_topic(
     mqtt_mock.async_publish.reset_mock()
 
     # A device discovery payload only removes the components of its own topic,
-    # a component with the same discovery hash and only a platform is ignored
+    # a component with the same discovery hash and only a platform is omitted
     device_config = {
         "dev": {"identifiers": ["bla"], "name": "bla"},
         "o": {"name": "bla2mqtt"},
@@ -3562,12 +3562,7 @@ async def test_disabled_single_component_not_removed_via_device_topic(
     )
     await hass.async_block_till_done()
     assert entity_registry.async_is_registered("sensor.bla_disabled")
-    assert (
-        "Ignoring sensor 'bla sens2' with only the platform option in the MQTT "
-        "device discovery payload on topic homeassistant/device/bla/config from "
-        "external application bla2mqtt; removing a component this way is "
-        "deprecated, omit it from the payload instead" in caplog.text
-    )
+    assert "Removing sensor 'bla sens2'" not in caplog.text
     mqtt_mock.async_publish.assert_not_called()
 
 

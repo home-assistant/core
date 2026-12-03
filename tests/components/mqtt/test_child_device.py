@@ -661,17 +661,13 @@ async def test_device_discovery_replace_child_device(
     mqtt_mock.async_publish.assert_not_called()
 
 
-async def test_device_discovery_ignores_platform_only_component(
+async def test_device_discovery_platform_only_component_is_omitted(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a component with only a platform is ignored, as it is deprecated.
-
-    The component and its child device are kept, until they are omitted.
-    """
+    """Test a component with only a platform is removed like an omitted one."""
     mqtt_mock = await mqtt_mock_entry()
     components = {"sw": _discovery_switch("sw")}
     child_device_1 = _child_device_payload(
@@ -703,21 +699,8 @@ async def test_device_discovery_ignores_platform_only_component(
         ],
     )
     diff = _diff_device_payload(hass, payload)
-    assert not diff.removed_components
-
-    await _discover_device(hass, payload)
-    assert entity_registry.async_is_registered("switch.parent_sub_2_switch")
-    assert _device_id(_get_child_device(hass, device_registry, "sub2")) == child_2.id
-    assert (
-        "Ignoring switch 'parent sw2' with only the platform option in the MQTT "
-        f"device discovery payload on topic {DEVICE_TOPIC} from external application "
-        "Foo2Mqtt; removing a component this way is deprecated, omit it from the "
-        "payload instead" in caplog.text
-    )
-
-    payload = _device_payload(components, [child_device_1])
-    diff = _diff_device_payload(hass, payload)
     assert set(diff.removed_components) == {("switch", "parent sw2")}
+    assert diff.desired_child_identifiers == {"sub1"}
 
     await _discover_device(hass, payload)
     assert not entity_registry.async_is_registered("switch.parent_sub_2_switch")

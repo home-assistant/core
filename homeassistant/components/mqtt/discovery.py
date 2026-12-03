@@ -351,8 +351,7 @@ def _async_diff_device_discovery(
     """Return the known components a device payload removes.
 
     The payload is the desired state of the device, a known component is removed
-    when it is omitted. A component with only a platform is ignored, a known one
-    is kept as is.
+    when it is omitted. A component with only a platform counts as omitted.
     """
     known_components = _async_get_known_device_components(hass, topic)
     desired_components: set[tuple[str, str]] = set()
@@ -360,19 +359,17 @@ def _async_diff_device_discovery(
     for component_id, config, child_device in _device_discovery_components(
         device_payload
     ):
-        discovery_hash = (
-            config[CONF_PLATFORM],
-            f"{object_id} {node_id} {component_id}"
-            if node_id
-            else f"{object_id} {component_id}",
-        )
-        if len(config) > 1:
-            child_identifiers.update(
-                child_device["identifiers"] if child_device else []
-            )
-        elif discovery_hash not in known_components:
+        if len(config) == 1:
             continue
-        desired_components.add(discovery_hash)
+        child_identifiers.update(child_device["identifiers"] if child_device else [])
+        desired_components.add(
+            (
+                config[CONF_PLATFORM],
+                f"{object_id} {node_id} {component_id}"
+                if node_id
+                else f"{object_id} {component_id}",
+            )
+        )
     return _DeviceDiscoveryDiff(
         desired_components,
         frozenset(child_identifiers),
@@ -601,18 +598,7 @@ async def async_start(  # noqa: C901
                     f"{node_id} {component_id}" if node_id else component_id
                 )
                 if not config:
-                    # Removing a component with only a platform is deprecated, the
-                    # log can be removed in HA Core 2027.12, the skip must stay
-                    _LOGGER.info(
-                        "Ignoring %s '%s' with only the platform option in the MQTT "
-                        "device discovery payload on topic %s%s; removing a "
-                        "component this way is deprecated, omit it from the "
-                        "payload instead",
-                        component,
-                        f"{object_id} {component_object_id}",
-                        topic,
-                        origin_info,
-                    )
+                    # Counted as omitted, a known component is removed above
                     continue
                 discovery_payload = MQTTDiscoveryPayload(config)
                 # All components share the device config, so a component of a
