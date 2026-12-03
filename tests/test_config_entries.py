@@ -13228,3 +13228,58 @@ async def test_remove_subentry_cleans_registries_before_update_listener(
     assert hass.config_entries.async_remove_subentry(entry, "removed")
     await hass.async_block_till_done()
     assert observed == [(False, False, False)]
+
+
+async def test_unserializable_entry_not_saved(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an entry which can't be serialized is skipped when saving."""
+    good_entry = MockConfigEntry(domain="test", entry_id="good_entry_id")
+    good_entry.add_to_hass(hass)
+    bad_entry = MockConfigEntry(
+        domain="test",
+        entry_id="bad_entry_id",
+        title="Bad entry",
+        data={
+            "password": "very_secret",
+            "delay": timedelta(seconds=5),
+            "nested": [{"value": object()}],
+        },
+    )
+    bad_entry.add_to_hass(hass)
+
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+
+    stored_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in stored_entries] == ["good_entry_id"]
+    assert (
+        "Config entry 'Bad entry' (bad_entry_id) from integration test contains data"
+        " which can't be serialized to JSON: $.data.delay (timedelta),"
+        " $.data.nested[0].value (object). The entry is not saved"
+    ) in caplog.text
+    assert "very_secret" not in caplog.text
+
+    # The warning is only logged once
+    caplog.clear()
+    hass.config_entries._async_schedule_save()
+    await flush_store(hass.config_entries._store)
+    assert "can't be serialized" not in caplog.text
+
+    # The entry is saved again once its data is fixed
+    hass.config_entries.async_update_entry(bad_entry, data={"delay": 5})
+    await flush_store(hass.config_entries._store)
+    stored_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in stored_entries] == [
+        "good_entry_id",
+        "bad_entry_id",
+    ]
+
+    # The warning is logged again if the entry breaks again
+    hass.config_entries.async_update_entry(bad_entry, data={"delay": timedelta()})
+    await flush_store(hass.config_entries._store)
+    stored_entries = hass_storage[config_entries.STORAGE_KEY]["data"]["entries"]
+    assert [entry["entry_id"] for entry in stored_entries] == ["good_entry_id"]
+    assert "$.data.delay (timedelta). The entry is not saved" in caplog.text

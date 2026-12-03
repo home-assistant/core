@@ -77,6 +77,8 @@ from .helpers.frame import ReportBehavior, report_usage
 from .helpers.json import (
     cached_json_fragment,
     cached_json_fragment_sorted,
+    find_paths_unserializable_data,
+    json_dumps_sorted,
     json_fragment,
     save_json,
 )
@@ -2321,6 +2323,7 @@ class ConfigEntries:
         # Colliding entries which were not loaded, kept in the store until they
         # are backed up and cleaned up after
         self._unloaded_colliding_entries: list[dict[str, Any]] = []
+        self._unserializable_entry_ids: set[str] = set()
         self._initialized = asyncio.Event()
         EntityRegistryDisabledHandler(hass).async_setup()
 
@@ -3280,13 +3283,40 @@ class ConfigEntries:
     @callback
     def _data_to_save(self) -> dict[str, list[dict[str, Any]]]:
         """Return data to save."""
-        # typing does not know that the storage fragment will serialize to a dict
-        return {
-            "entries": [
-                *self._unloaded_colliding_entries,
-                *(entry.as_storage_fragment for entry in self._entries.values()),  # type: ignore[list-item]
-            ]
-        }
+        entries: list[dict[str, Any]] = [*self._unloaded_colliding_entries]
+        unserializable_entry_ids: set[str] = set()
+        for entry in self._entries.values():
+            try:
+                # typing does not know that the storage fragment will serialize to a dict
+                entries.append(entry.as_storage_fragment)  # type: ignore[arg-type]
+            except TypeError:
+                unserializable_entry_ids.add(entry.entry_id)
+                if entry.entry_id not in self._unserializable_entry_ids:
+                    self._log_unserializable_entry(entry)
+        self._unserializable_entry_ids = unserializable_entry_ids
+        return {"entries": entries}
+
+    def _log_unserializable_entry(self, entry: ConfigEntry) -> None:
+        """Log that a config entry can't be serialized and is not saved."""
+        # Only log paths and types, the data may contain secrets
+        bad_data = ", ".join(
+            f"{path} ({type(value).__name__})"
+            for path, value in find_paths_unserializable_data(
+                entry.as_dict(), dump=json_dumps_sorted
+            ).items()
+        )
+        entry.logger.warning(
+            (
+                "Config entry '%s' (%s) from integration %s contains data which"
+                " can't be serialized to JSON: %s. The entry is not saved and will"
+                " be lost on restart until the data is fixed, please %s"
+            ),
+            entry.title,
+            entry.entry_id,
+            entry.domain,
+            bad_data,
+            async_suggest_report_issue(self.hass, integration_domain=entry.domain),
+        )
 
     async def async_wait_component(self, entry: ConfigEntry) -> bool:
         """Wait for an entry's component to load and return if the entry is loaded.
