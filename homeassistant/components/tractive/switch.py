@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_BUZZER, ATTR_LED, ATTR_LIVE_TRACKING, DOMAIN
+from .const import DOMAIN
 from .coordinator import TractiveConfigEntry, TractiveCoordinator
 from .entity import TractiveEntity
 
@@ -28,19 +28,19 @@ class TractiveSwitchEntityDescription(SwitchEntityDescription):
 
 SWITCH_TYPES: tuple[TractiveSwitchEntityDescription, ...] = (
     TractiveSwitchEntityDescription(
-        key=ATTR_BUZZER,
+        key="buzzer",
         translation_key="tracker_buzzer",
         method="async_set_buzzer",
         entity_category=EntityCategory.CONFIG,
     ),
     TractiveSwitchEntityDescription(
-        key=ATTR_LED,
+        key="led",
         translation_key="tracker_led",
         method="async_set_led",
         entity_category=EntityCategory.CONFIG,
     ),
     TractiveSwitchEntityDescription(
-        key=ATTR_LIVE_TRACKING,
+        key="live_tracking",
         translation_key="live_tracking",
         method="async_set_live_tracking",
         entity_category=EntityCategory.CONFIG,

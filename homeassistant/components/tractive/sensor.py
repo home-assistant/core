@@ -16,14 +16,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .const import (
-    ATTR_DAILY_GOAL,
-    ATTR_MINUTES_ACTIVE,
-    ATTR_MINUTES_DAY_SLEEP,
-    ATTR_MINUTES_NIGHT_SLEEP,
-    ATTR_MINUTES_REST,
-    ATTR_TRACKER_STATE,
-)
 from .coordinator import TractiveConfigEntry, TractiveCoordinator
 from .entity import TractiveEntity
 
@@ -84,7 +76,7 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_TRACKER_STATE,
+        key="tracker_state",
         translation_key="tracker_state",
         hardware_sensor=True,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -98,7 +90,7 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         ],
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_ACTIVE,
+        key="minutes_active",
         translation_key="activity_time",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -106,7 +98,7 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_REST,
+        key="minutes_rest",
         translation_key="rest_time",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -114,14 +106,14 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_DAILY_GOAL,
+        key="daily_goal",
         translation_key="daily_goal",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
         device_class=SensorDeviceClass.DURATION,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_DAY_SLEEP,
+        key="minutes_day_sleep",
         translation_key="minutes_day_sleep",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -129,7 +121,7 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
     ),
     TractiveSensorEntityDescription(
-        key=ATTR_MINUTES_NIGHT_SLEEP,
+        key="minutes_night_sleep",
         translation_key="minutes_night_sleep",
         health_sensor=True,
         native_unit_of_measurement=UnitOfTime.MINUTES,
