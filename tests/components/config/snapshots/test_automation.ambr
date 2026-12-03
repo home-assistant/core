@@ -792,3 +792,56 @@
     'message': "Message malformed: Cannot specify both 'action' and 'actions'. Please use 'actions' only.",
   })
 # ---
+# name: test_update_automation_config_with_error[trigger_not_string-automation_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': 'type',
+        'message': 'expected str',
+        'path': list([
+          'triggers',
+          0,
+          'trigger',
+        ]),
+        'translation_domain': None,
+        'translation_key': 'expected_type',
+        'translation_placeholders': dict({
+          'expected': 'str',
+        }),
+      }),
+      dict({
+        'code': 'type',
+        'message': 'expected str',
+        'path': list([
+          'triggers',
+          1,
+          'triggers',
+          0,
+          'trigger',
+        ]),
+        'translation_domain': None,
+        'translation_key': 'expected_type',
+        'translation_placeholders': dict({
+          'expected': 'str',
+        }),
+      }),
+      dict({
+        'code': 'type',
+        'message': 'expected str',
+        'path': list([
+          'actions',
+          0,
+          'wait_for_trigger',
+          0,
+          'trigger',
+        ]),
+        'translation_domain': None,
+        'translation_key': 'expected_type',
+        'translation_placeholders': dict({
+          'expected': 'str',
+        }),
+      }),
+    ]),
+    'message': "Message malformed: expected str at 'triggers[0].trigger'",
+  })
+# ---

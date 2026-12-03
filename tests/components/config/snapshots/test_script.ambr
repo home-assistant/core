@@ -467,3 +467,26 @@
     'message': "Message malformed: required key not provided at 'sequence.wait_for_trigger.entity_id'",
   })
 # ---
+# name: test_update_script_config_with_error[trigger_not_string-script_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': 'type',
+        'message': 'expected str',
+        'path': list([
+          'sequence',
+          0,
+          'wait_for_trigger',
+          0,
+          'trigger',
+        ]),
+        'translation_domain': None,
+        'translation_key': 'expected_type',
+        'translation_placeholders': dict({
+          'expected': 'str',
+        }),
+      }),
+    ]),
+    'message': "Message malformed: expected str at 'sequence[0].wait_for_trigger[0].trigger'",
+  })
+# ---
