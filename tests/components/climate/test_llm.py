@@ -6,9 +6,11 @@ from pytest_homeassistant.common import async_mock_service
 from homeassistant.components import llm as llm_component
 from homeassistant.components.climate import (
     DOMAIN,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     ClimateService,
     ClimateServiceArgument,
+    HVACMode,
     llm as climate_llm,
 )
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
@@ -32,6 +34,7 @@ async def setup_integrations(hass: HomeAssistant) -> None:
         {
             "friendly_name": "Test climate",
             "supported_features": ClimateEntityFeature.TARGET_TEMPERATURE,
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.OFF, HVACMode.HEAT],
         },
     )
     async_expose_entity(hass, "conversation", ENTITY_ID, True)
@@ -55,18 +58,48 @@ async def _tool_names(hass: HomeAssistant) -> set[str]:
     return {tool.name for tool in result.tools}
 
 
-async def test_intent_tool_exposed(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("tool_name", "title"),
+    [
+        pytest.param(
+            "climate__HassClimateSetTemperature", "Set temperature", id="temperature"
+        ),
+        pytest.param(
+            "climate__HassClimateSetHvacMode", "Set HVAC mode", id="hvac_mode"
+        ),
+    ],
+)
+async def test_intent_tool_exposed(
+    hass: HomeAssistant, tool_name: str, title: str
+) -> None:
     """Test the intent tool is offered for an exposed climate entity."""
     result = await llm_component.async_get_tools(hass, _llm_context(), "assist")
     tools = {tool.name: tool for tool in result.tools}
-    assert "climate__HassClimateSetTemperature" in tools
+    assert tool_name in tools
 
-    tool = tools["climate__HassClimateSetTemperature"]
-    assert tool.title == "Set temperature"
+    tool = tools[tool_name]
+    assert tool.title == title
     assert tool.integration == DOMAIN
     assert tool.annotations == llm.ToolAnnotations(idempotent=True, open_world=False)
 
 
+@pytest.mark.parametrize(
+    ("tool_name", "service", "service_data"),
+    [
+        pytest.param(
+            "climate__HassClimateSetTemperature",
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 25},
+            id="temperature",
+        ),
+        pytest.param(
+            "climate__HassClimateSetHvacMode",
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            id="hvac_mode",
+        ),
+    ],
+)
 @pytest.mark.parametrize(
     "target_args",
     [
@@ -80,24 +113,28 @@ async def test_intent_tool_exposed(hass: HomeAssistant) -> None:
         ),
     ],
 )
-async def test_set_temperature_omits_empty_optional_targets(
-    hass: HomeAssistant, target_args: dict[str, str | None]
+async def test_intent_omits_empty_optional_targets(
+    hass: HomeAssistant,
+    target_args: dict[str, str | None],
+    tool_name: str,
+    service: ClimateService,
+    service_data: dict[str, str | int],
 ) -> None:
     """Test empty optional targets do not invalidate a climate LLM tool call."""
     api = await llm.async_get_api(hass, "assist", _llm_context())
-    calls = async_mock_service(hass, DOMAIN, ClimateService.SET_TEMPERATURE)
+    calls = async_mock_service(hass, DOMAIN, service)
 
     response = await api.async_call_tool(
         llm.ToolInput(
-            "climate__HassClimateSetTemperature",
-            {**target_args, "temperature": 25},
+            tool_name,
+            {**target_args, **service_data},
         )
     )
 
     assert len(calls) == 1
     assert calls[0].data == {
         "entity_id": ENTITY_ID,
-        ClimateServiceArgument.TEMPERATURE: 25,
+        **service_data,
     }
     assert response.data["response_type"] == "action_done"
 
@@ -105,7 +142,10 @@ async def test_set_temperature_omits_empty_optional_targets(
 async def test_intent_tool_not_exposed(hass: HomeAssistant) -> None:
     """Test the intent tool is hidden when no climate entity is exposed."""
     async_expose_entity(hass, "conversation", ENTITY_ID, False)
-    assert "climate__HassClimateSetTemperature" not in await _tool_names(hass)
+    assert not {
+        "climate__HassClimateSetTemperature",
+        "climate__HassClimateSetHvacMode",
+    } & await _tool_names(hass)
     assert climate_llm.async_get_tools(hass, _llm_context(), "assist") is None
 
 

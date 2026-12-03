@@ -93,6 +93,15 @@ DYNAMIC_CONTEXT_PROMPT = (
 )
 
 
+def _serialize_attribute(value: Any) -> Any:
+    """Normalize an attribute for the live context response."""
+    if isinstance(value, (Enum, Decimal, int)):
+        return str(value)
+    if isinstance(value, list):
+        return [_serialize_attribute(item) for item in value]
+    return value
+
+
 @callback
 def async_get_exposed_entities(
     hass: HomeAssistant,
@@ -110,6 +119,7 @@ def async_get_exposed_entities(
         "brightness",
         "color_temp_kelvin",
         "humidity",
+        "hvac_modes",
         "unit_of_measurement",
         "device_class",
         "current_position",
@@ -184,11 +194,7 @@ def async_get_exposed_entities(
 
         if include_state and (
             attributes := {
-                str(attr_name): (
-                    str(attr_value)
-                    if isinstance(attr_value, (Enum, Decimal, int))
-                    else attr_value
-                )
+                str(attr_name): _serialize_attribute(attr_value)
                 for attr_name, attr_value in state.attributes.items()
                 if attr_name in interesting_attributes
             }

@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components import llm as llm_component
+from homeassistant.components.climate import ClimateEntityCapabilityAttribute, HVACMode
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import async_register_timer_handler
 from homeassistant.components.script import ScriptConfig
@@ -791,6 +792,20 @@ async def test_assist_api_prompt(
         },
     )
     hass.states.async_set(entry2.entity_id, "on", {"friendly_name": "Living Room"})
+    thermostat_id = "climate.thermostat"
+    hass.states.async_set(
+        thermostat_id,
+        HVACMode.HEAT,
+        {
+            "friendly_name": "Thermostat",
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                HVACMode.OFF,
+                HVACMode.HEAT,
+                HVACMode.COOL,
+            ],
+        },
+    )
+    async_expose_entity(hass, "conversation", thermostat_id, True)
 
     # Create two sensors with different display precisions
     power1 = entity_registry.async_get_or_create(
@@ -986,6 +1001,14 @@ Live Context: An overview of the areas and the devices in this smart home:
   domain: light
   state: unavailable
   areas: Test Area, Alternative name
+- names: Thermostat
+  domain: climate
+  state: heat
+  attributes:
+    hvac_modes:
+    - 'off'
+    - heat
+    - cool
 - names: Unnamed Device
   domain: light
   state: unavailable
@@ -1028,6 +1051,8 @@ Static Context: An overview of the areas and the devices in this smart home:
 - names: Test Service
   domain: light
   areas: Test Area, Alternative name
+- names: Thermostat
+  domain: climate
 - names: Unnamed Device
   domain: light
   areas: Test Area 2
