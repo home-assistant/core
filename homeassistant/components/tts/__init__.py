@@ -53,7 +53,11 @@ from homeassistant.helpers.typing import ConfigType, Undefined
 from homeassistant.util import language as language_util, ulid as ulid_util
 
 from .const import (
+    ATTR_CACHE,
+    ATTR_LANGUAGE,
     ATTR_MEDIA_PLAYER_ENTITY_ID,
+    ATTR_MESSAGE,
+    ATTR_OPTIONS,
     CONF_CACHE,
     CONF_CACHE_DIR,
     CONF_TIME_MEMORY,
@@ -79,7 +83,11 @@ from .services import async_setup_services
 
 __all__ = [
     "ATTR_AUDIO_OUTPUT",
+    "ATTR_CACHE",
+    "ATTR_LANGUAGE",
     "ATTR_MEDIA_PLAYER_ENTITY_ID",
+    "ATTR_MESSAGE",
+    "ATTR_OPTIONS",
     "ATTR_PREFERRED_BITRATE",
     "ATTR_PREFERRED_FORMAT",
     "ATTR_PREFERRED_SAMPLE_BYTES",
