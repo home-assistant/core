@@ -62,9 +62,7 @@ from homeassistant.components.homeassistant import (
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.lock import LockState
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
     NumberService,
     NumberServiceArgument,
 )
@@ -4294,8 +4292,11 @@ async def test_local_command_survives_poll_started_before_it(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "80",
@@ -4377,8 +4378,11 @@ async def test_local_command_survives_failed_poll(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "0",
@@ -4414,8 +4418,11 @@ async def test_local_command_survives_failed_poll(
             "backup",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_backup_reserve", ATTR_VALUE: 80},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_backup_reserve",
+                    NumberServiceArgument.VALUE: 80,
+                },
             ),
             "number.energy_site_backup_reserve",
             "0",
@@ -4539,8 +4546,11 @@ async def _refresh_site_info(
             "off_grid_vehicle_charging_reserve",
             (
                 NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: "number.energy_site_off_grid_reserve", ATTR_VALUE: 88},
+                NumberService.SET_VALUE,
+                {
+                    TargetKey.ENTITY_ID: "number.energy_site_off_grid_reserve",
+                    NumberServiceArgument.VALUE: 88,
+                },
             ),
             "number.energy_site_off_grid_reserve",
             "88",
