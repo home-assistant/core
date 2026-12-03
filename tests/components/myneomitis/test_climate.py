@@ -6,8 +6,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.climate import HVACMode
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE
+from homeassistant.components.climate import ClimateServiceArgument, HVACMode
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -104,7 +104,7 @@ async def test_set_temperature(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 23.5},
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 23.5},
         blocking=True,
     )
     mock_pyaxenco_client.set_device_mode.assert_awaited_with("climate1", 8)
@@ -128,7 +128,7 @@ async def test_set_preset_mode(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {ATTR_ENTITY_ID: entity_id, "preset_mode": "eco"},
+        {TargetKey.ENTITY_ID: entity_id, "preset_mode": "eco"},
         blocking=True,
     )
     mock_pyaxenco_client.set_device_mode.assert_awaited_with("climate1", 2)
@@ -151,7 +151,7 @@ async def test_set_hvac_mode(
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {ATTR_ENTITY_ID: entity_id, "hvac_mode": "off"},
+        {TargetKey.ENTITY_ID: entity_id, "hvac_mode": "off"},
         blocking=True,
     )
     mock_pyaxenco_client.set_device_mode.assert_awaited_with("climate1", 4)
@@ -176,7 +176,7 @@ async def test_set_preset_mode_unknown_no_api_call(
         await hass.services.async_call(
             "climate",
             "set_preset_mode",
-            {ATTR_ENTITY_ID: entity_id, "preset_mode": "not-a-mode"},
+            {TargetKey.ENTITY_ID: entity_id, "preset_mode": "not-a-mode"},
             blocking=True,
         )
 
@@ -204,7 +204,7 @@ async def test_set_preset_mode_sub_device_timeout(
         await hass.services.async_call(
             "climate",
             "set_preset_mode",
-            {ATTR_ENTITY_ID: entity_id, "preset_mode": "eco"},
+            {TargetKey.ENTITY_ID: entity_id, "preset_mode": "eco"},
             blocking=True,
         )
 
@@ -229,7 +229,7 @@ async def test_set_temperature_sub_device_missing_parents(
         await hass.services.async_call(
             "climate",
             "set_temperature",
-            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 21.0},
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 21.0},
             blocking=True,
         )
 
@@ -314,7 +314,7 @@ async def test_set_temperature_api_error(
         await hass.services.async_call(
             "climate",
             "set_temperature",
-            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 23.5},
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 23.5},
             blocking=True,
         )
 
@@ -341,7 +341,7 @@ async def test_set_preset_mode_api_error(
         await hass.services.async_call(
             "climate",
             "set_preset_mode",
-            {ATTR_ENTITY_ID: entity_id, "preset_mode": "eco"},
+            {TargetKey.ENTITY_ID: entity_id, "preset_mode": "eco"},
             blocking=True,
         )
 
@@ -365,7 +365,7 @@ async def test_set_temperature_sub_device(
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 21.0},
+        {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 21.0},
         blocking=True,
     )
 
@@ -390,7 +390,7 @@ async def test_set_preset_mode_sub_device(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {ATTR_ENTITY_ID: entity_id, "preset_mode": "eco"},
+        {TargetKey.ENTITY_ID: entity_id, "preset_mode": "eco"},
         blocking=True,
     )
 
@@ -592,7 +592,7 @@ async def test_set_preset_mode_standby_sets_off(
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {ATTR_ENTITY_ID: entity_id, "preset_mode": "standby"},
+        {TargetKey.ENTITY_ID: entity_id, "preset_mode": "standby"},
         blocking=True,
     )
 
@@ -617,13 +617,13 @@ async def test_set_preset_mode_when_hvac_off_ntd_sets_cool(
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {ATTR_ENTITY_ID: entity_id, "hvac_mode": HVACMode.OFF},
+        {TargetKey.ENTITY_ID: entity_id, "hvac_mode": HVACMode.OFF},
         blocking=True,
     )
     await hass.services.async_call(
         "climate",
         "set_preset_mode",
-        {ATTR_ENTITY_ID: entity_id, "preset_mode": "eco"},
+        {TargetKey.ENTITY_ID: entity_id, "preset_mode": "eco"},
         blocking=True,
     )
 
@@ -660,7 +660,7 @@ async def test_set_hvac_mode_restore_fallback_uses_first_non_standby(
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {ATTR_ENTITY_ID: entity_id, "hvac_mode": HVACMode.HEAT},
+        {TargetKey.ENTITY_ID: entity_id, "hvac_mode": HVACMode.HEAT},
         blocking=True,
     )
 
@@ -689,7 +689,7 @@ async def test_set_hvac_mode_off_api_error(
         await hass.services.async_call(
             "climate",
             "set_hvac_mode",
-            {ATTR_ENTITY_ID: entity_id, "hvac_mode": "off"},
+            {TargetKey.ENTITY_ID: entity_id, "hvac_mode": "off"},
             blocking=True,
         )
 

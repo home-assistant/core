@@ -21,7 +21,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant.components.climate import (
     ATTR_CURRENT_HUMIDITY,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_TEMPERATURE,
     ClimateService,
     ClimateServiceArgument,
 )
@@ -35,7 +34,6 @@ from homeassistant.components.livisi.const import (
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
@@ -585,8 +583,8 @@ async def test_climate_target_temperature_read_failure_recovery(
             DEVICES[2],
             Platform.CLIMATE,
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 22.0},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 22.0},
             id="set-temperature",
         ),
     ],
@@ -629,7 +627,7 @@ async def test_failed_command_recovery(
         await hass.services.async_call(
             domain,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 
