@@ -18,7 +18,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import MediaSelector, TextSelector
 
 from .const import CONF_MEDIA, DOMAIN
-from .media import get_media_selection
 
 IMAGE_MEDIA_URI = f"{URI_SCHEME}{IMAGE_DOMAIN}"
 
@@ -139,11 +138,16 @@ class CollectionImageOptionsFlow(OptionsFlowWithReload):
                     title="", data={**self.config_entry.options, **user_input}
                 )
 
+        suggested_values = user_input or self.config_entry.options
+        if CONF_MEDIA not in suggested_values:
+            suggested_values = {
+                CONF_MEDIA: probatio.EnsureList()(self.config_entry.data[CONF_MEDIA])
+            }
+
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                OPTIONS_SCHEMA,
-                user_input or {CONF_MEDIA: get_media_selection(self.config_entry)},
+                OPTIONS_SCHEMA, suggested_values
             ),
             errors=errors,
             description_placeholders=placeholders,

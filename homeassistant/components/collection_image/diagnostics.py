@@ -16,7 +16,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_MEDIA, DOMAIN
-from .media import get_media_selection
 
 
 async def _async_browse_source(
@@ -72,7 +71,11 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    items = get_media_selection(entry)
+    if CONF_MEDIA in entry.options:
+        items = entry.options[CONF_MEDIA]
+    else:
+        media = entry.data[CONF_MEDIA]
+        items = [media] if isinstance(media, dict) else media
 
     current_image: dict[str, Any] | None = None
     entity_registry = er.async_get(hass)
