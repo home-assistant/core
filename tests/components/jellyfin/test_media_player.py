@@ -31,12 +31,12 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
     ATTR_ENTITY_PICTURE,
     ATTR_FRIENDLY_NAME,
     ATTR_ICON,
     ATTR_SUPPORTED_FEATURES,
     CommonServiceArgument,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -157,7 +157,7 @@ async def test_services(
         MP_DOMAIN,
         "play_media",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "media_content_type": "",
             "media_content_id": "ITEM-UUID",
         },
@@ -174,7 +174,7 @@ async def test_services(
         MP_DOMAIN,
         "media_pause",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -184,7 +184,7 @@ async def test_services(
         MP_DOMAIN,
         "media_play",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -194,7 +194,7 @@ async def test_services(
         MP_DOMAIN,
         "media_play_pause",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -204,7 +204,7 @@ async def test_services(
         MP_DOMAIN,
         "media_seek",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "seek_position": 10,
         },
         blocking=True,
@@ -219,7 +219,7 @@ async def test_services(
         MP_DOMAIN,
         "media_stop",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
         },
         blocking=True,
     )
@@ -229,7 +229,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_set",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "volume_level": 0.5,
         },
         blocking=True,
@@ -240,7 +240,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_mute",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "is_volume_muted": True,
         },
         blocking=True,
@@ -251,7 +251,7 @@ async def test_services(
         MP_DOMAIN,
         "volume_mute",
         {
-            ATTR_ENTITY_ID: state.entity_id,
+            TargetKey.ENTITY_ID: state.entity_id,
             "is_volume_muted": False,
         },
         blocking=True,
@@ -282,7 +282,7 @@ async def test_services_enqueue(
             MP_DOMAIN,
             "play_media",
             {
-                ATTR_ENTITY_ID: state.entity_id,
+                TargetKey.ENTITY_ID: state.entity_id,
                 "media_content_type": "",
                 "media_content_id": "ITEM-UUID",
                 "enqueue": enqueue_val,
@@ -335,6 +335,18 @@ async def test_browse_media(
     """Test Jellyfin browse media."""
     client = await hass_ws_client()
 
+    folders = mock_api.get_media_folders.return_value["Items"]
+    folders.append(
+        {
+            "Id": "music-without-art",
+            "Name": "Music",
+            "Type": "CollectionFolder",
+            "CollectionType": "music",
+            "IsFolder": True,
+            "ImageTags": {},
+        }
+    )
+
     # browse root folder
     await client.send_json(
         {
@@ -361,6 +373,10 @@ async def test_browse_media(
     assert response["result"]["media_content_id"] == ""
     assert response["result"]["media_content_type"] == "root"
     assert response["result"]["title"] == "Jellyfin"
+    assert (
+        response["result"]["children"][1]["thumbnail"]
+        == "/api/brands/integration/jellyfin/logo.png"
+    )
     assert response["result"]["can_search"] is False
     assert response["result"]["children"][0] == expected_child_item
 

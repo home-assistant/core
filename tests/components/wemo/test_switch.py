@@ -5,7 +5,7 @@ import pywemo
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.wemo.switch import (
@@ -19,11 +19,11 @@ from homeassistant.components.wemo.switch import (
     MAKER_SWITCH_MOMENTARY,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_STANDBY,
     STATE_UNKNOWN,
+    CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -83,8 +83,8 @@ async def test_switch_update_entity(
     pywemo_device.get_state.return_value = 1
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_ON
@@ -93,8 +93,8 @@ async def test_switch_update_entity(
     pywemo_device.get_state.return_value = 0
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF
@@ -131,8 +131,8 @@ async def test_insight_state_attributes(hass: HomeAssistant, pywemo_registry) ->
         async def async_update():
             await hass.services.async_call(
                 HA_DOMAIN,
-                SERVICE_UPDATE_ENTITY,
-                {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+                HomeAssistantService.UPDATE_ENTITY,
+                {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
                 blocking=True,
             )
 
@@ -169,8 +169,8 @@ async def test_maker_state_attributes(hass: HomeAssistant, pywemo_registry) -> N
         maker.switch_mode = 0
         await hass.services.async_call(
             HA_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
-            {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: [wemo_entity.entity_id]},
             blocking=True,
         )
         attributes = hass.states.get(wemo_entity.entity_id).attributes

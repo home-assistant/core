@@ -9,14 +9,8 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import MqttMockHAClient
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -86,8 +80,8 @@ async def test_switch_state_follows_status(
 @pytest.mark.parametrize(
     ("service", "expected_payload"),
     [
-        pytest.param(SERVICE_TURN_ON, '{"name": "START"}', id="start"),
-        pytest.param(SERVICE_TURN_OFF, '{"name": "STOP"}', id="stop"),
+        pytest.param(SwitchService.TURN_ON, '{"name": "START"}', id="start"),
+        pytest.param(SwitchService.TURN_OFF, '{"name": "STOP"}', id="stop"),
     ],
 )
 @pytest.mark.usefixtures("setup_integration")
@@ -101,7 +95,7 @@ async def test_switch_sends_command(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+        {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
         blocking=True,
     )
 

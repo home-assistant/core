@@ -37,6 +37,8 @@ from homeassistant.components import (
 )
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
+    AlarmControlPanelEntityStateAttribute,
+    AlarmControlPanelService,
     AlarmControlPanelState,
 )
 from homeassistant.components.camera import CameraEntityFeature
@@ -45,7 +47,11 @@ from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.google_assistant import const, error, helpers, trait
 from homeassistant.components.google_assistant.error import SmartHomeError
-from homeassistant.components.humidifier import HumidifierEntityFeature
+from homeassistant.components.humidifier import (
+    HumidifierEntityFeature,
+    HumidifierService,
+    HumidifierServiceArgument,
+)
 from homeassistant.components.lawn_mower import LawnMowerEntityFeature
 from homeassistant.components.light import LightEntityFeature
 from homeassistant.components.lock import LockEntityFeature
@@ -55,7 +61,11 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.components.vacuum import VacuumEntityFeature
-from homeassistant.components.valve import ValveEntityFeature
+from homeassistant.components.valve import (
+    ValveEntityFeature,
+    ValveService,
+    ValveServiceArgument,
+)
 from homeassistant.components.water_heater import WaterHeaterEntityFeature
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
@@ -76,6 +86,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
@@ -313,12 +324,12 @@ async def test_onoff_fan(hass: HomeAssistant) -> None:
     trt_off = trait.OnOffTrait(hass, State("fan.bla", STATE_OFF), BASIC_CONFIG)
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, fan.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
     assert on_calls[0].data == {ATTR_ENTITY_ID: "fan.bla"}
 
-    off_calls = async_mock_service(hass, fan.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.TURN_OFF)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
     assert off_calls[0].data == {ATTR_ENTITY_ID: "fan.bla"}
@@ -392,16 +403,16 @@ async def test_onoff_humidifier(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, humidifier.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, humidifier.DOMAIN, HumidifierService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "humidifier.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "humidifier.bla"}
 
-    off_calls = async_mock_service(hass, humidifier.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(hass, humidifier.DOMAIN, HumidifierService.TURN_OFF)
 
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "humidifier.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "humidifier.bla"}
 
 
 async def test_onoff_water_heater(hass: HomeAssistant) -> None:
@@ -682,9 +693,9 @@ async def test_startstop_lawn_mower(hass: HomeAssistant) -> None:
             ValveEntityFeature.STOP
             | ValveEntityFeature.OPEN
             | ValveEntityFeature.CLOSE,
-            valve.SERVICE_OPEN_VALVE,
-            valve.SERVICE_CLOSE_VALVE,
-            valve.SERVICE_STOP_VALVE,
+            ValveService.OPEN,
+            ValveService.CLOSE,
+            ValveService.STOP,
             cover.SERVICE_TOGGLE,
         ),
     ],
@@ -808,9 +819,9 @@ async def test_startstop_cover_valve_no_assumed_state(
             ValveEntityFeature.STOP
             | ValveEntityFeature.OPEN
             | ValveEntityFeature.CLOSE,
-            valve.SERVICE_OPEN_VALVE,
-            valve.SERVICE_CLOSE_VALVE,
-            valve.SERVICE_STOP_VALVE,
+            ValveService.OPEN,
+            ValveService.CLOSE,
+            ValveService.STOP,
             cover.SERVICE_TOGGLE,
             True,
         ),
@@ -840,9 +851,9 @@ async def test_startstop_cover_valve_no_assumed_state(
             | ValveEntityFeature.OPEN
             | ValveEntityFeature.CLOSE
             | ValveEntityFeature.SET_POSITION,
-            valve.SERVICE_OPEN_VALVE,
-            valve.SERVICE_CLOSE_VALVE,
-            valve.SERVICE_STOP_VALVE,
+            ValveService.OPEN,
+            ValveService.CLOSE,
+            ValveService.STOP,
             cover.SERVICE_TOGGLE,
             False,
         ),
@@ -968,9 +979,9 @@ async def test_startstop_cover_valve_with_assumed_state_or_reports_position(
             ValveEntityFeature.STOP
             | ValveEntityFeature.OPEN
             | ValveEntityFeature.CLOSE,
-            valve.SERVICE_OPEN_VALVE,
-            valve.SERVICE_CLOSE_VALVE,
-            valve.SERVICE_STOP_VALVE,
+            ValveService.OPEN,
+            ValveService.CLOSE,
+            ValveService.STOP,
             cover.SERVICE_TOGGLE,
         ),
     ],
@@ -1954,13 +1965,13 @@ async def test_humidity_setting_humidifier_setpoint(hass: HomeAssistant) -> None
     }
     assert trt.can_execute(trait.COMMAND_SET_HUMIDITY, {})
 
-    calls = async_mock_service(hass, humidifier.DOMAIN, humidifier.SERVICE_SET_HUMIDITY)
+    calls = async_mock_service(hass, humidifier.DOMAIN, HumidifierService.SET_HUMIDITY)
 
     await trt.execute(trait.COMMAND_SET_HUMIDITY, BASIC_DATA, {"humidity": 32}, {})
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "humidifier.bla",
-        humidifier.ATTR_HUMIDITY: 32,
+        TargetKey.ENTITY_ID: "humidifier.bla",
+        HumidifierServiceArgument.HUMIDITY: 32,
     }
 
 
@@ -1982,7 +1993,7 @@ async def test_lock_unlock_lock(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": True})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_LOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.LOCK)
 
     await trt.execute(trait.COMMAND_LOCK_UNLOCK, PIN_DATA, {"lock": True}, {})
 
@@ -2025,7 +2036,7 @@ async def test_lock_unlock_lock_jammed(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": True})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_LOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.LOCK)
 
     await trt.execute(trait.COMMAND_LOCK_UNLOCK, PIN_DATA, {"lock": True}, {})
 
@@ -2050,7 +2061,7 @@ async def test_lock_unlock_unlock(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_LOCK_UNLOCK, {"lock": False})
 
-    calls = async_mock_service(hass, lock.DOMAIN, lock.SERVICE_UNLOCK)
+    calls = async_mock_service(hass, lock.DOMAIN, lock.LockService.UNLOCK)
 
     # No challenge data
     with pytest.raises(error.ChallengeNeeded) as err:
@@ -2107,7 +2118,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
             {
-                alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True,
+                AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True,
                 ATTR_SUPPORTED_FEATURES: AlarmControlPanelEntityFeature.ARM_HOME
                 | AlarmControlPanelEntityFeature.ARM_AWAY,
             },
@@ -2145,7 +2156,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
     )
 
     calls = async_mock_service(
-        hass, alarm_control_panel.DOMAIN, alarm_control_panel.SERVICE_ALARM_ARM_AWAY
+        hass, alarm_control_panel.DOMAIN, AlarmControlPanelService.ARM_AWAY
     )
 
     # Test with no secure_pin configured
@@ -2155,7 +2166,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         BASIC_CONFIG,
     )
@@ -2174,7 +2185,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         PIN_CONFIG,
     )
@@ -2218,7 +2229,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         PIN_CONFIG,
     )
@@ -2238,7 +2249,7 @@ async def test_arm_disarm_arm_away(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: False},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: False},
         ),
         PIN_CONFIG,
     )
@@ -2271,7 +2282,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
             {
-                alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True,
+                AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True,
                 ATTR_SUPPORTED_FEATURES: AlarmControlPanelEntityFeature.TRIGGER
                 | AlarmControlPanelEntityFeature.ARM_HOME
                 | AlarmControlPanelEntityFeature.ARM_AWAY,
@@ -2317,7 +2328,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
     assert trt.can_execute(trait.COMMAND_ARM_DISARM, {"arm": False})
 
     calls = async_mock_service(
-        hass, alarm_control_panel.DOMAIN, alarm_control_panel.SERVICE_ALARM_DISARM
+        hass, alarm_control_panel.DOMAIN, AlarmControlPanelService.DISARM
     )
 
     # Test without secure_pin configured
@@ -2326,7 +2337,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         BASIC_CONFIG,
     )
@@ -2341,7 +2352,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         PIN_CONFIG,
     )
@@ -2375,7 +2386,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.DISARMED,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: True},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: True},
         ),
         PIN_CONFIG,
     )
@@ -2389,7 +2400,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.ARMED_AWAY,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: False},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: False},
         ),
         PIN_CONFIG,
     )
@@ -2409,7 +2420,7 @@ async def test_arm_disarm_disarm(hass: HomeAssistant) -> None:
         State(
             "alarm_control_panel.alarm",
             AlarmControlPanelState.PENDING,
-            {alarm_control_panel.ATTR_CODE_ARM_REQUIRED: False},
+            {AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED: False},
         ),
         PIN_CONFIG,
     )
@@ -2450,7 +2461,7 @@ async def test_fan_speed(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_SET_FAN_SPEED, params={"fanSpeedPercent": 10})
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PERCENTAGE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PERCENTAGE)
     await trt.execute(
         trait.COMMAND_SET_FAN_SPEED, BASIC_DATA, {"fanSpeedPercent": 10}, {}
     )
@@ -2590,7 +2601,7 @@ async def test_fan_speed_ordered(
 
     assert trt.can_execute(trait.COMMAND_SET_FAN_SPEED, params={"fanSpeed": speed})
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PERCENTAGE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PERCENTAGE)
     await trt.execute(trait.COMMAND_SET_FAN_SPEED, BASIC_DATA, {"fanSpeed": speed}, {})
 
     assert len(calls) == 1
@@ -2613,7 +2624,7 @@ async def test_fan_reverse(
 ) -> None:
     """Test FanSpeed trait speed control support for fan domain."""
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_DIRECTION)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_DIRECTION)
 
     trt = trait.FanSpeedTrait(
         hass,
@@ -3091,7 +3102,7 @@ async def test_modes_humidifier(hass: HomeAssistant) -> None:
         trait.COMMAND_SET_MODES, params={"updateModeSettings": {"mode": "away"}}
     )
 
-    calls = async_mock_service(hass, humidifier.DOMAIN, humidifier.SERVICE_SET_MODE)
+    calls = async_mock_service(hass, humidifier.DOMAIN, HumidifierService.SET_MODE)
     await trt.execute(
         trait.COMMAND_SET_MODES,
         BASIC_DATA,
@@ -3275,8 +3286,8 @@ async def test_preset_modes(hass: HomeAssistant) -> None:
             "fan.living_room",
             STATE_ON,
             attributes={
-                fan.ATTR_PRESET_MODES: ["auto", "whoosh"],
-                fan.ATTR_PRESET_MODE: "auto",
+                fan.FanEntityCapabilityAttribute.PRESET_MODES: ["auto", "whoosh"],
+                fan.FanEntityStateAttribute.PRESET_MODE: "auto",
                 ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
             },
         ),
@@ -3318,7 +3329,7 @@ async def test_preset_modes(hass: HomeAssistant) -> None:
         params={"updateModeSettings": {"preset mode": "auto"}},
     )
 
-    calls = async_mock_service(hass, fan.DOMAIN, fan.SERVICE_SET_PRESET_MODE)
+    calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.SET_PRESET_MODE)
     await trt.execute(
         trait.COMMAND_SET_MODES,
         BASIC_DATA,
@@ -3379,11 +3390,11 @@ async def test_traits_unknown_domains(
         ),
         (
             valve.DOMAIN,
-            valve.SERVICE_SET_VALVE_POSITION,
-            valve.SERVICE_CLOSE_VALVE,
-            valve.SERVICE_OPEN_VALVE,
+            ValveService.SET_POSITION,
+            ValveService.CLOSE,
+            ValveService.OPEN,
             ValveEntityFeature.SET_POSITION,
-            valve.ATTR_POSITION,
+            ValveServiceArgument.POSITION,
             valve.ATTR_CURRENT_POSITION,
         ),
     ],
@@ -3460,7 +3471,7 @@ async def test_openclose_cover_valve(
         ),
         (
             valve.DOMAIN,
-            valve.SERVICE_OPEN_VALVE,
+            ValveService.OPEN,
             ValveEntityFeature.SET_POSITION,
             ValveEntityFeature.OPEN,
         ),
@@ -3515,7 +3526,7 @@ async def test_openclose_cover_valve_unknown_state(
         ),
         (
             valve.DOMAIN,
-            valve.SERVICE_SET_VALVE_POSITION,
+            ValveService.SET_POSITION,
             ValveEntityFeature.SET_POSITION,
             valve.ValveState.OPEN,
         ),
@@ -3618,8 +3629,8 @@ async def test_openclose_cover_valve_query_only(
             valve.ValveState.OPEN,
             valve.ValveState.CLOSED,
             ValveEntityFeature.OPEN | ValveEntityFeature.CLOSE,
-            valve.SERVICE_OPEN_VALVE,
-            valve.SERVICE_CLOSE_VALVE,
+            ValveService.OPEN,
+            ValveService.CLOSE,
         ),
     ],
 )

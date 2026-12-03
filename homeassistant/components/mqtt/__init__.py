@@ -74,6 +74,7 @@ from .const import (
     MqttService,
     MqttServiceArgument,
 )
+from .explorer import websocket_explorer_details, websocket_explorer_structure
 from .models import (
     DATA_MQTT,
     DATA_MQTT_AVAILABLE,
@@ -265,6 +266,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_mqtt_info)
+    websocket_api.async_register_command(hass, websocket_explorer_details)
+    websocket_api.async_register_command(hass, websocket_explorer_structure)
 
     async_setup_services(hass)
 
@@ -364,7 +367,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await mqtt_data.client.async_connect(client_available)
 
     # setup platforms and discovery, this re-creates the issues of manually
-    # configured items which are still invalid, also those stored before a restart
+    # configured items which still apply, also those stored before a restart
     with async_refresh_mqtt_issues(hass):
         await async_forward_entry_setup_and_setup_discovery(hass, entry, platforms_used)
 

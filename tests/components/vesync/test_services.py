@@ -33,7 +33,9 @@ async def test_async_new_device_discovery_no_entry(
     await hass.config_entries.async_remove(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    with pytest.raises(ServiceValidationError, match="Entry not found"):
+    with pytest.raises(
+        ServiceValidationError, match="No VeSync integration entry found"
+    ):
         await hass.services.async_call(
             DOMAIN, VeSyncService.UPDATE_DEVICES, {}, blocking=True
         )
@@ -53,7 +55,9 @@ async def test_async_new_device_discovery_entry_not_loaded(
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.NOT_LOADED
 
-    with pytest.raises(ServiceValidationError, match="Entry not loaded"):
+    with pytest.raises(
+        ServiceValidationError, match="The VeSync integration entry is not loaded"
+    ):
         await hass.services.async_call(
             DOMAIN, VeSyncService.UPDATE_DEVICES, {}, blocking=True
         )

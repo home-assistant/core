@@ -10,13 +10,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
     CoverService,
     CoverState,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_CLOSED,
     STATE_CLOSING,
     STATE_OPEN,
@@ -361,8 +358,8 @@ async def test_toggle_does_not_reuse_stale_close_direction(
         "final_position",
     ),
     [
-        (0, SERVICE_OPEN_COVER, 1, STATE_OPEN, 100),
-        (1, SERVICE_CLOSE_COVER, 0, STATE_CLOSED, 0),
+        (0, CoverService.OPEN, 1, STATE_OPEN, 100),
+        (1, CoverService.CLOSE, 0, STATE_CLOSED, 0),
     ],
     ids=["open", "close"],
 )
@@ -383,7 +380,7 @@ async def test_cover_command(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "cover.garage_abcdef"},
+        {TargetKey.ENTITY_ID: "cover.garage_abcdef"},
         blocking=True,
     )
 

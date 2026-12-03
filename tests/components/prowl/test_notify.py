@@ -10,6 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import notify
+from homeassistant.components.notify import NotifyService, NotifyServiceArgument
 from homeassistant.components.prowl.const import DOMAIN
 from homeassistant.components.prowl.services import ProwlService, ProwlServiceArgument
 from homeassistant.config_entries import SOURCE_IMPORT
@@ -58,14 +59,14 @@ async def test_send_notification_entity_service(
     await hass.config_entries.async_setup(mock_prowlpy_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert hass.services.has_service(notify.DOMAIN, notify.SERVICE_SEND_MESSAGE)
+    assert hass.services.has_service(notify.DOMAIN, NotifyService.SEND_MESSAGE)
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
+        NotifyService.SEND_MESSAGE,
         {
             "entity_id": ENTITY_ID,
-            notify.ATTR_MESSAGE: SERVICE_DATA["message"],
-            notify.ATTR_TITLE: SERVICE_DATA["title"],
+            NotifyServiceArgument.MESSAGE: SERVICE_DATA["message"],
+            NotifyServiceArgument.TITLE: SERVICE_DATA["title"],
         },
         blocking=True,
     )
@@ -120,15 +121,15 @@ async def test_fail_send_notification_entity_service(
 
     mock_prowlpy.post.side_effect = prowlpy_side_effect
 
-    assert hass.services.has_service(notify.DOMAIN, notify.SERVICE_SEND_MESSAGE)
+    assert hass.services.has_service(notify.DOMAIN, NotifyService.SEND_MESSAGE)
     with pytest.raises(raised_exception, match=exception_message):
         await hass.services.async_call(
             notify.DOMAIN,
-            notify.SERVICE_SEND_MESSAGE,
+            NotifyService.SEND_MESSAGE,
             {
                 "entity_id": ENTITY_ID,
-                notify.ATTR_MESSAGE: SERVICE_DATA["message"],
-                notify.ATTR_TITLE: SERVICE_DATA["title"],
+                NotifyServiceArgument.MESSAGE: SERVICE_DATA["message"],
+                NotifyServiceArgument.TITLE: SERVICE_DATA["title"],
             },
             blocking=True,
         )

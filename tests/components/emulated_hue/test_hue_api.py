@@ -53,6 +53,7 @@ from homeassistant.components.emulated_hue.hue_api import (
     HueUsernameView,
     _remote_is_allowed,
 )
+from homeassistant.components.humidifier import HumidifierService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
@@ -61,6 +62,7 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.typing import ConfigType
@@ -908,8 +910,8 @@ async def test_put_light_state_humidifier_set_humidity(
     # Turn the humidifier off first
     await hass_hue.services.async_call(
         humidifier.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "humidifier.humidifier"},
+        HumidifierService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "humidifier.humidifier"},
         blocking=True,
     )
 
@@ -1099,8 +1101,8 @@ async def test_put_light_state_fan(
     # Turn the fan off first
     await hass_hue.services.async_call(
         fan.DOMAIN,
-        const.SERVICE_TURN_OFF,
-        {const.ATTR_ENTITY_ID: "fan.living_room_fan"},
+        fan.FanService.TURN_OFF,
+        {const.TargetKey.ENTITY_ID: "fan.living_room_fan"},
         blocking=True,
     )
 
@@ -1119,7 +1121,7 @@ async def test_put_light_state_fan(
 
     living_room_fan = hass_hue.states.get("fan.living_room_fan")
     assert living_room_fan.state == "on"
-    assert living_room_fan.attributes[fan.ATTR_PERCENTAGE] == 43
+    assert living_room_fan.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 43
 
     # Check setting the brightness of a fan to 0, 33%, 66% and 100%
     # will respectively turn it off, low, medium or high.
@@ -1136,7 +1138,10 @@ async def test_put_light_state_fan(
         brightness=round(33 * 254 / 100),
     )
     assert (
-        hass_hue.states.get("fan.living_room_fan").attributes[fan.ATTR_PERCENTAGE] == 33
+        hass_hue.states.get("fan.living_room_fan").attributes[
+            fan.FanEntityStateAttribute.PERCENTAGE
+        ]
+        == 33
     )
     freezer.tick(timedelta(seconds=STATE_CACHED_TIMEOUT))
     fan_json = await perform_get_light_state(
@@ -1153,7 +1158,10 @@ async def test_put_light_state_fan(
         brightness=round(66 * 254 / 100),
     )
     assert (
-        hass_hue.states.get("fan.living_room_fan").attributes[fan.ATTR_PERCENTAGE] == 66
+        hass_hue.states.get("fan.living_room_fan").attributes[
+            fan.FanEntityStateAttribute.PERCENTAGE
+        ]
+        == 66
     )
     freezer.tick(timedelta(seconds=STATE_CACHED_TIMEOUT))
     fan_json = await perform_get_light_state(
@@ -1172,7 +1180,9 @@ async def test_put_light_state_fan(
         brightness=round(100 * 254 / 100),
     )
     assert (
-        hass_hue.states.get("fan.living_room_fan").attributes[fan.ATTR_PERCENTAGE]
+        hass_hue.states.get("fan.living_room_fan").attributes[
+            fan.FanEntityStateAttribute.PERCENTAGE
+        ]
         == 100
     )
     freezer.tick(timedelta(seconds=STATE_CACHED_TIMEOUT))
@@ -1190,7 +1200,10 @@ async def test_put_light_state_fan(
         brightness=0,
     )
     assert (
-        hass_hue.states.get("fan.living_room_fan").attributes[fan.ATTR_PERCENTAGE] == 0
+        hass_hue.states.get("fan.living_room_fan").attributes[
+            fan.FanEntityStateAttribute.PERCENTAGE
+        ]
+        == 0
     )
     freezer.tick(timedelta(seconds=STATE_CACHED_TIMEOUT))
     fan_json = await perform_get_light_state(
