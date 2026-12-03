@@ -5,7 +5,8 @@ from typing import override
 
 from qbusmqttapi.discovery import QbusMqttDevice, QbusMqttOutput
 from qbusmqttapi.factory import QbusMqttTopicFactory
-from qbusmqttapi.state import QbusMqttDeviceState, QbusMqttWeatherState
+from qbusmqttapi.state.device import QbusMqttDeviceState
+from qbusmqttapi.state.weather import QbusMqttWeatherState
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
