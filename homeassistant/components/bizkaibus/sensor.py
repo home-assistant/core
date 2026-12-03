@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 import probatio
 
@@ -169,19 +169,28 @@ class BizkaibusSensor(CoordinatorEntity[BizkaibusUpdateCoordinator], SensorEntit
         )
 
     @property
+    def _arrival(self) -> ArrivalData | None:
+        """Return the arrival data of this line."""
+        index = self._find_index_by_bus_id()
+        if index is None or index < 0 or index >= len(self.coordinator.data):
+            return None
+        return self.coordinator.data[index]
+
+    @property
     @override
     def native_value(self) -> StateType | None:
         """Return the state of the sensor."""
-        index = self._find_index_by_bus_id()
-
-        if index is None or index < 0 or index >= len(self.coordinator.data):
-            self._attr_extra_state_attributes = {}
+        if (arrival := self._arrival) is None:
             return None
+        return self.entity_description.value_fn(arrival)
 
-        self._attr_extra_state_attributes = {
-            "next_arrival": self.coordinator.data[index].next_arrival
-        }
-        return self.entity_description.value_fn(self.coordinator.data[index])
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the state attributes of the sensor."""
+        if (arrival := self._arrival) is None:
+            return {}
+        return {"next_arrival": arrival.next_arrival}
 
     def _find_index_by_bus_id(self) -> int | None:
         """Return the index of the element with the given bus_id."""
