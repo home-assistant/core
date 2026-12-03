@@ -691,3 +691,27 @@ async def test_empty_device_list_removes_nothing(
     assert device_registry.async_get_device_by_identifier(
         (DOMAIN, fan.cid), config_entry.entry_id
     )
+
+
+async def test_remove_device_with_empty_device_list(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    fan: Mock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a device is not removed by hand while the device list is empty."""
+    manager._dev_list["fans"].append(fan)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, fan.cid), config_entry.entry_id
+    )
+    assert device_entry
+
+    manager.get_devices = AsyncMock(side_effect=manager._dev_list["fans"].clear)
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload_mock:
+        assert not await async_remove_config_entry_device(
+            hass, config_entry, device_entry
+        )
+    reload_mock.assert_called_once_with(config_entry.entry_id)

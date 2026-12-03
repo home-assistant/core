@@ -27,6 +27,7 @@ from .coordinator import (
     VesyncConfigEntry,
     VeSyncDataCoordinator,
     async_add_new_devices,
+    async_reload_if_list_emptied,
     async_remove_stale_devices,
 )
 from .services import async_setup_services
@@ -178,8 +179,14 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: VesyncConfigEntry, device_entry: AnyDeviceEntry
 ) -> bool:
     """Remove a config entry from a device."""
-    manager = config_entry.runtime_data.manager
-    await manager.get_devices()
+    coordinator = config_entry.runtime_data
+    manager = coordinator.manager
+    async with coordinator.device_list_lock:
+        known_devices = list(manager.devices)
+        await manager.get_devices()
+        if async_reload_if_list_emptied(hass, config_entry, known_devices):
+            # Without a device list it's unclear whether the device is gone
+            return False
     known_ids = {device_id(dev) for dev in manager.devices}
     return not any(
         domain == DOMAIN and identifier in known_ids

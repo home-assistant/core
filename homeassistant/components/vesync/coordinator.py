@@ -31,6 +31,24 @@ _LOGGER = logging.getLogger(__name__)
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
 
 
+@callback
+def async_reload_if_list_emptied(
+    hass: HomeAssistant,
+    config_entry: VesyncConfigEntry,
+    known_devices: list[VeSyncBaseDevice],
+) -> bool:
+    """Reload the entry if the device list came back empty, return if it did.
+
+    pyvesync drops all device objects on an empty list, while the entities still
+    use them. A reload sets them up again once the devices are back.
+    """
+    if not known_devices or config_entry.runtime_data.manager.devices:
+        return False
+    _LOGGER.info("The VeSync device list came back empty, reloading the entry")
+    hass.config_entries.async_schedule_reload(config_entry.entry_id)
+    return True
+
+
 async def async_add_new_devices(
     hass: HomeAssistant, config_entry: VesyncConfigEntry
 ) -> None:
@@ -43,6 +61,8 @@ async def async_add_new_devices(
         new_devices: list[VeSyncBaseDevice] = []
         try:
             await manager.get_devices()
+            if async_reload_if_list_emptied(hass, config_entry, known_devices):
+                return
             # The list is current now, whatever happens to new devices below
             async_remove_stale_devices(hass, config_entry)
             new_devices = [
