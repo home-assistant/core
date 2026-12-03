@@ -54,7 +54,7 @@ from .migration import (
     async_remove_legacy_files,
 )
 from .moved import (
-    async_remove_moved_integration_issues,
+    async_track_moved_integration_entries,
     async_update_moved_integration_issues,
 )
 from .profiles import async_withdraw_profile_suggestions
@@ -94,7 +94,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Marketplace integration."""
     await async_remove_duplicate_entries(hass)
     _async_remove_restart_issues(hass)
-    async_remove_moved_integration_issues(hass)
 
     # Registered once per start, the handlers look the loaded entry up themselves
     async_register_websocket_commands(hass)
@@ -208,7 +207,10 @@ async def async_setup_entry(
     _raise_when_disabled(marketplace)
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
-    await async_update_moved_integration_issues(hass)
+    await async_update_moved_integration_issues(hass, config_entry.entry_id)
+    config_entry.async_on_unload(
+        async_track_moved_integration_entries(hass, config_entry.entry_id)
+    )
 
     marketplace.set_stage(MarketplaceStage.WAITING)
     LOGGER.info(

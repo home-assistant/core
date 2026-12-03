@@ -4,8 +4,14 @@ The custom integration has the same domain, so after a restart the loader
 loads it instead of the built-in one, with the same config entries.
 """
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryChange,
+)
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.loader import (
     MOVED_INTEGRATIONS,
     IntegrationNotFound,
@@ -17,34 +23,61 @@ from .const import DOMAIN
 MOVED_ISSUE_PREFIX = "moved_integration_"
 
 
-@callback
-def async_remove_moved_integration_issues(hass: HomeAssistant) -> None:
-    """Remove the issues, only a loaded Marketplace offers the move."""
-    for domain, issue_id in list(ir.async_get(hass).issues):
-        if domain == DOMAIN and issue_id.startswith(MOVED_ISSUE_PREFIX):
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
-
-
-async def async_update_moved_integration_issues(hass: HomeAssistant) -> None:
+async def async_update_moved_integration_issues(
+    hass: HomeAssistant, entry_id: str
+) -> None:
     """Offer the move for each moved integration that still runs built-in."""
     for domain in MOVED_INTEGRATIONS:
-        issue_id = f"{MOVED_ISSUE_PREFIX}{domain}"
-        try:
-            integration = await async_get_integration(hass, domain)
-        except IntegrationNotFound:
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
-            continue
+        await _async_update_issue(hass, entry_id, domain)
 
-        if integration.is_built_in and hass.config_entries.async_entries(domain):
-            ir.async_create_issue(
-                hass,
-                DOMAIN,
-                issue_id,
-                is_fixable=True,
-                issue_domain=domain,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="moved_integration",
-                translation_placeholders={"name": integration.name},
+
+@callback
+def async_track_moved_integration_entries(
+    hass: HomeAssistant, entry_id: str
+) -> CALLBACK_TYPE:
+    """Stop offering the move once the last config entry of a domain is removed."""
+
+    @callback
+    # The entries of every integration, not only the one of the Marketplace
+    # pylint: disable-next=home-assistant-use-typed-config-entry
+    def _async_entry_changed(change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        if change is ConfigEntryChange.REMOVED and entry.domain in MOVED_INTEGRATIONS:
+            hass.async_create_task(
+                _async_update_issue(hass, entry_id, entry.domain), eager_start=True
             )
-        else:
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+    return async_dispatcher_connect(
+        hass, SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed
+    )
+
+
+async def _async_update_issue(hass: HomeAssistant, entry_id: str, domain: str) -> None:
+    """Create or delete the issue of one moved integration."""
+    issue_id = f"{MOVED_ISSUE_PREFIX}{domain}"
+    # Checked first, resolving the integration keeps the built-in one cached
+    if not hass.config_entries.async_has_entries(domain, include_ignore=False):
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+
+    try:
+        integration = await async_get_integration(hass, domain)
+    except IntegrationNotFound:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+
+    if not integration.is_built_in:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+
+    # Linked to the Marketplace entry, the issue goes when it is removed
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry_id,
+        is_fixable=True,
+        issue_domain=domain,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="moved_integration",
+        translation_placeholders={"name": integration.name},
+    )

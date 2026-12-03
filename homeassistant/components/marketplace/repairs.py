@@ -11,12 +11,14 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.loader import MOVED_INTEGRATIONS
 
 from .base import async_get_marketplace
-from .const import CONF_PROFILE, DOMAIN
+from .const import CONF_PROFILE, DOMAIN, RESTART_ISSUE_PREFIX
 from .critical import CRITICAL_ISSUE_PREFIX, async_acknowledge_critical_repository
 from .enums import RepositoryCategory
-from .exceptions import MarketplaceError
+from .exceptions import GitHubAnonymousRateLimitError, MarketplaceError
 from .moved import MOVED_ISSUE_PREFIX
 from .profiles import PROFILE_ISSUE_PREFIX, async_create_profile_suggestion, get_profile
+from .repositories.base import Repository
+from .utils.logger import LOGGER
 
 
 class RestartRequiredFixFlow(RepairsFlow):
@@ -172,6 +174,7 @@ class MovedIntegrationFixFlow(RepairsFlow):
         if (
             repository is None
             or repository.data.category != RepositoryCategory.INTEGRATION
+            or not marketplace.repositories.is_default(repository.data.id)
         ):
             return self.async_abort(
                 reason="repository_not_found", description_placeholders=placeholders
@@ -188,16 +191,38 @@ class MovedIntegrationFixFlow(RepairsFlow):
                 description_placeholders=placeholders,
             )
 
+        was_installed = repository.data.installed
         try:
             await repository.async_install_repository(
-                ref=self.moved.version, confirm_replace_built_in=True
+                ref=self.moved.version,
+                confirm_replace_built_in=True,
             )
+        except GitHubAnonymousRateLimitError:
+            return self.async_abort(reason="rate_limited")
         except MarketplaceError:
+            LOGGER.exception("%s Moving %s failed", repository.string, self.domain)
+            if not was_installed and repository.data.installed:
+                await self._async_remove_partial_install(repository)
             return self.async_abort(
                 reason="install_failed", description_placeholders=placeholders
             )
 
         return self.async_create_entry(title="", data={})
+
+    async def _async_remove_partial_install(self, repository: Repository) -> None:
+        """Remove the files of a failed install, they would load after a restart.
+
+        The built-in integration keeps running, so no restart is needed.
+        """
+        try:
+            await repository.uninstall()
+        except MarketplaceError:
+            LOGGER.exception("%s Removing the failed install failed", repository.string)
+            return
+        restart_prefix = f"{RESTART_ISSUE_PREFIX}{repository.data.id}_"
+        for domain, issue_id in list(ir.async_get(self.hass).issues):
+            if domain == DOMAIN and issue_id.startswith(restart_prefix):
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
 
 async def async_create_fix_flow(

@@ -13231,24 +13231,46 @@ async def test_remove_subentry_cleans_registries_before_update_listener(
 
 
 @pytest.mark.parametrize(
-    ("built_in", "source", "result_type"),
+    ("built_in", "source", "data", "result_type", "reason"),
     [
         pytest.param(
             True,
             config_entries.SOURCE_USER,
+            None,
             data_entry_flow.FlowResultType.ABORT,
+            "moved_to_marketplace",
             id="built_in_user",
         ),
         pytest.param(
             True,
             config_entries.SOURCE_DISCOVERY,
+            {"existing": False},
             data_entry_flow.FlowResultType.ABORT,
-            id="built_in_discovery",
+            "moved_to_marketplace",
+            id="built_in_discovery_new_entry",
+        ),
+        pytest.param(
+            True,
+            config_entries.SOURCE_DISCOVERY,
+            {"existing": True},
+            data_entry_flow.FlowResultType.ABORT,
+            "already_configured",
+            id="built_in_discovery_existing_entry",
+        ),
+        pytest.param(
+            True,
+            config_entries.SOURCE_IGNORE,
+            {"unique_id": "mock-unique-id", "title": "Ignored"},
+            data_entry_flow.FlowResultType.CREATE_ENTRY,
+            None,
+            id="built_in_ignore",
         ),
         pytest.param(
             False,
             config_entries.SOURCE_USER,
-            data_entry_flow.FlowResultType.FORM,
+            None,
+            data_entry_flow.FlowResultType.CREATE_ENTRY,
+            None,
             id="custom_user",
         ),
     ],
@@ -13258,7 +13280,9 @@ async def test_moved_integration_flow(
     manager: config_entries.ConfigEntries,
     built_in: bool,
     source: str,
+    data: dict[str, Any] | None,
     result_type: data_entry_flow.FlowResultType,
+    reason: str | None,
 ) -> None:
     """Test new config entries of a moved integration need its custom integration."""
     mock_integration(hass, MockModule("comp"), built_in=built_in)
@@ -13269,11 +13293,13 @@ async def test_moved_integration_flow(
 
         async def async_step_user(self, user_input=None):
             """Test user step."""
-            return self.async_show_form(step_id="user")
+            return self.async_create_entry(title="Test", data={})
 
         async def async_step_discovery(self, discovery_info):
-            """Test discovery step."""
-            return self.async_show_form(step_id="user")
+            """Test discovery step, it updates an existing entry or creates one."""
+            if discovery_info["existing"]:
+                return self.async_abort(reason="already_configured")
+            return self.async_create_entry(title="Test", data={})
 
     with (
         mock_config_flow("comp", TestFlow),
@@ -13281,10 +13307,14 @@ async def test_moved_integration_flow(
             loader.MOVED_INTEGRATIONS,
             {"comp": loader.MovedIntegration("owner/comp", "v1.0.0")},
         ),
+        patch("homeassistant.config_entries.ConfigEntries.async_setup"),
     ):
-        result = await manager.flow.async_init("comp", context={"source": source})
+        result = await manager.flow.async_init(
+            "comp", context={"source": source}, data=data
+        )
 
     assert result["type"] is result_type
+    assert result.get("reason") == reason
 
 
 async def test_moved_integration_flow_abort(

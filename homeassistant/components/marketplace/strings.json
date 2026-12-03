@@ -374,6 +374,7 @@
           "domain_mismatch": "{repository} does not install the {domain} integration.",
           "install_failed": "Version {version} of {repository} could not be installed. The built-in integration stays in use.",
           "not_loaded": "The Marketplace is not set up or is disabled. Set up the Marketplace, then try again.",
+          "rate_limited": "[%key:component::marketplace::exceptions::github_rate_limited::message%]",
           "repository_not_found": "The Marketplace catalog does not list {repository}. Try again after the Marketplace has loaded its catalog.",
           "warning_not_accepted": "Open the Marketplace and accept its warning first, then try again."
         },
