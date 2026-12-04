@@ -397,7 +397,7 @@ class UbusScannerEntity(ScannerEntity):
             and presence is not None
             and (
                 presence.has_reportable_stamp(self._mac, coordinator.consider_home())
-                or presence.known_away()
+                or presence.known_away(self._mac)
             )
         )
 

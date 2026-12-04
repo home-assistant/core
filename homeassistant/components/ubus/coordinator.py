@@ -47,6 +47,10 @@ MAX_CONCURRENT_POLLS = 8
 # The expiry signal fires just after a keep-home deadline, because a stamp
 # counts as present up to and including the deadline itself.
 EXPIRY_SIGNAL_SLACK = timedelta(seconds=1)
+# A client's reporter provenance outlives its stamps by this many
+# keep-home windows, after which it is judged as never seen: the bound
+# keeps the record's memory flat, whatever the routers report.
+LAST_SEEN_BY_RETENTION_MULTIPLIER = 30
 
 type UbusConfigEntry = ConfigEntry["UbusDataUpdateCoordinator"]
 
@@ -103,9 +107,17 @@ class ClientPresence(dict[str, dict[str, ClientStamp]]):
         Complete is True when every configured router holds a
         successful view, at most a tick stale, so the absence of any
         client is established.
+
+        last_seen_by records, per client, the routers which saw it and
+        when, retained past the keep-home window, and
+        absence_established the clients whose absence this tick's
+        outcomes establish per client, against the routers that could
+        hold them.
         """
         super().__init__()
         self.complete = complete
+        self.last_seen_by: dict[str, dict[str, datetime]] = {}
+        self.absence_established: set[str] = set()
 
     def latest_stamp(
         self, mac: str, consider_home: timedelta
@@ -133,13 +145,20 @@ class ClientPresence(dict[str, dict[str, ClientStamp]]):
         """Return the MACs whose state is still within the keep-home window."""
         return {mac for mac in self if self.has_reportable_stamp(mac, consider_home)}
 
-    def known_away(self) -> bool:
+    def known_away(self, mac: str) -> bool:
         """Return whether the client's absence is established by the routers.
 
-        The absence of any client is established only when every
-        configured router holds a successful view.
+        A client's absence is established per client, per this
+        presence: every router which saw it within the provenance
+        retention holds a successful view, and a router removed from
+        the fleet no longer hosts it, so none of its reporters can
+        hold the client.  A client without a reporter record falls
+        back to the complete view of the whole fleet.
         """
-        return self.complete
+        key = mac.lower()
+        if key not in self.last_seen_by:
+            return self.complete
+        return key in self.absence_established
 
     def known_hostname(self, mac: str) -> str | None:
         """Return the most recent hostname any router's view holds for a client.
@@ -762,11 +781,29 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
         up to a tick stale. A router added or rehosted mid-tick
         blocks it only from the tick's reconciling on, the map
         lagging the subentries until then.
+
+        Each mac's reporter record is carried from the prior
+        presence, pruned to the retention, and its absence is
+        established per client, against this map's outcomes; a mac
+        without a record falls back to the complete view.
         """
         complete = bool(outcomes) and all(
             isinstance(outcome, _UbusHostSucceeded) for outcome in outcomes.values()
         )
         presence = ClientPresence(complete)
+        # Carry the per-client reporter provenance forward, pruned to
+        # the retention, as it outlives the stamps it backs.
+        last_seen_by: dict[str, dict[str, datetime]] = {}
+        if (prev := self.data_or_none) is not None:
+            now = dt_util.utcnow()
+            horizon = LAST_SEEN_BY_RETENTION_MULTIPLIER * self.consider_home()
+            for mac, seen_by in prev.last_seen_by.items():
+                if kept := {
+                    subentry_id: seen
+                    for subentry_id, seen in seen_by.items()
+                    if seen + horizon >= now
+                }:
+                    last_seen_by[mac] = kept
         for outcome in outcomes.values():
             if not isinstance(outcome, _UbusHostSucceeded):
                 continue
@@ -774,7 +811,29 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             if result is None:
                 continue
             for mac, stamp in result.items():
-                presence.setdefault(mac.lower(), {})[outcome.host.subentry_id] = stamp
+                key = mac.lower()
+                presence.setdefault(key, {})[outcome.host.subentry_id] = stamp
+                seen_by = last_seen_by.setdefault(key, {})
+                last = seen_by.get(outcome.host.subentry_id)
+                if last is None or stamp.last_seen > last:
+                    seen_by[outcome.host.subentry_id] = stamp.last_seen
+        # The per-client established absences: the macs whose
+        # reporters all hold successful views, or were all removed,
+        # provided some router monitors at all, as an unmonitored
+        # fleet establishes no absence.
+        established: set[str] = set()
+        if any(isinstance(o, _UbusHostSucceeded) for o in outcomes.values()):
+            established = {
+                mac
+                for mac, seen_by in last_seen_by.items()
+                if all(
+                    subentry_id not in outcomes
+                    or isinstance(outcomes[subentry_id], _UbusHostSucceeded)
+                    for subentry_id in seen_by
+                )
+            }
+        presence.last_seen_by = last_seen_by
+        presence.absence_established = established
         return presence
 
     def _prune_stale_sightings(self) -> None:
@@ -1061,6 +1120,10 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[ClientPresence]):
             # health tuple reads the stored outcomes, which flush at
             # the drain's end.
             presence.complete,
+            # The reporter records: a record's appearance or pruning
+            # changes a client's per-client absence without touching
+            # the stamps, the health tuple or the subentries.
+            tuple(sorted(presence.last_seen_by)),
         )
 
     def consider_home(self) -> timedelta:
