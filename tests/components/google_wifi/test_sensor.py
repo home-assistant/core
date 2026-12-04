@@ -2,8 +2,10 @@
 
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 import aiohttp
+from googlewifiapi.exception import GoogleWifiException
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -309,4 +311,49 @@ async def test_yaml_import_already_configured_creates_deprecation_issue(
             HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{const.DOMAIN}"
         )
         is not None
+    )
+
+
+@pytest.mark.parametrize(
+    ("host", "side_effect", "reason"),
+    [
+        ("not a host", None, "invalid_host"),
+        (
+            "192.168.86.1",
+            GoogleWifiException(
+                "Something went wrong while reading the router status."
+            ),
+            "unknown",
+        ),
+    ],
+)
+async def test_yaml_import_failure_creates_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    host: str,
+    side_effect: Exception | None,
+    reason: str,
+) -> None:
+    """Test a failed YAML import creates a repair instead of failing silently."""
+    with patch(
+        "homeassistant.components.google_wifi.config_flow.GoogleWifiAPI.async_update",
+        side_effect=side_effect,
+    ):
+        assert await async_setup_component(
+            hass,
+            "sensor",
+            {"sensor": {"platform": "google_wifi", "host": host}},
+        )
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(
+        const.DOMAIN, f"deprecated_yaml_import_issue_{reason}"
+    )
+    assert issue is not None
+    assert issue.translation_key == f"deprecated_yaml_import_issue_{reason}"
+    assert (
+        issue_registry.async_get_issue(
+            HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{const.DOMAIN}"
+        )
+        is None
     )

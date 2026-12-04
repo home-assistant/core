@@ -29,5 +29,15 @@
         }
       }
     }
+  },
+  "issues": {
+    "deprecated_yaml_import_issue_invalid_host": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe host in your YAML is not a valid address, so the configuration could not be imported. Correct the host and restart Home Assistant, or remove the {domain} sensor YAML and add the integration from the UI.",
+      "title": "{domain} YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_unknown": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe router status could not be read, so the configuration could not be imported. Restart Home Assistant to try again, or remove the {domain} sensor YAML and add the integration from the UI.",
+      "title": "[%key:component::google_wifi::issues::deprecated_yaml_import_issue_invalid_host::title%]"
+    }
   }
 }

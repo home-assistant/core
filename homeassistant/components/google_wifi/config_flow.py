@@ -19,7 +19,7 @@ from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DEFAULT_NAME, DOMAIN
+from .const import DEFAULT_NAME, DOMAIN, LOGGER
 
 USER_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
@@ -40,6 +40,7 @@ async def _validate_host(hass: HomeAssistant, host: str) -> dict[str, str]:
     except GoogleWifiClientError:
         return {"base": "cannot_connect"}
     except GoogleWifiException:
+        LOGGER.exception("Unexpected exception")
         return {"base": "unknown"}
     return {}
 
