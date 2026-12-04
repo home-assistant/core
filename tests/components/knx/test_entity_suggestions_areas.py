@@ -192,6 +192,30 @@ def test_space_names() -> None:
     }
 
 
+def test_space_names_numbered() -> None:
+    """Test a numbered name doesn't take the name of another space."""
+    locations = {
+        "F-1": _space(
+            "F-1",
+            "Floor",
+            "Attic",
+            {
+                "R-1": _space("R-1", "Room", "Store"),
+                "R-2": _space("R-2", "Room", "Store"),
+                "R-3": _space("R-3", "Room", "Store (2)"),
+                "R-4": _space("R-4", "Room", "Store (2)"),
+            },
+        )
+    }
+    assert space_names(locations) == {
+        "F-1": "Attic",
+        "R-1": "Attic / Store",
+        "R-2": "Attic / Store (3)",
+        "R-3": "Attic / Store (2)",
+        "R-4": "Attic / Store (2) (2)",
+    }
+
+
 async def test_suggested_areas(
     hass: HomeAssistant, area_registry: ar.AreaRegistry
 ) -> None:

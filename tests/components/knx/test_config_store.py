@@ -61,6 +61,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.translation import async_get_translations
+from homeassistant.util import slugify
 
 from . import KnxEntityGenerator
 from .conftest import KNXTestKit
@@ -295,6 +296,9 @@ async def test_create_entity_area(
     entity = entity_registry.async_get(res["result"]["entity_id"])
     area_entry = area_registry.async_get_area(entity.area_id)
     assert (area_entry.name, area_entry.floor_id) == expected
+    # the entity id is prefixed with the area, as if it was created in it
+    assert entity.entity_id == f"switch.{slugify(area_entry.name)}_test"
+    assert hass.states.get(entity.entity_id) is not None
     # floors are never created
     assert [floor.name for floor in floor_registry.async_list_floors()] == [
         "First floor",
@@ -372,24 +376,27 @@ async def test_create_entity_area_after_project_update(
 @pytest.mark.usefixtures("areas")
 @pytest.mark.parametrize("command", ["knx/validate_entity", "knx/create_entity"])
 @pytest.mark.parametrize(
-    ("registry", "path", "message"),
+    ("registry", "path", "message", "translation_key"),
     [
         pytest.param(
             {"area_id": "unknown"},
             ["registry", "area_id"],
             "Area unknown not found",
+            "area_not_found",
             id="unknown_area_id",
         ),
         pytest.param(
             {"area_from_space": "unknown"},
             ["registry", "area_from_space"],
             "Space unknown not found",
+            "space_not_found",
             id="unknown_space",
         ),
         pytest.param(
             {"area_from_space": "F-0"},
             ["registry", "area_from_space"],
             "Space F-0 has no area",
+            "space_without_area",
             id="space_without_area",
         ),
     ],
@@ -403,6 +410,7 @@ async def test_entity_area_invalid(
     registry: dict[str, str],
     path: list[str],
     message: str,
+    translation_key: str,
 ) -> None:
     """Test an area that can't be set is a validation error, and nothing is created."""
     await knx.setup_integration()
@@ -421,6 +429,7 @@ async def test_entity_area_invalid(
     assert not res["result"]["success"]
     assert res["result"]["errors"][0]["path"] == path
     assert res["result"]["errors"][0]["message"] == message
+    await _assert_errors_translated(hass, res["result"]["errors"], translation_key)
     assert KNX_CONFIG_STORAGE_KEY not in hass_storage
 
 
@@ -548,6 +557,9 @@ async def test_create_entity_area_of_device_entity(
     assert res["success"], res
     assert not res["result"]["success"]
     assert res["result"]["errors"][0]["path"] == ["registry"]
+    await _assert_errors_translated(
+        hass, res["result"]["errors"], "area_of_device_entity"
+    )
     # the request leaves nothing behind
     assert KNX_CONFIG_STORAGE_KEY not in hass_storage
     assert area_registry.async_get_area_by_name("Attic") is None

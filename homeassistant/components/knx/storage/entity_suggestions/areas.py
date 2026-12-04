@@ -71,11 +71,15 @@ def _unique_names(paths: dict[str, tuple[str, ...]]) -> dict[str, str]:
 
 def _numbered(labels: dict[str, str]) -> dict[str, str]:
     """Number labels that are still used more than once, in project order."""
+    # a number must not take the name of another space, eg. of a room "Bath (2)"
+    reserved = {normalize_name(label) for label in labels.values()}
     used: set[str] = set()
     numbered: dict[str, str] = {}
     for identifier, label in labels.items():
         name, number = label, 1
-        while normalize_name(name) in used:
+        while normalize_name(name) in used or (
+            number > 1 and normalize_name(name) in reserved
+        ):
             number += 1
             name = f"{label} ({number})"
         used.add(normalize_name(name))

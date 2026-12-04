@@ -353,17 +353,27 @@ class KNXConfigStore:
         area: str | SuggestedArea | None = None
         if (area_id := options.get("area_id")) is not None:
             if ar.async_get(self.hass).async_get_area(area_id) is None:
-                raise Invalid(f"Area {area_id} not found", path=["registry", "area_id"])
+                raise Invalid(
+                    f"Area {area_id} not found",
+                    path=["registry", "area_id"],
+                    translation_key="area_not_found",
+                    placeholders={"area_id": area_id},
+                )
             area = area_id
         elif (space_id := options.get("area_from_space")) is not None:
             if (
                 area := async_suggested_areas(self.hass, locations).get(space_id)
             ) is None:
+                found = space_id in space_names(locations)
                 raise Invalid(
                     f"Space {space_id} has no area"
-                    if space_id in space_names(locations)
+                    if found
                     else f"Space {space_id} not found",
                     path=["registry", "area_from_space"],
+                    translation_key="space_without_area"
+                    if found
+                    else "space_not_found",
+                    placeholders={"space_id": space_id},
                 )
         entity = data.entity
         if area is not None and entity.device_info is not None and not entity.name:
@@ -371,6 +381,7 @@ class KNXConfigStore:
             raise Invalid(
                 "An entity without a name of its own takes the area of its device",
                 path=["registry"],
+                translation_key="area_of_device_entity",
             )
         return area
 
@@ -405,7 +416,12 @@ class KNXConfigStore:
             )
             # an area deleted meanwhile is left out, as deleting it clears it anyway
             if ar.async_get(self.hass).async_get_area(area_id):
-                entity_registry.async_update_entity(entity_id, area_id=area_id)
+                entry = entity_registry.async_update_entity(entity_id, area_id=area_id)
+                # the id was generated without the area, which may be part of it
+                entity_id = entity_registry.async_update_entity(
+                    entity_id,
+                    new_entity_id=entity_registry.async_regenerate_entity_id(entry),
+                ).entity_id
         return entity_id
 
     @callback
