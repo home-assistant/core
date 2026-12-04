@@ -538,6 +538,7 @@ def reset_globals() -> Generator[None]:
     # Reset the frame helper globals
     frame.async_setup(None)
     frame._REPORTED_INTEGRATIONS.clear()
+    deprecation._REPORTED_DEPRECATED_CONSTANTS.clear()
     deprecation._REPORTED_DEPRECATED_ENTITY_USAGE.clear()
 
     # Reset patch_json

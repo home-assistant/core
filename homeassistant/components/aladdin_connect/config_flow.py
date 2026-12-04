@@ -39,7 +39,7 @@ class OAuth2FlowHandler(
     async def async_step_reauth(
         self, user_input: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Perform reauth upon API auth error or upgrade from v1 to v2."""
+        """Perform reauth upon API auth error."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(

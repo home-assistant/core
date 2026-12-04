@@ -5,14 +5,7 @@ from typing import Any, override
 from pyHomee.const import AttributeType
 from pyHomee.model import HomeeAttribute, HomeeNode
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_XY_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.color import (
@@ -224,11 +217,11 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
-        if ATTR_BRIGHTNESS in kwargs and self._dimmer_attr is not None:
+        if LightServiceArgument.BRIGHTNESS in kwargs and self._dimmer_attr is not None:
             target_value = round(
                 brightness_to_value(
                     (self._dimmer_attr.minimum, self._dimmer_attr.maximum),
-                    kwargs[ATTR_BRIGHTNESS],
+                    kwargs[LightServiceArgument.BRIGHTNESS],
                 )
             )
             await self.async_set_homee_value(self._dimmer_attr, target_value)
@@ -236,19 +229,22 @@ class HomeeLight(HomeeNodeEntity, LightEntity):
             # If no brightness value is given, just turn on.
             await self.async_set_homee_value(self._on_off_attr, 1)
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs and self._temp_attr is not None:
+        if (
+            LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
+            and self._temp_attr is not None
+        ):
             await self.async_set_homee_value(
-                self._temp_attr, kwargs[ATTR_COLOR_TEMP_KELVIN]
+                self._temp_attr, kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             )
-        if ATTR_HS_COLOR in kwargs:
-            color = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            color = kwargs[LightServiceArgument.HS_COLOR]
             if self._col_attr is not None:
                 await self.async_set_homee_value(
                     self._col_attr,
                     rgb_list_to_decimal(color_hs_to_RGB(*color)),
                 )
-        if ATTR_XY_COLOR in kwargs:
-            color = kwargs[ATTR_XY_COLOR]
+        if LightServiceArgument.XY_COLOR in kwargs:
+            color = kwargs[LightServiceArgument.XY_COLOR]
             if self._col_attr is not None:
                 await self.async_set_homee_value(
                     self._col_attr,

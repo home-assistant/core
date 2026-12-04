@@ -13,7 +13,6 @@ import probatio
 
 from homeassistant import config_entries
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -34,6 +33,7 @@ from homeassistant.util.network import is_host_valid, is_ipv6_address
 
 from . import discovery as izone_discovery
 from .const import DOMAIN, VERIFY_FAILURE_KEYS
+from .coordinator import IZoneConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     _discovered_controller_uid: str | None = None
     _user_discovery_task: asyncio.Task[None] | None = None
     _user_discovery_failed: bool = False
-    _update_host_entry: ConfigEntry | None = None
+    _update_host_entry: IZoneConfigEntry | None = None
     _update_host: str | None = None
 
     @override
@@ -502,7 +502,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         return _FoundController.NEW
 
     async def _async_update_entry_host(
-        self, entry: ConfigEntry, host: str
+        self, entry: IZoneConfigEntry, host: str
     ) -> ConfigFlowResult:
         """Save *host* for a configured controller without reloading it.
 

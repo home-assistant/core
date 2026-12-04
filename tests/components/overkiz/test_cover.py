@@ -17,20 +17,11 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     ATTR_POSITION,
-    ATTR_SPEED,
     ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_STOP_COVER,
-    SERVICE_STOP_COVER_TILT,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -39,10 +30,10 @@ from homeassistant.components.overkiz import DOMAIN
 from homeassistant.components.overkiz.const import UPDATE_INTERVAL_ALL_ASSUMED_STATE
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -273,208 +264,208 @@ async def test_cover_entities_snapshot(
 @pytest.mark.parametrize(
     ("device", "service", "command_name", "parameters", "expected_state"),
     [
-        (SHUTTER, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (AWNING, SERVICE_OPEN_COVER, "deploy", None, CoverState.OPENING),
-        (GARAGE, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (DISCRETE_GARAGE_DOOR, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (DYNAMIC_GARAGE_DOOR, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (DYNAMIC_GARAGE_DOOR_OGP, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (DYNAMIC_GATE, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (RTS_GATE_4T, SERVICE_OPEN_COVER, "cycle", None, CoverState.OPENING),
-        (RTS_GARAGE_DOOR_4T, SERVICE_OPEN_COVER, "cycle", None, CoverState.OPENING),
-        (CYCLIC_GARAGE_DOOR, SERVICE_OPEN_COVER, "cycle", None, CoverState.OPENING),
-        (CYCLIC_SWINGING_GATE, SERVICE_OPEN_COVER, "cycle", None, CoverState.OPENING),
-        (SLIDING_DISCRETE_GATE, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (PARTIAL_GARAGE_DOOR, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (DYNAMIC_PERGOLA, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
+        (SHUTTER, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (AWNING, CoverService.OPEN, "deploy", None, CoverState.OPENING),
+        (GARAGE, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (DISCRETE_GARAGE_DOOR, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (DYNAMIC_GARAGE_DOOR, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (DYNAMIC_GARAGE_DOOR_OGP, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (DYNAMIC_GATE, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (RTS_GATE_4T, CoverService.OPEN, "cycle", None, CoverState.OPENING),
+        (RTS_GARAGE_DOOR_4T, CoverService.OPEN, "cycle", None, CoverState.OPENING),
+        (CYCLIC_GARAGE_DOOR, CoverService.OPEN, "cycle", None, CoverState.OPENING),
+        (CYCLIC_SWINGING_GATE, CoverService.OPEN, "cycle", None, CoverState.OPENING),
+        (SLIDING_DISCRETE_GATE, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (PARTIAL_GARAGE_DOOR, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (DYNAMIC_PERGOLA, CoverService.OPEN, "open", None, CoverState.OPENING),
         (
             PERGOLA_HORIZONTAL_AWNING,
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             "deploy",
             None,
             CoverState.OPENING,
         ),
         (
             UP_DOWN_BIOCLIMATIC_PERGOLA,
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             "open",
             None,
             CoverState.OPENING,
         ),
         (
             TILT_ONLY_VENETIAN_BLIND,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "my",
             None,
             CoverState.OPENING,
         ),
-        (UP_DOWN_VENETIAN_BLIND, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (UP_DOWN_SHEER_SCREEN, SERVICE_OPEN_COVER, "open", None, CoverState.OPENING),
-        (RTS_GENERIC, SERVICE_OPEN_COVER, "up", None, CoverState.OPENING),
+        (UP_DOWN_VENETIAN_BLIND, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (UP_DOWN_SHEER_SCREEN, CoverService.OPEN, "open", None, CoverState.OPENING),
+        (RTS_GENERIC, CoverService.OPEN, "up", None, CoverState.OPENING),
         (
             DYNAMIC_VENETIAN_BLIND,
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             "open",
             None,
             CoverState.OPENING,
         ),
-        (SHUTTER, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
-        (AWNING, SERVICE_CLOSE_COVER, "undeploy", None, CoverState.CLOSING),
-        (GARAGE, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
-        (DISCRETE_GARAGE_DOOR, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
-        (DYNAMIC_GARAGE_DOOR, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
+        (SHUTTER, CoverService.CLOSE, "close", None, CoverState.CLOSING),
+        (AWNING, CoverService.CLOSE, "undeploy", None, CoverState.CLOSING),
+        (GARAGE, CoverService.CLOSE, "close", None, CoverState.CLOSING),
+        (DISCRETE_GARAGE_DOOR, CoverService.CLOSE, "close", None, CoverState.CLOSING),
+        (DYNAMIC_GARAGE_DOOR, CoverService.CLOSE, "close", None, CoverState.CLOSING),
         (
             DYNAMIC_GARAGE_DOOR_OGP,
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             "close",
             None,
             CoverState.CLOSING,
         ),
-        (DYNAMIC_GATE, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
+        (DYNAMIC_GATE, CoverService.CLOSE, "close", None, CoverState.CLOSING),
         # Cycle command is used for both open and close; device reports OPENING
         # since the RTS protocol has no directional feedback.
-        (RTS_GATE_4T, SERVICE_CLOSE_COVER, "cycle", None, CoverState.OPENING),
-        (RTS_GARAGE_DOOR_4T, SERVICE_CLOSE_COVER, "cycle", None, CoverState.OPENING),
-        (CYCLIC_GARAGE_DOOR, SERVICE_CLOSE_COVER, "cycle", None, CoverState.OPENING),
-        (CYCLIC_SWINGING_GATE, SERVICE_CLOSE_COVER, "cycle", None, CoverState.OPENING),
-        (SLIDING_DISCRETE_GATE, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
-        (PARTIAL_GARAGE_DOOR, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
-        (DYNAMIC_PERGOLA, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
+        (RTS_GATE_4T, CoverService.CLOSE, "cycle", None, CoverState.OPENING),
+        (RTS_GARAGE_DOOR_4T, CoverService.CLOSE, "cycle", None, CoverState.OPENING),
+        (CYCLIC_GARAGE_DOOR, CoverService.CLOSE, "cycle", None, CoverState.OPENING),
+        (CYCLIC_SWINGING_GATE, CoverService.CLOSE, "cycle", None, CoverState.OPENING),
+        (SLIDING_DISCRETE_GATE, CoverService.CLOSE, "close", None, CoverState.CLOSING),
+        (PARTIAL_GARAGE_DOOR, CoverService.CLOSE, "close", None, CoverState.CLOSING),
+        (DYNAMIC_PERGOLA, CoverService.CLOSE, "close", None, CoverState.CLOSING),
         (
             PERGOLA_HORIZONTAL_AWNING,
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             "undeploy",
             None,
             CoverState.CLOSING,
         ),
         (
             UP_DOWN_BIOCLIMATIC_PERGOLA,
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             "close",
             None,
             CoverState.CLOSING,
         ),
         (
             TILT_ONLY_VENETIAN_BLIND,
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "close",
             None,
             CoverState.CLOSING,
         ),
         (
             UP_DOWN_VENETIAN_BLIND,
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             "close",
             None,
             CoverState.CLOSING,
         ),
-        (UP_DOWN_SHEER_SCREEN, SERVICE_CLOSE_COVER, "close", None, CoverState.CLOSING),
-        (RTS_GENERIC, SERVICE_CLOSE_COVER, "down", None, CoverState.CLOSING),
+        (UP_DOWN_SHEER_SCREEN, CoverService.CLOSE, "close", None, CoverState.CLOSING),
+        (RTS_GENERIC, CoverService.CLOSE, "down", None, CoverState.CLOSING),
         (
             DYNAMIC_VENETIAN_BLIND,
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             "close",
             None,
             CoverState.CLOSING,
         ),
-        (SHUTTER, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
-        (AWNING, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
-        (GARAGE, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
-        (DISCRETE_GARAGE_DOOR, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
-        (DYNAMIC_GARAGE_DOOR, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
-        (DYNAMIC_GARAGE_DOOR_OGP, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
-        (DYNAMIC_GATE, SERVICE_STOP_COVER, "stop", None, CoverState.OPEN),
-        (SLIDING_DISCRETE_GATE, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
-        (PARTIAL_GARAGE_DOOR, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
-        (DYNAMIC_PERGOLA, SERVICE_STOP_COVER, "stop", None, CoverState.CLOSED),
+        (SHUTTER, CoverService.STOP, "stop", None, CoverState.CLOSED),
+        (AWNING, CoverService.STOP, "stop", None, CoverState.CLOSED),
+        (GARAGE, CoverService.STOP, "stop", None, CoverState.CLOSED),
+        (DISCRETE_GARAGE_DOOR, CoverService.STOP, "stop", None, CoverState.CLOSED),
+        (DYNAMIC_GARAGE_DOOR, CoverService.STOP, "stop", None, CoverState.CLOSED),
+        (DYNAMIC_GARAGE_DOOR_OGP, CoverService.STOP, "stop", None, CoverState.CLOSED),
+        (DYNAMIC_GATE, CoverService.STOP, "stop", None, CoverState.OPEN),
+        (SLIDING_DISCRETE_GATE, CoverService.STOP, "stop", None, CoverState.CLOSED),
+        (PARTIAL_GARAGE_DOOR, CoverService.STOP, "stop", None, CoverState.CLOSED),
+        (DYNAMIC_PERGOLA, CoverService.STOP, "stop", None, CoverState.CLOSED),
         (
             PERGOLA_HORIZONTAL_AWNING,
-            SERVICE_STOP_COVER,
+            CoverService.STOP,
             "stop",
             None,
             CoverState.OPEN,
         ),
         (
             UP_DOWN_BIOCLIMATIC_PERGOLA,
-            SERVICE_STOP_COVER,
+            CoverService.STOP,
             "stop",
             None,
             STATE_UNKNOWN,
         ),
         (
             TILT_ONLY_VENETIAN_BLIND,
-            SERVICE_STOP_COVER_TILT,
+            CoverService.STOP_TILT,
             "stop",
             None,
             STATE_UNKNOWN,
         ),
         (
             DYNAMIC_VENETIAN_BLIND,
-            SERVICE_STOP_COVER,
+            CoverService.STOP,
             "stop",
             None,
             CoverState.CLOSED,
         ),
-        (UP_DOWN_VENETIAN_BLIND, SERVICE_STOP_COVER, "stop", None, STATE_UNKNOWN),
-        (UP_DOWN_SHEER_SCREEN, SERVICE_STOP_COVER, "stop", None, STATE_UNKNOWN),
-        (RTS_GENERIC, SERVICE_STOP_COVER, "stop", None, STATE_UNKNOWN),
+        (UP_DOWN_VENETIAN_BLIND, CoverService.STOP, "stop", None, STATE_UNKNOWN),
+        (UP_DOWN_SHEER_SCREEN, CoverService.STOP, "stop", None, STATE_UNKNOWN),
+        (RTS_GENERIC, CoverService.STOP, "stop", None, STATE_UNKNOWN),
         (
             UP_DOWN_VENETIAN_BLIND,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "tiltPositive",
             [5],
             CoverState.OPENING,
         ),
         (
             UP_DOWN_VENETIAN_BLIND,
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "tiltNegative",
             [5],
             CoverState.CLOSING,
         ),
         (
             UP_DOWN_VENETIAN_BLIND,
-            SERVICE_STOP_COVER_TILT,
+            CoverService.STOP_TILT,
             "stop",
             None,
             STATE_UNKNOWN,
         ),
         (
             UP_DOWN_SHEER_SCREEN,
-            SERVICE_OPEN_COVER_TILT,
+            CoverService.OPEN_TILT,
             "tiltPositive",
             [5],
             CoverState.OPENING,
         ),
         (
             UP_DOWN_SHEER_SCREEN,
-            SERVICE_CLOSE_COVER_TILT,
+            CoverService.CLOSE_TILT,
             "tiltNegative",
             [5],
             CoverState.CLOSING,
         ),
         (
             UP_DOWN_SHEER_SCREEN,
-            SERVICE_STOP_COVER_TILT,
+            CoverService.STOP_TILT,
             "stop",
             None,
             STATE_UNKNOWN,
         ),
         (
             POSITIONABLE_SCREEN_UNO,
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             "open",
             None,
             CoverState.OPENING,
         ),
         (
             POSITIONABLE_SCREEN_UNO,
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             "close",
             None,
             CoverState.CLOSING,
         ),
-        (POSITIONABLE_SCREEN_UNO, SERVICE_STOP_COVER, "stop", None, CoverState.OPEN),
+        (POSITIONABLE_SCREEN_UNO, CoverService.STOP, "stop", None, CoverState.OPEN),
     ],
     ids=[
         "open-roller-shutter",
@@ -563,7 +554,7 @@ async def test_cover_service_actions(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: device.entity_id},
+        {TargetKey.ENTITY_ID: device.entity_id},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -1015,7 +1006,7 @@ async def test_is_closed_falls_back_to_position(
 
     state = hass.states.get(POSITIONABLE_VENETIAN_BLIND.entity_id)
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     await async_deliver_events(
         hass,
@@ -1037,7 +1028,7 @@ async def test_is_closed_falls_back_to_position(
 
     state = hass.states.get(POSITIONABLE_VENETIAN_BLIND.entity_id)
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
 
 async def test_cover_tilt_services(
@@ -1051,8 +1042,8 @@ async def test_cover_tilt_services(
 
     state = hass.states.get(PERGOLA.entity_id)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
     assert state.attributes["supported_features"] == (
         CoverEntityFeature.OPEN_TILT
         | CoverEntityFeature.CLOSE_TILT
@@ -1144,7 +1135,12 @@ async def test_cover_state_updates(
     """Test cover state updates via events and execution tracking."""
     await setup_overkiz_integration(fixture=SHUTTER.fixture)
 
-    assert hass.states.get(SHUTTER.entity_id).attributes[ATTR_CURRENT_POSITION] == 0
+    assert (
+        hass.states.get(SHUTTER.entity_id).attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
 
     # Position update via device state change event
     await async_deliver_events(
@@ -1181,7 +1177,7 @@ async def test_cover_state_updates(
     )
 
     state = hass.states.get(SHUTTER.entity_id)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
     assert state.state == CoverState.OPEN
 
     # Position update to closed
@@ -1219,7 +1215,7 @@ async def test_cover_state_updates(
     )
 
     state = hass.states.get(SHUTTER.entity_id)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
     assert state.state == CoverState.CLOSED
 
     # Execution tracking: state stays OPENING until execution completes
@@ -1419,7 +1415,12 @@ async def test_awning_direct_position_mapping(
     """Test awning deployment uses direct mapping while vertical covers invert."""
     await setup_overkiz_integration(fixture=AWNING.fixture)
 
-    assert hass.states.get(AWNING.entity_id).attributes[ATTR_CURRENT_POSITION] == 0
+    assert (
+        hass.states.get(AWNING.entity_id).attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 0
+    )
 
     mock_client.execute_action_group.reset_mock()
     await hass.services.async_call(
@@ -1452,7 +1453,12 @@ async def test_awning_direct_position_mapping(
             )
         ],
     )
-    assert hass.states.get(AWNING.entity_id).attributes[ATTR_CURRENT_POSITION] == 100
+    assert (
+        hass.states.get(AWNING.entity_id).attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
 
 
 async def test_moving_offset_missing_closure_states(
@@ -1560,58 +1566,58 @@ async def test_tilt_position_none_value(
     )
 
     state = hass.states.get(PERGOLA.entity_id)
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
 
 
 @pytest.mark.parametrize(
     ("service", "service_data", "command_name", "parameters"),
     [
         pytest.param(
-            SERVICE_OPEN_COVER,
-            {ATTR_SPEED: "slow"},
+            CoverService.OPEN,
+            {CoverServiceArgument.SPEED: "slow"},
             "setClosureAndLinearSpeed",
             [0, OverkizCommandParam.LOWSPEED],
             id="open-slow",
         ),
         pytest.param(
-            SERVICE_CLOSE_COVER,
-            {ATTR_SPEED: "slow"},
+            CoverService.CLOSE,
+            {CoverServiceArgument.SPEED: "slow"},
             "setClosureAndLinearSpeed",
             [100, OverkizCommandParam.LOWSPEED],
             id="close-slow",
         ),
         pytest.param(
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 35, ATTR_SPEED: "slow"},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 35, CoverServiceArgument.SPEED: "slow"},
             "setClosureAndLinearSpeed",
             [65, OverkizCommandParam.LOWSPEED],
             id="set-position-slow",
         ),
         pytest.param(
-            SERVICE_OPEN_COVER,
-            {ATTR_SPEED: "fast"},
+            CoverService.OPEN,
+            {CoverServiceArgument.SPEED: "fast"},
             "open",
             None,
             id="open-fast",
         ),
         pytest.param(
-            SERVICE_CLOSE_COVER,
-            {ATTR_SPEED: "fast"},
+            CoverService.CLOSE,
+            {CoverServiceArgument.SPEED: "fast"},
             "close",
             None,
             id="close-fast",
         ),
         pytest.param(
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 35, ATTR_SPEED: "fast"},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 35, CoverServiceArgument.SPEED: "fast"},
             "setClosure",
             [65],
             id="set-position-fast",
         ),
         # An unsupported speed is dropped, so the cover opens at its default speed
         pytest.param(
-            SERVICE_OPEN_COVER,
-            {ATTR_SPEED: "medium"},
+            CoverService.OPEN,
+            {CoverServiceArgument.SPEED: "medium"},
             "open",
             None,
             id="open-unsupported",
@@ -1633,7 +1639,7 @@ async def test_cover_speed(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: LOW_SPEED.entity_id, **service_data},
+        {TargetKey.ENTITY_ID: LOW_SPEED.entity_id, **service_data},
         blocking=True,
     )
 
@@ -1662,11 +1668,17 @@ async def test_cover_speed_supported(
     await setup_overkiz_integration(fixture=LOW_SPEED.fixture)
 
     state = hass.states.get(LOW_SPEED.entity_id)
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.SPEED
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & CoverEntityFeature.SPEED
+    )
     assert state.attributes["supported_speeds"] == ["fast", "slow"]
 
     state = hass.states.get(DEPRECATED_LOW_SPEED_ENTITY_ID)
-    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & CoverEntityFeature.SPEED
+    assert (
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & CoverEntityFeature.SPEED
+    )
     assert "supported_speeds" not in state.attributes
 
 
@@ -1870,14 +1882,14 @@ async def test_deprecated_low_speed_cover_checked_after_startup(
     ("service", "service_data", "parameters"),
     [
         pytest.param(
-            SERVICE_OPEN_COVER, {}, [0, OverkizCommandParam.LOWSPEED], id="open"
+            CoverService.OPEN, {}, [0, OverkizCommandParam.LOWSPEED], id="open"
         ),
         pytest.param(
-            SERVICE_CLOSE_COVER, {}, [100, OverkizCommandParam.LOWSPEED], id="close"
+            CoverService.CLOSE, {}, [100, OverkizCommandParam.LOWSPEED], id="close"
         ),
         pytest.param(
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 35},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 35},
             [65, OverkizCommandParam.LOWSPEED],
             id="set-position",
         ),
@@ -1906,7 +1918,7 @@ async def test_deprecated_low_speed_cover_commands(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: DEPRECATED_LOW_SPEED_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: DEPRECATED_LOW_SPEED_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -2110,4 +2122,7 @@ async def test_cover_position_from_closure_states(
 
     state = hass.states.get(device.entity_id)
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == expected_position
+    assert (
+        state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION)
+        == expected_position
+    )
