@@ -6,8 +6,8 @@ from unittest.mock import ANY, patch
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -46,7 +46,7 @@ async def test_fan_get_state(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.attributes.get("friendly_name") == "bedroom"
 
     entry = entity_registry.async_get(entity_id)
@@ -72,7 +72,7 @@ async def test_fan_get_state(
         assert entry.unique_id == uid
 
         assert state.state == STATE_ON
-        assert state.attributes[ATTR_PERCENTAGE] == 50
+        assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 async def test_fan_set_off(
@@ -98,7 +98,7 @@ async def test_fan_set_off(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert state.attributes.get("friendly_name") == "bedroom"
 
     entry = entity_registry.async_get(entity_id)
@@ -126,7 +126,7 @@ async def test_fan_set_off(
 
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.state == STATE_OFF
 
 
@@ -141,7 +141,7 @@ async def test_fan_set_on(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.attributes.get("friendly_name") == "bedroom"
 
     entry = entity_registry.async_get(entity_id)
@@ -168,7 +168,7 @@ async def test_fan_set_on(
         await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert state.state == STATE_ON
 
 
@@ -183,7 +183,7 @@ async def test_fan_set_percent(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert state.attributes.get("friendly_name") == "bedroom"
 
     entry = entity_registry.async_get(entity_id)
@@ -211,5 +211,5 @@ async def test_fan_set_percent(
 
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE] == 40
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 40
     assert state.state == STATE_ON

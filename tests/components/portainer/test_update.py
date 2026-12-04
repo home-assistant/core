@@ -650,6 +650,25 @@ async def test_update_recreated_container_check_fails(
     assert state is not None
     assert state.state == STATE_UNKNOWN
 
+    # Next scan interval to check if the cached failure is still in effect
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_portainer_client.container_image_status.assert_called_once()
+
+    # A new watcher run invalidates the cached failure
+    mock_portainer_watcher.last_check = dt_util.utcnow().timestamp()
+
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_portainer_client.container_image_status.call_count == 2
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
 
 async def test_server_update_up_to_date(
     hass: HomeAssistant,

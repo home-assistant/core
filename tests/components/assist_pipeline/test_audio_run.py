@@ -8,7 +8,7 @@ import pytest
 
 from homeassistant.components import assist_pipeline, stt
 from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
-from homeassistant.components.assist_pipeline.const import MS_PER_CHUNK
+from homeassistant.components.assist_pipeline.const import MS_PER_CHUNK, SATELLITE_ABORT
 from homeassistant.components.voice_support import AudioRun, AudioRunRequest
 from homeassistant.core import Context, HomeAssistant
 
@@ -80,9 +80,11 @@ async def _async_run_pipeline(
     wake_word_phrase: str | None = PHRASE,
     is_vad_enabled: bool = False,
     client: MockClient | None = None,
+    events: list[PipelineEvent] | None = None,
 ) -> list[PipelineEvent]:
     """Run a pipeline with ``client`` answering voice_support's one call."""
-    events: list[PipelineEvent] = []
+    if events is None:
+        events = []
 
     async def _start_run(
         hass: HomeAssistant, request: AudioRunRequest, audio: AsyncIterable[bytes]
@@ -285,7 +287,36 @@ async def test_a_provider_that_says_nothing_leaves_the_detection_alone(
         events = await _async_run_pipeline(hass, _stream(), client=MockClient([]))
 
     assert events[1].type is PipelineEventType.WAKE_WORD_END
+    assert events[-1].data == {"wake_word_verification": "timed_out"}
     assert b"".join(mock_stt_provider_entity.received) == COMMAND
+
+
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+@pytest.mark.parametrize(
+    ("cancel_message", "outcome"),
+    [(SATELLITE_ABORT, "satellite_aborted"), (None, "cancelled")],
+)
+async def test_cancel_while_waiting_for_verdict(
+    hass: HomeAssistant, cancel_message: str | None, outcome: str
+) -> None:
+    """Keep the reason for an interrupted verification in the run trace."""
+    events: list[PipelineEvent] = []
+    started = asyncio.Event()
+
+    async def stream() -> AsyncGenerator[bytes]:
+        started.set()
+        await asyncio.Event().wait()
+        yield WAKE
+
+    task = asyncio.create_task(
+        _async_run_pipeline(hass, stream(), client=MockClient(), events=events)
+    )
+    await started.wait()
+    task.cancel(cancel_message)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert events[-1].type is PipelineEventType.RUN_END
+    assert events[-1].data == {"wake_word_verification": outcome}
 
 
 @pytest.mark.usefixtures("init_components")
@@ -518,3 +549,34 @@ async def test_delayed_boundary_after_audio_end(
     assert [
         event.data for event in events if event.type is PipelineEventType.STT_VAD_END
     ] == [{"timestamp": 40}]
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_rejection_does_not_wait_for_wake_word_audio(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a refused wake word ends the run even if the audio stops early.
+
+    The satellite said the wake word was two chunks but sent only one before
+    going quiet; nothing should wait for the second.
+    """
+    stalled = asyncio.Event()
+
+    async def _stalling_stream() -> AsyncGenerator[bytes]:
+        yield WAKE
+        await stalled.wait()
+
+    async with asyncio.timeout(5):
+        events = await _async_run_pipeline(
+            hass,
+            _stalling_stream(),
+            wake_word_audio_ms=2 * MS_PER_CHUNK,
+            client=MockClient([(1, rejected("last"))]),
+        )
+
+    assert [event.type for event in events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.WAKE_WORD_REJECTED,
+        PipelineEventType.RUN_END,
+    ]
+    assert not mock_stt_provider_entity.received

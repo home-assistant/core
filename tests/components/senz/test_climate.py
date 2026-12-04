@@ -8,11 +8,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -59,7 +59,10 @@ async def test_set_target(
         await hass.services.async_call(
             TEST_DOMAIN,
             SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: TEST_ENTITY_ID, ATTR_TEMPERATURE: 17},
+            {
+                TargetKey.ENTITY_ID: TEST_ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: 17,
+            },
             blocking=True,
         )
     mock_manual.assert_called_once_with(17.0)
@@ -86,7 +89,10 @@ async def test_set_target_fail(
             await hass.services.async_call(
                 TEST_DOMAIN,
                 SERVICE_SET_TEMPERATURE,
-                {ATTR_ENTITY_ID: TEST_ENTITY_ID, ATTR_TEMPERATURE: 17},
+                {
+                    TargetKey.ENTITY_ID: TEST_ENTITY_ID,
+                    ClimateServiceArgument.TEMPERATURE: 17,
+                },
                 blocking=True,
             )
     mock_manual.assert_called_once()
@@ -121,7 +127,10 @@ async def test_set_hvac_mode(
         await hass.services.async_call(
             TEST_DOMAIN,
             SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: TEST_ENTITY_ID, ATTR_HVAC_MODE: mode},
+            {
+                TargetKey.ENTITY_ID: TEST_ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: mode,
+            },
             blocking=True,
         )
     assert mock_manual.call_count == manual_count
@@ -149,7 +158,10 @@ async def test_set_hvac_mode_fail(
             await hass.services.async_call(
                 TEST_DOMAIN,
                 SERVICE_SET_HVAC_MODE,
-                {ATTR_ENTITY_ID: TEST_ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+                {
+                    TargetKey.ENTITY_ID: TEST_ENTITY_ID,
+                    ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+                },
                 blocking=True,
             )
     mock_manual.assert_called_once()

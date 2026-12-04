@@ -29,11 +29,9 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 
 from homeassistant.components import ffmpeg, tts
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.components.tts import (
@@ -92,7 +90,7 @@ async def test_config_entry_unload(
     assert state is not None
     assert state.state == STATE_UNKNOWN
 
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     now = dt_util.utcnow()
     freezer.move_to(now)
@@ -109,7 +107,11 @@ async def test_config_entry_unload(
     assert len(calls) == 1
 
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
     await hass.async_block_till_done()
@@ -181,7 +183,7 @@ async def test_service(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -194,10 +196,13 @@ async def test_service(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert len(calls) == 1
-        assert calls[0].data[ATTR_MEDIA_ANNOUNCE] is True
-        assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+        assert calls[0].data[MediaPlayerServiceArgument.ANNOUNCE] is True
+        assert (
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE]
+            == MediaType.MUSIC
+        )
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -247,7 +252,7 @@ async def test_service_default_language(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform with default language and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -256,13 +261,15 @@ async def test_service_default_language(
         blocking=True,
     )
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -311,7 +318,7 @@ async def test_service_default_special_language(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform with default special language and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -320,13 +327,15 @@ async def test_service_default_special_language(
         blocking=True,
     )
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -374,7 +383,7 @@ async def test_service_language(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service with language."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -383,13 +392,15 @@ async def test_service_language(
         blocking=True,
     )
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -437,7 +448,7 @@ async def test_service_wrong_language(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     with pytest.raises(ServiceValidationError, match="Language lang is not supported"):
         await hass.services.async_call(
@@ -491,7 +502,7 @@ async def test_service_options(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service with options."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -502,13 +513,15 @@ async def test_service_options(
     opt_hash = tts._hash_options({"voice": "alex", "age": 5})
 
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -575,7 +588,7 @@ async def test_service_default_options(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service with default options."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -586,13 +599,15 @@ async def test_service_default_options(
     opt_hash = tts._hash_options({"voice": "alex"})
 
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -649,7 +664,7 @@ async def test_merge_default_service_options(
 
     This tests merging default and user provided options.
     """
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -660,13 +675,15 @@ async def test_merge_default_service_options(
     opt_hash = tts._hash_options({"voice": "alex", "age": 5})
 
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -716,7 +733,7 @@ async def test_service_wrong_options(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service with wrong options."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     with pytest.raises(ServiceValidationError, match="Unsupported options: "):
         await hass.services.async_call(
@@ -772,7 +789,7 @@ async def test_service_clear_cache(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service clear cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -782,7 +799,9 @@ async def test_service_clear_cache(
     )
     # To make sure the file is persisted
     assert len(calls) == 1
-    await get_media_source_url(hass, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+    await get_media_source_url(
+        hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done(wait_background_tasks=True)
     assert (
         mock_tts_cache_dir
@@ -830,7 +849,9 @@ async def _async_speak_from_cache(
         },
         blocking=True,
     )
-    await get_media_source_url(hass, calls[-1].data[ATTR_MEDIA_CONTENT_ID])
+    await get_media_source_url(
+        hass, calls[-1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
@@ -966,7 +987,7 @@ async def test_service_receive_voice(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service and receive voice."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -976,7 +997,9 @@ async def test_service_receive_voice(
     )
     assert len(calls) == 1
 
-    url = await get_media_source_url(hass, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+    url = await get_media_source_url(
+        hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done()
     client = await hass_client()
     req = await client.get(url)
@@ -1037,7 +1060,7 @@ async def test_service_receive_voice_german(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service and receive voice."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -1046,7 +1069,9 @@ async def test_service_receive_voice_german(
         blocking=True,
     )
     assert len(calls) == 1
-    url = await get_media_source_url(hass, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+    url = await get_media_source_url(
+        hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done()
     client = await hass_client()
     req = await client.get(url)
@@ -1168,7 +1193,7 @@ async def test_service_without_cache(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform with cache and call service without cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -1213,7 +1238,7 @@ async def test_setup_legacy_cache_dir(
     mock_provider: MockTTSProvider,
 ) -> None:
     """Set up a TTS platform with cache and call service without cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     tts_data = MOCK_DATA
     cache_file = (
@@ -1239,7 +1264,7 @@ async def test_setup_legacy_cache_dir(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done()
 
@@ -1251,7 +1276,7 @@ async def test_setup_cache_dir(
     mock_tts_entity: MockTTSEntity,
 ) -> None:
     """Set up a TTS platform with cache and call service without cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     tts_data = MOCK_DATA
     cache_file = mock_tts_cache_dir / (
@@ -1277,7 +1302,7 @@ async def test_setup_cache_dir(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done()
 
@@ -1289,7 +1314,7 @@ async def test_cache_file_use_updates_access_time(
     mock_tts_entity: MockTTSEntity,
 ) -> None:
     """Test playing a message from the file cache marks the file as used."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
     cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
     await hass.async_add_executor_job(_write_cache_file, cache_file, 31)
     mtime = (await hass.async_add_executor_job(cache_file.stat)).st_mtime_ns
@@ -1312,7 +1337,7 @@ async def test_service_clear_cache_days_keeps_memory_cached(
     mock_tts_entity: MockTTSEntity,
 ) -> None:
     """Test clear cache keeps files of messages still in the memory cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
     cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
     await hass.async_add_executor_job(_write_cache_file, cache_file)
     await mock_config_entry_setup(hass, mock_tts_entity)
@@ -1337,7 +1362,7 @@ async def test_memory_cache_use_updates_access_time(
     mock_tts_entity: MockTTSEntity,
 ) -> None:
     """Test replaying a message from the memory cache marks its file as used."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
     cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
     await hass.async_add_executor_job(_write_cache_file, cache_file)
     await mock_config_entry_setup(hass, mock_tts_entity)
@@ -1502,7 +1527,7 @@ async def test_service_get_tts_error(
     service_data: dict[str, Any],
 ) -> None:
     """Set up a TTS platform with wrong get_tts_audio."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -1512,7 +1537,11 @@ async def test_service_get_tts_error(
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )
 
