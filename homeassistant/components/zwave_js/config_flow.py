@@ -178,10 +178,6 @@ NETWORK_TYPE_EXISTING = "existing"
 ADD_INTEGRATION_URL = f"/config/integrations/dashboard/add?domain={DOMAIN}"
 ZWAVE_JS_SERVER_INSTRUCTIONS = (
     "https://www.home-assistant.io/integrations/zwave_js/"
-    "#advanced-installation-instructions"
-)
-ZWAVE_JS_SERVER_WITHOUT_APP_INSTRUCTIONS = (
-    "https://www.home-assistant.io/integrations/zwave_js/"
     "#setting-up-a-z-wave-server-without-using-the-z-wave-js-app"
 )
 ZWAVE_JS_UI_MIGRATION_INSTRUCTIONS = (
@@ -761,7 +757,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         description_placeholders = {
             "add_integration_url": ADD_INTEGRATION_URL,
-            "server_instructions": ZWAVE_JS_SERVER_WITHOUT_APP_INSTRUCTIONS,
+            "server_instructions": ZWAVE_JS_SERVER_INSTRUCTIONS,
         }
         if not self._usb_supervisor_required_shown:
             self._usb_supervisor_required_shown = True

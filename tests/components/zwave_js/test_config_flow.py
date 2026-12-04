@@ -23,7 +23,7 @@ from homeassistant import config_entries, data_entry_flow
 from homeassistant.components.usb import SerialDevice, USBDevice
 from homeassistant.components.zwave_js.config_flow import (
     TITLE,
-    ZWAVE_JS_SERVER_WITHOUT_APP_INSTRUCTIONS,
+    ZWAVE_JS_SERVER_INSTRUCTIONS,
     SecurityKeys,
     async_get_usb_ports,
 )
@@ -2995,7 +2995,7 @@ async def test_usb_discovery_supervisor_required(
     assert result["reason"] == "usb_supervisor_required"
     assert result["description_placeholders"] == {
         "add_integration_url": "/config/integrations/dashboard/add?domain=zwave_js",
-        "server_instructions": ZWAVE_JS_SERVER_WITHOUT_APP_INSTRUCTIONS,
+        "server_instructions": ZWAVE_JS_SERVER_INSTRUCTIONS,
     }
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
