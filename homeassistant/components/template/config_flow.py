@@ -1,5 +1,6 @@
 """Config flow for the Template integration."""
 
+from ast import literal_eval
 from collections.abc import Callable, Coroutine, Mapping
 from functools import partial
 from typing import Any, cast, override
@@ -275,13 +276,44 @@ def _drop_empty_lists(domain: str, user_input: dict[str, Any]) -> dict[str, Any]
     return {key: value for key, value in user_input.items() if key not in empty}
 
 
-def _invalid_list_templates(domain: str, user_input: dict[str, Any]) -> list[str]:
-    """Return the list options set to a string that is not a template."""
+def _literal_list(value: str) -> list[str] | None:
+    """Return the items of a list written without a template, like "['a', 'b']"."""
+    try:
+        items = literal_eval(value)
+    except ValueError, TypeError, SyntaxError, MemoryError:
+        return None
+    if isinstance(items, list) and all(
+        isinstance(item, str | int | float) for item in items
+    ):
+        return [str(item) for item in items]
+    return None
+
+
+def _convert_literal_lists(domain: str, user_input: dict[str, Any]) -> list[str]:
+    """Turn list options written as a list literal into a list.
+
+    Return the list options set to any other string that is not a template.
+    """
+    invalid = []
+    for option in _LIST_OR_TEMPLATE_OPTIONS.get(domain, ()):
+        if not isinstance(value := user_input.get(option), str) or (
+            is_template_string(value)
+        ):
+            continue
+        if (items := _literal_list(value)) is None:
+            invalid.append(option)
+        else:
+            user_input[option] = items
+    return invalid
+
+
+def _lists_with_template_items(domain: str, user_input: dict[str, Any]) -> list[str]:
+    """Return the list options with an item that is a template."""
     return [
         option
         for option in _LIST_OR_TEMPLATE_OPTIONS.get(domain, ())
-        if isinstance(value := user_input.get(option), str)
-        and not is_template_string(value)
+        if isinstance(items := user_input.get(option), list)
+        and any(isinstance(item, str) and is_template_string(item) for item in items)
     ]
 
 
@@ -791,8 +823,10 @@ def validate_user_input(
             # with temperature_kelvin or by removing the color temperature action
             handler.options.pop(CONF_TEMPERATURE, None)
             user_input.pop(CONF_TEMPERATURE, None)
-        if _invalid_list_templates(template_type, user_input):
+        if _convert_literal_lists(template_type, user_input):
             raise SchemaFlowError("list_template_required")
+        if _lists_with_template_items(template_type, user_input):
+            raise SchemaFlowError("list_item_template")
         for option in user_input.keys() - _drop_empty_lists(template_type, user_input):
             handler.options.pop(option, None)
             user_input.pop(option)
@@ -1126,8 +1160,10 @@ def ws_start_preview(
             except probatio.Invalid as ex:
                 errors[key.schema] = str(ex.msg)
 
-        for option in _invalid_list_templates(domain, user_input):
+        for option in _convert_literal_lists(domain, user_input):
             errors[option] = "Expected a list or a template"
+        for option in _lists_with_template_items(domain, user_input):
+            errors[option] = "List items can't be templates"
 
         if domain == Platform.SENSOR:
             try:

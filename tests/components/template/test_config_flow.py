@@ -3264,6 +3264,70 @@ async def test_config_flow_list_or_template_without_template(
 
 
 @pytest.mark.parametrize(
+    ("template_type", "user_input", "option", "attribute", "items"),
+    LIST_OR_TEMPLATE_INPUT,
+)
+async def test_config_flow_list_literal_in_template_choice(
+    hass: HomeAssistant,
+    template_type: str,
+    user_input: dict[str, Any],
+    option: str,
+    attribute: str,
+    items: list[str],
+) -> None:
+    """Test a list literal in the template choice is stored as a list."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": template_type}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", **user_input, option: _choice("template", str(items))},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"][option] == items
+
+    state = hass.states.get(f"{template_type}.my_template")
+    assert state is not None
+    assert state.attributes[attribute] == items
+
+
+async def test_config_flow_list_with_template_item(hass: HomeAssistant) -> None:
+    """Test a list item that is a template is rejected."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "select"}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "My template",
+            "state": "{{ 'a' }}",
+            "options": _choice("list", ["{{ 'a' }}", "b"]),
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "list_item_template"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "My template",
+            "state": "{{ 'a' }}",
+            "options": _choice("list", ["a", "b"]),
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"]["options"] == ["a", "b"]
+
+
+@pytest.mark.parametrize(
     ("template_type", "user_input", "option"),
     [
         pytest.param("media_player", {}, "source_list", id="media_player_source_list"),
@@ -3293,14 +3357,25 @@ async def test_config_flow_empty_optional_list(
 
 
 @pytest.mark.parametrize(
-    ("stored", "new_value"),
+    ("stored", "new_value", "expected"),
     [
-        pytest.param(["low"], _choice("template", "{{ ['low'] }}"), id="to_template"),
-        pytest.param("{{ ['low'] }}", _choice("list", ["low"]), id="to_list"),
+        pytest.param(
+            ["low"],
+            _choice("template", "{{ ['low'] }}"),
+            "{{ ['low'] }}",
+            id="to_template",
+        ),
+        pytest.param("{{ ['low'] }}", _choice("list", ["low"]), ["low"], id="to_list"),
+        pytest.param(
+            "['low']", _choice("template", "['low']"), ["low"], id="literal_to_list"
+        ),
     ],
 )
 async def test_options_switch_list_or_template(
-    hass: HomeAssistant, stored: list[str] | str, new_value: dict[str, Any]
+    hass: HomeAssistant,
+    stored: list[str] | str,
+    new_value: dict[str, Any],
+    expected: list[str] | str,
 ) -> None:
     """Test the options flow switches a list option between a list and a template."""
     config_entry = MockConfigEntry(
@@ -3329,7 +3404,7 @@ async def test_options_switch_list_or_template(
         user_input={"start": [], "set_fan_speed": [], "fan_speeds": new_value},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options["fan_speeds"] == new_value[new_value["active_choice"]]
+    assert config_entry.options["fan_speeds"] == expected
 
 
 @pytest.mark.parametrize(
@@ -3404,10 +3479,28 @@ async def test_config_flow_preview_without_templates(
     assert msg["event"]["attributes"]["options"] == ["a", "b"]
 
 
-async def test_config_flow_preview_list_without_template(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        pytest.param(
+            _choice("template", "a, b"),
+            "Expected a list or a template",
+            id="template_without_template",
+        ),
+        pytest.param(
+            _choice("list", ["{{ 'a' }}", "b"]),
+            "List items can't be templates",
+            id="list_with_template_item",
+        ),
+    ],
+)
+async def test_config_flow_preview_invalid_list(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    value: dict[str, Any],
+    message: str,
 ) -> None:
-    """Test the preview rejects a template choice without a template."""
+    """Test the preview rejects an invalid list option."""
     client = await hass_ws_client(hass)
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -3423,7 +3516,7 @@ async def test_config_flow_preview_list_without_template(
             "flow_type": "config_flow",
             "user_input": {
                 "name": "My template",
-                "options": _choice("template", "a, b"),
+                "options": value,
             },
         }
     )
@@ -3431,5 +3524,5 @@ async def test_config_flow_preview_list_without_template(
     assert not msg["success"]
     assert msg["error"] == {
         "code": "invalid_user_input",
-        "message": {"options": "Expected a list or a template"},
+        "message": {"options": message},
     }

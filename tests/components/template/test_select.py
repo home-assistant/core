@@ -182,6 +182,26 @@ async def test_missing_required_keys(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_options_with_template_item(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a static options list with an item that is a template is rejected."""
+    await setup_entity(
+        hass,
+        TEST_SELECT,
+        style,
+        0,
+        {"state": "{{ 'a' }}", "options": ["{{ 'a' }}", "b"], "select_option": []},
+    )
+    assert hass.states.async_all("select") == []
+    assert "List items can't be templates" in caplog.text
+
+
+@pytest.mark.parametrize(
     ("count", "config"),
     [
         (
