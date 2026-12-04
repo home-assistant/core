@@ -41,6 +41,8 @@ TO_REDACT = {
     CONF_TOKEN,
 }
 
+ISSUE_KEYS_TO_REDACT = {CONF_NAME}
+
 
 async def _get_fixture_collection(
     envoy: Envoy, mask: bool, strict: bool
