@@ -13,11 +13,9 @@ from pytest_homeassistant.typing import MqttMockHAClient
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -185,7 +183,7 @@ async def test_dimmer(
 
     entity = hass.states.get(_DIMMER_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_BRIGHTNESS) == _BRIGHTNESS
+    assert entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == _BRIGHTNESS
 
     # Switch OFF
     mqtt_mock.reset_mock()
@@ -224,7 +222,7 @@ async def test_dimmer_ignore_missing_percentage(
     )
 
     entity = hass.states.get(_DIMMER_ENTITY_ID)
-    brightness = entity.attributes.get(ATTR_BRIGHTNESS)
+    brightness = entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
     assert entity.state == STATE_ON
     assert brightness > 0
 
@@ -234,7 +232,7 @@ async def test_dimmer_ignore_missing_percentage(
 
     entity = hass.states.get(_DIMMER_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_BRIGHTNESS) == brightness
+    assert entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == brightness
 
 
 async def test_color(
@@ -281,7 +279,7 @@ async def test_color(
 
     entity = hass.states.get(_COLOR_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_BRIGHTNESS) == _BRIGHTNESS
+    assert entity.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == _BRIGHTNESS
 
     # Set effect
     mqtt_mock.reset_mock()
@@ -304,7 +302,7 @@ async def test_color(
 
     entity = hass.states.get(_COLOR_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_EFFECT) == _EFFECT
+    assert entity.attributes.get(LightEntityStateAttribute.EFFECT) == _EFFECT
 
     # Stop effect
     mqtt_mock.reset_mock()
@@ -327,7 +325,7 @@ async def test_color(
 
     entity = hass.states.get(_COLOR_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_EFFECT) == EFFECT_OFF
+    assert entity.attributes.get(LightEntityStateAttribute.EFFECT) == EFFECT_OFF
 
     # Set color
     mqtt_mock.reset_mock()
@@ -348,7 +346,7 @@ async def test_color(
 
     entity = hass.states.get(_COLOR_ENTITY_ID)
     assert entity.state == STATE_ON
-    assert entity.attributes.get(ATTR_HS_COLOR) == _HS_COLOR
+    assert entity.attributes.get(LightEntityStateAttribute.HS_COLOR) == _HS_COLOR
 
     # Switch OFF
     mqtt_mock.reset_mock()

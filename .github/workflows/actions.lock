@@ -21,7 +21,7 @@ workflows:
         - 'home-assistant/actions@2026.11.0'
         - 'home-assistant/builder@2026.09.0'
         - 'pypa/gh-action-pypi-publish@v1.14.3'
-        - 'sigstore/cosign-installer@v4.1.3'
+        - 'sigstore/cosign-installer@v4.1.4'
     '.github/workflows/check-requirements-deterministic.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
@@ -49,7 +49,7 @@ workflows:
         - 'j178/prek-action@v3.1.1'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
-        - 'github/codeql-action@v4.39.4'
+        - 'github/codeql-action@v4.39.5'
     '.github/workflows/detect-duplicate-issues.yml':
         - 'actions/ai-inference@v2.1.1'
         - 'actions/github-script@v9.0.0'
@@ -82,7 +82,7 @@ workflows:
     '.github/workflows/restrict-task-creation.yml':
         - 'actions/github-script@v9.0.0'
     '.github/workflows/stale.yml':
-        - 'actions/create-github-app-token@v3.3.0'
+        - 'actions/create-github-app-token@v3.4.0'
         - 'actions/stale@v11.0.0'
     '.github/workflows/translations.yml':
         - 'actions/checkout@v7.0.1'
@@ -99,7 +99,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.4.0'
         - 'dorny/paths-filter@v4.0.3'
-        - 'github/codeql-action@v4.39.4'
+        - 'github/codeql-action@v4.39.5'
         - 'j178/prek-action@v3.1.1'
 dependencies:
     'actions/ai-inference@v2.1.1':
@@ -137,9 +137,9 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/create-github-app-token@v3.3.0':
-        ref: 'v3.3.0'
-        commit: 'sha1-64ab729a6294000f5aa4a4bc0b73d1f32bc45510'
+    'actions/create-github-app-token@v3.4.0':
+        ref: 'v3.4.0'
+        commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
         owner_id: 44036562
         repo_id: 642580244
     'actions/dependency-review-action@v5.0.1':
@@ -300,9 +300,9 @@ dependencies:
         commit: 'sha1-ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
         owner_id: 1588572
         repo_id: 265601040
-    'github/codeql-action@v4.39.4':
-        ref: 'v4.39.4'
-        commit: 'sha1-1bd86f2fdb4b86187fa4059f16f31a3202acc9ea'
+    'github/codeql-action@v4.39.5':
+        ref: 'v4.39.5'
+        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
         owner_id: 9919
         repo_id: 259445878
     'github/gh-aw-actions@b907753c079ddd7d6829a0d8c24e02e818b4b45f':
@@ -363,8 +363,8 @@ dependencies:
         commit: 'sha1-6f9f17788090df1f26f669e9d70d6ae9567deba6'
         owner_id: 71096353
         repo_id: 351211695
-    'sigstore/cosign-installer@v4.1.3':
-        ref: 'v4.1.3'
-        commit: 'sha1-756fe2d284c7292c4e9b62c8a28f1e5629c59532'
+    'sigstore/cosign-installer@v4.1.4':
+        ref: 'v4.1.4'
+        commit: 'sha1-881c63bd87e38389154debd8331404ce7ca8a3ab'
         owner_id: 71096353
         repo_id: 351211695

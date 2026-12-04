@@ -11,12 +11,7 @@ from homeassistant import config_entries
 from homeassistant.components import zone
 from homeassistant.components.device_tracker.legacy import Device
 from homeassistant.components.geofency import CONF_MOBILE_BEACONS, DOMAIN
-from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
-    STATE_HOME,
-    STATE_NOT_HOME,
-)
+from homeassistant.const import STATE_HOME, STATE_NOT_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.data_entry_flow import FlowResultType
@@ -331,5 +326,5 @@ async def test_load_unload_entry(
     assert state_1 is not state_2
 
     assert state_2.state == STATE_HOME
-    assert state_2.attributes[ATTR_LATITUDE] == HOME_LATITUDE
-    assert state_2.attributes[ATTR_LONGITUDE] == HOME_LONGITUDE
+    assert state_2.attributes[EntityStateAttribute.LATITUDE] == HOME_LATITUDE
+    assert state_2.attributes[EntityStateAttribute.LONGITUDE] == HOME_LONGITUDE

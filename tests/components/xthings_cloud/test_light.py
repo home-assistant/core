@@ -15,14 +15,7 @@ from homeassistant.components.light import (
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -48,8 +41,8 @@ async def test_lights(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_TURN_ON, "async_brite_on"),
-        (SERVICE_TURN_OFF, "async_brite_off"),
+        (LightService.TURN_ON, "async_brite_on"),
+        (LightService.TURN_OFF, "async_brite_off"),
     ],
 )
 async def test_light_turn_on_off(
@@ -65,7 +58,7 @@ async def test_light_turn_on_off(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.bedroom_light"},
+        {TargetKey.ENTITY_ID: "light.bedroom_light"},
         blocking=True,
     )
     getattr(mock_api_client, method).assert_called_once_with("dev_light_001")
@@ -74,8 +67,8 @@ async def test_light_turn_on_off(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_TURN_ON, "async_switch_on"),
-        (SERVICE_TURN_OFF, "async_switch_off"),
+        (LightService.TURN_ON, "async_switch_on"),
+        (LightService.TURN_OFF, "async_switch_off"),
     ],
 )
 async def test_light_switch_turn_on_off(
@@ -99,7 +92,7 @@ async def test_light_switch_turn_on_off(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "light.bedroom_light"},
+        {TargetKey.ENTITY_ID: "light.bedroom_light"},
         blocking=True,
     )
     getattr(mock_api_client, method).assert_called_once_with("dev_light_001")

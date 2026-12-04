@@ -7,7 +7,11 @@ from pytest_homeassistant.common import MockConfigEntry
 from python_picnic_api2.models import Cart, SearchResult, SearchResultItem
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.todo import ATTR_ITEM, DOMAIN as TODO_DOMAIN, TodoServices
+from homeassistant.components.todo import (
+    DOMAIN as TODO_DOMAIN,
+    TodoServiceArgument,
+    TodoServices,
+)
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -85,7 +89,7 @@ async def test_create_todo_list_item(
     await hass.services.async_call(
         TODO_DOMAIN,
         TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Melk"},
+        {TodoServiceArgument.ITEM: "Melk"},
         target={TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
@@ -113,7 +117,7 @@ async def test_create_todo_list_item_not_found(
         await hass.services.async_call(
             TODO_DOMAIN,
             TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "Melk"},
+            {TodoServiceArgument.ITEM: "Melk"},
             target={TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )

@@ -42,7 +42,6 @@ DATA_SCHEMA = probatio.Schema(
         probatio.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
     }
 )
-REAUTH_SCHEMA = probatio.Schema({probatio.Required(CONF_PASSWORD): PASSWORD_SELECTOR})
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +134,7 @@ class AnyListConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the AnyList password again."""
+        """Ask for AnyList account credentials again."""
         errors: dict[str, str] = {}
         reauth_entry = self._get_reauth_entry()
         email = reauth_entry.data[CONF_EMAIL]
@@ -144,7 +143,7 @@ class AnyListConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 auth = await validate_input(
                     self.hass,
-                    {CONF_EMAIL: email, CONF_PASSWORD: user_input[CONF_PASSWORD]},
+                    user_input,
                     client_id=reauth_entry.data[CONF_CLIENT_ID],
                 )
             except AuthenticationError:
@@ -160,12 +159,20 @@ class AnyListConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(auth.tokens.user_id)
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
                 return self.async_update_reload_and_abort(
-                    reauth_entry, data_updates=_token_data(auth.tokens)
+                    reauth_entry,
+                    title=user_input[CONF_EMAIL],
+                    data_updates={
+                        CONF_EMAIL: user_input[CONF_EMAIL],
+                        **_token_data(auth.tokens),
+                    },
                 )
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=REAUTH_SCHEMA,
+            data_schema=self.add_suggested_values_to_schema(
+                DATA_SCHEMA,
+                {CONF_EMAIL: (user_input or reauth_entry.data)[CONF_EMAIL]},
+            ),
             description_placeholders={"email": email},
             errors=errors,
         )

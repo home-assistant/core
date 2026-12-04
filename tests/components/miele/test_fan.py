@@ -9,18 +9,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -61,8 +54,8 @@ async def test_fan_states_api_push(
 @pytest.mark.parametrize(
     ("service", "expected_argument"),
     [
-        (SERVICE_TURN_ON, {"powerOn": True}),
-        (SERVICE_TURN_OFF, {"powerOff": True}),
+        (FanService.TURN_ON, {"powerOn": True}),
+        (FanService.TURN_OFF, {"powerOff": True}),
     ],
 )
 async def test_fan_control(
@@ -77,7 +70,7 @@ async def test_fan_control(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_miele_client.send_action.assert_called_once_with(
@@ -106,7 +99,7 @@ async def test_fan_set_speed(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PERCENTAGE: percentage},
+        {TargetKey.ENTITY_ID: ENTITY_ID, FanServiceArgument.PERCENTAGE: percentage},
         blocking=True,
     )
     mock_miele_client.send_action.assert_called_once_with(
@@ -161,8 +154,8 @@ async def test_fan_turn_on_w_percentage(
 @pytest.mark.parametrize(
     ("service"),
     [
-        (SERVICE_TURN_ON),
-        (SERVICE_TURN_OFF),
+        (FanService.TURN_ON),
+        (FanService.TURN_OFF),
     ],
 )
 async def test_api_failure(
@@ -176,7 +169,7 @@ async def test_api_failure(
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            FAN_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            FAN_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
         )
     mock_miele_client.send_action.assert_called_once()
 

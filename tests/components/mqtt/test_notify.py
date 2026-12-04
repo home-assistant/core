@@ -35,8 +35,8 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 
 from homeassistant.components import notify
 from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.notify import ATTR_MESSAGE
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, STATE_UNKNOWN
+from homeassistant.components.notify import NotifyService, NotifyServiceArgument
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 DEFAULT_CONFIG = {
@@ -68,12 +68,15 @@ async def test_sending_mqtt_commands(
 
     state = hass.states.get("notify.test_notify")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "test"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "test"
 
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
-        {ATTR_MESSAGE: "Beer message", ATTR_ENTITY_ID: "notify.test_notify"},
+        NotifyService.SEND_MESSAGE,
+        {
+            NotifyServiceArgument.MESSAGE: "Beer message",
+            TargetKey.ENTITY_ID: "notify.test_notify",
+        },
         blocking=True,
     )
 
@@ -107,12 +110,15 @@ async def test_command_template(
 
     state = hass.states.get("notify.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "test"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "test"
 
     await hass.services.async_call(
         notify.DOMAIN,
-        notify.SERVICE_SEND_MESSAGE,
-        {ATTR_MESSAGE: "Beer message", ATTR_ENTITY_ID: "notify.test"},
+        NotifyService.SEND_MESSAGE,
+        {
+            NotifyServiceArgument.MESSAGE: "Beer message",
+            TargetKey.ENTITY_ID: "notify.test",
+        },
         blocking=True,
     )
 
@@ -357,7 +363,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         notify.DOMAIN,
         DEFAULT_CONFIG,
-        notify.SERVICE_SEND_MESSAGE,
+        NotifyService.SEND_MESSAGE,
         command_topic="test-topic",
         command_payload="Milk",
         state_topic=None,
@@ -369,7 +375,7 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            notify.SERVICE_SEND_MESSAGE,
+            NotifyService.SEND_MESSAGE,
             "command_topic",
             {"message": "Beer test"},
             "Beer test",

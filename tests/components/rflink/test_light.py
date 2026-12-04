@@ -10,15 +10,13 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_homeassistant.common import mock_restore_cache
 
-from homeassistant.components.light import ATTR_BRIGHTNESS
-from homeassistant.components.rflink.entity import EVENT_BUTTON_PRESSED
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
+from homeassistant.components.light import (
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
+from homeassistant.components.rflink.entity import EVENT_BUTTON_PRESSED
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import CoreState, HomeAssistant, State, callback
 
 from .test_init import mock_rflink
@@ -104,7 +102,7 @@ async def test_default_setup(
 
     # test changing state from HA propagates to RFLink
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
     assert hass.states.get(f"{DOMAIN}.test").state == "off"
@@ -112,7 +110,7 @@ async def test_default_setup(
     assert protocol.send_command_ack.call_args_list[0][0][1] == "off"
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_ON, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
     assert hass.states.get(f"{DOMAIN}.test").state == "on"
@@ -122,7 +120,7 @@ async def test_default_setup(
     event_callback({"id": "newkaku_0_1", "command": "off"})
     await hass.async_block_till_done()
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_0_1"}
+        DOMAIN, LightService.TURN_ON, {TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_0_1"}
     )
     await hass.async_block_till_done()
 
@@ -134,8 +132,11 @@ async def test_default_setup(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.newkaku_0_1", ATTR_BRIGHTNESS: 128},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: f"{DOMAIN}.newkaku_0_1",
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
     )
     await hass.async_block_till_done()
 
@@ -143,8 +144,11 @@ async def test_default_setup(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: f"{DOMAIN}.dim_test", ATTR_BRIGHTNESS: 128},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: f"{DOMAIN}.dim_test",
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
     )
     await hass.async_block_till_done()
 
@@ -260,7 +264,7 @@ async def test_signal_repetitions(
 
     # test if signal repetition is performed according to configuration
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
 
     # wait for commands and repetitions to finish
@@ -270,7 +274,7 @@ async def test_signal_repetitions(
 
     # test if default apply to configured devices
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test1"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test1"}
     )
 
     # wait for commands and repetitions to finish
@@ -285,7 +289,7 @@ async def test_signal_repetitions(
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.protocol_0_2"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.protocol_0_2"}
     )
 
     # wait for commands and repetitions to finish
@@ -314,10 +318,10 @@ async def test_signal_repetitions_alternation(
     _, _, protocol, _ = await mock_rflink(hass, config, DOMAIN, monkeypatch)
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test1"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test1"}
     )
 
     await hass.async_block_till_done()
@@ -346,12 +350,15 @@ async def test_signal_repetitions_cancelling(
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.test"}
     )
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.test"}, blocking=True
+        DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: f"{DOMAIN}.test"},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -398,7 +405,7 @@ async def test_type_toggle(
 
     # test async_turn_off, must set state = 'on' ('off' + toggle)
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: f"{DOMAIN}.toggle_test"}
+        DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: f"{DOMAIN}.toggle_test"}
     )
     await hass.async_block_till_done()
 
@@ -406,7 +413,7 @@ async def test_type_toggle(
 
     # test async_turn_on, must set state = 'off' (yes, sounds crazy)
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: f"{DOMAIN}.toggle_test"}
+        DOMAIN, LightService.TURN_ON, {TargetKey.ENTITY_ID: f"{DOMAIN}.toggle_test"}
     )
     await hass.async_block_till_done()
 
@@ -441,7 +448,7 @@ async def test_set_level_command(
     state = hass.states.get(f"{DOMAIN}.l1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 170
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 170
     # turn off
     event_callback({"id": "newkaku_12345678_0", "command": "off"})
     await hass.async_block_till_done()
@@ -449,14 +456,14 @@ async def test_set_level_command(
     assert state
     assert state.state == STATE_OFF
     # off light shouldn't have brightness
-    assert not state.attributes.get(ATTR_BRIGHTNESS)
+    assert not state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
     # turn on
     event_callback({"id": "newkaku_12345678_0", "command": "on"})
     await hass.async_block_till_done()
     state = hass.states.get(f"{DOMAIN}.l1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 170
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 170
 
     # test sending command to a no dimmable device
     event_callback({"id": "test_no_dimmable", "command": "set_level=10"})
@@ -465,7 +472,7 @@ async def test_set_level_command(
     state = hass.states.get(f"{DOMAIN}.l2")
     assert state
     assert state.state == STATE_OFF
-    assert not state.attributes.get(ATTR_BRIGHTNESS)
+    assert not state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
     # test sending command to a dimmable device
     event_callback({"id": "test_dimmable", "command": "set_level=5"})
@@ -474,7 +481,7 @@ async def test_set_level_command(
     state = hass.states.get(f"{DOMAIN}.l3")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 85
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 85
 
     # test sending command to a hybrid device
     event_callback({"id": "test_hybrid", "command": "set_level=15"})
@@ -483,7 +490,7 @@ async def test_set_level_command(
     state = hass.states.get(f"{DOMAIN}.l4")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
 
     event_callback({"id": "test_hybrid", "command": "off"})
     await hass.async_block_till_done()
@@ -492,7 +499,7 @@ async def test_set_level_command(
     assert state
     assert state.state == STATE_OFF
     # off light shouldn't have brightness
-    assert not state.attributes.get(ATTR_BRIGHTNESS)
+    assert not state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
     event_callback({"id": "test_hybrid", "command": "set_level=0"})
     await hass.async_block_till_done()
@@ -500,7 +507,7 @@ async def test_set_level_command(
     state = hass.states.get(f"{DOMAIN}.l4")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 0
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 0
 
 
 async def test_group_alias(
@@ -657,10 +664,16 @@ async def test_restore_state(
     mock_restore_cache(
         hass,
         (
-            State(f"{DOMAIN}.l1", STATE_ON, {ATTR_BRIGHTNESS: "123"}),
-            State(f"{DOMAIN}.l2", STATE_ON, {ATTR_BRIGHTNESS: "321"}),
+            State(
+                f"{DOMAIN}.l1", STATE_ON, {LightEntityStateAttribute.BRIGHTNESS: "123"}
+            ),
+            State(
+                f"{DOMAIN}.l2", STATE_ON, {LightEntityStateAttribute.BRIGHTNESS: "321"}
+            ),
             State(f"{DOMAIN}.l3", STATE_OFF),
-            State(f"{DOMAIN}.l5", STATE_ON, {ATTR_BRIGHTNESS: "222"}),
+            State(
+                f"{DOMAIN}.l5", STATE_ON, {LightEntityStateAttribute.BRIGHTNESS: "222"}
+            ),
         ),
     )
 
@@ -673,13 +686,13 @@ async def test_restore_state(
     state = hass.states.get(f"{DOMAIN}.l1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 123
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 123
 
     # normal light do NOT must restore brightness
     state = hass.states.get(f"{DOMAIN}.l2")
     assert state
     assert state.state == STATE_ON
-    assert not state.attributes.get(ATTR_BRIGHTNESS)
+    assert not state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
     # OFF state also restores (or not)
     state = hass.states.get(f"{DOMAIN}.l3")
@@ -691,11 +704,11 @@ async def test_restore_state(
     assert state
     assert state.state == STATE_OFF
     # off light shouldn't have brightness
-    assert not state.attributes.get(ATTR_BRIGHTNESS)
+    assert not state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
     assert state.attributes["assumed_state"]
 
     # test coverage for dimmable light
     state = hass.states.get(f"{DOMAIN}.l5")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 222
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 222

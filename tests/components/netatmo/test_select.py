@@ -14,8 +14,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.netatmo.coordinator import HOME
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -87,7 +87,9 @@ async def test_select_schedule_thermostats(
 
     # The home is in cooling mode, so only cooling schedules are offered
     assert hass.states.get(SELECT_ENTITY).state == "Default"
-    assert hass.states.get(SELECT_ENTITY).attributes[ATTR_OPTIONS] == ["Default"]
+    assert hass.states.get(SELECT_ENTITY).attributes[
+        SelectEntityCapabilityAttribute.OPTIONS
+    ] == ["Default"]
 
     # Fake backend response changing the heating schedule
     response = {
@@ -167,7 +169,9 @@ async def test_select_schedule_follows_temperature_control_mode(
         await hass.async_block_till_done()
 
         assert hass.states.get(SELECT_ENTITY).state == "Default"
-        assert hass.states.get(SELECT_ENTITY).attributes[ATTR_OPTIONS] == ["Default"]
+        assert hass.states.get(SELECT_ENTITY).attributes[
+            SelectEntityCapabilityAttribute.OPTIONS
+        ] == ["Default"]
 
         # The home switches from cooling to heating in the backend
         heating = True
@@ -178,7 +182,9 @@ async def test_select_schedule_follows_temperature_control_mode(
             await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(SELECT_ENTITY).state == "Winter"
-    assert hass.states.get(SELECT_ENTITY).attributes[ATTR_OPTIONS] == ["Winter"]
+    assert hass.states.get(SELECT_ENTITY).attributes[
+        SelectEntityCapabilityAttribute.OPTIONS
+    ] == ["Winter"]
 
     with patch("pyatmo.home.Home.async_switch_schedule") as mock_switch_home_schedule:
         await hass.services.async_call(
@@ -219,7 +225,9 @@ async def test_select_schedule_with_name_shared_across_modes(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
-    assert hass.states.get(SELECT_ENTITY).attributes[ATTR_OPTIONS] == ["Default"]
+    assert hass.states.get(SELECT_ENTITY).attributes[
+        SelectEntityCapabilityAttribute.OPTIONS
+    ] == ["Default"]
 
     # The cooling schedule named Default comes first, the heating one must be used
     with patch("pyatmo.home.Home.async_switch_schedule") as mock_switch_home_schedule:
@@ -267,7 +275,9 @@ async def test_select_schedule_webhook_within_control_mode(
 
     webhook_id = config_entry.data[CONF_WEBHOOK_ID]
     assert hass.states.get(SELECT_ENTITY).state == "Default"
-    assert hass.states.get(SELECT_ENTITY).attributes[ATTR_OPTIONS] == [
+    assert hass.states.get(SELECT_ENTITY).attributes[
+        SelectEntityCapabilityAttribute.OPTIONS
+    ] == [
         "Default",
         "Summer",
     ]
@@ -344,7 +354,7 @@ async def test_select_without_selected_schedule_at_setup(
 
     state = hass.states.get(SELECT_ENTITY)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_OPTIONS] == ["Default"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == ["Default"]
 
 
 @pytest.mark.usefixtures("netatmo_auth")

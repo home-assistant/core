@@ -5,9 +5,6 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_ON,
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
@@ -15,12 +12,12 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PIN,
@@ -310,10 +307,10 @@ class VenstarThermostat(VenstarEntity, ClimateEntity):
     def set_temperature(self, **kwargs: Any) -> None:
         """Set a new target temperature."""
         set_temp = True
-        operation_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
-        temp_low: float | None = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        temp_high: float | None = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        temperature: float | None = kwargs.get(ATTR_TEMPERATURE)
+        operation_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
+        temp_low: float | None = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        temp_high: float | None = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        temperature: float | None = kwargs.get(ClimateServiceArgument.TEMPERATURE)
 
         client_mode = self._client.mode
         if (

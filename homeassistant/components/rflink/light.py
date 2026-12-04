@@ -7,11 +7,11 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as PLATFORM_DOMAIN,
     ColorMode,
     LightEntity,
     LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_DEVICES, CONF_NAME, CONF_TYPE
 from homeassistant.core import HomeAssistant
@@ -214,10 +214,10 @@ class DimmableRflinkLight(SwitchableRflinkDevice, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             # rflink only support 16 brightness levels
             self._brightness = rflink_to_brightness(
-                brightness_to_rflink(kwargs[ATTR_BRIGHTNESS])
+                brightness_to_rflink(kwargs[LightServiceArgument.BRIGHTNESS])
             )
 
         # Turn on light at the requested dim level
