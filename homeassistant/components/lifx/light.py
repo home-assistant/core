@@ -932,8 +932,12 @@ class LIFXComponentLight[
         await self._async_apply(kwargs, power=False)
 
     async def async_handle_set_state(self, call: ServiceCall) -> None:
-        """Carry out a lifx.set_state call, unless its main light runs the effect."""
-        if LightServiceArgument.EFFECT in call.data and self._main_light_targeted(call):
+        """Carry out a lifx.set_state call, unless its main light carries it out.
+
+        The main light applies the call to the whole device, which a component
+        would only repeat, or step a second time.
+        """
+        if self._main_light_targeted(call):
             return
         await self.set_state(**remove_entity_service_fields(call))
 

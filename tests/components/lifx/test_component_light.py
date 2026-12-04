@@ -785,6 +785,37 @@ async def test_set_state_leaves_an_effect_to_a_targeted_main_light(
     assert [call.data[ATTR_ENTITY_ID] for call in calls] == [MAIN_ENTITY_ID]
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param({ATTR_ENTITY_ID: ENTITY_MATCH_ALL}, id="all"),
+        pytest.param(
+            {ATTR_ENTITY_ID: [MAIN_ENTITY_ID, entity_id_for("uplight")]},
+            id="main-and-component",
+        ),
+    ],
+)
+async def test_set_state_leaves_a_change_to_a_targeted_main_light(
+    hass: HomeAssistant, target: dict[str, Any]
+) -> None:
+    """Test components skip a change the same call makes on their main light.
+
+    A relative step applied again by each component would step the light twice.
+    """
+    device = await _setup_components(hass, create_mock_ceiling_light)
+
+    await hass.services.async_call(
+        DOMAIN,
+        LIFXService.SET_STATE,
+        {**target, LightServiceArgument.BRIGHTNESS_STEP_PCT: 10},
+        blocking=True,
+    )
+
+    device.set_matrix_colors.assert_awaited_once()
+    device.turn_uplight_on.assert_not_awaited()
+    device.turn_downlight_on.assert_not_awaited()
+
+
 async def test_set_state_on_all_but_the_main_light_reaches_components(
     hass: HomeAssistant,
 ) -> None:
