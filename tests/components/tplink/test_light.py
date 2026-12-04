@@ -30,7 +30,6 @@ from homeassistant.components.light import (
     ATTR_MIN_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
     ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
@@ -46,7 +45,6 @@ from homeassistant.components.tplink.const import DOMAIN
 from homeassistant.components.tplink.services import TPLinkService
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     STATE_OFF,
     STATE_ON,
@@ -140,7 +138,7 @@ async def test_legacy_dimmer_unique_id(
                     ),
                 ],
             ),
-            {ATTR_TRANSITION: 2.0},
+            {LightServiceArgument.TRANSITION: 2.0},
             2.0 * 1_000,
         ),
         (
@@ -181,7 +179,7 @@ async def test_color_light(
 
     entity_id = "light.my_bulb"
 
-    BASE_PAYLOAD = {ATTR_ENTITY_ID: entity_id}
+    BASE_PAYLOAD = {TargetKey.ENTITY_ID: entity_id}
     BASE_PAYLOAD |= extra_data
 
     state = hass.states.get(entity_id)
@@ -270,7 +268,7 @@ async def test_color_light(
                     ),
                 ],
             ),
-            {ATTR_TRANSITION: 2.0},
+            {LightServiceArgument.TRANSITION: 2.0},
             2.0 * 1_000,
         ),
         (
@@ -308,7 +306,7 @@ async def test_color_light_with_active_effect(
 
     entity_id = "light.my_bulb"
 
-    BASE_PAYLOAD = {ATTR_ENTITY_ID: entity_id}
+    BASE_PAYLOAD = {TargetKey.ENTITY_ID: entity_id}
     BASE_PAYLOAD |= extra_data
 
     state = hass.states.get(entity_id)

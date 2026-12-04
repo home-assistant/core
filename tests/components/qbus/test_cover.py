@@ -7,11 +7,10 @@ from pytest_homeassistant.common import async_fire_mqtt_message
 from qbusmqttapi.state.shutter import QbusMqttShutterState
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityCapabilityAttribute,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -151,7 +150,7 @@ async def test_cover_position(
 
     entity_state = hass.states.get(_ENTITY_ID_POS)
     assert entity_state.state == CoverState.OPEN
-    assert entity_state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert entity_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     # Cover position
     mock_publish_state.reset_mock()
@@ -170,7 +169,7 @@ async def test_cover_position(
 
     entity_state = hass.states.get(_ENTITY_ID_POS)
     assert entity_state.state == CoverState.OPEN
-    assert entity_state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert entity_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 50
 
     # Cover close
     mock_publish_state.reset_mock()
@@ -189,7 +188,7 @@ async def test_cover_position(
 
     entity_state = hass.states.get(_ENTITY_ID_POS)
     assert entity_state.state == CoverState.CLOSED
-    assert entity_state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert entity_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
 
 async def test_cover_slats(
@@ -229,8 +228,8 @@ async def test_cover_slats(
 
     entity_state = hass.states.get(_ENTITY_ID_SLAT)
     assert entity_state.state == CoverState.CLOSED
-    assert entity_state.attributes[ATTR_CURRENT_POSITION] == 0
-    assert entity_state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert entity_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert entity_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     # Slat open
     mock_publish_state.reset_mock()
@@ -249,7 +248,9 @@ async def test_cover_slats(
 
     entity_state = hass.states.get(_ENTITY_ID_SLAT)
     assert entity_state.state == CoverState.OPEN
-    assert entity_state.attributes[ATTR_CURRENT_TILT_POSITION] == 50
+    assert (
+        entity_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 50
+    )
 
     # SLat position
     mock_publish_state.reset_mock()
@@ -268,7 +269,9 @@ async def test_cover_slats(
 
     entity_state = hass.states.get(_ENTITY_ID_SLAT)
     assert entity_state.state == CoverState.OPEN
-    assert entity_state.attributes[ATTR_CURRENT_TILT_POSITION] == 75
+    assert (
+        entity_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 75
+    )
 
     # Slat close
     mock_publish_state.reset_mock()
@@ -287,7 +290,9 @@ async def test_cover_slats(
 
     entity_state = hass.states.get(_ENTITY_ID_SLAT)
     assert entity_state.state == CoverState.CLOSED
-    assert entity_state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert (
+        entity_state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
+    )
 
 
 @pytest.mark.parametrize(

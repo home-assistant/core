@@ -13,9 +13,9 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components import utility_meter
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
     SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.utility_meter import (
@@ -28,9 +28,10 @@ from homeassistant.components.utility_meter.services import UtilityMeterService
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_PLATFORM,
     EVENT_HOMEASSISTANT_START,
+    EntityStateAttribute,
+    TargetKey,
     UnitOfEnergy,
 )
 from homeassistant.core import Event, HomeAssistant, State, callback
@@ -204,7 +205,9 @@ async def test_services(hass: HomeAssistant, meter) -> None:
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     entity_id = config[DOMAIN]["energy_bill"]["source"]
     hass.states.async_set(
-        entity_id, 1, {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR}
+        entity_id,
+        1,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
     )
     await hass.async_block_till_done()
 
@@ -213,7 +216,7 @@ async def test_services(hass: HomeAssistant, meter) -> None:
         hass.states.async_set(
             entity_id,
             3,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -225,7 +228,10 @@ async def test_services(hass: HomeAssistant, meter) -> None:
     assert state.state == "0"
 
     # Change tariff
-    data = {ATTR_ENTITY_ID: "select.energy_bill", ATTR_OPTION: "offpeak"}
+    data = {
+        TargetKey.ENTITY_ID: "select.energy_bill",
+        SelectServiceArgument.OPTION: "offpeak",
+    }
     await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
@@ -234,7 +240,7 @@ async def test_services(hass: HomeAssistant, meter) -> None:
         hass.states.async_set(
             entity_id,
             4,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -246,14 +252,14 @@ async def test_services(hass: HomeAssistant, meter) -> None:
     assert state.state == "1"
 
     # Change tariff
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "wrong_tariff"}
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "wrong_tariff"}
     await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
     # Inexisting tariff, ignoring
     assert hass.states.get("select.energy_bill").state != "wrong_tariff"
 
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "peak"}
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "peak"}
     await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
@@ -262,7 +268,7 @@ async def test_services(hass: HomeAssistant, meter) -> None:
         hass.states.async_set(
             entity_id,
             5,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -330,7 +336,9 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     entity_id = "sensor.energy"
     hass.states.async_set(
-        entity_id, 1, {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR}
+        entity_id,
+        1,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
     )
     await hass.async_block_till_done()
 
@@ -339,7 +347,7 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             3,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -351,7 +359,7 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
     assert state.state == "0"
 
     # Change tariff
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "offpeak"}
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "offpeak"}
     await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
@@ -360,7 +368,7 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             4,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -372,14 +380,14 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
     assert state.state == "1"
 
     # Change tariff
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "wrong_tariff"}
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "wrong_tariff"}
     await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
     # Inexisting tariff, ignoring
     assert hass.states.get("select.energy_bill").state != "wrong_tariff"
 
-    data = {ATTR_ENTITY_ID: "select.energy_bill", "option": "peak"}
+    data = {TargetKey.ENTITY_ID: "select.energy_bill", "option": "peak"}
     await hass.services.async_call(SELECT_DOMAIN, SelectService.SELECT_OPTION, data)
     await hass.async_block_till_done()
 
@@ -388,7 +396,7 @@ async def test_services_config_entry(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             5,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
             force_update=True,
         )
         await hass.async_block_till_done()
