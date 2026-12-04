@@ -1,12 +1,13 @@
 """Common fixtures for the De Lijn tests."""
 
 from collections.abc import Generator
-from datetime import UTC, datetime
-from types import MappingProxyType
-from unittest.mock import MagicMock, patch
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
+from zoneinfo import ZoneInfo
 
-from pydelijn import Line, Passage, Stop
+from pydelijn import DeLijnClient, Line, Passage, Stop
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.delijn.const import (
     CONF_NUMBER_OF_DEPARTURES,
@@ -14,173 +15,137 @@ from homeassistant.components.delijn.const import (
     DOMAIN,
     SUBENTRY_TYPE_STOP,
 )
-from homeassistant.config_entries import ConfigSubentry
+from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import CONF_API_KEY
-from homeassistant.core import HomeAssistant
 
-from tests.common import MockConfigEntry
+BRUSSELS = ZoneInfo("Europe/Brussels")
 
-STOP_NUMBER = "200112"
 API_KEY = "test-api-key"
-STOP_TITLE = "Brugsepoort (Begijnhoflaan), Gent"
+STOP_NUMBER = "200455"
+NUMBER_OF_DEPARTURES = 3
+
+STOP = Stop(
+    entity_number="2",
+    number=STOP_NUMBER,
+    name="Brugsepoort (Begijnhoflaan)",
+    municipality="Gent",
+)
+
+# Search results carry the municipality in the name.
+SEARCH_STOP = Stop(
+    entity_number="2",
+    number=STOP_NUMBER,
+    name="Gent Brugsepoort (Begijnhoflaan)",
+    distance=120,
+)
+
+OTHER_STOP = Stop(entity_number="2", number="200456", name="Rabot")
+
+TRAM_LINE = Line(
+    entity_number="2",
+    number="56",
+    public_number="T4",
+    description="Sint-Pietersstation - Rabot - Muide - Lange Steenstraat",
+    transport_type="tram",
+    colour_front_hex="#FFFFFF",
+    colour_front_border_hex="#000000",
+    colour_back_hex="#BB0022",
+    colour_back_border_hex="#BB0022",
+    colour_front_code="WI",
+    colour_front_border_code="ZW",
+    colour_back_code="RO",
+    colour_back_border_code="RO",
+)
+
+BUS_LINE = Line(
+    entity_number="2",
+    number="12",
+    public_number="12a",
+    description="Gent - Zelzate",
+    transport_type="bus",
+)
+
+TEXT_LINE = Line(entity_number="2", number="N1")
+
+PASSAGES = [
+    Passage(
+        line=TRAM_LINE,
+        direction="TERUG",
+        destination="Gent Sint-Pietersstation",
+        due_at_schedule=datetime(2026, 12, 2, 14, 57, tzinfo=BRUSSELS),
+        due_at_realtime=datetime(2026, 12, 2, 15, 1, 37, tzinfo=BRUSSELS),
+        is_realtime=True,
+    ),
+    Passage(
+        line=BUS_LINE,
+        direction="HEEN",
+        destination="Zelzate",
+        due_at_schedule=datetime(2026, 12, 2, 15, 10, tzinfo=BRUSSELS),
+    ),
+    Passage(line=TEXT_LINE, cancelled=True),
+]
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
-    """Mock a De Lijn main config entry (API key only, no stops)."""
-    return MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_API_KEY: API_KEY},
-        title="De Lijn",
-    )
-
-
-@pytest.fixture
-def mock_stop_subentry() -> ConfigSubentry:
-    """Return a mock stop subentry."""
-    return ConfigSubentry(
-        data=MappingProxyType(
-            {CONF_STOP_NUMBER: STOP_NUMBER, CONF_NUMBER_OF_DEPARTURES: 5}
-        ),
+def stop_subentry_data() -> ConfigSubentryData:
+    """Return the subentry data of the sample stop."""
+    return ConfigSubentryData(
+        data={
+            CONF_STOP_NUMBER: STOP_NUMBER,
+            CONF_NUMBER_OF_DEPARTURES: NUMBER_OF_DEPARTURES,
+        },
         subentry_id="01JSTOP0000000000000000001",
         subentry_type=SUBENTRY_TYPE_STOP,
-        title=STOP_TITLE,
+        title="Brugsepoort (Begijnhoflaan), Gent",
         unique_id=STOP_NUMBER,
     )
 
 
 @pytest.fixture
-def mock_config_entry_with_subentry(
-    mock_config_entry: MockConfigEntry, mock_stop_subentry: ConfigSubentry
+def mock_config_entry() -> MockConfigEntry:
+    """Return a config entry with only an API key."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="De Lijn",
+        data={CONF_API_KEY: API_KEY},
+    )
+
+
+@pytest.fixture
+def mock_config_entry_with_stop(
+    stop_subentry_data: ConfigSubentryData,
 ) -> MockConfigEntry:
-    """Return a mock config entry with a stop subentry attached."""
-    mock_config_entry.subentries = {mock_stop_subentry.subentry_id: mock_stop_subentry}
-    return mock_config_entry
-
-
-@pytest.fixture
-def mock_stop() -> Stop:
-    """Return a De Lijn stop fixture."""
-    return Stop(
-        entity_number="2",
-        number=STOP_NUMBER,
-        name="Brugsepoort (Begijnhoflaan)",
-        municipality="Gent",
-        latitude=51.070365,
-        longitude=3.700651,
+    """Return a config entry with one stop subentry."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="De Lijn",
+        data={CONF_API_KEY: API_KEY},
+        subentries_data=[stop_subentry_data],
     )
 
 
 @pytest.fixture
-def mock_nearby_stop() -> Stop:
-    """Return a De Lijn stop fixture as returned by a nearby-stop search."""
-    return Stop(
-        entity_number="2",
-        number=STOP_NUMBER,
-        name="Brugsepoort (Begijnhoflaan)",
-        municipality=None,
-        latitude=51.070365,
-        longitude=3.700651,
-        distance=152,
-    )
-
-
-@pytest.fixture
-def mock_line() -> Line:
-    """Return a De Lijn line fixture."""
-    return Line(
-        entity_number="2",
-        number="4048",
-        public_number="4",
-        description="Wondelgem - Flanders Expo",
-        transport_type="tram",
-        colour_front_hex="#FFFFFF",
-        colour_front_border_hex="#000000",
-        colour_back_hex="#FFCC00",
-        colour_back_border_hex="#000000",
-    )
-
-
-@pytest.fixture
-def mock_passages(mock_line: Line) -> list[Passage]:
-    """Return a list of De Lijn passage fixtures."""
-    return [
-        Passage(
-            line=mock_line,
-            direction="Heen",
-            destination="Wondelgem",
-            due_at_schedule=datetime(2026, 8, 6, 12, 5, tzinfo=UTC),
-            due_at_realtime=datetime(2026, 8, 6, 12, 7, tzinfo=UTC),
-            is_realtime=True,
-            cancelled=False,
-            ride_number="123456",
-            vehicle_number="3101",
-        ),
-        Passage(
-            line=mock_line,
-            direction="Heen",
-            destination="Wondelgem",
-            due_at_schedule=datetime(2026, 8, 6, 12, 20, tzinfo=UTC),
-            due_at_realtime=None,
-            is_realtime=False,
-            cancelled=False,
-            ride_number="123457",
-            vehicle_number="3102",
-        ),
-    ]
-
-
-@pytest.fixture
-def mock_delijn_client(
-    mock_stop: Stop, mock_nearby_stop: Stop, mock_passages: list[Passage]
-) -> Generator[MagicMock]:
-    """Mock the pydelijn client wherever it is constructed."""
+def mock_client() -> Generator[MagicMock]:
+    """Patch the De Lijn client for the entry and the config flows."""
+    client = create_autospec(DeLijnClient, instance=True)
+    client.get_stop.return_value = STOP
+    client.get_stops_near.return_value = [SEARCH_STOP]
+    client.search_stops.return_value = [SEARCH_STOP, OTHER_STOP]
+    client.get_passages.return_value = PASSAGES
     with (
-        patch(
-            "homeassistant.components.delijn.DeLijnClient", autospec=True
-        ) as mock_client,
-        patch(
-            "homeassistant.components.delijn.coordinator.DeLijnClient",
-            new=mock_client,
-        ),
+        patch("homeassistant.components.delijn.DeLijnClient", return_value=client),
         patch(
             "homeassistant.components.delijn.config_flow.DeLijnClient",
-            new=mock_client,
-        ),
-        patch(
-            "homeassistant.components.delijn.sensor.DeLijnClient",
-            new=mock_client,
+            return_value=client,
         ),
     ):
-        client = mock_client.return_value
-        client.get_stop.return_value = mock_stop
-        client.search_stops.return_value = [mock_stop]
-        client.get_stops_near.return_value = [mock_nearby_stop]
-        client.get_passages.return_value = mock_passages
         yield client
 
 
 @pytest.fixture
-async def load_integration(
-    hass: HomeAssistant,
-    mock_config_entry_with_subentry: MockConfigEntry,
-    mock_delijn_client: MagicMock,
-) -> MockConfigEntry:
-    """Set up the De Lijn integration, with one stop subentry, for testing."""
-    mock_config_entry_with_subentry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry_with_subentry.entry_id)
-    await hass.async_block_till_done()
-    return mock_config_entry_with_subentry
-
-
-@pytest.fixture
-async def mock_main_entry(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_delijn_client: MagicMock,
-) -> MockConfigEntry:
-    """Set up a bare (no stops) De Lijn main entry, ready for subentry flows."""
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-    return mock_config_entry
+def mock_setup_entry() -> Generator[AsyncMock]:
+    """Mock setting up a config entry."""
+    with patch(
+        "homeassistant.components.delijn.async_setup_entry", return_value=None
+    ) as mock_setup:
+        yield mock_setup
