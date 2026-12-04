@@ -32,7 +32,7 @@ async def async_setup_entry(
             entities.append(PositionableFibaroCover(device, controller))
         else:
             entities.append(FibaroCover(device, controller))
-    async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class PositionableFibaroCover(FibaroEntity, CoverEntity):
@@ -61,9 +61,9 @@ class PositionableFibaroCover(FibaroEntity, CoverEntity):
         return position
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
 
         self._attr_current_cover_position = self.bound(self.level)
         if self._has_tilt:
@@ -139,9 +139,9 @@ class FibaroCover(FibaroEntity, CoverEntity):
             self._attr_supported_features |= CoverEntityFeature.STOP_TILT
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
 
         device_state = self.fibaro_device.state.str_value(default="").lower()
 

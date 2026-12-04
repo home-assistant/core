@@ -2,6 +2,8 @@
   "common": {
     "absorption": "Absorption",
     "ac_input": "AC input",
+    "ac_input_2": "AC input 1",
+    "ac_input_3": "AC input 2",
     "active_ac_input": "Active AC input",
     "alarm": "Alarm",
     "auto_equalize_recondition": "Auto equalize / recondition",
@@ -65,7 +67,6 @@
     "no_alarm": "No alarm",
     "no_error": "No error",
     "not_available": "Not available",
-    "not_connected": "Not connected",
     "not_used": "Not used",
     "number_of_phases": "Number of phases",
     "ok": "Ok",
@@ -97,7 +98,6 @@
     "self_consumption": "Self-consumption",
     "sensor_battery_voltage": "Sensor battery voltage",
     "shore": "Shore",
-    "shore_power": "Shore power",
     "standard_operation": "Standard operation",
     "starting_up": "Starting up",
     "state": "State",
@@ -1679,8 +1679,8 @@
       "multi_active_input": {
         "name": "[%key:component::victron_gx::common::active_ac_input%]",
         "state": {
-          "ac_input_1": "AC input 1",
-          "ac_input_2": "AC input 2",
+          "ac_input_1": "[%key:component::victron_gx::common::ac_input_2%]",
+          "ac_input_2": "[%key:component::victron_gx::common::ac_input_3%]",
           "disconnected": "[%key:common::state::disconnected%]"
         }
       },
@@ -2040,8 +2040,8 @@
         "state": {
           "generator": "[%key:component::victron_gx::common::generator%]",
           "grid": "[%key:component::victron_gx::common::grid%]",
-          "not_connected": "[%key:component::victron_gx::common::not_connected%]",
-          "shore_power": "[%key:component::victron_gx::common::shore_power%]",
+          "not_connected": "Not connected",
+          "shore_power": "Shore power",
           "unknown": "[%key:component::victron_gx::common::unknown%]"
         }
       },
@@ -2397,11 +2397,9 @@
       "vebus_inverter_active_input": {
         "name": "[%key:component::victron_gx::common::active_ac_input%]",
         "state": {
-          "generator": "[%key:component::victron_gx::common::generator%]",
-          "grid": "[%key:component::victron_gx::common::grid%]",
-          "not_connected": "[%key:component::victron_gx::common::not_connected%]",
-          "shore_power": "[%key:component::victron_gx::common::shore_power%]",
-          "unknown": "[%key:component::victron_gx::common::unknown%]"
+          "ac_input_1": "[%key:component::victron_gx::common::ac_input_2%]",
+          "ac_input_2": "[%key:component::victron_gx::common::ac_input_3%]",
+          "disconnected": "[%key:common::state::disconnected%]"
         }
       },
       "vebus_inverter_alarm_grid_lost": {

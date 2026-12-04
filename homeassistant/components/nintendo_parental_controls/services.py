@@ -10,13 +10,14 @@ from pynintendoparental.enum import SafeLaunchSetting
 from pynintendoparental.exceptions import (
     BedtimeOutOfRangeError,
     ExtraPlayingTimeActiveError,
+    ExtraPlayingTimeRequestError,
     InvalidDeviceStateError,
 )
 from pynintendoparental.player import Player
 
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     entity_registry as er,
@@ -200,7 +201,14 @@ async def async_add_bonus_time(call: ServiceCall) -> None:
     device_id: str = data[CommonServiceArgument.DEVICE_ID]
     bonus_time: int = data[NintendoParentalServiceArgument.BONUS_TIME]
     device = _get_nintendo_device(call.hass, device_id)
-    return await device.add_extra_time(bonus_time)
+    try:
+        await device.add_extra_time(bonus_time)
+    except ExtraPlayingTimeRequestError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="add_bonus_time_failed",
+            translation_placeholders={"status": err.status},
+        ) from err
 
 
 async def async_update_pin_code(call: ServiceCall) -> None:

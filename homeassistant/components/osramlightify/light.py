@@ -8,16 +8,12 @@ from lightify import Lightify
 import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     EFFECT_RANDOM,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     brightness_supported,
 )
 from homeassistant.const import CONF_HOST
@@ -265,23 +261,25 @@ class Luminary(LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        transition = int(kwargs.get(ATTR_TRANSITION, 0) * 10)
-        if ATTR_EFFECT in kwargs:
-            self.play_effect(kwargs[ATTR_EFFECT], transition)
+        transition = int(kwargs.get(LightServiceArgument.TRANSITION, 0) * 10)
+        if LightServiceArgument.EFFECT in kwargs:
+            self.play_effect(kwargs[LightServiceArgument.EFFECT], transition)
             return
 
-        if ATTR_HS_COLOR in kwargs:
-            self._rgb_color = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
+        if LightServiceArgument.HS_COLOR in kwargs:
+            self._rgb_color = color_util.color_hs_to_RGB(
+                *kwargs[LightServiceArgument.HS_COLOR]
+            )
             self._luminary.set_rgb(*self._rgb_color, transition)
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            color_temp_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            color_temp_kelvin = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             self._attr_color_temp_kelvin = color_temp_kelvin
             self._luminary.set_temperature(color_temp_kelvin, transition)
 
         self._attr_is_on = True
-        if ATTR_BRIGHTNESS in kwargs:
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             self._luminary.set_luminance(int(self._attr_brightness / 2.55), transition)
         else:
             self._luminary.set_onoff(True)
@@ -290,8 +288,8 @@ class Luminary(LightEntity):
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
         self._attr_is_on = False
-        if ATTR_TRANSITION in kwargs:
-            transition = int(kwargs[ATTR_TRANSITION] * 10)
+        if LightServiceArgument.TRANSITION in kwargs:
+            transition = int(kwargs[LightServiceArgument.TRANSITION] * 10)
             self._attr_brightness = DEFAULT_BRIGHTNESS
             self._luminary.set_luminance(0, transition)
         else:
