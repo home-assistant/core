@@ -67,7 +67,7 @@ class DiagnosticsPlatformData:
         ]
         | None
     )
-    issue_to_redact: Iterable[str] | None
+    issues_to_redact: Iterable[str] | None
 
 
 @dataclass(slots=True)
@@ -96,7 +96,7 @@ class DiagnosticsProtocol(Protocol):
     """Define the format that diagnostics platforms can have."""
 
     # Keys to redact in the data and translation placeholders of exported issues
-    ISSUE_TO_REDACT: Iterable[str]
+    ISSUES_TO_REDACT: Iterable[str]
 
     async def async_get_config_entry_diagnostics(
         self, hass: HomeAssistant, config_entry: ConfigEntry
@@ -121,7 +121,7 @@ def _register_diagnostics_platform(
     diagnostics_data.platforms[integration_domain] = DiagnosticsPlatformData(
         getattr(platform, "async_get_config_entry_diagnostics", None),
         getattr(platform, "async_get_device_diagnostics", None),
-        getattr(platform, "ISSUE_TO_REDACT", None),
+        getattr(platform, "ISSUES_TO_REDACT", None),
     )
 
 
@@ -198,7 +198,7 @@ def async_format_manifest(manifest: Manifest) -> Manifest:
 
 @callback
 def _async_get_issues(
-    hass: HomeAssistant, domain: str, issue_to_redact: Iterable[str] | None
+    hass: HomeAssistant, domain: str, issues_to_redact: Iterable[str] | None
 ) -> list[dict[str, Any]]:
     """Return the issues of a domain, redacted by its diagnostics platform."""
     data_issues: list[dict[str, Any]] = []
@@ -206,11 +206,11 @@ def _async_get_issues(
         if issue_domain != domain:
             continue
         data_issue = issue.to_json()
-        if issue_to_redact is not None:
+        if issues_to_redact is not None:
             for key in ("data", "translation_placeholders"):
                 if key in data_issue:
                     data_issue[key] = async_redact_data(
-                        data_issue[key], issue_to_redact
+                        data_issue[key], issues_to_redact
                     )
         data_issues.append(data_issue)
     return data_issues
@@ -311,7 +311,9 @@ class DownloadDiagnosticsView(http.HomeAssistantView):
 
         filename = f"{config_entry.domain}-{config_entry.entry_id}"
 
-        data_issues = _async_get_issues(hass, config_entry.domain, info.issue_to_redact)
+        data_issues = _async_get_issues(
+            hass, config_entry.domain, info.issues_to_redact
+        )
 
         if not device_diagnostics:
             # Config entry diagnostics
