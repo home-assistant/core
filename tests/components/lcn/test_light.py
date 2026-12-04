@@ -13,8 +13,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.lcn.helpers import get_device_connection
 from homeassistant.components.lcn.light import SCAN_INTERVAL
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -268,7 +268,7 @@ async def test_pushed_output_status_change(
     state = hass.states.get(LIGHT_OUTPUT1)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
     # push status "off"
     inp = ModStatusOutput(address, 0, 0)
