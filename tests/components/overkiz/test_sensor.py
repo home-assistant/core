@@ -14,6 +14,7 @@ from pytest_homeassistant.common import async_fire_time_changed, snapshot_platfo
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.overkiz.const import UPDATE_INTERVAL
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
@@ -87,6 +88,12 @@ OVEN = FixtureDevice(
     "ogp://1234-5678-9123/16000211",
     "sensor.oven_end_time",
 )
+# Daikin Altherma via DaikinCloud, with energy sensors per core:SubType
+DAIKIN_ALTHERMA = FixtureDevice(
+    "setup/cloud_somfy_tahoma_switch_daikin_europe.json",
+    "ogcp://OGCP-S-DAIKIN-1234567890abcdef12345678/00000000-0000-0000-0000-000000000001_climateControl_eh",
+    "sensor.my_house_altherma_heating_energy_consumption",
+)
 
 SNAPSHOT_FIXTURES = [
     TEMPERATURE_SENSOR,
@@ -95,6 +102,7 @@ SNAPSHOT_FIXTURES = [
     COZYTOUCH_DHW,
     YUTAKI,
     OVEN,
+    DAIKIN_ALTHERMA,
 ]
 
 
@@ -524,3 +532,23 @@ async def test_oven_end_time_after_device_refresh(
     assert mock_client.get_devices.await_count >= 1
     expected = end_time if kept else STATE_UNKNOWN
     assert hass.states.get(OVEN.entity_id).state == expected
+
+
+async def test_energy_consumption_named_after_sub_type(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test energy sensors of one appliance are named after what they measure."""
+    await setup_overkiz_integration(fixture=DAIKIN_ALTHERMA.fixture)
+
+    names = {
+        state.attributes["friendly_name"]
+        for state in hass.states.async_all("sensor")
+        if state.attributes.get("device_class") == SensorDeviceClass.ENERGY
+        and state.attributes["friendly_name"].startswith("Altherma")
+    }
+    assert names == {
+        "Altherma Cooling energy consumption",
+        "Altherma Domestic hot water energy consumption",
+        "Altherma Heating energy consumption",
+    }
