@@ -88,7 +88,9 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
             _LOGGER.debug("Retrieving data from Solyx Energy API")
             assets = await self.api_client.async_get_assets()
         except SolyxEnergyAuthError as err:
-            raise ConfigEntryAuthFailed(f"Auth error: {err}") from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from err
         except (SolyxEnergyTokenError, SolyxEnergyDataError) as err:
             raise UpdateFailed(f"API error: {err}") from err
 
@@ -139,7 +141,7 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
             )
         except SolyxEnergyAuthError as err:
             self.config_entry.async_start_reauth_if_available(self.hass)
-            raise ConfigEntryAuthFailed(
+            raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="authentication_failed"
             ) from err
         except (SolyxEnergyTokenError, SolyxEnergyWriteError) as err:

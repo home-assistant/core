@@ -42,9 +42,7 @@ async def test_load_unload_config_entry(
     # Unload and confirm HA marks the entry as no longer loaded.
     assert await hass.config_entries.async_unload(init_integration.entry_id)
     await hass.async_block_till_done()
-    entry = hass.config_entries.async_get_entry(init_integration.entry_id)
-    assert entry is not None
-    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert init_integration.state is ConfigEntryState.NOT_LOADED
 
 
 async def test_config_entry_auth_failed(
