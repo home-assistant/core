@@ -65,7 +65,6 @@ rules:
     status: todo
     comment: |
       Wallboxes can be added at runtime. The integration only looks for them during setup.
-      Inverters are handled the same way. Additional inverters can probably be added at runtime too.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
