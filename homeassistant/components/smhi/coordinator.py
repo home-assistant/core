@@ -109,6 +109,8 @@ class SMHIFireDataUpdateCoordinator(DataUpdateCoordinator[SMHIFireForecastData])
             config_entry.data[CONF_LOCATION][CONF_LATITUDE],
             session=aiohttp_client.async_get_clientsession(hass),
         )
+        # Entities can be set up before the first successful fetch.
+        self.data = SMHIFireForecastData(fire_daily=[], fire_hourly=[])
 
     @override
     async def _async_update_data(self) -> SMHIFireForecastData:
