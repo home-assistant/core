@@ -420,6 +420,7 @@ async def test_preset_mode_template(
     [
         (["auto", "smart"], ["auto", "smart"]),
         ("auto", ["auto"]),
+        (2, ["2"]),
         ("{{ ['auto', 'smart'] }}", ["auto", "smart"]),
         ("{{ [] }}", []),
         ("{{ 'auto' }}", None),
@@ -430,7 +431,7 @@ async def test_preset_mode_template(
 async def test_preset_modes_template(
     hass: HomeAssistant, expected: list[str] | None
 ) -> None:
-    """Test preset_modes as a static list, a plain string or a template."""
+    """Test preset_modes as a static list, a plain string, a number or a template."""
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "anything")
 
     state = hass.states.get(TEST_FAN.entity_id)

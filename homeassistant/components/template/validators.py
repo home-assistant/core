@@ -565,8 +565,8 @@ def list_or_template(
 ) -> Callable[[Any], list[Any] | Template]:
     """Validate a static list or a template that renders a list.
 
-    wrap_plain_string turns a string without a template into a single item list
-    and an empty value into an empty list.
+    wrap_plain_string turns a number or a string without a template into a single
+    item list and an empty value into an empty list.
     """
     validate_list = probatio.Schema([probatio.All(_not_a_template, item_validator)])
 
@@ -577,8 +577,8 @@ def list_or_template(
             return []
         if (
             wrap_plain_string
-            and isinstance(value, str)
-            and not is_template_string(value)
+            and isinstance(value, str | int | float)
+            and not is_template_string(str(value))
         ):
             return validate_list([value])
         return cv.template(value)

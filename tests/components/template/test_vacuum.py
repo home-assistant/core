@@ -370,6 +370,7 @@ async def test_fan_speed_template(hass: HomeAssistant, expected: str | None) -> 
     [
         (["low", "high"], ["low", "high"]),
         ("low", ["low"]),
+        (2, ["2"]),
         ("{{ ['low', 'high'] }}", ["low", "high"]),
         ("{{ [] }}", []),
         ("{{ 'low' }}", []),
@@ -378,7 +379,7 @@ async def test_fan_speed_template(hass: HomeAssistant, expected: str | None) -> 
 )
 @pytest.mark.usefixtures("setup_single_attribute_state_vacuum")
 async def test_fan_speeds_template(hass: HomeAssistant, expected: list[str]) -> None:
-    """Test fan_speeds as a static list, a plain string or a template."""
+    """Test fan_speeds as a static list, a plain string, a number or a template."""
     await async_trigger(hass, TEST_STATE_ENTITY_ID)
 
     state = hass.states.get(TEST_VACUUM.entity_id)

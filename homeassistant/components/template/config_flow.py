@@ -276,6 +276,11 @@ def _drop_empty_lists(domain: str, user_input: dict[str, Any]) -> dict[str, Any]
     return {key: value for key, value in user_input.items() if key not in empty}
 
 
+_LITERAL_LIST_ITEMS: dict[tuple[str, str], set[str]] = {
+    (Platform.CLIMATE, CONF_HVAC_MODES): {mode.value for mode in HVACMode},
+}
+
+
 def _literal_list(value: str) -> list[str] | None:
     """Return the items of a list written without a template, like "['a', 'b']"."""
     try:
@@ -300,7 +305,9 @@ def _convert_literal_lists(domain: str, user_input: dict[str, Any]) -> list[str]
             is_template_string(value)
         ):
             continue
-        if (items := _literal_list(value)) is None:
+        items = _literal_list(value)
+        allowed = _LITERAL_LIST_ITEMS.get((domain, option))
+        if items is None or (allowed is not None and not allowed.issuperset(items)):
             invalid.append(option)
         else:
             user_input[option] = items

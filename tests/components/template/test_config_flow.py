@@ -3295,6 +3295,38 @@ async def test_config_flow_list_literal_in_template_choice(
     assert state.attributes[attribute] == items
 
 
+async def test_config_flow_literal_list_invalid_hvac_mode(hass: HomeAssistant) -> None:
+    """Test a list literal with an invalid HVAC mode is rejected."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "climate"}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "My template",
+            "set_hvac_mode": [],
+            "hvac_modes": _choice("template", "['off', 'bogus']"),
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "list_template_required"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "My template",
+            "set_hvac_mode": [],
+            "hvac_modes": _choice("template", "['off', 'heat']"),
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"]["hvac_modes"] == ["off", "heat"]
+
+
 async def test_config_flow_list_with_template_item(hass: HomeAssistant) -> None:
     """Test a list item that is a template is rejected."""
     result = await hass.config_entries.flow.async_init(
@@ -3480,24 +3512,37 @@ async def test_config_flow_preview_without_templates(
 
 
 @pytest.mark.parametrize(
-    ("value", "message"),
+    ("template_type", "user_input", "option", "message"),
     [
         pytest.param(
-            _choice("template", "a, b"),
+            "select",
+            {},
+            {"options": _choice("template", "a, b")},
             "Expected a list or a template",
             id="template_without_template",
         ),
         pytest.param(
-            _choice("list", ["{{ 'a' }}", "b"]),
+            "select",
+            {},
+            {"options": _choice("list", ["{{ 'a' }}", "b"])},
             "List items can't be templates",
             id="list_with_template_item",
+        ),
+        pytest.param(
+            "climate",
+            {"set_hvac_mode": []},
+            {"hvac_modes": _choice("template", "['off', 'bogus']")},
+            "Expected a list or a template",
+            id="literal_list_invalid_hvac_mode",
         ),
     ],
 )
 async def test_config_flow_preview_invalid_list(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
-    value: dict[str, Any],
+    template_type: str,
+    user_input: dict[str, Any],
+    option: dict[str, Any],
     message: str,
 ) -> None:
     """Test the preview rejects an invalid list option."""
@@ -3506,7 +3551,7 @@ async def test_config_flow_preview_invalid_list(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "select"}
+        result["flow_id"], {"next_step_id": template_type}
     )
 
     await client.send_json_auto_id(
@@ -3514,15 +3559,12 @@ async def test_config_flow_preview_invalid_list(
             "type": "template/start_preview",
             "flow_id": result["flow_id"],
             "flow_type": "config_flow",
-            "user_input": {
-                "name": "My template",
-                "options": value,
-            },
+            "user_input": {"name": "My template", **user_input, **option},
         }
     )
     msg = await client.receive_json()
     assert not msg["success"]
     assert msg["error"] == {
         "code": "invalid_user_input",
-        "message": {"options": message},
+        "message": dict.fromkeys(option, message),
     }
