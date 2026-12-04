@@ -10,13 +10,13 @@ from renault_api.kamereon import schemas
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.components.renault.const import DOMAIN
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ASSUMED_STATE, ATTR_ENTITY_ID, Platform
+from homeassistant.const import ATTR_ASSUMED_STATE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -111,16 +111,16 @@ async def test_number_not_supported(
     [
         (
             {
-                ATTR_ENTITY_ID: "number.reg_zoe_40_minimum_charge_level",
-                ATTR_VALUE: 20,
+                TargetKey.ENTITY_ID: "number.reg_zoe_40_minimum_charge_level",
+                NumberServiceArgument.VALUE: 20,
             },
             20,
             80,
         ),
         (
             {
-                ATTR_ENTITY_ID: "number.reg_zoe_40_target_charge_level",
-                ATTR_VALUE: 90,
+                TargetKey.ENTITY_ID: "number.reg_zoe_40_target_charge_level",
+                NumberServiceArgument.VALUE: 90,
             },
             15,
             90,
@@ -177,12 +177,12 @@ async def test_number_action(
     "service_data",
     [
         {
-            ATTR_ENTITY_ID: "number.reg_zoe_40_minimum_charge_level",
-            ATTR_VALUE: 20,
+            TargetKey.ENTITY_ID: "number.reg_zoe_40_minimum_charge_level",
+            NumberServiceArgument.VALUE: 20,
         },
         {
-            ATTR_ENTITY_ID: "number.reg_zoe_40_target_charge_level",
-            ATTR_VALUE: 90,
+            TargetKey.ENTITY_ID: "number.reg_zoe_40_target_charge_level",
+            NumberServiceArgument.VALUE: 90,
         },
     ],
 )

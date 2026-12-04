@@ -33,7 +33,6 @@ from homeassistant.components.media_player import (
     ATTR_MEDIA_SHUFFLE,
     ATTR_MEDIA_TITLE,
     DOMAIN as MP_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
     MediaPlayerEnqueue,
     MediaPlayerEntityFeature,
     MediaPlayerService,
@@ -53,16 +52,8 @@ from homeassistant.components.sonos.media_player import (
     VOLUME_INCREMENT,
 )
 from homeassistant.components.sonos.services import SonosService, SonosServiceArgument
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    TargetKey,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import ATTR_ENTITY_PICTURE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -1404,12 +1395,12 @@ async def test_volume(
 @pytest.mark.parametrize(
     ("service", "client_call"),
     [
-        (SERVICE_MEDIA_PLAY, "play"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous"),
-        (SERVICE_CLEAR_PLAYLIST, "clear_queue"),
+        (MediaPlayerService.MEDIA_PLAY, "play"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous"),
+        (MediaPlayerService.CLEAR_PLAYLIST, "clear_queue"),
     ],
 )
 async def test_media_transport(
@@ -1424,7 +1415,7 @@ async def test_media_transport(
         MP_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "media_player.zone_a",
+            TargetKey.ENTITY_ID: "media_player.zone_a",
         },
         blocking=True,
     )
@@ -1765,6 +1756,18 @@ async def test_service_update_alarm(
         ("Volume", 25),
         ("IncludeLinkedZones", "1"),
     ]
+    # Toggling the alarm switch keeps the updated alarm settings.
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.zone_a_daily_alarm_07_00"},
+        blocking=True,
+    )
+    assert soco.alarmClock.UpdateAlarm.call_count == 2
+    sent = dict(soco.alarmClock.UpdateAlarm.call_args.args[0])
+    assert sent["StartLocalTime"] == "07:15:00"
+    assert sent["IncludeLinkedZones"] == "1"
+    assert sent["Enabled"] == "0"
 
 
 async def test_service_update_alarm_dne(

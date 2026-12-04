@@ -25,18 +25,9 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
     ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_SWING_HORIZONTAL_MODE,
-    ATTR_SWING_MODE,
     ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_SWING_HORIZONTAL_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
     ClimateEntityFeature,
     ClimateService,
     ClimateServiceArgument,
@@ -45,15 +36,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.melcloud_home.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -384,8 +367,8 @@ async def test_ata_set_temperature(
 @pytest.mark.parametrize(
     ("service", "expected_kwargs"),
     [
-        pytest.param(SERVICE_TURN_ON, {"power": True}),
-        pytest.param(SERVICE_TURN_OFF, {"power": False}),
+        pytest.param(ClimateService.TURN_ON, {"power": True}),
+        pytest.param(ClimateService.TURN_OFF, {"power": False}),
     ],
 )
 @pytest.mark.usefixtures("mock_melcloud_client")
@@ -402,7 +385,7 @@ async def test_ata_turn_on_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ATA_ENTITY_ID},
+        {TargetKey.ENTITY_ID: ATA_ENTITY_ID},
         blocking=True,
     )
 
@@ -601,8 +584,8 @@ async def test_atw_set_temperature(
 @pytest.mark.parametrize(
     ("service", "expected_kwargs"),
     [
-        pytest.param(SERVICE_TURN_ON, {"power": True}),
-        pytest.param(SERVICE_TURN_OFF, {"power": False}),
+        pytest.param(ClimateService.TURN_ON, {"power": True}),
+        pytest.param(ClimateService.TURN_OFF, {"power": False}),
     ],
 )
 @pytest.mark.usefixtures("mock_melcloud_client")
@@ -619,7 +602,7 @@ async def test_atw_turn_on_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ATW_ZONE1_ENTITY_ID},
+        {TargetKey.ENTITY_ID: ATW_ZONE1_ENTITY_ID},
         blocking=True,
     )
 
@@ -629,30 +612,34 @@ async def test_atw_turn_on_off(
 
 
 @pytest.mark.parametrize(
-    ("operation_mode", "expected_min", "expected_max"),
+    ("power", "operation_mode", "expected_min", "expected_max"),
     [
-        pytest.param("Cool", 16.0, 31.0, id="cool"),
-        pytest.param("Automatic", 16.0, 31.0, id="auto"),
-        pytest.param("Fan", 7, 35, id="fan_only"),
+        pytest.param("True", "Cool", 16.0, 31.0, id="cool"),
+        pytest.param("True", "Automatic", 16.0, 31.0, id="auto"),
+        pytest.param("True", "Fan", 7, 35, id="fan_only"),
+        pytest.param("False", "Heat", 10.0, 31.0, id="off_heat"),
+        pytest.param("False", "Cool", 16.0, 31.0, id="off_cool"),
     ],
 )
 async def test_ata_temperature_range_by_mode(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_melcloud_client: AsyncMock,
+    power: str,
     operation_mode: str,
     expected_min: float,
     expected_max: float,
 ) -> None:
-    """Test ATA min/max temperature for cool, auto, and fallback HVAC modes."""
+    """Test ATA min/max temperature follows the operation mode, also while off."""
     context: dict[str, Any] = await async_load_json_object_fixture(
         hass, "context.json", DOMAIN
     )
-    next(
-        setting
+    settings = {
+        setting["name"]: setting
         for setting in context["buildings"][0]["airToAirUnits"][0]["settings"]
-        if setting["name"] == "OperationMode"
-    )["value"] = operation_mode
+    }
+    settings["Power"]["value"] = power
+    settings["OperationMode"]["value"] = operation_mode
     mock_melcloud_client.get_context.return_value = UserContext.model_validate(context)
 
     await setup_integration(hass, mock_config_entry)
@@ -772,6 +759,11 @@ async def test_atw_zone_temperature_range(
             {"OperationMode": "FreezeStat"}, HVACAction.HEATING, id="freeze_stat"
         ),
         pytest.param({"OperationMode": "Cooling"}, HVACAction.COOLING, id="cooling"),
+        pytest.param(
+            {"OperationMode": "LegionellaPrevention"},
+            HVACAction.IDLE,
+            id="legionella_prevention",
+        ),
         pytest.param({"OperationMode": "Unknown"}, None, id="unknown"),
         pytest.param(
             {"OperationMode": "Heat", "Power": "False"}, HVACAction.OFF, id="off"
@@ -809,69 +801,77 @@ async def test_atw_zone_hvac_action(
         pytest.param(
             ATA_ENTITY_ID,
             "control_ata_unit",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             id="ata_set_hvac_mode",
         ),
         pytest.param(
             ATA_ENTITY_ID,
             "control_ata_unit",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 23.0},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 23.0},
             id="ata_set_temperature",
         ),
         pytest.param(
             ATA_ENTITY_ID,
             "control_ata_unit",
-            SERVICE_SET_FAN_MODE,
-            {ATTR_FAN_MODE: "auto"},
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: "auto"},
             id="ata_set_fan_mode",
         ),
         pytest.param(
             ATA_ENTITY_ID,
             "control_ata_unit",
-            SERVICE_SET_SWING_MODE,
-            {ATTR_SWING_MODE: "auto"},
+            ClimateService.SET_SWING_MODE,
+            {ClimateServiceArgument.SWING_MODE: "auto"},
             id="ata_set_swing_mode",
         ),
         pytest.param(
             ATA_ENTITY_ID,
             "control_ata_unit",
-            SERVICE_SET_SWING_HORIZONTAL_MODE,
-            {ATTR_SWING_HORIZONTAL_MODE: "auto"},
+            ClimateService.SET_SWING_HORIZONTAL_MODE,
+            {ClimateServiceArgument.SWING_HORIZONTAL_MODE: "auto"},
             id="ata_set_swing_horizontal_mode",
         ),
         pytest.param(
-            ATA_ENTITY_ID, "control_ata_unit", SERVICE_TURN_ON, {}, id="ata_turn_on"
+            ATA_ENTITY_ID,
+            "control_ata_unit",
+            ClimateService.TURN_ON,
+            {},
+            id="ata_turn_on",
         ),
         pytest.param(
-            ATA_ENTITY_ID, "control_ata_unit", SERVICE_TURN_OFF, {}, id="ata_turn_off"
+            ATA_ENTITY_ID,
+            "control_ata_unit",
+            ClimateService.TURN_OFF,
+            {},
+            id="ata_turn_off",
         ),
         pytest.param(
             ATW_ZONE1_ENTITY_ID,
             "control_atw_unit",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             id="atw_set_hvac_mode",
         ),
         pytest.param(
             ATW_ZONE1_ENTITY_ID,
             "control_atw_unit",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 23.0},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 23.0},
             id="atw_set_temperature",
         ),
         pytest.param(
             ATW_ZONE1_ENTITY_ID,
             "control_atw_unit",
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             {},
             id="atw_turn_on",
         ),
         pytest.param(
             ATW_ZONE1_ENTITY_ID,
             "control_atw_unit",
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             {},
             id="atw_turn_off",
         ),
@@ -906,7 +906,7 @@ async def test_action_exceptions(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 

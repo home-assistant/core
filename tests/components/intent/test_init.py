@@ -10,28 +10,19 @@ from homeassistant.components import conversation
 from homeassistant.components.button import ButtonService
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_STOP_COVER,
+    CoverService,
     CoverState,
 )
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import DOMAIN
-from homeassistant.components.lock import SERVICE_LOCK, SERVICE_UNLOCK
+from homeassistant.components.light import LightService
+from homeassistant.components.lock import LockService
 from homeassistant.components.valve import (
     DOMAIN as VALVE_DOMAIN,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    SERVICE_STOP_VALVE,
+    ValveService,
     ValveState,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er, intent
 from homeassistant.setup import async_setup_component
@@ -166,7 +157,7 @@ async def test_http_handle_intent_match_failure(
     hass.states.async_set(
         "cover.garage_door_2", "closed", {ATTR_FRIENDLY_NAME: "Garage Door"}
     )
-    async_mock_service(hass, "cover", SERVICE_OPEN_COVER)
+    async_mock_service(hass, "cover", CoverService.OPEN)
 
     client = await hass_client()
     resp = await client.post(
@@ -193,7 +184,7 @@ async def test_http_assistant(
     hass.states.async_set(
         "cover.garage_door_1", "closed", {ATTR_FRIENDLY_NAME: "Garage Door 1"}
     )
-    async_mock_service(hass, "cover", SERVICE_OPEN_COVER)
+    async_mock_service(hass, "cover", CoverService.OPEN)
 
     client = await hass_client()
 
@@ -249,7 +240,7 @@ async def test_cover_intents_loading(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     hass.states.async_set("cover.garage_door", "closed")
-    calls = async_mock_service(hass, "cover", SERVICE_OPEN_COVER)
+    calls = async_mock_service(hass, "cover", CoverService.OPEN)
 
     await intent.async_handle(
         hass, "test", "HassOpenCover", {"name": {"value": "garage door"}}
@@ -271,7 +262,7 @@ async def test_turn_on_intent(hass: HomeAssistant) -> None:
     assert result
 
     hass.states.async_set("light.test_light", "off")
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     await intent.async_handle(
         hass, "test", "HassTurnOn", {"name": {"value": "test light"}}
@@ -322,8 +313,8 @@ async def test_turn_on_off_intent_valve(
     valve = entity_registry.async_get_or_create("valve", "test", "valve_uid")
 
     hass.states.async_set(valve.entity_id, "closed")
-    open_calls = async_mock_service(hass, "valve", SERVICE_OPEN_VALVE)
-    close_calls = async_mock_service(hass, "valve", SERVICE_CLOSE_VALVE)
+    open_calls = async_mock_service(hass, "valve", ValveService.OPEN)
+    close_calls = async_mock_service(hass, "valve", ValveService.CLOSE)
 
     await intent.async_handle(
         hass, "test", "HassTurnOn", {"name": {"value": valve.entity_id}}
@@ -332,7 +323,7 @@ async def test_turn_on_off_intent_valve(
     assert len(open_calls) == 1
     call = open_calls[0]
     assert call.domain == "valve"
-    assert call.service == SERVICE_OPEN_VALVE
+    assert call.service == ValveService.OPEN
     assert call.data == {"entity_id": valve.entity_id}
 
     await intent.async_handle(
@@ -342,7 +333,7 @@ async def test_turn_on_off_intent_valve(
     assert len(close_calls) == 1
     call = close_calls[0]
     assert call.domain == "valve"
-    assert call.service == SERVICE_CLOSE_VALVE
+    assert call.service == ValveService.CLOSE
     assert call.data == {"entity_id": valve.entity_id}
 
 
@@ -355,8 +346,8 @@ async def test_turn_on_off_intent_cover(
     cover = entity_registry.async_get_or_create("cover", "test", "cover_uid")
 
     hass.states.async_set(cover.entity_id, "closed")
-    open_calls = async_mock_service(hass, "cover", SERVICE_OPEN_COVER)
-    close_calls = async_mock_service(hass, "cover", SERVICE_CLOSE_COVER)
+    open_calls = async_mock_service(hass, "cover", CoverService.OPEN)
+    close_calls = async_mock_service(hass, "cover", CoverService.CLOSE)
 
     await intent.async_handle(
         hass, "test", "HassTurnOn", {"name": {"value": cover.entity_id}}
@@ -365,7 +356,7 @@ async def test_turn_on_off_intent_cover(
     assert len(open_calls) == 1
     call = open_calls[0]
     assert call.domain == "cover"
-    assert call.service == SERVICE_OPEN_COVER
+    assert call.service == CoverService.OPEN
     assert call.data == {"entity_id": cover.entity_id}
 
     await intent.async_handle(
@@ -375,7 +366,7 @@ async def test_turn_on_off_intent_cover(
     assert len(close_calls) == 1
     call = close_calls[0]
     assert call.domain == "cover"
-    assert call.service == SERVICE_CLOSE_COVER
+    assert call.service == CoverService.CLOSE
     assert call.data == {"entity_id": cover.entity_id}
 
 
@@ -388,8 +379,8 @@ async def test_turn_on_off_intent_lock(
     lock = entity_registry.async_get_or_create("lock", "test", "lock_uid")
 
     hass.states.async_set(lock.entity_id, "locked")
-    unlock_calls = async_mock_service(hass, "lock", SERVICE_UNLOCK)
-    lock_calls = async_mock_service(hass, "lock", SERVICE_LOCK)
+    unlock_calls = async_mock_service(hass, "lock", LockService.UNLOCK)
+    lock_calls = async_mock_service(hass, "lock", LockService.LOCK)
 
     await intent.async_handle(
         hass, "test", "HassTurnOn", {"name": {"value": lock.entity_id}}
@@ -398,7 +389,7 @@ async def test_turn_on_off_intent_lock(
     assert len(lock_calls) == 1
     call = lock_calls[0]
     assert call.domain == "lock"
-    assert call.service == SERVICE_LOCK
+    assert call.service == LockService.LOCK
     assert call.data == {"entity_id": lock.entity_id}
 
     await intent.async_handle(
@@ -408,7 +399,7 @@ async def test_turn_on_off_intent_lock(
     assert len(unlock_calls) == 1
     call = unlock_calls[0]
     assert call.domain == "lock"
-    assert call.service == SERVICE_UNLOCK
+    assert call.service == LockService.UNLOCK
     assert call.data == {"entity_id": lock.entity_id}
 
 
@@ -419,7 +410,7 @@ async def test_turn_off_intent(hass: HomeAssistant) -> None:
     assert result
 
     hass.states.async_set("light.test_light", "on")
-    calls = async_mock_service(hass, "light", SERVICE_TURN_OFF)
+    calls = async_mock_service(hass, "light", LightService.TURN_OFF)
 
     await intent.async_handle(
         hass, "test", "HassTurnOff", {"name": {"value": "test light"}}
@@ -440,7 +431,7 @@ async def test_toggle_intent(hass: HomeAssistant) -> None:
     assert result
 
     hass.states.async_set("light.test_light", "off")
-    calls = async_mock_service(hass, "light", SERVICE_TOGGLE)
+    calls = async_mock_service(hass, "light", LightService.TOGGLE)
 
     await intent.async_handle(
         hass, "test", "HassToggle", {"name": {"value": "test light"}}
@@ -466,7 +457,7 @@ async def test_turn_on_multiple_intent(hass: HomeAssistant) -> None:
     hass.states.async_set("light.test_light", "off")
     hass.states.async_set("light.test_lights_2", "off")
     hass.states.async_set("light.test_lighter", "off")
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     await intent.async_handle(
         hass, "test", "HassTurnOn", {"name": {"value": "test lights 2"}}
@@ -488,7 +479,7 @@ async def test_turn_on_all(hass: HomeAssistant) -> None:
 
     hass.states.async_set("light.test_light", "off")
     hass.states.async_set("light.test_light_2", "off")
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     await intent.async_handle(
         hass,
@@ -705,6 +696,23 @@ async def test_get_state_intent(
         )
 
 
+async def test_get_state_intent_empty_domain_list(hass: HomeAssistant) -> None:
+    """Test that an empty domain list in HassGetState means no domain filter."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    hass.states.async_set("switch.bedroom", "off")
+
+    result = await intent.async_handle(
+        hass,
+        "test",
+        "HassGetState",
+        {"name": {"value": "bedroom"}, "domain": {"value": []}},
+    )
+
+    assert result.response_type is intent.IntentResponseType.QUERY_ANSWER
+    assert [s.entity_id for s in result.matched_states] == ["switch.bedroom"]
+
+
 async def test_set_position_intent_unsupported_domain(hass: HomeAssistant) -> None:
     """Test that HassSetPosition intent fails with unsupported domain."""
     assert await async_setup_component(hass, "homeassistant", {})
@@ -750,7 +758,7 @@ async def test_stop_moving_valve(hass: HomeAssistant) -> None:
 
     entity_id = f"{VALVE_DOMAIN}.test_valve"
     hass.states.async_set(entity_id, ValveState.OPEN)
-    calls = async_mock_service(hass, VALVE_DOMAIN, SERVICE_STOP_VALVE)
+    calls = async_mock_service(hass, VALVE_DOMAIN, ValveService.STOP)
 
     response = await intent.async_handle(
         hass, "test", intent.INTENT_STOP_MOVING, {"name": {"value": "test valve"}}
@@ -761,7 +769,7 @@ async def test_stop_moving_valve(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == VALVE_DOMAIN
-    assert call.service == SERVICE_STOP_VALVE
+    assert call.service == ValveService.STOP
     assert call.data == {"entity_id": entity_id}
 
 
@@ -780,7 +788,7 @@ async def test_stop_moving_cover(hass: HomeAssistant, slots: dict[str, Any]) -> 
     hass.states.async_set(
         entity_id, CoverState.OPEN, attributes={"device_class": "shade"}
     )
-    calls = async_mock_service(hass, COVER_DOMAIN, SERVICE_STOP_COVER)
+    calls = async_mock_service(hass, COVER_DOMAIN, CoverService.STOP)
 
     response = await intent.async_handle(hass, "test", intent.INTENT_STOP_MOVING, slots)
     await hass.async_block_till_done()
@@ -789,7 +797,7 @@ async def test_stop_moving_cover(hass: HomeAssistant, slots: dict[str, Any]) -> 
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == COVER_DOMAIN
-    assert call.service == SERVICE_STOP_COVER
+    assert call.service == CoverService.STOP
     assert call.data == {"entity_id": entity_id}
 
 

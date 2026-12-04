@@ -35,11 +35,10 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.generic_thermostat.const import DOMAIN
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.const import (
     ATTR_TEMPERATURE,
     SERVICE_RELOAD,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -519,7 +518,7 @@ async def test_set_target_temp_heater_on(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -533,7 +532,7 @@ async def test_set_target_temp_heater_off(hass: HomeAssistant) -> None:
     assert len(calls) == 2
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -557,8 +556,91 @@ async def test_temp_change_heater_on_outside_tolerance(hass: HomeAssistant) -> N
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
+
+
+@pytest.mark.usefixtures("setup_comp_2")
+async def test_no_command_while_heater_has_no_state(hass: HomeAssistant) -> None:
+    """Test that no command is sent while the heater has no state yet.
+
+    A heater that is not available yet (e.g. its integration is still starting)
+    must not be commanded, as it may already be on and be a toggle device.
+    """
+    calls = _log_switch_calls(hass)
+    await common.async_set_temperature(hass, 30)
+    _setup_sensor(hass, 20)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    # Once the heater reports that it is already on, there is nothing to do
+    hass.states.async_set(ENT_SWITCH, STATE_ON)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+
+@pytest.mark.usefixtures("setup_comp_2")
+async def test_heater_turned_on_once_it_gets_its_state(hass: HomeAssistant) -> None:
+    """Test that control resumes when the heater gets its first state."""
+    calls = _log_switch_calls(hass)
+    await common.async_set_temperature(hass, 30)
+    _setup_sensor(hass, 20)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    hass.states.async_set(ENT_SWITCH, STATE_OFF)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    call = calls[0]
+    assert call.domain == HOMEASSISTANT_DOMAIN
+    assert call.service == HomeAssistantService.TURN_ON
+    assert call.data["entity_id"] == ENT_SWITCH
+
+
+async def test_max_cycle_duration_after_heater_gets_its_state(
+    hass: HomeAssistant,
+) -> None:
+    """Test that the max cycle shut-off is kept when control resumes."""
+    hass.config.temperature_unit = UnitOfTemperature.CELSIUS
+    assert await async_setup_component(
+        hass,
+        CLIMATE_DOMAIN,
+        {
+            "climate": {
+                "platform": "generic_thermostat",
+                "name": "test",
+                "cold_tolerance": 0.3,
+                "hot_tolerance": 0.3,
+                "target_temp": 25,
+                "heater": ENT_SWITCH,
+                "target_sensor": ENT_SENSOR,
+                "min_cycle_duration": dt.timedelta(minutes=0),
+                "max_cycle_duration": dt.timedelta(minutes=10),
+                "initial_hvac_mode": HVACMode.HEAT,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    calls = _log_switch_calls(hass)
+    _setup_sensor(hass, 20)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    # The heater gets its first state, control resumes and turns it on
+    hass.states.async_set(ENT_SWITCH, STATE_OFF)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert calls[0].service == HomeAssistantService.TURN_ON
+
+    # The max cycle shut-off is still scheduled
+    test_time = dt_util.utcnow()
+    async_fire_time_changed(hass, test_time)
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, test_time + dt.timedelta(minutes=10))
+    await hass.async_block_till_done()
+    assert len(calls) == 2
+    assert calls[1].service == HomeAssistantService.TURN_OFF
 
 
 async def test_external_toggle_resets_min_cycle(
@@ -615,7 +697,7 @@ async def test_temp_change_heater_off_outside_tolerance(hass: HomeAssistant) -> 
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -628,7 +710,7 @@ async def test_running_when_hvac_mode_is_off(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -658,24 +740,39 @@ async def test_hvac_mode_heat(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
-def _setup_switch(hass: HomeAssistant, is_on: bool) -> list[ServiceCall]:
-    """Set up the test switch."""
-    hass.states.async_set(ENT_SWITCH, STATE_ON if is_on else STATE_OFF)
+def _log_switch_calls(
+    hass: HomeAssistant, *, mirror_state: bool = False
+) -> list[ServiceCall]:
+    """Log the service calls to turn the test switch on or off."""
     calls = []
 
     @callback
     def log_call(call: ServiceCall) -> None:
         """Log service calls."""
         calls.append(call)
+        if mirror_state:
+            hass.states.async_set(
+                ENT_SWITCH,
+                STATE_ON if call.service == HomeAssistantService.TURN_ON else STATE_OFF,
+                context=call.context,
+            )
 
-    hass.services.async_register(ha.DOMAIN, SERVICE_TURN_ON, log_call)
-    hass.services.async_register(ha.DOMAIN, SERVICE_TURN_OFF, log_call)
+    hass.services.async_register(ha.DOMAIN, HomeAssistantService.TURN_ON, log_call)
+    hass.services.async_register(ha.DOMAIN, HomeAssistantService.TURN_OFF, log_call)
 
     return calls
+
+
+def _setup_switch(
+    hass: HomeAssistant, is_on: bool, *, mirror_state: bool = False
+) -> list[ServiceCall]:
+    """Set up the test switch."""
+    hass.states.async_set(ENT_SWITCH, STATE_ON if is_on else STATE_OFF)
+    return _log_switch_calls(hass, mirror_state=mirror_state)
 
 
 @pytest.fixture
@@ -712,7 +809,7 @@ async def test_set_target_temp_ac_off(hass: HomeAssistant) -> None:
     assert len(calls) == 2
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -743,7 +840,7 @@ async def test_hvac_mode_cool(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -757,7 +854,7 @@ async def test_set_target_temp_ac_on(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -781,7 +878,7 @@ async def test_set_temp_change_ac_off_outside_tolerance(hass: HomeAssistant) -> 
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -805,7 +902,7 @@ async def test_temp_change_ac_on_outside_tolerance(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -818,7 +915,7 @@ async def test_running_when_operating_mode_is_off_2(hass: HomeAssistant) -> None
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -993,10 +1090,10 @@ async def test_heating_cooling_switch_does_not_toggle_when_within_min_cycle_dura
         "expected_triggered_service_call",
     ),
     [
-        (True, HVACMode.COOL, False, 30, 25, SERVICE_TURN_ON),
-        (True, HVACMode.COOL, True, 25, 30, SERVICE_TURN_OFF),
-        (False, HVACMode.HEAT, False, 25, 30, SERVICE_TURN_ON),
-        (False, HVACMode.HEAT, True, 30, 25, SERVICE_TURN_OFF),
+        (True, HVACMode.COOL, False, 30, 25, HomeAssistantService.TURN_ON),
+        (True, HVACMode.COOL, True, 25, 30, HomeAssistantService.TURN_OFF),
+        (False, HVACMode.HEAT, False, 25, 30, HomeAssistantService.TURN_ON),
+        (False, HVACMode.HEAT, True, 30, 25, HomeAssistantService.TURN_OFF),
     ],
 )
 async def test_heating_cooling_switch_toggles_when_outside_min_cycle_duration(
@@ -1039,10 +1136,42 @@ async def test_heating_cooling_switch_toggles_when_outside_min_cycle_duration(
         "expected_triggered_service_call",
     ),
     [
-        (True, HVACMode.COOL, False, 30, 25, HVACMode.COOL, SERVICE_TURN_ON),
-        (True, HVACMode.COOL, True, 25, 30, HVACMode.OFF, SERVICE_TURN_OFF),
-        (False, HVACMode.HEAT, False, 25, 30, HVACMode.HEAT, SERVICE_TURN_ON),
-        (False, HVACMode.HEAT, True, 30, 25, HVACMode.OFF, SERVICE_TURN_OFF),
+        (
+            True,
+            HVACMode.COOL,
+            False,
+            30,
+            25,
+            HVACMode.COOL,
+            HomeAssistantService.TURN_ON,
+        ),
+        (
+            True,
+            HVACMode.COOL,
+            True,
+            25,
+            30,
+            HVACMode.OFF,
+            HomeAssistantService.TURN_OFF,
+        ),
+        (
+            False,
+            HVACMode.HEAT,
+            False,
+            25,
+            30,
+            HVACMode.HEAT,
+            HomeAssistantService.TURN_ON,
+        ),
+        (
+            False,
+            HVACMode.HEAT,
+            True,
+            30,
+            25,
+            HVACMode.OFF,
+            HomeAssistantService.TURN_OFF,
+        ),
     ],
 )
 async def test_hvac_mode_change_toggles_switch_within_min_cycle_duration(
@@ -1124,7 +1253,7 @@ async def test_temp_change_ac_trigger_on_long_enough_3(hass: HomeAssistant) -> N
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1148,7 +1277,7 @@ async def test_temp_change_ac_trigger_off_long_enough_3(hass: HomeAssistant) -> 
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1199,7 +1328,7 @@ async def test_temp_change_heater_trigger_on_long_enough_2(hass: HomeAssistant) 
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1225,7 +1354,7 @@ async def test_temp_change_heater_trigger_off_long_enough_2(
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1260,7 +1389,7 @@ async def test_max_cycle_duration_turns_off(hass: HomeAssistant) -> None:
     # Heater should have been turned on
     assert len(calls) == 1
     call = calls[0]
-    assert call.service == SERVICE_TURN_ON
+    assert call.service == HomeAssistantService.TURN_ON
 
     # Advance time to trigger max cycle shut-off
     test_time = dt_util.utcnow()
@@ -1271,7 +1400,104 @@ async def test_max_cycle_duration_turns_off(hass: HomeAssistant) -> None:
 
     # One additional turn_off call should have occurred
     assert len(calls) == 2
-    assert calls[1].service == SERVICE_TURN_OFF
+    assert calls[1].service == HomeAssistantService.TURN_OFF
+
+
+async def test_max_cycle_duration_does_not_restart_without_cooldown(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that max_cycle_duration does not immediately restart the heater."""
+    hass.config.temperature_unit = UnitOfTemperature.CELSIUS
+    now = dt_util.utcnow()
+    freezer.move_to(now)
+    calls = _setup_switch(hass, False, mirror_state=True)
+    assert await async_setup_component(
+        hass,
+        CLIMATE_DOMAIN,
+        {
+            "climate": {
+                "platform": "generic_thermostat",
+                "name": "test",
+                "cold_tolerance": 0.3,
+                "hot_tolerance": 0.3,
+                "target_temp": 25,
+                "heater": ENT_SWITCH,
+                "target_sensor": ENT_SENSOR,
+                "max_cycle_duration": dt.timedelta(minutes=10),
+                "initial_hvac_mode": HVACMode.HEAT,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    _setup_sensor(hass, 20)
+    await hass.async_block_till_done()
+    assert [call.service for call in calls] == [HomeAssistantService.TURN_ON]
+
+    freezer.move_to(now + dt.timedelta(minutes=10))
+    async_fire_time_changed(hass, now + dt.timedelta(minutes=10))
+    await hass.async_block_till_done()
+
+    assert [call.service for call in calls] == [
+        HomeAssistantService.TURN_ON,
+        HomeAssistantService.TURN_OFF,
+    ]
+    assert hass.states.is_state(ENT_SWITCH, STATE_OFF)
+
+
+async def test_max_cycle_duration_restarts_after_cooldown(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that the heater restarts after max cycle duration and cooldown."""
+    hass.config.temperature_unit = UnitOfTemperature.CELSIUS
+    now = dt_util.utcnow()
+    freezer.move_to(now)
+    calls = _setup_switch(hass, False, mirror_state=True)
+    assert await async_setup_component(
+        hass,
+        CLIMATE_DOMAIN,
+        {
+            "climate": {
+                "platform": "generic_thermostat",
+                "name": "test",
+                "cold_tolerance": 0.3,
+                "hot_tolerance": 0.3,
+                "target_temp": 25,
+                "heater": ENT_SWITCH,
+                "target_sensor": ENT_SENSOR,
+                "max_cycle_duration": dt.timedelta(minutes=10),
+                "cycle_cooldown": dt.timedelta(minutes=15),
+                "initial_hvac_mode": HVACMode.HEAT,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    _setup_sensor(hass, 20)
+    await hass.async_block_till_done()
+    assert [call.service for call in calls] == [HomeAssistantService.TURN_ON]
+
+    freezer.move_to(now + dt.timedelta(minutes=10))
+    async_fire_time_changed(hass, now + dt.timedelta(minutes=10))
+    await hass.async_block_till_done()
+    assert [call.service for call in calls] == [
+        HomeAssistantService.TURN_ON,
+        HomeAssistantService.TURN_OFF,
+    ]
+
+    freezer.move_to(now + dt.timedelta(minutes=24))
+    async_fire_time_changed(hass, now + dt.timedelta(minutes=24))
+    await hass.async_block_till_done()
+    assert len(calls) == 2
+
+    freezer.move_to(now + dt.timedelta(minutes=25))
+    async_fire_time_changed(hass, now + dt.timedelta(minutes=25))
+    await hass.async_block_till_done()
+    assert [call.service for call in calls] == [
+        HomeAssistantService.TURN_ON,
+        HomeAssistantService.TURN_OFF,
+        HomeAssistantService.TURN_ON,
+    ]
 
 
 async def test_external_toggle_resets_max_cycle(
@@ -1353,7 +1579,7 @@ async def test_default_cycle_cooldown_allows_immediate_restart(
     _setup_sensor(hass, 30)
     await hass.async_block_till_done()
     assert len(calls) == 1
-    assert calls[0].service == SERVICE_TURN_OFF
+    assert calls[0].service == HomeAssistantService.TURN_OFF
 
     # Reflect the physical device change (services are not changing state in
     # this test harness). Update the entity to OFF so the thermostat sees the
@@ -1365,7 +1591,7 @@ async def test_default_cycle_cooldown_allows_immediate_restart(
     _setup_sensor(hass, 20)
     await hass.async_block_till_done()
     assert len(calls) == 2
-    assert calls[1].service == SERVICE_TURN_ON
+    assert calls[1].service == HomeAssistantService.TURN_ON
 
 
 async def test_cycle_cooldown_schedules_restart_after_cooldown(
@@ -1415,7 +1641,7 @@ async def test_cycle_cooldown_schedules_restart_after_cooldown(
     await hass.async_block_till_done()
 
     assert len(calls) == 1
-    assert calls[0].service == SERVICE_TURN_ON
+    assert calls[0].service == HomeAssistantService.TURN_ON
 
 
 @pytest.mark.parametrize(
@@ -1427,8 +1653,12 @@ async def test_cycle_cooldown_schedules_restart_after_cooldown(
         "expected_service",
     ),
     [
-        pytest.param(10, 0, True, 30, SERVICE_TURN_OFF, id="min_cycle_duration"),
-        pytest.param(0, 10, False, 20, SERVICE_TURN_ON, id="cycle_cooldown"),
+        pytest.param(
+            10, 0, True, 30, HomeAssistantService.TURN_OFF, id="min_cycle_duration"
+        ),
+        pytest.param(
+            0, 10, False, 20, HomeAssistantService.TURN_ON, id="cycle_cooldown"
+        ),
     ],
 )
 async def test_recheck_scheduled_for_remaining_time(
@@ -1797,7 +2027,7 @@ async def test_initial_hvac_off_force_heater_off(hass: HomeAssistant) -> None:
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == ENT_SWITCH
 
 
@@ -1893,8 +2123,8 @@ async def test_restore_will_turn_off_when_loaded_second(hass: HomeAssistant) -> 
     assert state.attributes[ATTR_TEMPERATURE] == 20
     assert state.state == HVACMode.OFF
 
-    calls_on = async_mock_service(hass, ha.DOMAIN, SERVICE_TURN_ON)
-    calls_off = async_mock_service(hass, ha.DOMAIN, SERVICE_TURN_OFF)
+    calls_on = async_mock_service(hass, ha.DOMAIN, HomeAssistantService.TURN_ON)
+    calls_off = async_mock_service(hass, ha.DOMAIN, HomeAssistantService.TURN_OFF)
 
     assert await async_setup_component(
         hass, input_boolean.DOMAIN, {"input_boolean": {"test": None}}
@@ -1905,7 +2135,7 @@ async def test_restore_will_turn_off_when_loaded_second(hass: HomeAssistant) -> 
     assert len(calls_off) == 1
     call = calls_off[0]
     assert call.domain == HOMEASSISTANT_DOMAIN
-    assert call.service == SERVICE_TURN_OFF
+    assert call.service == HomeAssistantService.TURN_OFF
     assert call.data["entity_id"] == "input_boolean.test"
 
 
@@ -2323,7 +2553,7 @@ async def test_stale_context_not_used_as_parent(
     assert hass.states.get(heater_switch).state == STATE_ON
 
     # Capture service calls to check the keepalive context
-    calls = async_mock_service(hass, ha.DOMAIN, SERVICE_TURN_ON)
+    calls = async_mock_service(hass, ha.DOMAIN, HomeAssistantService.TURN_ON)
 
     # Advance time past keepalive interval (10 min) and context expiry (5s)
     freezer.tick(dt.timedelta(minutes=10))

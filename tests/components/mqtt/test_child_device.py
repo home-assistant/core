@@ -9,13 +9,14 @@ import pytest
 from pytest_homeassistant.common import async_fire_mqtt_message
 from pytest_homeassistant.typing import MqttMockHAClientGenerator
 
+from homeassistant.components.mqtt import MqttService
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.models import DATA_MQTT
 from homeassistant.components.mqtt.schemas import (
     MQTT_DEVICE_INFO_SCHEMA,
     MQTT_ENTITY_DEVICE_INFO_SCHEMA,
 )
-from homeassistant.const import SERVICE_RELOAD, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import DATA_INSTANCES
@@ -1616,7 +1617,7 @@ async def test_yaml_reload_moves_entity_to_other_child_device(
         }
     }
     with patch("homeassistant.config.load_yaml_config_file", return_value=new_config):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, {}, blocking=True)
+        await hass.services.async_call(DOMAIN, MqttService.RELOAD, {}, blocking=True)
         await hass.async_block_till_done()
 
     new_child_device = _get_child_device(hass, device_registry, "sub2")

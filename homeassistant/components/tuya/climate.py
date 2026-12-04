@@ -23,9 +23,10 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -115,15 +116,14 @@ async def async_setup_entry(
         entities: list[TuyaClimateEntity] = []
         for device_id in device_ids:
             device = manager.device_map[device_id]
-            if (description := CLIMATE_DESCRIPTIONS.get(device.category)) and (
-                definition := get_default_definition(
+            if description := CLIMATE_DESCRIPTIONS.get(device.category):
+                definition = get_default_definition(
                     device,
                     _HA_TO_TUYA_TEMPERATURE.get(
                         hass.config.units.temperature_unit,
                         TuyaUnitOfTemperature.CELSIUS,
                     ),
                 )
-            ):
                 entities.append(
                     TuyaClimateEntity(device, manager, description, definition)
                 )
@@ -298,7 +298,7 @@ class TuyaClimateEntity(TuyaEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        value = kwargs[ATTR_TEMPERATURE]
+        value = kwargs[ClimateServiceArgument.TEMPERATURE]
         if self._set_temp_unit and self._set_temp_unit != self.native_temperature_unit:
             value = TemperatureConverter.convert(
                 value, self.native_temperature_unit, self._set_temp_unit

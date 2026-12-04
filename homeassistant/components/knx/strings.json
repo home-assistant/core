@@ -11,7 +11,6 @@
       "keyfile_invalid_signature": "The password to decrypt the `.knxkeys` file is wrong.",
       "keyfile_no_backbone_key": "The `.knxkeys` file does not contain a backbone key for secure routing.",
       "keyfile_no_tunnel_for_host": "The `.knxkeys` file does not contain credentials for host `{host}`.",
-      "keyfile_not_found": "The specified `.knxkeys` file was not found in the path config/.storage/knx/",
       "no_router_discovered": "No KNXnet/IP router was discovered on the network.",
       "no_tunnel_discovered": "Could not find a KNX tunneling server on your network.",
       "unsupported_tunnel_type": "Selected tunneling type not supported by gateway."
@@ -560,6 +559,7 @@
               "passive_address": "Passive address",
               "send_address": "Send address",
               "state_address": "State address",
+              "used_by": "Used by",
               "valid_dpts": "Valid DPTs"
             },
             "respond_to_read": {
@@ -818,6 +818,10 @@
             "invert_updown": {
               "description": "Default is UP (0) to open a cover and DOWN (1) to close a cover. Enable this to invert the open/close commands from/to your KNX actuator.",
               "label": "Invert open/close"
+            },
+            "open_tilt_position": {
+              "description": "Tilt position in Home Assistant at which the slats are open. Use 50% for venetian blinds that are open in the middle; the slats are then closed at 0% and 100%. Without 'Invert angle', 100% in Home Assistant is 0% in KNX.",
+              "label": "Open tilt position"
             },
             "section_position_control": {
               "description": "Control cover position.",
@@ -1630,9 +1634,6 @@
     }
   },
   "exceptions": {
-    "device_trigger_invalid_config": {
-      "message": "Invalid KNX telegram trigger configuration: {error}"
-    },
     "integration_not_loaded": {
       "message": "KNX integration is not loaded."
     },
@@ -1644,6 +1645,12 @@
     },
     "llm_tool_failed": {
       "message": "KNX tool call failed: {error}"
+    },
+    "project_data_incompatible": {
+      "message": "The KNX project data is for xknxproject {version}, which is not compatible with the installed xknxproject {installed_version}."
+    },
+    "project_data_invalid": {
+      "message": "Invalid KNX project data: {error}"
     },
     "service_event_register_ga_not_found": {
       "message": "Could not find registered event for `{group_addresses}` to remove."
@@ -1781,6 +1788,16 @@
       "options": {
         "postgres": "PostgreSQL (External)",
         "sqlite": "Internal storage (Default)"
+      }
+    },
+    "tunnel_endpoint": {
+      "options": {
+        "automatic": "[%key:component::knx::selector::connection_type::options::automatic%]"
+      }
+    },
+    "tunnel_gateway": {
+      "options": {
+        "manual": "Manual configuration"
       }
     },
     "tunneling_type": {

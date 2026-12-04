@@ -28,12 +28,11 @@ from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -229,7 +228,7 @@ class CoverPositionMixin(ZWaveBaseEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self._async_set_position_and_update_moving_state(
-            self.percent_to_zwave_position(kwargs[ATTR_POSITION])
+            self.percent_to_zwave_position(kwargs[CoverServiceArgument.POSITION])
         )
 
     @override
@@ -337,7 +336,7 @@ class CoverTiltMixin(ZWaveBaseEntity, CoverEntity):
         assert self._target_tilt_value
         await self._async_set_value(
             self._target_tilt_value,
-            self.percent_to_zwave_tilt(kwargs[ATTR_TILT_POSITION]),
+            self.percent_to_zwave_tilt(kwargs[CoverServiceArgument.TILT_POSITION]),
         )
 
     @override
@@ -508,6 +507,10 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
         self._attr_name = self.generate_name(additional_info=additional_info)
         if tilt_value:
             self._attr_device_class = CoverDeviceClass.BLIND
+            self._attr_tilt_start_angle = -90
+            self._attr_tilt_end_angle = 90
+            # The open slat value 50 of the 0-99 scale reads back as 51
+            self._attr_open_tilt_position = self.zwave_to_percent_tilt(SlatStates.OPEN)
         elif pos_value and pos_value.property_key in HORIZONTAL_POSITION_PROPERTY_KEYS:
             self._attr_device_class = CoverDeviceClass.CURTAIN
         else:
