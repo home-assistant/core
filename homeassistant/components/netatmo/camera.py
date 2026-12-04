@@ -319,6 +319,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     async def async_added_to_hass(self) -> None:
         """Entity created."""
         await super().async_added_to_hass()
+        self.async_event_update_callback()
 
         for event_type in CAMERA_TRIGGERS:
             self.async_on_remove(
@@ -428,10 +429,6 @@ class NetatmoCamera(NetatmoBaseCamera):
             self._override_connection = None
             self._override_on = None
 
-        self.data_handler.events[self.device.entity_id] = self.process_events(
-            self.device.events
-        )
-
         self.async_write_ha_state()
 
     @property
@@ -500,6 +497,7 @@ class NetatmoDoorbell(NetatmoBaseCamera):
     async def async_added_to_hass(self) -> None:
         """Entity created."""
         await super().async_added_to_hass()
+        self.async_event_update_callback()
 
         for event_type in DOORBELL_TRIGGERS:
             self.async_on_remove(
