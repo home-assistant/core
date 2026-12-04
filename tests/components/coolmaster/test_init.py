@@ -1,7 +1,9 @@
 """The test for the Coolmaster integration."""
 
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -238,3 +240,44 @@ async def test_multiple_bridges_with_same_unit_ids(
     assert migrated_device.identifiers == {(DOMAIN, f"{entry1.entry_id}-L1.100")}
     entry2_devices = dr.async_entries_for_config_entry(device_registry, entry2.entry_id)
     assert device.id not in {device_entry.id for device_entry in entry2_devices}
+
+
+@pytest.mark.parametrize(
+    ("extra_data", "swing_support", "read_timeout"),
+    [
+        pytest.param({}, False, 1, id="default"),
+        pytest.param({"swing_support": True}, True, 5, id="swing_default"),
+        pytest.param({"read_timeout": 10}, False, 10, id="custom"),
+        pytest.param(
+            {"swing_support": True, "read_timeout": 15}, True, 15, id="swing_custom"
+        ),
+    ],
+)
+async def test_read_timeout(
+    hass: HomeAssistant,
+    extra_data: dict[str, Any],
+    swing_support: bool,
+    read_timeout: int,
+) -> None:
+    """Test the bridge is created with the stored or default read timeout."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "host": "1.2.3.4",
+            "port": 1234,
+            "supported_modes": [HVACMode.OFF, HVACMode.COOL, HVACMode.HEAT],
+            **extra_data,
+        },
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.coolmaster.CoolMasterNet",
+        side_effect=CoolMasterNetMock,
+    ) as mock_coolmaster:
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert mock_coolmaster.call_args.kwargs["read_timeout"] == read_timeout
+    assert mock_coolmaster.call_args.kwargs["swing_support"] is swing_support

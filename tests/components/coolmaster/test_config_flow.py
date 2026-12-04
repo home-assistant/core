@@ -20,20 +20,28 @@ def _flow_data(
     host: str = "1.1.1.1",
     modes: list[str] | None = None,
     swing_support: bool = False,
+    read_timeout: float | None = None,
 ) -> dict:
     options: dict = {"host": host}
     for mode in AVAILABLE_MODES:
         options[mode] = mode in modes if modes is not None else True
     options["swing_support"] = swing_support
     options["more_options"] = {"send_wakeup_prompt": send_wakeup_prompt}
+    if read_timeout is not None:
+        options["more_options"]["read_timeout"] = read_timeout
     return options
 
 
-def _suggested_values(result: ConfigFlowResult) -> dict[str, Any]:
+def _suggested_values(
+    result: ConfigFlowResult, section: str | None = None
+) -> dict[str, Any]:
     """Pull the values suggested to the user out of a form result."""
+    schema = result["data_schema"].schema
+    if section is not None:
+        schema = schema[section].schema.schema
     return {
         str(key): key.description["suggested_value"]
-        for key in result["data_schema"].schema
+        for key in schema
         if key.description and "suggested_value" in key.description
     }
 
@@ -355,3 +363,78 @@ async def test_reconfigure_toggles_swing_support(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.data["swing_support"] is updated
+
+
+async def test_form_read_timeout(hass: HomeAssistant) -> None:
+    """Test a custom read timeout is validated with and stored on the entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with (
+        patch(
+            "homeassistant.components.coolmaster.config_flow.CoolMasterNet",
+            autospec=True,
+        ) as mock_coolmaster,
+        patch(
+            "homeassistant.components.coolmaster.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        mock_coolmaster.return_value.status.return_value = {"test_id": "test_unit"}
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _flow_data(read_timeout=10)
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["read_timeout"] == 10
+    assert mock_coolmaster.call_args.kwargs["read_timeout"] == 10
+
+
+@pytest.mark.parametrize(
+    ("initial", "updated"),
+    [
+        pytest.param({}, 10, id="set"),
+        pytest.param({"read_timeout": 10}, 20, id="changed"),
+        pytest.param({"read_timeout": 10}, None, id="cleared"),
+    ],
+)
+async def test_reconfigure_read_timeout(
+    hass: HomeAssistant, initial: dict[str, Any], updated: float | None
+) -> None:
+    """Test the read timeout round-trips through the reconfigure form."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "host": "1.2.3.4",
+            "port": 10102,
+            "supported_modes": AVAILABLE_MODES,
+            **initial,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert _suggested_values(result, "more_options").get("read_timeout") == initial.get(
+        "read_timeout"
+    )
+
+    with (
+        patch(
+            "homeassistant.components.coolmaster.config_flow.CoolMasterNet.status",
+            return_value={"test_id": "test_unit"},
+        ),
+        patch(
+            "homeassistant.components.coolmaster.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _flow_data(host="1.2.3.4", read_timeout=updated)
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data.get("read_timeout") == updated

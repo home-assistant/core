@@ -1,5 +1,6 @@
 """Config flow to configure Coolmaster."""
 
+from collections.abc import Mapping
 from typing import Any, override
 
 import probatio
@@ -7,16 +8,23 @@ from pycoolmasternet_async import CoolMasterNet
 
 from homeassistant.components.climate import HVACMode
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_HOST, CONF_PORT, UnitOfTime
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import SectionConfig, section
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+)
 
 from .const import (
     CONF_MORE_OPTIONS,
+    CONF_READ_TIMEOUT,
     CONF_SEND_WAKEUP_PROMPT,
     CONF_SUPPORTED_MODES,
     CONF_SWING_SUPPORT,
     DEFAULT_PORT,
+    DEFAULT_READ_TIMEOUT,
     DOMAIN,
 )
 
@@ -40,6 +48,15 @@ DATA_SCHEMA = probatio.Schema(
             probatio.Schema(
                 {
                     probatio.Required(CONF_SEND_WAKEUP_PROMPT, default=False): bool,
+                    probatio.Optional(CONF_READ_TIMEOUT): NumberSelector(
+                        NumberSelectorConfig(
+                            min=1,
+                            max=60,
+                            step=1,
+                            mode=NumberSelectorMode.BOX,
+                            unit_of_measurement=UnitOfTime.SECONDS,
+                        )
+                    ),
                 }
             ),
             SectionConfig(collapsed=True),
@@ -48,10 +65,24 @@ DATA_SCHEMA = probatio.Schema(
 )
 
 
-async def _validate_connection(host: str, port: int, send_wakeup_prompt: bool) -> bool:
-    cool = CoolMasterNet(host, port, send_initial_line_feed=send_wakeup_prompt)
+async def _validate_connection(
+    host: str, port: int, send_wakeup_prompt: bool, read_timeout: float
+) -> bool:
+    cool = CoolMasterNet(
+        host,
+        port,
+        send_initial_line_feed=send_wakeup_prompt,
+        read_timeout=read_timeout,
+    )
     units = await cool.status()
     return bool(units)
+
+
+def _read_timeout_data(data: Mapping[str, Any]) -> dict[str, float]:
+    """Return the read timeout to store, if the user set one."""
+    if (read_timeout := data.get(CONF_READ_TIMEOUT)) is None:
+        return {}
+    return {CONF_READ_TIMEOUT: read_timeout}
 
 
 class CoolmasterConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -74,6 +105,7 @@ class CoolmasterConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_SEND_WAKEUP_PROMPT: more_options.get(
                     CONF_SEND_WAKEUP_PROMPT, False
                 ),
+                **_read_timeout_data(more_options),
             },
         )
 
@@ -88,6 +120,7 @@ class CoolmasterConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input[CONF_HOST],
                 port,
                 more_options.get(CONF_SEND_WAKEUP_PROMPT, False),
+                more_options.get(CONF_READ_TIMEOUT, DEFAULT_READ_TIMEOUT),
             )
         except OSError:
             errors["base"] = "cannot_connect"
@@ -130,10 +163,17 @@ class CoolmasterConfigFlow(ConfigFlow, domain=DOMAIN):
                     user_input, entry_data[CONF_PORT]
                 )
             ):
+                # Replace the data so that clearing the timeout removes it.
+                data = {
+                    key: value
+                    for key, value in entry_data.items()
+                    if key != CONF_READ_TIMEOUT
+                }
                 return self.async_update_reload_and_abort(
                     reconfigure_entry,
                     title=user_input[CONF_HOST],
-                    data_updates={
+                    data={
+                        **data,
                         CONF_HOST: user_input[CONF_HOST],
                         CONF_SUPPORTED_MODES: [
                             mode for mode in AVAILABLE_MODES if user_input.get(mode)
@@ -142,6 +182,7 @@ class CoolmasterConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_SEND_WAKEUP_PROMPT: more_options.get(
                             CONF_SEND_WAKEUP_PROMPT, False
                         ),
+                        **_read_timeout_data(more_options),
                     },
                 )
 
@@ -158,7 +199,8 @@ class CoolmasterConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_MORE_OPTIONS: {
                         CONF_SEND_WAKEUP_PROMPT: entry_data.get(
                             CONF_SEND_WAKEUP_PROMPT, False
-                        )
+                        ),
+                        **_read_timeout_data(entry_data),
                     },
                 },
             ),
