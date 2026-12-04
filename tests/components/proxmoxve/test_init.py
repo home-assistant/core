@@ -776,6 +776,61 @@ async def test_new_node_registers_device_before_children(
     assert state.state == STATE_ON
 
 
+async def test_reused_vmid_replaces_device(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a container reusing the vmid of a deleted VM replaces its device."""
+    await setup_integration(hass, mock_config_entry)
+
+    entry_id = mock_config_entry.entry_id
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry_id}_vm_100"), entry_id
+    )
+
+    # VM 100 is deleted and a new container gets vmid 100 before the next refresh
+    node = mock_proxmox_client._node_mock
+    node.qemu_all.return_value = [
+        vm for vm in node.qemu_all.return_value if vm.vmid != 100
+    ]
+    container = node.lxc_all.return_value[0]
+    node.lxc_all.return_value = [
+        *node.lxc_all.return_value,
+        replace(container, vmid=100),
+    ]
+    mock_proxmox_client._lxc_mocks[100] = mock_proxmox_client._lxc_mocks[container.vmid]
+    cluster_container = next(
+        resource
+        for resource in mock_proxmox_client.cluster_resources.resources
+        if resource.id == f"lxc/{container.vmid}"
+    )
+    mock_proxmox_client.cluster_resources.resources = [
+        *(
+            resource
+            for resource in mock_proxmox_client.cluster_resources.resources
+            if resource.id != "qemu/100"
+        ),
+        replace(cluster_container, id="lxc/100", vmid=100),
+    ]
+
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{entry_id}_vm_100"), entry_id
+        )
+        is None
+    )
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry_id}_container_100"), entry_id
+    )
+
+
 async def test_stale_devices_removed(
     hass: HomeAssistant,
     mock_proxmox_client: MagicMock,
