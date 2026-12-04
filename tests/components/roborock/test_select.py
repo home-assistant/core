@@ -23,7 +23,10 @@ from homeassistant.components.roborock.select import (
     A01_SELECT_DESCRIPTIONS,
     RoborockSelectEntityA01,
 )
-from homeassistant.components.select import ATTR_OPTIONS, SelectService
+from homeassistant.components.select import (
+    SelectEntityCapabilityAttribute,
+    SelectService,
+)
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -191,7 +194,7 @@ async def test_mop_intensity_select_state(
     state = hass.states.get("select.roborock_s7_maxv_mop_intensity")
     assert state is not None
     assert state.state == "intense"
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "off",
         "low",
         "mild",

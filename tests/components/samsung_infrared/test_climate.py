@@ -17,15 +17,15 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
     FAN_AUTO,
     FAN_HIGH,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.samsung_infrared.const import DOMAIN
-from homeassistant.const import ATTR_TEMPERATURE, STATE_ON, TargetKey, UnitOfTemperature
+from homeassistant.const import STATE_ON, TargetKey, UnitOfTemperature
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.util.unit_system import (
@@ -220,7 +220,7 @@ async def test_samsung_infrared_climate_set_temperature_with_hvac_mode(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == HVACMode.COOL
-        assert state.attributes[ATTR_TEMPERATURE] == 26
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 26
 
         mock_send_command.reset_mock()
 
@@ -237,7 +237,7 @@ async def test_samsung_infrared_climate_set_temperature_with_hvac_mode(
 
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.attributes[ATTR_TEMPERATURE] == 22
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
 
 
 async def test_samsung_infrared_climate_set_hvac_mode_auto_normalizes_fan_mode(
@@ -289,7 +289,7 @@ async def test_samsung_infrared_climate_set_hvac_mode_auto_normalizes_fan_mode(
 
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.attributes[ATTR_FAN_MODE] == FAN_HIGH
+        assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_HIGH
 
         await hass.services.async_call(
             "climate",
@@ -303,7 +303,7 @@ async def test_samsung_infrared_climate_set_hvac_mode_auto_normalizes_fan_mode(
 
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
+        assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_AUTO
 
 
 async def test_samsung_infrared_climate_restores_state_after_restart(
@@ -329,7 +329,10 @@ async def test_samsung_infrared_climate_restores_state_after_restart(
             State(
                 "climate.samsung_ac",
                 HVACMode.HEAT,
-                {ATTR_TEMPERATURE: 27, ATTR_FAN_MODE: FAN_HIGH},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: 27,
+                    ClimateEntityStateAttribute.FAN_MODE: FAN_HIGH,
+                },
             )
         ],
     )
@@ -344,40 +347,60 @@ async def test_samsung_infrared_climate_restores_state_after_restart(
         state = hass.states.get("climate.samsung_ac")
         assert state is not None
         assert state.state == HVACMode.HEAT
-        assert state.attributes[ATTR_TEMPERATURE] == 27
-        assert state.attributes[ATTR_FAN_MODE] == FAN_HIGH
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 27
+        assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_HIGH
 
 
 @pytest.mark.parametrize(
     ("restored_attributes", "unit_system", "expected_temperature"),
     [
         pytest.param(
-            {ATTR_TEMPERATURE: 17, "temperature_unit": UnitOfTemperature.CELSIUS},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17,
+                "temperature_unit": UnitOfTemperature.CELSIUS,
+            },
             METRIC_SYSTEM,
             17,
             id="celsius_to_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 17, "temperature_unit": UnitOfTemperature.CELSIUS},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17,
+                "temperature_unit": UnitOfTemperature.CELSIUS,
+            },
             US_CUSTOMARY_SYSTEM,
             63,
             id="celsius_to_fahrenheit",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 63, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             METRIC_SYSTEM,
             17,
             id="fahrenheit_to_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 63, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             US_CUSTOMARY_SYSTEM,
             63,
             id="fahrenheit_to_fahrenheit",
         ),
-        pytest.param({ATTR_TEMPERATURE: 17}, METRIC_SYSTEM, 17, id="legacy_celsius"),
         pytest.param(
-            {ATTR_TEMPERATURE: 63}, US_CUSTOMARY_SYSTEM, 63, id="legacy_fahrenheit"
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17},
+            METRIC_SYSTEM,
+            17,
+            id="legacy_celsius",
+        ),
+        pytest.param(
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63},
+            US_CUSTOMARY_SYSTEM,
+            63,
+            id="legacy_fahrenheit",
         ),
     ],
 )
@@ -416,7 +439,10 @@ async def test_samsung_infrared_climate_restore_temperature_unit(
 
         state = hass.states.get("climate.samsung_ac")
         assert state is not None
-        assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+        assert (
+            state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+            == expected_temperature
+        )
 
         await hass.services.async_call(
             "climate",

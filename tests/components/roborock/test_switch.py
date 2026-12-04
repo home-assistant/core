@@ -19,7 +19,7 @@ from roborock.roborock_message import RoborockDataProtocol, RoborockZeoProtocol
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switch import SwitchService
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_ON, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_ON, STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -609,7 +609,7 @@ async def test_q10_button_light_switch(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
     await hass.services.async_call(
         "switch",
