@@ -27,7 +27,11 @@ from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteServi
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_MAC, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
@@ -350,6 +354,7 @@ async def test_setup_entry_device_connections(
 
 REMOTE_ENTITY_ID = "remote.panasonic_viera_tv"
 MEDIA_PLAYER_ENTITY_ID = "media_player.panasonic_viera_tv"
+ISSUE_ID = "turn_on_action_removed_{}"
 YAML_ON_ACTION = [
     {"action": "test.turn_on", "data": {"value": "{{ 1 + 1 }}"}},
     {"delay": "00:00:00"},
@@ -421,7 +426,7 @@ async def test_import_turn_on_action_not_stored(
 
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert entry.state is ConfigEntryState.LOADED
-    assert CONF_ON_ACTION not in entry.data
+    assert entry.data[CONF_ON_ACTION] is None
     await flush_store(hass.config_entries._store)
     stored_entries = hass_storage["core.config_entries"]["data"]["entries"]
     assert [stored["data"] for stored in stored_entries] == [dict(entry.data)]
@@ -449,30 +454,34 @@ async def test_turn_on_action_from_yaml_existing_entry(hass: HomeAssistant) -> N
 
 
 @pytest.mark.parametrize(
-    ("stored_action", "config", "expected_calls"),
+    ("stored_action", "config", "expected_calls", "issue_expected"),
     [
         pytest.param(
             STORED_ON_ACTION,
             {DOMAIN: {CONF_HOST: "0.0.0.0", CONF_ON_ACTION: YAML_ON_ACTION}},
             [{"value": 2}],
+            False,
             id="stored_action_with_yaml_action",
         ),
         pytest.param(
             STORED_ON_ACTION,
             {DOMAIN: {CONF_HOST: "0.0.0.0"}},
             [],
+            True,
             id="stored_action_yaml_without_action",
         ),
-        pytest.param(STORED_ON_ACTION, {}, [], id="stored_action_no_yaml"),
-        pytest.param(None, {}, [], id="no_stored_action"),
+        pytest.param(STORED_ON_ACTION, {}, [], True, id="stored_action_no_yaml"),
+        pytest.param(None, {}, [], False, id="no_stored_action"),
     ],
 )
 @pytest.mark.usefixtures("mock_remote")
 async def test_migrate_turn_on_action(
     hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
     stored_action: list[dict[str, Any]] | None,
     config: dict[str, Any],
     expected_calls: list[dict[str, Any]],
+    issue_expected: bool,
 ) -> None:
     """Test the turn on action stored by older versions is removed."""
     calls = async_mock_service(hass, "test", "turn_on")
@@ -485,10 +494,75 @@ async def test_migrate_turn_on_action(
     assert entry.version == 1
     assert entry.minor_version == 2
     assert entry.data == {**MOCK_CONFIG_DATA, ATTR_DEVICE_INFO: MOCK_DEVICE_INFO}
+    assert (
+        issue_registry.async_get_issue(DOMAIN, ISSUE_ID.format(entry.entry_id))
+        is not None
+    ) is issue_expected
 
     await _turn_on(hass)
 
     assert [call.data for call in calls] == expected_calls
+
+
+@pytest.mark.usefixtures("mock_remote")
+async def test_migrate_turn_on_action_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test the issue raised when a stored turn on action is removed."""
+    entry = _add_entry(hass, minor_version=1, **{CONF_ON_ACTION: STORED_ON_ACTION})
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_ID.format(entry.entry_id))
+    assert issue is not None
+    assert issue.config_entry_id == entry.entry_id
+    assert issue.is_persistent
+    assert not issue.is_fixable
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.translation_key == "turn_on_action_removed"
+    assert issue.translation_placeholders == {
+        "name": entry.title,
+        "config": (
+            "panasonic_viera:\n"
+            "- host: 0.0.0.0\n"
+            "  turn_on_action:\n"
+            "  - action: test.turn_on\n"
+            "    data:\n"
+            "      value: stored\n"
+        ),
+    }
+    assert (
+        issue.learn_more_url
+        == "https://www.home-assistant.io/integrations/panasonic_viera"
+    )
+
+
+@pytest.mark.usefixtures("mock_remote")
+async def test_turn_on_action_issue_deleted_by_yaml(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test the issue is deleted once YAML provides the turn on action."""
+    entry = _add_entry(hass)
+    # The issue is persistent, so it is still there after the restart
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_ID.format(entry.entry_id),
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        is_persistent=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="turn_on_action_removed",
+        translation_placeholders={"name": entry.title, "config": ""},
+    )
+
+    await _setup_yaml(hass, YAML_ON_ACTION)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert (
+        issue_registry.async_get_issue(DOMAIN, ISSUE_ID.format(entry.entry_id)) is None
+    )
 
 
 FAKE_DOMAIN = "fake_integration"

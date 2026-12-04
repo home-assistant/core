@@ -25,5 +25,11 @@
         "title": "Set up your TV"
       }
     }
+  },
+  "issues": {
+    "turn_on_action_removed": {
+      "description": "The turn-on action of {name} was copied from YAML when the TV was set up. It is no longer stored with the TV, so that changes to the action in YAML take effect, and it was not found in your YAML configuration.\n\nTo keep turning on the TV with this action, add it to your `configuration.yaml` file and restart Home Assistant:\n\n```yaml\n{config}\n```",
+      "title": "The turn-on action of {name} has to be configured in YAML"
+    }
   }
 }

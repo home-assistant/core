@@ -17,6 +17,7 @@ from .const import (
     ATTR_UDN,
     CONF_APP_ID,
     CONF_ENCRYPTION_KEY,
+    CONF_ON_ACTION,
     DEFAULT_NAME,
     DEFAULT_PORT,
     DOMAIN,
@@ -45,6 +46,7 @@ class PanasonicVieraConfigFlow(ConfigFlow, domain=DOMAIN):
         self._data: dict[str, Any] = {
             CONF_HOST: None,
             CONF_PORT: None,
+            CONF_ON_ACTION: None,
             ATTR_DEVICE_INFO: None,
         }
 
@@ -174,6 +176,8 @@ class PanasonicVieraConfigFlow(ConfigFlow, domain=DOMAIN):
 
         self._data[CONF_NAME] = self._data.get(CONF_NAME, DEFAULT_NAME)
         self._data[CONF_PORT] = self._data.get(CONF_PORT, DEFAULT_PORT)
+        # The action is read from YAML; older versions read the key from the entry
+        self._data[CONF_ON_ACTION] = None
 
         # The unique ID of an entry is the UDN of the TV, which is only known once
         # the TV has been reached, so look for an existing entry by host first

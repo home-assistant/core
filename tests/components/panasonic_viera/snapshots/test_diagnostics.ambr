@@ -16,6 +16,7 @@
         'mac': '**REDACTED**',
         'name': 'Panasonic Viera TV',
         'port': 55000,
+        'turn_on_action': None,
       }),
       'disabled_by': None,
       'discovery_keys': dict({
@@ -86,6 +87,7 @@
         'mac': '**REDACTED**',
         'name': 'Panasonic Viera TV',
         'port': 55000,
+        'turn_on_action': None,
       }),
       'disabled_by': None,
       'discovery_keys': dict({
@@ -152,6 +154,7 @@
         'mac': '**REDACTED**',
         'name': 'Panasonic Viera TV',
         'port': 55000,
+        'turn_on_action': None,
       }),
       'disabled_by': None,
       'discovery_keys': dict({

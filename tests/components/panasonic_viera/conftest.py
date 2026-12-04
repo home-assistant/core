@@ -12,6 +12,7 @@ from homeassistant.components.panasonic_viera.const import (
     ATTR_UDN,
     CONF_APP_ID,
     CONF_ENCRYPTION_KEY,
+    CONF_ON_ACTION,
     DEFAULT_MANUFACTURER,
     DEFAULT_MODEL_NUMBER,
     DEFAULT_NAME,
@@ -34,6 +35,7 @@ MOCK_BASIC_DATA = {
 MOCK_CONFIG_DATA = {
     **MOCK_BASIC_DATA,
     CONF_PORT: DEFAULT_PORT,
+    CONF_ON_ACTION: None,
 }
 
 MOCK_ENCRYPTION_DATA = {
