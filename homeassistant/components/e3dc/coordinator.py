@@ -30,16 +30,15 @@ POLLED_COMPONENTS = (
     "inverter_mode_control",
     "grid_control",
     "inverters",
+    "wallboxes",
 )
-# The components that tell which optional hardware is installed, read once
-HARDWARE_COMPONENTS = ("wallboxes",)
 # Rescan the empty inverter slots this often, because a rescan reads each of them
 INVERTER_SCAN_INTERVAL = timedelta(minutes=10)
 
 
 @dataclass(frozen=True, kw_only=True, order=True)
 class E3dcPart:
-    """A power meter or inverter of the power station, with its own device."""
+    """A power meter, inverter or wallbox of the power station, with its own device."""
 
     kind: PartKind
     slot: int  # E3/DC counts the slots from 0
@@ -76,9 +75,15 @@ def _connected_inverters(device: E3dcPowerStation) -> list[int]:
     ]
 
 
+def _configured_wallboxes(device: E3dcPowerStation) -> list[int]:
+    """The wallbox slots with a wallbox the power station reaches."""
+    return list(device.wallboxes.configured)
+
+
 PART_SLOTS: dict[PartKind, Callable[[E3dcPowerStation], Iterable[int]]] = {
     PartKind.POWER_METER: _installed_meters,
     PartKind.INVERTER: _connected_inverters,
+    PartKind.WALLBOX: _configured_wallboxes,
 }
 
 type E3dcConfigEntry = ConfigEntry[E3dcDataUpdateCoordinator]
@@ -126,8 +131,9 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     @override
     async def _async_setup(self) -> None:
-        # The first poll also reads the identity and probes which blocks the station serves
-        await self._async_poll(HARDWARE_COMPONENTS)
+        # An empty poll runs the setup, which reads the identity and probes which
+        # blocks the station serves
+        await self._async_poll(())
         if self.device.serial_number != self.config_entry.unique_id:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
