@@ -42,8 +42,16 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelState,
 )
 from homeassistant.components.camera import CameraEntityFeature
-from homeassistant.components.climate import ClimateEntityFeature
-from homeassistant.components.cover import CoverEntityFeature
+from homeassistant.components.climate import (
+    ClimateEntityFeature,
+    ClimateService,
+    ClimateServiceArgument,
+)
+from homeassistant.components.cover import (
+    CoverEntityFeature,
+    CoverService,
+    CoverServiceArgument,
+)
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.google_assistant import const, error, helpers, trait
 from homeassistant.components.google_assistant.error import SmartHomeError
@@ -52,14 +60,24 @@ from homeassistant.components.humidifier import (
     HumidifierService,
     HumidifierServiceArgument,
 )
+from homeassistant.components.input_boolean import InputBooleanService
+from homeassistant.components.input_select import InputSelectService
 from homeassistant.components.lawn_mower import LawnMowerEntityFeature
-from homeassistant.components.light import LightEntityFeature
+from homeassistant.components.light import (
+    LightEntityFeature,
+    LightService,
+    LightServiceArgument,
+)
 from homeassistant.components.lock import LockEntityFeature
 from homeassistant.components.media_player import (
-    SERVICE_PLAY_MEDIA,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
+from homeassistant.components.script import ScriptService
+from homeassistant.components.select import SelectService
+from homeassistant.components.switch import SwitchService
 from homeassistant.components.vacuum import VacuumEntityFeature, VacuumService
 from homeassistant.components.valve import (
     ValveEntityFeature,
@@ -141,14 +159,17 @@ async def test_brightness_light(hass: HomeAssistant, supported_color_modes) -> N
 
     events = async_capture_events(hass, EVENT_CALL_SERVICE)
 
-    calls = async_mock_service(hass, light.DOMAIN, light.SERVICE_TURN_ON)
+    calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
     await trt.execute(
         trait.COMMAND_BRIGHTNESS_ABSOLUTE, BASIC_DATA, {"brightness": 50}, {}
     )
     await hass.async_block_till_done()
 
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "light.bla", light.ATTR_BRIGHTNESS_PCT: 50}
+    assert calls[0].data == {
+        TargetKey.ENTITY_ID: "light.bla",
+        LightServiceArgument.BRIGHTNESS_PCT: 50,
+    }
 
     assert len(events) == 1
     assert events[0].data == {
@@ -236,15 +257,19 @@ async def test_onoff_input_boolean(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, input_boolean.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(
+        hass, input_boolean.DOMAIN, InputBooleanService.TURN_ON
+    )
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "input_boolean.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "input_boolean.bla"}
 
-    off_calls = async_mock_service(hass, input_boolean.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(
+        hass, input_boolean.DOMAIN, InputBooleanService.TURN_OFF
+    )
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "input_boolean.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "input_boolean.bla"}
 
 
 @pytest.mark.freeze_time("2023-08-01T00:02:57+00:00")
@@ -303,15 +328,15 @@ async def test_onoff_switch(hass: HomeAssistant) -> None:
     )
     assert trt_assumed.sync_attributes() == {"commandOnlyOnOff": True}
 
-    on_calls = async_mock_service(hass, switch.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, switch.DOMAIN, SwitchService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "switch.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "switch.bla"}
 
-    off_calls = async_mock_service(hass, switch.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(hass, switch.DOMAIN, SwitchService.TURN_OFF)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "switch.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "switch.bla"}
 
 
 async def test_onoff_fan(hass: HomeAssistant) -> None:
@@ -331,12 +356,12 @@ async def test_onoff_fan(hass: HomeAssistant) -> None:
     on_calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "fan.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "fan.bla"}
 
     off_calls = async_mock_service(hass, fan.DOMAIN, fan.FanService.TURN_OFF)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "fan.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "fan.bla"}
 
 
 async def test_onoff_light(hass: HomeAssistant) -> None:
@@ -354,15 +379,15 @@ async def test_onoff_light(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "light.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "light.bla"}
 
-    off_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_OFF)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "light.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "light.bla"}
 
 
 async def test_onoff_media_player(hass: HomeAssistant) -> None:
@@ -380,16 +405,18 @@ async def test_onoff_media_player(hass: HomeAssistant) -> None:
 
     assert trt_off.query_attributes() == {"on": False}
 
-    on_calls = async_mock_service(hass, media_player.DOMAIN, SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.TURN_ON)
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": True}, {})
     assert len(on_calls) == 1
-    assert on_calls[0].data == {ATTR_ENTITY_ID: "media_player.bla"}
+    assert on_calls[0].data == {TargetKey.ENTITY_ID: "media_player.bla"}
 
-    off_calls = async_mock_service(hass, media_player.DOMAIN, SERVICE_TURN_OFF)
+    off_calls = async_mock_service(
+        hass, media_player.DOMAIN, MediaPlayerService.TURN_OFF
+    )
 
     await trt_on.execute(trait.COMMAND_ON_OFF, BASIC_DATA, {"on": False}, {})
     assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: "media_player.bla"}
+    assert off_calls[0].data == {TargetKey.ENTITY_ID: "media_player.bla"}
 
 
 async def test_onoff_humidifier(hass: HomeAssistant) -> None:
@@ -685,10 +712,10 @@ async def test_startstop_lawn_mower(hass: HomeAssistant) -> None:
             CoverEntityFeature.STOP
             | CoverEntityFeature.OPEN
             | CoverEntityFeature.CLOSE,
-            cover.SERVICE_OPEN_COVER,
-            cover.SERVICE_CLOSE_COVER,
-            cover.SERVICE_STOP_COVER,
-            cover.SERVICE_TOGGLE,
+            CoverService.OPEN,
+            CoverService.CLOSE,
+            CoverService.STOP,
+            CoverService.TOGGLE,
         ),
         (
             valve.DOMAIN,
@@ -702,7 +729,7 @@ async def test_startstop_lawn_mower(hass: HomeAssistant) -> None:
             ValveService.OPEN,
             ValveService.CLOSE,
             ValveService.STOP,
-            cover.SERVICE_TOGGLE,
+            ValveService.TOGGLE,
         ),
     ],
 )
@@ -747,7 +774,7 @@ async def test_startstop_cover_valve_no_assumed_state(
     toggle_calls = async_mock_service(hass, domain, service_toggle)
     await trt.execute(trait.COMMAND_START_STOP, BASIC_DATA, {"start": False}, {})
     assert len(stop_calls) == 1
-    assert stop_calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert stop_calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
     for state_value in (state_closed, state_open):
         state.state = state_value
@@ -769,14 +796,14 @@ async def test_startstop_cover_valve_no_assumed_state(
     assert len(open_calls) == 0
     assert len(close_calls) == 0
     assert len(toggle_calls) == 1
-    assert toggle_calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert toggle_calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
     # Second start triggers toggle close
     state.state = state_open
     await trt.execute(trait.COMMAND_START_STOP, BASIC_DATA, {"start": True}, {})
     assert len(open_calls) == 0
     assert len(close_calls) == 0
     assert len(toggle_calls) == 2
-    assert toggle_calls[1].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert toggle_calls[1].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
     state.state = state_closed
     with pytest.raises(
@@ -810,10 +837,10 @@ async def test_startstop_cover_valve_no_assumed_state(
             CoverEntityFeature.STOP
             | CoverEntityFeature.OPEN
             | CoverEntityFeature.CLOSE,
-            cover.SERVICE_OPEN_COVER,
-            cover.SERVICE_CLOSE_COVER,
-            cover.SERVICE_STOP_COVER,
-            cover.SERVICE_TOGGLE,
+            CoverService.OPEN,
+            CoverService.CLOSE,
+            CoverService.STOP,
+            CoverService.TOGGLE,
             True,
         ),
         (
@@ -828,7 +855,7 @@ async def test_startstop_cover_valve_no_assumed_state(
             ValveService.OPEN,
             ValveService.CLOSE,
             ValveService.STOP,
-            cover.SERVICE_TOGGLE,
+            ValveService.TOGGLE,
             True,
         ),
         (
@@ -841,10 +868,10 @@ async def test_startstop_cover_valve_no_assumed_state(
             | CoverEntityFeature.OPEN
             | CoverEntityFeature.CLOSE
             | CoverEntityFeature.SET_POSITION,
-            cover.SERVICE_OPEN_COVER,
-            cover.SERVICE_CLOSE_COVER,
-            cover.SERVICE_STOP_COVER,
-            cover.SERVICE_TOGGLE,
+            CoverService.OPEN,
+            CoverService.CLOSE,
+            CoverService.STOP,
+            CoverService.TOGGLE,
             False,
         ),
         (
@@ -860,7 +887,7 @@ async def test_startstop_cover_valve_no_assumed_state(
             ValveService.OPEN,
             ValveService.CLOSE,
             ValveService.STOP,
-            cover.SERVICE_TOGGLE,
+            ValveService.TOGGLE,
             False,
         ),
     ],
@@ -910,7 +937,7 @@ async def test_startstop_cover_valve_with_assumed_state_or_reports_position(
     toggle_calls = async_mock_service(hass, domain, service_toggle)
     await trt.execute(trait.COMMAND_START_STOP, BASIC_DATA, {"start": False}, {})
     assert len(stop_calls) == 1
-    assert stop_calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert stop_calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
     # Trait attr isRunning always returns True,
     # so the cover or valve can always be stopped
@@ -931,14 +958,14 @@ async def test_startstop_cover_valve_with_assumed_state_or_reports_position(
     assert len(open_calls) == 0
     assert len(close_calls) == 0
     assert len(toggle_calls) == 1
-    assert toggle_calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert toggle_calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
     # Second start triggers toggle close
     state.state = state_open
     await trt.execute(trait.COMMAND_START_STOP, BASIC_DATA, {"start": True}, {})
     assert len(open_calls) == 0
     assert len(close_calls) == 0
     assert len(toggle_calls) == 2
-    assert toggle_calls[1].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert toggle_calls[1].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
     state.state = state_closed
     with pytest.raises(
@@ -971,10 +998,10 @@ async def test_startstop_cover_valve_with_assumed_state_or_reports_position(
             CoverEntityFeature.STOP
             | CoverEntityFeature.OPEN
             | CoverEntityFeature.CLOSE,
-            cover.SERVICE_OPEN_COVER,
-            cover.SERVICE_CLOSE_COVER,
-            cover.SERVICE_STOP_COVER,
-            cover.SERVICE_TOGGLE,
+            CoverService.OPEN,
+            CoverService.CLOSE,
+            CoverService.STOP,
+            CoverService.TOGGLE,
         ),
         (
             valve.DOMAIN,
@@ -988,7 +1015,7 @@ async def test_startstop_cover_valve_with_assumed_state_or_reports_position(
             ValveService.OPEN,
             ValveService.CLOSE,
             ValveService.STOP,
-            cover.SERVICE_TOGGLE,
+            ValveService.TOGGLE,
         ),
     ],
 )
@@ -1024,13 +1051,13 @@ async def test_startstop_cover_valve_assumed(
     await trt.execute(trait.COMMAND_START_STOP, BASIC_DATA, {"start": False}, {})
     assert len(stop_calls) == 1
     assert len(toggle_calls) == 0
-    assert stop_calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert stop_calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
     stop_calls.clear()
     await trt.execute(trait.COMMAND_START_STOP, BASIC_DATA, {"start": True}, {})
     assert len(stop_calls) == 0
     assert len(toggle_calls) == 1
-    assert toggle_calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert toggle_calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
 
 @pytest.mark.parametrize("supported_color_modes", [["hs"], ["rgb"], ["xy"]])
@@ -1069,7 +1096,7 @@ async def test_color_setting_color_light(
         trait.COMMAND_COLOR_ABSOLUTE, {"color": {"spectrumRGB": 16715792}}
     )
 
-    calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+    calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
     await trt.execute(
         trait.COMMAND_COLOR_ABSOLUTE,
         BASIC_DATA,
@@ -1078,8 +1105,8 @@ async def test_color_setting_color_light(
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "light.bla",
-        light.ATTR_HS_COLOR: (240, 93.725),
+        TargetKey.ENTITY_ID: "light.bla",
+        LightServiceArgument.HS_COLOR: (240, 93.725),
     }
 
     await trt.execute(
@@ -1090,9 +1117,9 @@ async def test_color_setting_color_light(
     )
     assert len(calls) == 2
     assert calls[1].data == {
-        ATTR_ENTITY_ID: "light.bla",
-        light.ATTR_HS_COLOR: [100, 50],
-        light.ATTR_BRIGHTNESS: 0.2 * 255,
+        TargetKey.ENTITY_ID: "light.bla",
+        LightServiceArgument.HS_COLOR: [100, 50],
+        LightServiceArgument.BRIGHTNESS: 0.2 * 255,
     }
 
 
@@ -1129,7 +1156,7 @@ async def test_color_setting_temperature_light(hass: HomeAssistant) -> None:
     assert trt.can_execute(
         trait.COMMAND_COLOR_ABSOLUTE, {"color": {"temperature": 400}}
     )
-    calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+    calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
 
     with pytest.raises(helpers.SmartHomeError) as err:
         await trt.execute(
@@ -1145,8 +1172,8 @@ async def test_color_setting_temperature_light(hass: HomeAssistant) -> None:
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "light.bla",
-        light.ATTR_COLOR_TEMP_KELVIN: 2857,
+        TargetKey.ENTITY_ID: "light.bla",
+        LightServiceArgument.COLOR_TEMP_KELVIN: 2857,
     }
 
 
@@ -1230,7 +1257,7 @@ async def test_light_modes(hass: HomeAssistant) -> None:
         params={"updateModeSettings": {"effect": "colorloop"}},
     )
 
-    calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+    calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
     await trt.execute(
         trait.COMMAND_SET_MODES,
         BASIC_DATA,
@@ -1268,7 +1295,7 @@ async def test_scene_button(hass: HomeAssistant, component) -> None:
     await hass.async_block_till_done()
 
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: f"{component.DOMAIN}.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: f"{component.DOMAIN}.bla"}
 
 
 async def test_scene_scene(hass: HomeAssistant) -> None:
@@ -1297,14 +1324,14 @@ async def test_scene_script(hass: HomeAssistant) -> None:
     assert trt.query_attributes() == {}
     assert trt.can_execute(trait.COMMAND_ACTIVATE_SCENE, {})
 
-    calls = async_mock_service(hass, script.DOMAIN, SERVICE_TURN_ON)
+    calls = async_mock_service(hass, script.DOMAIN, ScriptService.TURN_ON)
     await trt.execute(trait.COMMAND_ACTIVATE_SCENE, BASIC_DATA, {}, {})
 
     # We don't wait till script execution is done.
     await hass.async_block_till_done()
 
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "script.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "script.bla"}
 
 
 async def test_temperature_setting_climate_onoff(hass: HomeAssistant) -> None:
@@ -1344,13 +1371,13 @@ async def test_temperature_setting_climate_onoff(hass: HomeAssistant) -> None:
     }
     assert trt.can_execute(trait.COMMAND_THERMOSTAT_SET_MODE, {})
 
-    calls = async_mock_service(hass, climate.DOMAIN, SERVICE_TURN_ON)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.TURN_ON)
     await trt.execute(
         trait.COMMAND_THERMOSTAT_SET_MODE, BASIC_DATA, {"thermostatMode": "on"}, {}
     )
     assert len(calls) == 1
 
-    calls = async_mock_service(hass, climate.DOMAIN, SERVICE_TURN_OFF)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.TURN_OFF)
     await trt.execute(
         trait.COMMAND_THERMOSTAT_SET_MODE, BASIC_DATA, {"thermostatMode": "off"}, {}
     )
@@ -1557,7 +1584,7 @@ async def test_temperature_setting_climate_range(hass: HomeAssistant) -> None:
     assert trt.can_execute(trait.COMMAND_THERMOSTAT_TEMPERATURE_SET_RANGE, {})
     assert trt.can_execute(trait.COMMAND_THERMOSTAT_SET_MODE, {})
 
-    calls = async_mock_service(hass, climate.DOMAIN, climate.SERVICE_SET_TEMPERATURE)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_TEMPERATURE)
     await trt.execute(
         trait.COMMAND_THERMOSTAT_TEMPERATURE_SET_RANGE,
         BASIC_DATA,
@@ -1569,19 +1596,19 @@ async def test_temperature_setting_climate_range(hass: HomeAssistant) -> None:
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "climate.bla",
-        climate.ATTR_TARGET_TEMP_HIGH: 77,
-        climate.ATTR_TARGET_TEMP_LOW: 68,
+        TargetKey.ENTITY_ID: "climate.bla",
+        ClimateServiceArgument.TARGET_TEMP_HIGH: 77,
+        ClimateServiceArgument.TARGET_TEMP_LOW: 68,
     }
 
-    calls = async_mock_service(hass, climate.DOMAIN, climate.SERVICE_SET_HVAC_MODE)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_HVAC_MODE)
     await trt.execute(
         trait.COMMAND_THERMOSTAT_SET_MODE, BASIC_DATA, {"thermostatMode": "cool"}, {}
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "climate.bla",
-        climate.ATTR_HVAC_MODE: climate.HVACMode.COOL,
+        TargetKey.ENTITY_ID: "climate.bla",
+        ClimateServiceArgument.HVAC_MODE: climate.HVACMode.COOL,
     }
 
     with pytest.raises(helpers.SmartHomeError) as err:
@@ -1608,7 +1635,7 @@ async def test_temperature_setting_climate_range(hass: HomeAssistant) -> None:
         )
     assert err.value.code == const.ERR_VALUE_OUT_OF_RANGE
 
-    calls = async_mock_service(hass, climate.DOMAIN, climate.SERVICE_SET_TEMPERATURE)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_TEMPERATURE)
     await trt.execute(
         trait.COMMAND_THERMOSTAT_TEMPERATURE_SETPOINT,
         BASIC_DATA,
@@ -1617,8 +1644,8 @@ async def test_temperature_setting_climate_range(hass: HomeAssistant) -> None:
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "climate.bla",
-        climate.ATTR_TEMPERATURE: 75,
+        TargetKey.ENTITY_ID: "climate.bla",
+        ClimateServiceArgument.TEMPERATURE: 75,
     }
 
 
@@ -1663,7 +1690,7 @@ async def test_temperature_setting_climate_setpoint(hass: HomeAssistant) -> None
     assert trt.can_execute(trait.COMMAND_THERMOSTAT_TEMPERATURE_SETPOINT, {})
     assert trt.can_execute(trait.COMMAND_THERMOSTAT_SET_MODE, {})
 
-    calls = async_mock_service(hass, climate.DOMAIN, climate.SERVICE_SET_TEMPERATURE)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_TEMPERATURE)
     with pytest.raises(helpers.SmartHomeError):
         await trt.execute(
             trait.COMMAND_THERMOSTAT_TEMPERATURE_SETPOINT,
@@ -1679,9 +1706,12 @@ async def test_temperature_setting_climate_setpoint(hass: HomeAssistant) -> None
         {},
     )
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "climate.bla", ATTR_TEMPERATURE: 19}
+    assert calls[0].data == {
+        TargetKey.ENTITY_ID: "climate.bla",
+        ClimateServiceArgument.TEMPERATURE: 19,
+    }
 
-    calls = async_mock_service(hass, climate.DOMAIN, climate.SERVICE_SET_PRESET_MODE)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_PRESET_MODE)
     await trt.execute(
         trait.COMMAND_THERMOSTAT_SET_MODE,
         BASIC_DATA,
@@ -1690,11 +1720,11 @@ async def test_temperature_setting_climate_setpoint(hass: HomeAssistant) -> None
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "climate.bla",
-        climate.ATTR_PRESET_MODE: "eco",
+        TargetKey.ENTITY_ID: "climate.bla",
+        ClimateServiceArgument.PRESET_MODE: "eco",
     }
 
-    calls = async_mock_service(hass, climate.DOMAIN, climate.SERVICE_SET_TEMPERATURE)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_TEMPERATURE)
     await trt.execute(
         trait.COMMAND_THERMOSTAT_TEMPERATURE_SET_RANGE,
         BASIC_DATA,
@@ -1705,7 +1735,10 @@ async def test_temperature_setting_climate_setpoint(hass: HomeAssistant) -> None
         {},
     )
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "climate.bla", ATTR_TEMPERATURE: 18.5}
+    assert calls[0].data == {
+        TargetKey.ENTITY_ID: "climate.bla",
+        ClimateServiceArgument.TEMPERATURE: 18.5,
+    }
 
 
 async def test_temperature_setting_climate_setpoint_auto(hass: HomeAssistant) -> None:
@@ -1749,7 +1782,7 @@ async def test_temperature_setting_climate_setpoint_auto(hass: HomeAssistant) ->
     assert trt.can_execute(trait.COMMAND_THERMOSTAT_TEMPERATURE_SETPOINT, {})
     assert trt.can_execute(trait.COMMAND_THERMOSTAT_SET_MODE, {})
 
-    calls = async_mock_service(hass, climate.DOMAIN, climate.SERVICE_SET_TEMPERATURE)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_TEMPERATURE)
 
     await trt.execute(
         trait.COMMAND_THERMOSTAT_TEMPERATURE_SETPOINT,
@@ -1758,7 +1791,10 @@ async def test_temperature_setting_climate_setpoint_auto(hass: HomeAssistant) ->
         {},
     )
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "climate.bla", ATTR_TEMPERATURE: 19}
+    assert calls[0].data == {
+        TargetKey.ENTITY_ID: "climate.bla",
+        ClimateServiceArgument.TEMPERATURE: 19,
+    }
 
 
 async def test_temperature_setting_action_change(hass: HomeAssistant) -> None:
@@ -2004,7 +2040,7 @@ async def test_lock_unlock_lock(hass: HomeAssistant) -> None:
     await trt.execute(trait.COMMAND_LOCK_UNLOCK, PIN_DATA, {"lock": True}, {})
 
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "lock.front_door"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "lock.front_door"}
 
 
 async def test_lock_unlock_unlocking(hass: HomeAssistant) -> None:
@@ -2047,7 +2083,7 @@ async def test_lock_unlock_lock_jammed(hass: HomeAssistant) -> None:
     await trt.execute(trait.COMMAND_LOCK_UNLOCK, PIN_DATA, {"lock": True}, {})
 
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "lock.front_door"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "lock.front_door"}
 
 
 async def test_lock_unlock_unlock(hass: HomeAssistant) -> None:
@@ -2090,7 +2126,7 @@ async def test_lock_unlock_unlock(hass: HomeAssistant) -> None:
     )
 
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "lock.front_door"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "lock.front_door"}
 
     # Test without pin
     trt = trait.LockUnlockTrait(
@@ -2717,7 +2753,7 @@ async def test_climate_fan_speed(hass: HomeAssistant) -> None:
 
     assert trt.can_execute(trait.COMMAND_SET_FAN_SPEED, params={"fanSpeed": "medium"})
 
-    calls = async_mock_service(hass, climate.DOMAIN, climate.SERVICE_SET_FAN_MODE)
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_FAN_MODE)
     await trt.execute(
         trait.COMMAND_SET_FAN_SPEED, BASIC_DATA, {"fanSpeed": "medium"}, {}
     )
@@ -2781,7 +2817,7 @@ async def test_inputselector(hass: HomeAssistant) -> None:
     )
 
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_SELECT_SOURCE
+        hass, media_player.DOMAIN, MediaPlayerService.SELECT_SOURCE
     )
     await trt.execute(
         trait.COMMAND_SET_INPUT,
@@ -2823,7 +2859,7 @@ async def test_inputselector_nextprev(
     assert trt.can_execute("action.devices.commands.PreviousInput", params={})
 
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_SELECT_SOURCE
+        hass, media_player.DOMAIN, MediaPlayerService.SELECT_SOURCE
     )
     await trt.execute(
         "action.devices.commands.NextInput",
@@ -2957,7 +2993,7 @@ async def test_modes_input_select(hass: HomeAssistant) -> None:
     )
 
     calls = async_mock_service(
-        hass, input_select.DOMAIN, input_select.SERVICE_SELECT_OPTION
+        hass, input_select.DOMAIN, InputSelectService.SELECT_OPTION
     )
     await trt.execute(
         trait.COMMAND_SET_MODES,
@@ -3032,7 +3068,7 @@ async def test_modes_select(hass: HomeAssistant) -> None:
         params={"updateModeSettings": {"option": "xyz"}},
     )
 
-    calls = async_mock_service(hass, select.DOMAIN, select.SERVICE_SELECT_OPTION)
+    calls = async_mock_service(hass, select.DOMAIN, SelectService.SELECT_OPTION)
     await trt.execute(
         trait.COMMAND_SET_MODES,
         BASIC_DATA,
@@ -3263,7 +3299,7 @@ async def test_sound_modes(hass: HomeAssistant) -> None:
     )
 
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_SELECT_SOUND_MODE
+        hass, media_player.DOMAIN, MediaPlayerService.SELECT_SOUND_MODE
     )
     await trt.execute(
         trait.COMMAND_SET_MODES,
@@ -3387,11 +3423,11 @@ async def test_traits_unknown_domains(
     [
         (
             cover.DOMAIN,
-            cover.SERVICE_SET_COVER_POSITION,
-            cover.SERVICE_CLOSE_COVER,
-            cover.SERVICE_OPEN_COVER,
+            CoverService.SET_POSITION,
+            CoverService.CLOSE,
+            CoverService.OPEN,
             CoverEntityFeature.SET_POSITION,
-            cover.ATTR_POSITION,
+            CoverServiceArgument.POSITION,
             cover.ATTR_CURRENT_POSITION,
         ),
         (
@@ -3445,13 +3481,13 @@ async def test_openclose_cover_valve(
     )
     assert len(calls_set) == 1
     assert calls_set[0].data == {
-        ATTR_ENTITY_ID: f"{domain}.bla",
+        TargetKey.ENTITY_ID: f"{domain}.bla",
         attr_position: 50,
     }
     calls_set.pop(0)
 
     assert len(calls_open) == 1
-    assert calls_open[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert calls_open[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
     calls_open.pop(0)
 
     assert len(calls_close) == 0
@@ -3462,7 +3498,7 @@ async def test_openclose_cover_valve(
     )
     assert len(calls_set) == 1
     assert len(calls_close) == 1
-    assert calls_close[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert calls_close[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
     assert len(calls_open) == 0
 
 
@@ -3471,7 +3507,7 @@ async def test_openclose_cover_valve(
     [
         (
             cover.DOMAIN,
-            cover.SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             CoverEntityFeature.SET_POSITION,
             CoverEntityFeature.OPEN,
         ),
@@ -3515,7 +3551,7 @@ async def test_openclose_cover_valve_unknown_state(
     calls = async_mock_service(hass, domain, open_service)
     await trt.execute(trait.COMMAND_OPEN_CLOSE, BASIC_DATA, {"openPercent": 100}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
     with pytest.raises(helpers.SmartHomeError):
         trt.query_attributes()
@@ -3526,7 +3562,7 @@ async def test_openclose_cover_valve_unknown_state(
     [
         (
             cover.DOMAIN,
-            cover.SERVICE_SET_COVER_POSITION,
+            CoverService.SET_POSITION,
             CoverEntityFeature.SET_POSITION,
             cover.CoverState.OPEN,
         ),
@@ -3569,7 +3605,10 @@ async def test_openclose_cover_valve_assumed_state(
     calls = async_mock_service(hass, domain, set_position_service)
     await trt.execute(trait.COMMAND_OPEN_CLOSE, BASIC_DATA, {"openPercent": 40}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla", cover.ATTR_POSITION: 40}
+    assert calls[0].data == {
+        TargetKey.ENTITY_ID: f"{domain}.bla",
+        cover.ATTR_POSITION: 40,
+    }
 
 
 @pytest.mark.parametrize(
@@ -3627,8 +3666,8 @@ async def test_openclose_cover_valve_query_only(
             cover.CoverState.OPEN,
             cover.CoverState.CLOSED,
             CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE,
-            cover.SERVICE_OPEN_COVER,
-            cover.SERVICE_CLOSE_COVER,
+            CoverService.OPEN,
+            CoverService.CLOSE,
         ),
         (
             valve.DOMAIN,
@@ -3683,12 +3722,12 @@ async def test_openclose_cover_valve_no_position(
     calls = async_mock_service(hass, domain, close_service)
     await trt.execute(trait.COMMAND_OPEN_CLOSE, BASIC_DATA, {"openPercent": 0}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
     calls = async_mock_service(hass, domain, open_service)
     await trt.execute(trait.COMMAND_OPEN_CLOSE, BASIC_DATA, {"openPercent": 100}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: f"{domain}.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: f"{domain}.bla"}
 
     with pytest.raises(
         SmartHomeError, match=r"Current position not know for relative command"
@@ -3739,8 +3778,8 @@ async def test_openclose_cover_secure(hass: HomeAssistant, device_class) -> None
     assert trt.sync_attributes() == {}
     assert trt.query_attributes() == {"openPercent": 75}
 
-    calls = async_mock_service(hass, cover.DOMAIN, cover.SERVICE_SET_COVER_POSITION)
-    calls_close = async_mock_service(hass, cover.DOMAIN, cover.SERVICE_CLOSE_COVER)
+    calls = async_mock_service(hass, cover.DOMAIN, CoverService.SET_POSITION)
+    calls_close = async_mock_service(hass, cover.DOMAIN, CoverService.CLOSE)
 
     # No challenge data
     with pytest.raises(error.ChallengeNeeded) as err:
@@ -3762,12 +3801,15 @@ async def test_openclose_cover_secure(hass: HomeAssistant, device_class) -> None
         trait.COMMAND_OPEN_CLOSE, PIN_DATA, {"openPercent": 50}, {"pin": "1234"}
     )
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "cover.bla", cover.ATTR_POSITION: 50}
+    assert calls[0].data == {
+        TargetKey.ENTITY_ID: "cover.bla",
+        CoverServiceArgument.POSITION: 50,
+    }
 
     # no challenge on close
     await trt.execute(trait.COMMAND_OPEN_CLOSE, PIN_DATA, {"openPercent": 0}, {})
     assert len(calls_close) == 1
-    assert calls_close[0].data == {ATTR_ENTITY_ID: "cover.bla"}
+    assert calls_close[0].data == {TargetKey.ENTITY_ID: "cover.bla"}
 
 
 @pytest.mark.parametrize(
@@ -3844,26 +3886,22 @@ async def test_volume_media_player(hass: HomeAssistant) -> None:
 
     assert trt.query_attributes() == {"currentVolume": 30}
 
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_SET
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.VOLUME_SET)
     await trt.execute(trait.COMMAND_SET_VOLUME, BASIC_DATA, {"volumeLevel": 60}, {})
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "media_player.bla",
-        media_player.ATTR_MEDIA_VOLUME_LEVEL: 0.6,
+        TargetKey.ENTITY_ID: "media_player.bla",
+        MediaPlayerServiceArgument.VOLUME_LEVEL: 0.6,
     }
 
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_SET
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.VOLUME_SET)
     await trt.execute(
         trait.COMMAND_VOLUME_RELATIVE, BASIC_DATA, {"relativeSteps": 10}, {}
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "media_player.bla",
-        media_player.ATTR_MEDIA_VOLUME_LEVEL: 0.4,
+        TargetKey.ENTITY_ID: "media_player.bla",
+        MediaPlayerServiceArgument.VOLUME_LEVEL: 0.4,
     }
 
 
@@ -3897,9 +3935,7 @@ async def test_volume_media_player_relative(hass: HomeAssistant) -> None:
 
     assert trt.query_attributes() == {}
 
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_UP
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.VOLUME_UP)
 
     await trt.execute(
         trait.COMMAND_VOLUME_RELATIVE,
@@ -3910,11 +3946,11 @@ async def test_volume_media_player_relative(hass: HomeAssistant) -> None:
     assert len(calls) == 10
     for call in calls:
         assert call.data == {
-            ATTR_ENTITY_ID: "media_player.bla",
+            TargetKey.ENTITY_ID: "media_player.bla",
         }
 
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_DOWN
+        hass, media_player.DOMAIN, MediaPlayerService.VOLUME_DOWN
     )
     await trt.execute(
         trait.COMMAND_VOLUME_RELATIVE,
@@ -3925,7 +3961,7 @@ async def test_volume_media_player_relative(hass: HomeAssistant) -> None:
     assert len(calls) == 10
     for call in calls:
         assert call.data == {
-            ATTR_ENTITY_ID: "media_player.bla",
+            TargetKey.ENTITY_ID: "media_player.bla",
         }
 
     with pytest.raises(SmartHomeError):
@@ -3968,7 +4004,7 @@ async def test_media_player_mute(hass: HomeAssistant) -> None:
     assert trt.query_attributes() == {"isMuted": False}
 
     mute_calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_MUTE
+        hass, media_player.DOMAIN, MediaPlayerService.VOLUME_MUTE
     )
     await trt.execute(
         trait.COMMAND_MUTE,
@@ -3978,12 +4014,12 @@ async def test_media_player_mute(hass: HomeAssistant) -> None:
     )
     assert len(mute_calls) == 1
     assert mute_calls[0].data == {
-        ATTR_ENTITY_ID: "media_player.bla",
-        media_player.ATTR_MEDIA_VOLUME_MUTED: True,
+        TargetKey.ENTITY_ID: "media_player.bla",
+        MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
     }
 
     unmute_calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_MUTE
+        hass, media_player.DOMAIN, MediaPlayerService.VOLUME_MUTE
     )
     await trt.execute(
         trait.COMMAND_MUTE,
@@ -3993,8 +4029,8 @@ async def test_media_player_mute(hass: HomeAssistant) -> None:
     )
     assert len(unmute_calls) == 1
     assert unmute_calls[0].data == {
-        ATTR_ENTITY_ID: "media_player.bla",
-        media_player.ATTR_MEDIA_VOLUME_MUTED: False,
+        TargetKey.ENTITY_ID: "media_player.bla",
+        MediaPlayerServiceArgument.IS_VOLUME_MUTED: False,
     }
 
 
@@ -4129,9 +4165,7 @@ async def test_transport_control(
     assert trt.query_attributes() == {}
 
     # COMMAND_MEDIA_SEEK_RELATIVE
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_SEEK
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.MEDIA_SEEK)
 
     # Patch to avoid time ticking over during the command failing the test
     freezer.move_to(now)
@@ -4143,74 +4177,68 @@ async def test_transport_control(
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "media_player.bla",
+        TargetKey.ENTITY_ID: "media_player.bla",
         # 100s (current position) + 10s (from command) + 10s (from updated_at)
-        media_player.ATTR_MEDIA_SEEK_POSITION: 120,
+        MediaPlayerServiceArgument.SEEK_POSITION: 120,
     }
 
     # COMMAND_MEDIA_SEEK_TO_POSITION
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_SEEK
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.MEDIA_SEEK)
     await trt.execute(
         trait.COMMAND_MEDIA_SEEK_TO_POSITION, BASIC_DATA, {"absPositionMs": 50000}, {}
     )
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "media_player.bla",
-        media_player.ATTR_MEDIA_SEEK_POSITION: 50,
+        TargetKey.ENTITY_ID: "media_player.bla",
+        MediaPlayerServiceArgument.SEEK_POSITION: 50,
     }
 
     # COMMAND_MEDIA_NEXT
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_NEXT_TRACK
+        hass, media_player.DOMAIN, MediaPlayerService.MEDIA_NEXT_TRACK
     )
     await trt.execute(trait.COMMAND_MEDIA_NEXT, BASIC_DATA, {}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "media_player.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "media_player.bla"}
 
     # COMMAND_MEDIA_PAUSE
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PAUSE
+        hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PAUSE
     )
     await trt.execute(trait.COMMAND_MEDIA_PAUSE, BASIC_DATA, {}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "media_player.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "media_player.bla"}
 
     # COMMAND_MEDIA_PREVIOUS
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PREVIOUS_TRACK
+        hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PREVIOUS_TRACK
     )
     await trt.execute(trait.COMMAND_MEDIA_PREVIOUS, BASIC_DATA, {}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "media_player.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "media_player.bla"}
 
     # COMMAND_MEDIA_RESUME
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PLAY
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PLAY)
     await trt.execute(trait.COMMAND_MEDIA_RESUME, BASIC_DATA, {}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "media_player.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "media_player.bla"}
 
     # COMMAND_MEDIA_SHUFFLE
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_SHUFFLE_SET
+        hass, media_player.DOMAIN, MediaPlayerService.SHUFFLE_SET
     )
     await trt.execute(trait.COMMAND_MEDIA_SHUFFLE, BASIC_DATA, {}, {})
     assert len(calls) == 1
     assert calls[0].data == {
-        ATTR_ENTITY_ID: "media_player.bla",
-        media_player.ATTR_MEDIA_SHUFFLE: True,
+        TargetKey.ENTITY_ID: "media_player.bla",
+        MediaPlayerServiceArgument.SHUFFLE: True,
     }
 
     # COMMAND_MEDIA_STOP
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_STOP
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.MEDIA_STOP)
     await trt.execute(trait.COMMAND_MEDIA_STOP, BASIC_DATA, {}, {})
     assert len(calls) == 1
-    assert calls[0].data == {ATTR_ENTITY_ID: "media_player.bla"}
+    assert calls[0].data == {TargetKey.ENTITY_ID: "media_player.bla"}
 
 
 @pytest.mark.parametrize(
@@ -4295,16 +4323,16 @@ async def test_channel(hass: HomeAssistant) -> None:
     assert trt.query_attributes() == {}
 
     media_player_calls = async_mock_service(
-        hass, media_player.DOMAIN, SERVICE_PLAY_MEDIA
+        hass, media_player.DOMAIN, MediaPlayerService.PLAY_MEDIA
     )
     await trt.execute(
         trait.COMMAND_SELECT_CHANNEL, BASIC_DATA, {"channelNumber": "1"}, {}
     )
     assert len(media_player_calls) == 1
     assert media_player_calls[0].data == {
-        ATTR_ENTITY_ID: "media_player.demo",
-        media_player.ATTR_MEDIA_CONTENT_ID: "1",
-        media_player.ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+        TargetKey.ENTITY_ID: "media_player.demo",
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "1",
+        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
     }
 
     with pytest.raises(SmartHomeError, match="Channel is not available"):
