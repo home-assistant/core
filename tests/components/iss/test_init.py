@@ -9,7 +9,7 @@ from requests.exceptions import ConnectionError as RequestsConnectionError, HTTP
 
 from homeassistant.components.iss.const import MAX_CONSECUTIVE_FAILURES
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_LATITUDE, ATTR_LONGITUDE, CONF_SHOW_ON_MAP
+from homeassistant.const import CONF_SHOW_ON_MAP, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -55,8 +55,8 @@ async def test_update_listener(
     assert state is not None
     assert "lat" in state.attributes
     assert "long" in state.attributes
-    assert ATTR_LATITUDE not in state.attributes
-    assert ATTR_LONGITUDE not in state.attributes
+    assert EntityStateAttribute.LATITUDE not in state.attributes
+    assert EntityStateAttribute.LONGITUDE not in state.attributes
 
     hass.config_entries.async_update_entry(
         init_integration, options={CONF_SHOW_ON_MAP: True}
@@ -66,8 +66,8 @@ async def test_update_listener(
     # After reload with show_on_map=True, attributes should switch
     state = hass.states.get("sensor.iss")
     assert state is not None
-    assert ATTR_LATITUDE in state.attributes
-    assert ATTR_LONGITUDE in state.attributes
+    assert EntityStateAttribute.LATITUDE in state.attributes
+    assert EntityStateAttribute.LONGITUDE in state.attributes
     assert "lat" not in state.attributes
     assert "long" not in state.attributes
 
